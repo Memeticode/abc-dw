@@ -5,7 +5,7 @@ import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { KeyIcon } from '../../components/icons'
 import { ValueField } from './ValueField'
-import { fromFieldText, keyOf, toFieldText } from './values'
+import { describeKind, fromFieldText, keyOf, toFieldText } from './values'
 
 interface RowDialogProps {
   reference: Reference
@@ -28,8 +28,10 @@ export function RowDialog({ reference, row, onClose }: RowDialogProps) {
   const [comment, setComment] = useState('')
   const [showMissing, setShowMissing] = useState(false)
 
-  const changed = reference.columns.filter((column) => fields[column.name] !== initial[column.name])
-  const toSend = row ? changed : reference.columns
+  // An identity column is filled in by the database, so it is shown but never sent.
+  const writable = reference.columns.filter((column) => !column.isIdentity)
+  const changed = writable.filter((column) => fields[column.name] !== initial[column.name])
+  const toSend = row ? changed : writable
   const missing = toSend.filter((column) => !column.isNullable && fromFieldText(fields[column.name], column) === null)
   const keyChanged = row !== null && changed.some((column) => reference.keyColumns.includes(column.name))
 
@@ -72,18 +74,28 @@ export function RowDialog({ reference, row, onClose }: RowDialogProps) {
                   {reference.keyColumns.includes(column.name) && <KeyIcon />}
                   <span className="mono">{column.name}</span>
                   <span className="field-kind">
-                    {column.dataKind}
-                    {!column.isNullable && ' · needs a value'}
+                    {describeKind(column)}
+                    {!column.isNullable && !column.isIdentity && ' · needs a value'}
                   </span>
                 </label>
-                <ValueField
-                  id={fieldId}
-                  column={column}
-                  text={fields[column.name]}
-                  multiline={initial[column.name].includes('\n')}
-                  invalid={isMissing}
-                  onChange={(text) => setFields((current) => ({ ...current, [column.name]: text }))}
-                />
+                {column.isIdentity ? (
+                  <input
+                    id={fieldId}
+                    type="text"
+                    value={fields[column.name]}
+                    placeholder="Filled in by the database"
+                    disabled
+                  />
+                ) : (
+                  <ValueField
+                    id={fieldId}
+                    column={column}
+                    text={fields[column.name]}
+                    multiline={initial[column.name].includes('\n')}
+                    invalid={isMissing}
+                    onChange={(text) => setFields((current) => ({ ...current, [column.name]: text }))}
+                  />
+                )}
                 {isMissing && <p className="field-error">This column needs a value.</p>}
               </div>
             )

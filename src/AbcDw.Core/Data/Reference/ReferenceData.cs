@@ -45,9 +45,17 @@ public sealed class ReferenceData
     /// The table's columns in table order. A column name cannot start with
     /// <see cref="ReferenceDataAudit.ColumnPrefix"/>.
     /// </summary>
+    /// <remarks>
+    /// A column can be an identity column, which the database fills in, and can be given a
+    /// max length or a precision and scale, as <see cref="SqlColumn"/> describes. The audit
+    /// table's copy of a column has the same size.
+    /// </remarks>
     public required IReadOnlyList<SqlColumn> Columns { get; init; }
 
-    /// <summary>The columns that uniquely identify a row, in key order. At least one is needed.</summary>
+    /// <summary>
+    /// The columns that uniquely identify a row, in key order. At least one is needed. The key
+    /// can be an identity column, so that each new row gets a number of its own.
+    /// </summary>
     public required IReadOnlyList<SqlColumnName> KeyColumns { get; init; }
 
     /// <summary>The table that holds the rows.</summary>
@@ -94,7 +102,8 @@ public sealed class ReferenceData
     /// <summary>Checks that the reference can be created.</summary>
     /// <exception cref="ArgumentException">
     /// The ID is not valid, there are no columns, a column is listed twice or has a name kept
-    /// for the audit table, there is no key, or a key column is listed twice or is not a column.
+    /// for the audit table, there is no key, a key column is listed twice or is not a column,
+    /// or a column breaks a rule of <see cref="SqlColumnRules"/>.
     /// </exception>
     public void Check()
     {
@@ -140,5 +149,8 @@ public sealed class ReferenceData
                 throw new ArgumentException($"{label} lists key column '{key.Name}' more than once.");
             }
         }
+
+        // The rules of the table itself: what an identity column and the sizes of columns can be.
+        SqlColumnRules.Check(new SqlTable { Name = Table, Columns = Columns, KeyColumns = KeyColumns });
     }
 }

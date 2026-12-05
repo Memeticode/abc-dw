@@ -50,8 +50,10 @@ public abstract class ForeignKeyContractTests(SqlEngineFixture engine) : Foreign
         await Engine.InsertRowsAsync(customers, ["code"], ["ACME"]);
 
         await Engine.InsertRowsAsync(name, ["invoice_id", "customer_code"], [1L, "ACME"], [2L, null]);
-        await Assert.ThrowsAnyAsync<DbException>(
-            () => Engine.InsertRowsAsync(name, ["invoice_id", "customer_code"], [3L, "NOBODY"]));
+        var refusal = await AssertBreaksAsync(
+            SqlConstraintKind.MissingReferencedRow, () => Engine.InsertRowsAsync(name, ["invoice_id", "customer_code"], [3L, "NOBODY"]));
+        Assert.Equal(name, refusal.Table);
+        Assert.Equal(customers, refusal.OtherTable);
 
         Assert.Equal(
             new object?[][] { new object?[] { 1L, "ACME" }, new object?[] { 2L, null } },
@@ -69,8 +71,8 @@ public abstract class ForeignKeyContractTests(SqlEngineFixture engine) : Foreign
         await Engine.InsertRowsAsync(customers, ["code", "email"], ["ACME", "hello@acme.example"]);
 
         await Engine.InsertRowsAsync(name, ["invoice_id", "contact_email"], [1L, "hello@acme.example"]);
-        await Assert.ThrowsAnyAsync<DbException>(
-            () => Engine.InsertRowsAsync(name, ["invoice_id", "contact_email"], [2L, "other@acme.example"]));
+        await AssertBreaksAsync(
+            SqlConstraintKind.MissingReferencedRow, () => Engine.InsertRowsAsync(name, ["invoice_id", "contact_email"], [2L, "other@acme.example"]));
     }
 
     [Fact]
@@ -103,8 +105,10 @@ public abstract class ForeignKeyContractTests(SqlEngineFixture engine) : Foreign
         Assert.NotNull(table);
         AssertSameForeignKey(foreignKey, Assert.Single(table.ForeignKeys));
         await Engine.InsertRowsAsync(name, ["invoice_id", "customer_code", "quantity"], [1L, "A-1", 1]);
-        await Assert.ThrowsAnyAsync<DbException>(
-            () => Engine.InsertRowsAsync(name, ["invoice_id", "customer_code", "quantity"], [2L, "A-1", 2]));
+        var refusal = await AssertBreaksAsync(
+            SqlConstraintKind.MissingReferencedRow, () => Engine.InsertRowsAsync(name, ["invoice_id", "customer_code", "quantity"], [2L, "A-1", 2]));
+        Assert.Equal(foreignKey.Name, refusal.ConstraintName);
+        Assert.Contains("customer_code, quantity", refusal.Message);
     }
 
     [Fact]
@@ -126,8 +130,10 @@ public abstract class ForeignKeyContractTests(SqlEngineFixture engine) : Foreign
         }));
 
         await Engine.InsertRowsAsync(name, ["employee_id", "manager_id"], [1L, null], [2L, 1L]);
-        await Assert.ThrowsAnyAsync<DbException>(
-            () => Engine.InsertRowsAsync(name, ["employee_id", "manager_id"], [3L, 99L]));
+        // The table is at both ends of the foreign key. Adding a row can only break the referring end.
+        var refusal = await AssertBreaksAsync(
+            SqlConstraintKind.MissingReferencedRow, () => Engine.InsertRowsAsync(name, ["employee_id", "manager_id"], [3L, 99L]));
+        Assert.Equal(name, refusal.OtherTable);
         var table = await Controller.QueryAsync(new GetTableQuery(name));
         Assert.NotNull(table);
         AssertSameForeignKey(foreignKey, Assert.Single(table.ForeignKeys));
@@ -160,7 +166,9 @@ public abstract class ForeignKeyContractTests(SqlEngineFixture engine) : Foreign
         await Engine.InsertRowsAsync(customers, ["code"], ["ACME"]);
         await Engine.InsertRowsAsync(name, ["invoice_id", "customer_code"], [1L, "ACME"]);
 
-        await Assert.ThrowsAnyAsync<DbException>(() => Engine.DeleteRowsAsync(customers));
+        var refusal = await AssertBreaksAsync(SqlConstraintKind.StillReferenced, () => Engine.DeleteRowsAsync(customers));
+        Assert.Equal(customers, refusal.Table);
+        Assert.Equal(name, refusal.OtherTable);
 
         Assert.Single(await RowsAsync(customers, "code"));
         var table = await Controller.QueryAsync(new GetTableQuery(name));

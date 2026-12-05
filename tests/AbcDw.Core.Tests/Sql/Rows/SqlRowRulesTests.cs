@@ -143,4 +143,98 @@ public sealed class SqlRowRulesTests
 
         SqlRowRules.CheckTarget(list, allRows, expected);
     }
+
+    // Values that have to fit the size of their column
+
+    private static SqlColumn Text(int? maxLength) =>
+        new() { Name = new("label"), DataKind = SqlDataKind.String, MaxLength = maxLength };
+
+    private static SqlColumn Number(int? precision, int? scale) =>
+        new() { Name = new("amount"), DataKind = SqlDataKind.Decimal, Precision = precision, Scale = scale };
+
+    [Fact]
+    public void TextLongerThanItsColumnHoldsIsRejectedAndTheErrorSaysHowLong()
+    {
+        Assert.Equal("abc", SqlRowRules.CheckValue("abc", Text(3)));
+        Assert.Equal("", SqlRowRules.CheckValue("", Text(3)));
+        Assert.Equal(new string('x', 10_000), SqlRowRules.CheckValue(new string('x', 10_000), Text(null)));
+
+        var error = Assert.Throws<ArgumentException>(() => SqlRowRules.CheckValue("abcd", Text(3)));
+
+        Assert.Contains("'label'", error.Message);
+        Assert.Contains("4 characters", error.Message);
+        Assert.Contains("at most 3", error.Message);
+    }
+
+    [Fact]
+    public void TextIsMeasuredAsDotNetMeasuresAString()
+    {
+        // The face is one character to a reader and two to .NET.
+        var face = char.ConvertFromUtf32(0x1F600);
+
+        Assert.Equal(face, SqlRowRules.CheckValue(face, Text(2)));
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckValue(face + face, Text(3)));
+    }
+
+    [Fact]
+    public void FilterCanCompareWithTextLongerThanTheColumnHolds()
+    {
+        var filter = new SqlFilter(new("label"), SqlFilterOperator.Equal, "longer than three");
+
+        Assert.Equal("longer than three", SqlRowRules.CheckFilter(filter, Text(3)));
+    }
+
+    [Theory]
+    [InlineData("12345678.12")]
+    [InlineData("-99999999.99")]
+    [InlineData("0")]
+    [InlineData("0.5")]
+    [InlineData("1.50")]
+    [InlineData("1.5000000")]
+    [InlineData("00012.3")]
+    public void NumberThatFitsItsColumnIsAccepted(string number)
+    {
+        var value = decimal.Parse(number, System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.Equal(value, SqlRowRules.CheckValue(value, Number(10, 2)));
+    }
+
+    [Theory]
+    [InlineData("1.239", "3 decimal places")]
+    [InlineData("0.001", "3 decimal places")]
+    [InlineData("123456789", "9 digits before the decimal point")]
+    [InlineData("-123456789.5", "9 digits before the decimal point")]
+    public void NumberWithMoreDigitsThanItsColumnHoldsIsRejectedAndTheErrorSaysWhich(string number, string expected)
+    {
+        var value = decimal.Parse(number, System.Globalization.CultureInfo.InvariantCulture);
+
+        var error = Assert.Throws<ArgumentException>(() => SqlRowRules.CheckValue(value, Number(10, 2)));
+
+        Assert.Contains("'amount'", error.Message);
+        Assert.Contains(expected, error.Message);
+    }
+
+    [Fact]
+    public void ColumnWhoseScaleIsItsPrecisionHoldsOnlyFractions()
+    {
+        Assert.Equal(0.12345m, SqlRowRules.CheckValue(0.12345m, Number(5, 5)));
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckValue(1m, Number(5, 5)));
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckValue(0.123456m, Number(5, 5)));
+    }
+
+    [Fact]
+    public void NumberOfAnySizeIsAcceptedByAColumnWithNoPrecision()
+    {
+        var tiny = 0.0000000000000000000000000001m;
+
+        Assert.Equal(decimal.MaxValue, SqlRowRules.CheckValue(decimal.MaxValue, Number(null, null)));
+        Assert.Equal(tiny, SqlRowRules.CheckValue(tiny, Number(null, null)));
+    }
+
+    [Fact]
+    public void WholeNumberGivenForADecimalColumnIsCheckedLikeAnyOther()
+    {
+        Assert.Equal(12m, SqlRowRules.CheckValue(12, Number(4, 2)));
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckValue(123, Number(4, 2)));
+    }
 }

@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using Npgsql;
 
 namespace AbcDw.Engine.Postgres;
 
@@ -12,6 +13,19 @@ public sealed partial class PostgresSqlDbController
 
     /// <summary>PostgreSQL takes at most 65,535 parameters in one statement; this leaves room to spare.</summary>
     protected override int MaxParametersPerStatement => 60000;
+
+    // PostgreSQL names the rule that was broken in a field of its own.
+    protected override SqlBrokenRule? BrokenRuleOf(Exception exception) => exception switch
+    {
+        PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } error =>
+            new SqlBrokenRule(IsForeignKey: false, NamesIn(error)),
+        PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation } error =>
+            new SqlBrokenRule(IsForeignKey: true, NamesIn(error)),
+        _ => null,
+    };
+
+    private static string[] NamesIn(PostgresException error) =>
+        error.ConstraintName is { Length: > 0 } name ? [name] : [];
 
     protected override Task<List<SqlCatalogColumn>> GetReadableColumnsAsync(
         SqlObjectName source, CancellationToken cancellationToken) =>

@@ -124,7 +124,7 @@ public abstract class RowCommandContractTests(SqlEngineFixture engine) : SqlCont
         var orders = await CreateOrdersAsync();
 
         // The last row repeats an existing key.
-        await Assert.ThrowsAnyAsync<DbException>(() => Controller.ExecuteAsync(new InsertRowsCommand(
+        await AssertBreaksAsync(SqlConstraintKind.DuplicateKey, () => Controller.ExecuteAsync(new InsertRowsCommand(
             orders, Names("order_id", "customer"), [[7L, "Alan"], [8L, "Edsger"], [1L, "Again"]])));
 
         Assert.Equal(3, (await OrdersAsync(orders)).Length);
@@ -400,7 +400,7 @@ public abstract class RowCommandContractTests(SqlEngineFixture engine) : SqlCont
         await Controller.ExecuteAsync(new InsertRowsCommand(lines, Names("order_id"), [[3L]]));
 
         // Order 3 is referred to, so neither Ada order goes.
-        await Assert.ThrowsAnyAsync<DbException>(() => Controller.ExecuteAsync(
+        await AssertBreaksAsync(SqlConstraintKind.StillReferenced, () => Controller.ExecuteAsync(
             new DeleteRowsCommand(orders) { Filters = [Is("customer", "Ada")] }));
 
         Assert.Equal(3, (await OrdersAsync(orders)).Length);

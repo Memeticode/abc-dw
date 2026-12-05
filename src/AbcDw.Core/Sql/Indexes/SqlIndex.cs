@@ -31,8 +31,9 @@ public sealed class SqlIndex
     /// can serve a <see cref="GetRowsQuery"/> sorted the same way.
     /// </summary>
     /// <remarks>
-    /// A key column can hold any kind of value except JSON. On SQL Server, a text key column
-    /// holds at most 450 characters and a binary one at most 900 bytes, like a column of the table's key.
+    /// A key column can hold any kind of value except JSON. A text key column holds at most
+    /// <see cref="SqlColumnRules.MaxIndexedLength"/> characters, as <see cref="SqlColumn.MaxLength"/>
+    /// describes. On SQL Server, a binary one holds at most 900 bytes.
     /// </remarks>
     public required IReadOnlyList<SqlSort> KeyColumns { get; init; }
 

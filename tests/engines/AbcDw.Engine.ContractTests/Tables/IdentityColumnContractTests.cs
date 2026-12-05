@@ -2,8 +2,8 @@ using Xunit;
 
 namespace AbcDw.Engine.ContractTests;
 
-/// <summary>A column that the database fills in with increasing numbers.</summary>
-public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
+/// <summary>An identity column, which the database fills in with increasing numbers.</summary>
+public abstract class IdentityColumnContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
 {
     /// <summary>An events table whose <c>event_id</c> the database fills in.</summary>
     private static SqlTable EventsTable(SqlObjectName name, SqlDataKind idKind = SqlDataKind.Int64, bool keyed = true) => new()
@@ -11,7 +11,7 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
         Name = name,
         Columns =
         [
-            new SqlColumn { Name = new("event_id"), DataKind = idKind, IsGenerated = true },
+            new SqlColumn { Name = new("event_id"), DataKind = idKind, IsIdentity = true },
             new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String },
         ],
         KeyColumns = keyed ? [new("event_id")] : [],
@@ -32,7 +32,7 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
     [InlineData(SqlDataKind.Int16)]
     [InlineData(SqlDataKind.Int32)]
     [InlineData(SqlDataKind.Int64)]
-    public async Task GeneratedColumnReadsBackAsGeneratedAndNeverNull(SqlDataKind kind)
+    public async Task IdentityColumnReadsBackAsIdentityAndNeverNull(SqlDataKind kind)
     {
         var name = new SqlObjectName("warehouse", Unique("events"));
         await Controller.ExecuteAsync(new CreateTableCommand(EventsTable(name, kind)));
@@ -40,10 +40,10 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
         var table = await Controller.QueryAsync(new GetTableQuery(name));
 
         Assert.NotNull(table);
-        Assert.True(table.Columns[0].IsGenerated);
+        Assert.True(table.Columns[0].IsIdentity);
         Assert.False(table.Columns[0].IsNullable);
         Assert.Equal(kind, table.Columns[0].DataKind);
-        Assert.False(table.Columns[1].IsGenerated);
+        Assert.False(table.Columns[1].IsIdentity);
         Assert.Equal(new[] { new SqlColumnName("event_id") }, table.KeyColumns);
     }
 
@@ -62,21 +62,21 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
     }
 
     [Fact]
-    public async Task GeneratedColumnNeedNotBeTheKey()
+    public async Task IdentityColumnNeedNotBeTheKey()
     {
         var events = await CreateEventsAsync(keyed: false);
 
         await InsertLabelsAsync(events, "first", "second");
 
         var table = await Controller.QueryAsync(new GetTableQuery(events));
-        Assert.True(table!.Columns[0].IsGenerated);
+        Assert.True(table!.Columns[0].IsIdentity);
         Assert.Empty(table.KeyColumns);
         var ids = (await RowsAsync(events, "event_id")).Select(row => (long)row[0]!).ToArray();
         Assert.Equal(2, ids.Distinct().Count());
     }
 
     [Fact]
-    public async Task GeneratedColumnCannotBeGivenAValueOrChanged()
+    public async Task IdentityColumnCannotBeGivenAValueOrChanged()
     {
         var events = await CreateEventsAsync();
         await InsertLabelsAsync(events, "first");
@@ -95,7 +95,7 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
     }
 
     [Fact]
-    public async Task RowsCanBeFoundChangedAndRemovedByTheirGeneratedNumber()
+    public async Task RowsCanBeFoundChangedAndRemovedByTheirIdentityNumber()
     {
         var events = await CreateEventsAsync();
         await InsertLabelsAsync(events, "first", "second", "third");
@@ -119,7 +119,7 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
     }
 
     [Fact]
-    public async Task InvalidGeneratedColumnsAreRejectedBeforeAnythingIsCreated()
+    public async Task InvalidIdentityColumnsAreRejectedBeforeAnythingIsCreated()
     {
         var text = new SqlObjectName("warehouse", Unique("events"));
         var two = new SqlObjectName("warehouse", Unique("events"));
@@ -131,8 +131,8 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
             Name = two,
             Columns =
             [
-                new SqlColumn { Name = new("event_id"), DataKind = SqlDataKind.Int64, IsGenerated = true },
-                new SqlColumn { Name = new("sequence"), DataKind = SqlDataKind.Int64, IsGenerated = true },
+                new SqlColumn { Name = new("event_id"), DataKind = SqlDataKind.Int64, IsIdentity = true },
+                new SqlColumn { Name = new("sequence"), DataKind = SqlDataKind.Int64, IsIdentity = true },
             ],
         })));
 
@@ -141,14 +141,14 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
     }
 
     [Fact]
-    public async Task GeneratedColumnCannotBeAddedToAnExistingTableButCanBeDropped()
+    public async Task IdentityColumnCannotBeAddedToAnExistingTableButCanBeDropped()
     {
         var events = await CreateEventsAsync(keyed: false);
         await InsertLabelsAsync(events, "first");
 
         await Assert.ThrowsAsync<ArgumentException>(() => Controller.ExecuteAsync(new AlterTableCommand(events)
         {
-            AddColumns = [new SqlColumn { Name = new("sequence"), DataKind = SqlDataKind.Int64, IsGenerated = true }],
+            AddColumns = [new SqlColumn { Name = new("sequence"), DataKind = SqlDataKind.Int64, IsIdentity = true }],
         }));
         await Controller.ExecuteAsync(new AlterTableCommand(events) { DropColumns = [new("event_id")] });
 
@@ -158,7 +158,7 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
     }
 
     [Fact]
-    public async Task ViewOverAGeneratedColumnDoesNotReportItAsGenerated()
+    public async Task ViewOverAnIdentityColumnDoesNotReportItAsIdentity()
     {
         var events = await CreateEventsAsync();
         await InsertLabelsAsync(events, "first");
@@ -171,7 +171,7 @@ public abstract class GeneratedColumnContractTests(SqlEngineFixture engine) : Sq
 
         var read = await Controller.QueryAsync(new GetRowsQuery(view, 10));
 
-        Assert.All(read.Columns, column => Assert.False(column.IsGenerated));
+        Assert.All(read.Columns, column => Assert.False(column.IsIdentity));
         Assert.Single(read.Rows);
     }
 

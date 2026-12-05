@@ -90,8 +90,8 @@ public abstract class IndexContractTests(SqlEngineFixture engine) : SqlContractT
             name, new SqlIndex { Name = Unique("ux"), KeyColumns = [new SqlSort(new("customer"))], IsUnique = true })));
         await Engine.InsertRowsAsync(name, ["order_id", "customer"], [1L, "Ada"], [2L, "Grace"]);
 
-        await Assert.ThrowsAnyAsync<DbException>(
-            () => Engine.InsertRowsAsync(name, ["order_id", "customer"], [3L, "Ada"]));
+        await AssertBreaksAsync(
+            SqlConstraintKind.DuplicateInUniqueIndex, () => Engine.InsertRowsAsync(name, ["order_id", "customer"], [3L, "Ada"]));
     }
 
     [Fact]
@@ -102,8 +102,8 @@ public abstract class IndexContractTests(SqlEngineFixture engine) : SqlContractT
             name, new SqlIndex { Name = Unique("ux"), KeyColumns = [new SqlSort(new("customer"))], IsUnique = true })));
         await Engine.InsertRowsAsync(name, ["order_id", "customer"], [1L, null]);
 
-        await Assert.ThrowsAnyAsync<DbException>(
-            () => Engine.InsertRowsAsync(name, ["order_id", "customer"], [2L, null]));
+        await AssertBreaksAsync(
+            SqlConstraintKind.DuplicateInUniqueIndex, () => Engine.InsertRowsAsync(name, ["order_id", "customer"], [2L, null]));
     }
 
     [Fact]

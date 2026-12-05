@@ -49,13 +49,21 @@ public abstract partial class SqlDbController
         }
     }
 
+    /// <summary>An existing column that is about to become part of an index's key or of a foreign key.</summary>
+    /// <param name="Name">The column's name.</param>
+    /// <param name="MaxLength">
+    /// The most characters the column is to hold when it is a text column with no max length
+    /// yet: that of the column it will refer to, or <see cref="SqlColumnRules.MaxIndexedLength"/>.
+    /// </param>
+    protected sealed record SqlIndexableColumn(SqlColumnName Name, int MaxLength);
+
     /// <summary>
     /// The statements that make existing columns ready to be part of an index's key or of a
     /// foreign key, for an engine that needs such columns to have a bounded size. By default
-    /// there are none.
+    /// there are none, and a column with no max length keeps having none.
     /// </summary>
     protected virtual Task<List<string>> IndexableColumnStatementsAsync(
-        SqlObjectName table, IReadOnlyList<SqlColumnName> columns, CancellationToken cancellationToken) =>
+        SqlObjectName table, IReadOnlyList<SqlIndexableColumn> columns, CancellationToken cancellationToken) =>
         Task.FromResult(new List<string>());
 
     private async Task CreateIndexAsync(CreateIndexCommand command, CancellationToken cancellationToken)
@@ -65,10 +73,16 @@ public abstract partial class SqlDbController
             ?? throw new InvalidOperationException(
                 $"Cannot create index '{command.Index.Name}' because table {label} does not exist.");
         await CheckIndexNamesAsync(command.Table, [command.Index], cancellationToken);
-        SqlIndexRules.Check(new SqlTable { Name = table.Name, Columns = table.Columns, Indexes = [command.Index] });
+        var indexed = new SqlTable { Name = table.Name, Columns = table.Columns, Indexes = [command.Index] };
+        SqlIndexRules.Check(indexed);
+        SqlColumnRules.CheckIndexedSizes(indexed);
 
         var statements = await IndexableColumnStatementsAsync(
-            command.Table, command.Index.KeyColumns.Select(key => key.Column).ToArray(), cancellationToken);
+            command.Table,
+            command.Index.KeyColumns
+                .Select(key => new SqlIndexableColumn(key.Column, SqlColumnRules.MaxIndexedLength))
+                .ToArray(),
+            cancellationToken);
         statements.Add(CreateIndexSql(command.Table, command.Index));
         await RunInTransactionAsync(statements, cancellationToken);
     }

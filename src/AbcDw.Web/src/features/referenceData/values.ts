@@ -1,4 +1,4 @@
-import type { Column, DataKind, Reference, RowSet, RowValues, Value } from '../../api/references'
+import type { Column, DataKind, NewColumn, Reference, RowSet, RowValues, Value } from '../../api/references'
 
 // How the values of rows are shown, typed in, and told apart.
 
@@ -9,6 +9,48 @@ export const isNumeric = (kind: DataKind) => numericKinds.has(kind)
 
 /** Whether rows can be sorted on a column of the kind. */
 export const isSortable = (kind: DataKind) => kind !== 'JSON' && kind !== 'Binary'
+
+const wholeNumberKinds: ReadonlySet<DataKind> = new Set(['Int16', 'Int32', 'Int64'])
+
+/** Whether a column of the kind can be an identity column. */
+export const canBeIdentity = (kind: DataKind) => wholeNumberKinds.has(kind)
+
+/**
+ * The kind of a column in full: with its size, such as `String(20)` or `Decimal(10, 2)`, and
+ * with a note when it is an identity column.
+ */
+export function describeKind(column: Column): string {
+  const size =
+    column.dataKind === 'String' && column.maxLength !== null
+      ? `(${column.maxLength})`
+      : column.dataKind === 'Decimal' && column.precision !== null
+        ? `(${column.precision}, ${column.scale})`
+        : ''
+  return `${column.dataKind}${size}${column.isIdentity ? ', identity' : ''}`
+}
+
+/** The size of a column as it is typed into a form: digits, or nothing. */
+export interface SizeDraft {
+  maxLength: string
+  precision: string
+  scale: string
+}
+
+/** The size of a column that has had nothing typed for it yet. */
+export const noSize: SizeDraft = { maxLength: '', precision: '', scale: '' }
+
+/**
+ * The size to ask the server for, for a column of a kind. What does not apply to the kind is
+ * left out, whatever was typed before the kind was chosen.
+ */
+export function sizeToSend(dataKind: DataKind, size: SizeDraft): Pick<NewColumn, 'maxLength' | 'precision' | 'scale'> {
+  const number = (digits: string) => (digits === '' ? null : Number(digits))
+  return {
+    maxLength: dataKind === 'String' ? number(size.maxLength) : null,
+    precision: dataKind === 'Decimal' ? number(size.precision) : null,
+    scale: dataKind === 'Decimal' ? number(size.scale) : null,
+  }
+}
 
 /** A value as text to show. */
 export function displayText(value: Value): string {

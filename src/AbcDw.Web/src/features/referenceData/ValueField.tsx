@@ -23,6 +23,9 @@ interface ValueFieldProps {
 export function ValueField({ id, column, text, onChange, multiline = false, invalid = false }: ValueFieldProps) {
   const shared = { id, value: text, 'aria-invalid': invalid || undefined }
 
+  // The browser counts characters the way the server does, so it can stop at the column's limit.
+  const maxLength = column.dataKind === 'String' ? (column.maxLength ?? undefined) : undefined
+
   // An empty field is null, so that is what an empty field of a column that allows it says.
   const placeholder = placeholders[column.dataKind] ?? (column.isNullable ? 'null' : undefined)
 
@@ -54,11 +57,18 @@ export function ValueField({ id, column, text, onChange, multiline = false, inva
       )
     default:
       return multiline ? (
-        <textarea {...shared} rows={4} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+        <textarea
+          {...shared}
+          rows={4}
+          maxLength={maxLength}
+          placeholder={placeholder}
+          onChange={(event) => onChange(event.target.value)}
+        />
       ) : (
         <input
           {...shared}
           type="text"
+          maxLength={maxLength}
           placeholder={placeholder}
           inputMode={isNumeric(column.dataKind) ? 'decimal' : undefined}
           autoComplete="off"

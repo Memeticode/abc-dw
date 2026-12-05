@@ -1,48 +1,233 @@
 namespace AbcDw;
 
 /// <summary>
-/// The rules every database engine applies to the columns of a table that the database fills
-/// in itself, so a table is accepted or rejected the same way whichever engine creates it.
+/// The rules every database engine applies to what a column of a table says about itself
+/// beyond its kind: whether it is an identity column, how long its text can be, and how many
+/// digits its numbers have. They make a table accepted or rejected the same way whichever
+/// engine creates it.
 /// </summary>
 public static class SqlColumnRules
 {
-    /// <summary>Checks the generated columns of a table that is about to be created.</summary>
+    /// <summary>The longest <see cref="SqlColumn.MaxLength"/> a text column can be given.</summary>
+    public const int LongestMaxLength = 4000;
+
+    /// <summary>
+    /// The most characters a text column can hold when it is part of a table's key, of an
+    /// index's key, or of a foreign key.
+    /// </summary>
+    public const int MaxIndexedLength = 450;
+
+    /// <summary>The largest <see cref="SqlColumn.Precision"/> a decimal column can be given.</summary>
+    public const int MaxPrecision = 38;
+
+    /// <summary>The precision of a decimal column that is created without one.</summary>
+    public const int DefaultPrecision = 38;
+
+    /// <summary>The scale of a decimal column that is created without one.</summary>
+    public const int DefaultScale = 10;
+
+    /// <summary>Checks the columns of a table that is about to be created.</summary>
     /// <exception cref="ArgumentException">
-    /// A generated column does not hold whole numbers, or the table has more than one.
+    /// A column breaks a rule that <see cref="CheckColumn"/> checks, the table has more than
+    /// one identity column, or a text column that is part of the key, of an index's key, or of
+    /// a foreign key is given a max length over <see cref="MaxIndexedLength"/>.
     /// </exception>
     public static void Check(SqlTable table)
     {
-        var label = $"{table.Name.Schema}.{table.Name.Name}";
-        var generated = table.Columns.Where(column => column.IsGenerated).ToList();
-
-        foreach (var column in generated)
+        foreach (var column in table.Columns)
         {
-            if (column.DataKind is not (SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64))
-            {
-                throw new ArgumentException(
-                    $"Column '{column.Name.Name}' of {label} cannot be filled in by the database because it " +
-                    $"holds {column.DataKind} values. Only a column of whole numbers can.");
-            }
+            CheckColumn(table.Name, column);
         }
 
-        if (generated.Count > 1)
+        var identities = table.Columns.Where(column => column.IsIdentity).ToList();
+        if (identities.Count > 1)
         {
             throw new ArgumentException(
-                $"{label} has {generated.Count} columns that the database fills in: " +
-                $"{string.Join(", ", generated.Select(column => column.Name.Name))}. A table can have one.");
+                $"{Label(table.Name)} has {identities.Count} identity columns: " +
+                $"{string.Join(", ", identities.Select(column => column.Name.Name))}. A table can have one.");
         }
+
+        CheckIndexedSizes(table);
     }
 
     /// <summary>Checks the columns that are about to be added to an existing table.</summary>
-    /// <exception cref="ArgumentException">One of the columns is generated.</exception>
+    /// <exception cref="ArgumentException">
+    /// One of the columns is an identity column, or breaks a rule that <see cref="CheckColumn"/> checks.
+    /// </exception>
     public static void CheckAdded(SqlObjectName table, IReadOnlyList<SqlColumn> columns)
     {
-        var generated = columns.FirstOrDefault(column => column.IsGenerated);
-        if (generated is not null)
+        foreach (var column in columns)
         {
-            throw new ArgumentException(
-                $"Column '{generated.Name.Name}' cannot be added to {table.Schema}.{table.Name} because the " +
-                "database would fill it in. Such a column can only be created with its table.");
+            if (column.IsIdentity)
+            {
+                throw new ArgumentException(
+                    $"Column '{column.Name.Name}' cannot be added to {Label(table)} as an identity column. " +
+                    "An identity column can only be created with its table.");
+            }
+
+            CheckColumn(table, column);
         }
     }
+
+    /// <summary>Checks what one column of a table says about itself.</summary>
+    /// <exception cref="ArgumentException">
+    /// An identity column does not hold whole numbers; a max length is given to a column that
+    /// does not hold text, or is not from 1 to <see cref="LongestMaxLength"/>; a precision is
+    /// given without a scale or a scale without a precision, either is given to a column that
+    /// does not hold decimal numbers, the precision is not from 1 to <see cref="MaxPrecision"/>,
+    /// or the scale is not from 0 to the precision.
+    /// </exception>
+    public static void CheckColumn(SqlObjectName table, SqlColumn column)
+    {
+        var label = $"Column '{column.Name.Name}' of {Label(table)}";
+
+        if (column.IsIdentity
+            && column.DataKind is not (SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64))
+        {
+            throw new ArgumentException(
+                $"{label} cannot be an identity column because it holds {column.DataKind} values. " +
+                "Only a column of whole numbers can.");
+        }
+
+        if (column.MaxLength is { } maxLength)
+        {
+            if (column.DataKind is not SqlDataKind.String)
+            {
+                throw new ArgumentException(
+                    $"{label} cannot have a max length because it holds {column.DataKind} values. " +
+                    "Only a column of text can.");
+            }
+
+            if (maxLength is < 1 or > LongestMaxLength)
+            {
+                throw new ArgumentException(
+                    $"{label} has a max length of {maxLength}. It must be from 1 to {LongestMaxLength}, " +
+                    "or left out for text of any length.");
+            }
+        }
+
+        if (column.Precision is null && column.Scale is null)
+        {
+            return;
+        }
+
+        if (column.DataKind is not SqlDataKind.Decimal)
+        {
+            throw new ArgumentException(
+                $"{label} cannot have a precision or a scale because it holds {column.DataKind} values. " +
+                "Only a column of decimal numbers can.");
+        }
+
+        if (column.Precision is not { } precision || column.Scale is not { } scale)
+        {
+            throw new ArgumentException($"{label} needs both a precision and a scale, or neither.");
+        }
+
+        if (precision is < 1 or > MaxPrecision)
+        {
+            throw new ArgumentException(
+                $"{label} has a precision of {precision}. It must be from 1 to {MaxPrecision}.");
+        }
+
+        if (scale < 0 || scale > precision)
+        {
+            throw new ArgumentException(
+                $"{label} has a scale of {scale}. It must be from 0 to its precision, {precision}.");
+        }
+    }
+
+    /// <summary>
+    /// Checks that no text column of a table's key, of its indexes' keys, or of its foreign
+    /// keys is given a max length over <see cref="MaxIndexedLength"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">Such a column is given a longer max length.</exception>
+    /// <remarks>
+    /// SQL Server cannot index more. PostgreSQL could, so the rule is applied here to keep the
+    /// engines the same.
+    /// </remarks>
+    public static void CheckIndexedSizes(SqlTable table)
+    {
+        var indexed = IndexedColumns(table);
+        foreach (var column in table.Columns)
+        {
+            if (column.MaxLength > MaxIndexedLength && indexed.Contains(column.Name))
+            {
+                throw new ArgumentException(
+                    $"Column '{column.Name.Name}' of {Label(table.Name)} holds up to {column.MaxLength} " +
+                    "characters, but it is part of the table's key, of an index's key, or of a foreign key, " +
+                    $"where a text column can hold at most {MaxIndexedLength}.");
+            }
+        }
+    }
+
+    /// <summary>The columns that are part of a table's key, of its indexes' keys, or of its foreign keys.</summary>
+    public static IReadOnlySet<SqlColumnName> IndexedColumns(SqlTable table) => table.KeyColumns
+        .Concat(table.Indexes.SelectMany(index => index.KeyColumns.Select(key => key.Column)))
+        .Concat(table.ForeignKeys.SelectMany(foreignKey => foreignKey.Columns))
+        .ToHashSet();
+
+    /// <summary>
+    /// The columns of a table as they are created: a text column with no max length that is
+    /// part of the key, of an index's key, or of a foreign key is given one.
+    /// </summary>
+    /// <param name="table">The table that is about to be created.</param>
+    /// <param name="getReferenced">
+    /// Returns a table that one of the table's foreign keys refers to, or null when there is
+    /// no such table. It is not asked for the table itself.
+    /// </param>
+    /// <remarks>
+    /// A column of a foreign key is given the max length of the column it refers to, because
+    /// SQL Server wants the two to be the same size. Any other such column is given
+    /// <see cref="MaxIndexedLength"/>, the most SQL Server can index.
+    /// </remarks>
+    public static IReadOnlyList<SqlColumn> Sized(SqlTable table, Func<SqlObjectName, SqlTable?> getReferenced)
+    {
+        var lengths = table.Columns
+            .Where(column => column.DataKind is SqlDataKind.String)
+            .ToDictionary(column => column.Name, column => column.MaxLength);
+
+        // A foreign key can refer to a column of its own table that takes its size from yet
+        // another foreign key. One pass for each column is enough to follow any such chain.
+        for (var pass = 0; pass < table.Columns.Count; pass++)
+        {
+            foreach (var foreignKey in table.ForeignKeys)
+            {
+                for (var i = 0; i < foreignKey.Columns.Count && i < foreignKey.ReferencedColumns.Count; i++)
+                {
+                    var column = foreignKey.Columns[i];
+                    if (!lengths.TryGetValue(column, out var length) || length is not null)
+                    {
+                        continue;
+                    }
+
+                    var target = foreignKey.ReferencedColumns[i];
+                    if (foreignKey.ReferencedTable == table.Name)
+                    {
+                        lengths[column] = lengths.GetValueOrDefault(target);
+                    }
+                    else if (getReferenced(foreignKey.ReferencedTable)?.Columns
+                        .FirstOrDefault(candidate => candidate.Name == target) is { DataKind: SqlDataKind.String } referenced)
+                    {
+                        lengths[column] = referenced.MaxLength ?? MaxIndexedLength;
+                    }
+                }
+            }
+        }
+
+        var indexed = IndexedColumns(table);
+        return table.Columns
+            .Select(column =>
+            {
+                if (!lengths.TryGetValue(column.Name, out var length))
+                {
+                    return column;
+                }
+
+                length ??= indexed.Contains(column.Name) ? MaxIndexedLength : null;
+                return length == column.MaxLength ? column : column.WithMaxLength(length);
+            })
+            .ToList();
+    }
+
+    private static string Label(SqlObjectName table) => $"{table.Schema}.{table.Name}";
 }

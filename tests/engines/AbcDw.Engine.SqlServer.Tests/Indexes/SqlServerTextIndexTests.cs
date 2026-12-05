@@ -57,9 +57,12 @@ public sealed class SqlServerTextIndexTests(SqlServerFixture sqlServer)
         var table = await sqlServer.Controller.QueryAsync(new GetTableQuery(name));
         Assert.NotNull(table);
         Assert.False(table.Columns[0].IsNullable);
-        // The indexed column is now limited; the included one is not.
-        await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(
+        // The indexed column is now limited, which the model knows and says; the included one is not.
+        Assert.Equal(450, table.Columns[0].MaxLength);
+        Assert.Null(table.Columns[1].MaxLength);
+        var error = await Assert.ThrowsAsync<ArgumentException>(
             () => sqlServer.InsertRowsAsync(name, ["note", "other"], [new string('x', 451), "short"]));
+        Assert.Contains("450", error.Message);
         await sqlServer.InsertRowsAsync(name, ["note", "other"], ["short", new string('z', 5000)]);
     }
 }

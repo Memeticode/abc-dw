@@ -73,4 +73,41 @@ public sealed class ReferenceDataTests
     {
         Countries(columns: ["code", "audit_event", "_audit_event"]).Check();
     }
+
+    // Identity columns and sizes
+
+    private static ReferenceData With(params SqlColumn[] columns) => new()
+    {
+        Id = "countries",
+        Columns = columns,
+        KeyColumns = [columns[0].Name],
+    };
+
+    [Fact]
+    public void KeyCanBeAnIdentityColumnAndColumnsCanHaveSizes()
+    {
+        With(
+            new SqlColumn { Name = new("id"), DataKind = SqlDataKind.Int64, IsIdentity = true },
+            new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, MaxLength = 3 },
+            new SqlColumn { Name = new("rate"), DataKind = SqlDataKind.Decimal, Precision = 6, Scale = 2 }).Check();
+    }
+
+    [Fact]
+    public void ColumnThatBreaksARuleOfTheTableIsRejected()
+    {
+        var id = new SqlColumn { Name = new("id"), DataKind = SqlDataKind.Int64, IsIdentity = true };
+
+        // An identity column of text, a second identity column, sizes that do not suit the
+        // kind of value, and a text key too long to index.
+        Assert.Throws<ArgumentException>(
+            () => With(new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, IsIdentity = true }).Check());
+        Assert.Throws<ArgumentException>(
+            () => With(id, new SqlColumn { Name = new("other"), DataKind = SqlDataKind.Int32, IsIdentity = true }).Check());
+        Assert.Throws<ArgumentException>(
+            () => With(id, new SqlColumn { Name = new("rank"), DataKind = SqlDataKind.Int32, MaxLength = 10 }).Check());
+        Assert.Throws<ArgumentException>(
+            () => With(id, new SqlColumn { Name = new("rate"), DataKind = SqlDataKind.Decimal, Precision = 6 }).Check());
+        Assert.Throws<ArgumentException>(
+            () => With(new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, MaxLength = 451 }).Check());
+    }
 }

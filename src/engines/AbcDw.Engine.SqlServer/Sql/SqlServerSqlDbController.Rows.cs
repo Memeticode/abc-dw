@@ -1,5 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
+using System.Text.RegularExpressions;
+using Microsoft.Data.SqlClient;
 
 namespace AbcDw.Engine.SqlServer;
 
@@ -22,6 +24,39 @@ public sealed partial class SqlServerSqlDbController
 
     /// <summary>SQL Server takes at most 1,000 rows in the VALUES list of an INSERT.</summary>
     protected override int MaxRowsPerStatement => 1000;
+
+    // SQL Server tells the rule that was broken by the number of the error: 2627 for a key,
+    // 2601 for a unique index, and 547 for a foreign key or for a check, which the model does
+    // not know. The name of the rule is only in the words of the message, in quotes.
+    protected override SqlBrokenRule? BrokenRuleOf(Exception exception)
+    {
+        if (exception is not SqlException { Number: 2627 or 2601 or 547 } error)
+        {
+            return null;
+        }
+
+        // The message of 547 names the constraint first, in double quotes, and then the
+        // database, the table, and the column. Only the first is taken, because a foreign key
+        // can have the same name as a column.
+        if (error.Number == 547)
+        {
+            var constraint = DoubleQuotedName().Match(error.Message);
+            return new SqlBrokenRule(IsForeignKey: true, constraint.Success ? [constraint.Groups[1].Value] : []);
+        }
+
+        // The other two name the key or the index and the table, in single quotes and in an
+        // order that depends on the error. A table is named with its schema, so it cannot be
+        // taken for a key or an index.
+        return new SqlBrokenRule(
+            IsForeignKey: false,
+            SingleQuotedName().Matches(error.Message).Select(match => match.Groups[1].Value).ToArray());
+    }
+
+    [GeneratedRegex("\"([^\"]+)\"")]
+    private static partial Regex DoubleQuotedName();
+
+    [GeneratedRegex("'([^']+)'")]
+    private static partial Regex SingleQuotedName();
 
     protected override Task<List<SqlCatalogColumn>> GetReadableColumnsAsync(
         SqlObjectName source, CancellationToken cancellationToken) =>

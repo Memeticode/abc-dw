@@ -11,9 +11,11 @@ namespace AbcDw;
 /// name. A unique index fails when the rows already in the table repeat a key.
 /// </para>
 /// <para>
-/// On SQL Server, a text or binary column that the index is ordered by is given an indexable
-/// size if it does not have one yet: 450 characters or 900 bytes. That fails, and nothing is
-/// changed, when the column already holds a longer value.
+/// A text column that the index is ordered by cannot have a max length over
+/// <see cref="SqlColumnRules.MaxIndexedLength"/>. On SQL Server, which cannot index a column
+/// of unbounded size, a text or binary column that has no size yet is given one: 450
+/// characters or 900 bytes. That fails, and nothing is changed, when the column already holds
+/// a longer value. On PostgreSQL such a column stays as it is.
 /// </para>
 /// </remarks>
 public sealed record CreateIndexCommand(SqlObjectName Table, SqlIndex Index) : ISqlCommand;

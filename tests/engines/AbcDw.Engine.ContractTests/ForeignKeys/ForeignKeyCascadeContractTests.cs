@@ -56,8 +56,8 @@ public abstract class ForeignKeyCascadeContractTests(SqlEngineFixture engine) : 
         await Controller.ExecuteAsync(new CreateTableCommand(InvoicesTable(
             name, ForeignKey(Unique("fk"), customers, "customer_code", "code", SqlForeignKeyAction.Cascade))));
 
-        await Assert.ThrowsAnyAsync<DbException>(
-            () => Engine.InsertRowsAsync(name, ["invoice_id", "customer_code"], [1L, "NOBODY"]));
+        await AssertBreaksAsync(
+            SqlConstraintKind.MissingReferencedRow, () => Engine.InsertRowsAsync(name, ["invoice_id", "customer_code"], [1L, "NOBODY"]));
     }
 
     [Fact]

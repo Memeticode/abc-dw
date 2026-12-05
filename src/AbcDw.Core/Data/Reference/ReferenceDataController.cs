@@ -82,7 +82,10 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// <param name="context">Who is making the change and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the change.</param>
     /// <exception cref="InvalidOperationException">The reference does not exist.</exception>
-    /// <exception cref="ArgumentException">A key column is dropped, or an added column has a name kept for the audit table or is already there.</exception>
+    /// <exception cref="ArgumentException">
+    /// A key column is dropped, or an added column has a name kept for the audit table, is
+    /// already there, is an identity column, or breaks a rule of <see cref="SqlColumnRules"/>.
+    /// </exception>
     /// <exception cref="SqlBatchException">The database refused a step.</exception>
     public async Task AlterAsync(
         string id,
@@ -103,6 +106,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     {
         var current = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+        SqlColumnRules.CheckAdded(current.Table, addColumns);
 
         var dropped = dropColumns.ToHashSet();
         var changed = new ReferenceData
@@ -247,8 +251,18 @@ public sealed class ReferenceDataController(ISqlDbController sql)
 
     // The audit triggers
 
-    /// <summary>The audit table's copy of a reference column, which always allows null.</summary>
-    private static SqlColumn AuditCopy(SqlColumn column) => new() { Name = column.Name, DataKind = column.DataKind };
+    /// <summary>
+    /// The audit table's copy of a reference column: the same kind and size, never an
+    /// identity column, and always allowing null.
+    /// </summary>
+    private static SqlColumn AuditCopy(SqlColumn column) => new()
+    {
+        Name = column.Name,
+        DataKind = column.DataKind,
+        MaxLength = column.MaxLength,
+        Precision = column.Precision,
+        Scale = column.Scale,
+    };
 
     /// <summary>The commands that create the reference's audit triggers, or replace them.</summary>
     /// <remarks>

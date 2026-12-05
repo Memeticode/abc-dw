@@ -10,17 +10,44 @@ namespace AbcDw.Server;
 /// <param name="Name">The column's name.</param>
 /// <param name="DataKind">The kind of value the column holds. A request must say it: there is no kind to fall back on.</param>
 /// <param name="IsNullable">Whether the column allows null.</param>
-/// <param name="IsGenerated">Whether the database fills the column in. True only for columns of the audit table.</param>
+/// <param name="IsIdentity">
+/// Whether the column is an identity column, which the database fills in with a whole number
+/// that is larger for each new row.
+/// </param>
+/// <param name="MaxLength">The most characters a String column holds, or null for text of any length.</param>
+/// <param name="Precision">
+/// How many digits a Decimal column holds in all. Given together with <paramref name="Scale"/>,
+/// or not at all, in which case the column holds 38 digits, 10 of them after the decimal point.
+/// </param>
+/// <param name="Scale">How many of a Decimal column's digits are after the decimal point.</param>
 public sealed record ColumnDto(
     string Name,
     [property: JsonRequired] SqlDataKind DataKind,
     bool IsNullable = true,
-    bool IsGenerated = false)
+    bool IsIdentity = false,
+    int? MaxLength = null,
+    int? Precision = null,
+    int? Scale = null)
 {
-    public static ColumnDto From(SqlColumn column) =>
-        new(column.Name.Name, column.DataKind, column.IsNullable, column.IsGenerated);
+    public static ColumnDto From(SqlColumn column) => new(
+        column.Name.Name,
+        column.DataKind,
+        column.IsNullable,
+        column.IsIdentity,
+        column.MaxLength,
+        column.Precision,
+        column.Scale);
 
-    public SqlColumn ToColumn() => new() { Name = new SqlColumnName(Name), DataKind = DataKind, IsNullable = IsNullable };
+    public SqlColumn ToColumn() => new()
+    {
+        Name = new SqlColumnName(Name),
+        DataKind = DataKind,
+        IsNullable = IsNullable,
+        IsIdentity = IsIdentity,
+        MaxLength = MaxLength,
+        Precision = Precision,
+        Scale = Scale,
+    };
 }
 
 /// <summary>A reference: its ID, its columns in table order, and the columns of its key.</summary>

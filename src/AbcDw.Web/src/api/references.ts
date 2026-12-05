@@ -27,15 +27,29 @@ export interface Column {
   name: string
   dataKind: DataKind
   isNullable: boolean
-  /** True for a column the database fills in, which only the audit table has. */
-  isGenerated: boolean
+  /** True for an identity column, which the database fills in with a number that is larger for each new row. */
+  isIdentity: boolean
+  /** The most characters a String column holds, or null for text of any length. */
+  maxLength: number | null
+  /** How many digits a Decimal column holds in all. Null for a column that is not a decimal one. */
+  precision: number | null
+  /** How many of a Decimal column's digits are after the decimal point. */
+  scale: number | null
 }
 
-/** A column as it is asked for when a reference is created or a column is added. */
+/**
+ * A column as it is asked for when a reference is created or a column is added. A size that
+ * is left out or null is left to the server: text of any length, and 38 digits with 10 of
+ * them after the decimal point.
+ */
 export interface NewColumn {
   name: string
   dataKind: DataKind
   isNullable: boolean
+  isIdentity?: boolean
+  maxLength?: number | null
+  precision?: number | null
+  scale?: number | null
 }
 
 export interface Reference {

@@ -109,11 +109,20 @@ public static class SqlForeignKeyRules
     /// <param name="referenced">The table the foreign key refers to, as it is or will be in the database.</param>
     /// <exception cref="ArgumentException">
     /// The referenced table does not have one of the referenced columns, or a column holds a
-    /// different kind of value from the column it refers to.
+    /// different kind of value from the column it refers to, text with another max length, or
+    /// decimal numbers with another precision or scale.
     /// </exception>
     /// <remarks>
+    /// <para>
     /// Whether the referenced columns are a key or the key of a unique index is left to the
     /// database, which rejects the foreign key when they are not.
+    /// </para>
+    /// <para>
+    /// SQL Server wants a column of a foreign key to be the same size as the column it refers
+    /// to. PostgreSQL does not, so the rule is applied here to keep the engines the same. A
+    /// text column that has no max length yet does not break it: it is given the max length
+    /// it needs when the foreign key is created.
+    /// </para>
     /// </remarks>
     public static void CheckReference(SqlTable table, SqlForeignKey foreignKey, SqlTable referenced)
     {
@@ -138,8 +147,34 @@ public static class SqlForeignKeyRules
                     $"'{name.Name}' of {Label(referenced.Name)}, which holds {target.DataKind} values. " +
                     "Both must hold the same kind of value.");
             }
+
+            // The column a foreign key refers to is part of a key or of a unique index, so
+            // when it holds text it holds at most so many characters.
+            var targetLength = target.MaxLength ?? SqlColumnRules.MaxIndexedLength;
+            if (column.DataKind is SqlDataKind.String && column.MaxLength is { } length && length != targetLength)
+            {
+                throw new ArgumentException(
+                    $"{label} matches column '{column.Name.Name}', which holds at most {length} characters, with " +
+                    $"'{name.Name}' of {Label(referenced.Name)}, which holds at most {targetLength}. " +
+                    "Both must hold text of the same length.");
+            }
+
+            if (column.DataKind is SqlDataKind.Decimal && Digits(column) != Digits(target))
+            {
+                throw new ArgumentException(
+                    $"{label} matches column '{column.Name.Name}', which holds numbers with " +
+                    $"{DescribeDigits(column)}, with '{name.Name}' of {Label(referenced.Name)}, which holds numbers " +
+                    $"with {DescribeDigits(target)}. Both must have the same precision and scale.");
+            }
         }
     }
+
+    /// <summary>The precision and scale of a decimal column, which are the default ones when it has none.</summary>
+    private static (int Precision, int Scale) Digits(SqlColumn column) =>
+        (column.Precision ?? SqlColumnRules.DefaultPrecision, column.Scale ?? SqlColumnRules.DefaultScale);
+
+    private static string DescribeDigits(SqlColumn column) =>
+        $"{Digits(column).Precision} digits, {Digits(column).Scale} of them after the decimal point";
 
     /// <summary>
     /// Checks that deleting a row can reach the table along one chain of cascading foreign keys

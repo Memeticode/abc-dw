@@ -85,8 +85,8 @@ public abstract class IndexCommandContractTests(SqlEngineFixture engine) : SqlCo
         await Controller.ExecuteAsync(new CreateIndexCommand(
             orders, new SqlIndex { Name = Unique("ux"), KeyColumns = [new SqlSort(new("customer"))], IsUnique = true }));
 
-        await Assert.ThrowsAnyAsync<DbException>(
-            () => Engine.InsertRowsAsync(orders, ["order_id", "customer"], [2L, "Ada"]));
+        await AssertBreaksAsync(
+            SqlConstraintKind.DuplicateInUniqueIndex, () => Engine.InsertRowsAsync(orders, ["order_id", "customer"], [2L, "Ada"]));
     }
 
     [Fact]

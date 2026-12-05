@@ -80,7 +80,7 @@ public abstract class OpenBatchContractTests(SqlEngineFixture engine) : SqlContr
         await batch.ExecuteAsync(Insert(orders, [2L, "Grace"]));
 
         // The key 1 is already there.
-        await Assert.ThrowsAnyAsync<DbException>(() => batch.ExecuteAsync(Insert(orders, [1L, "Again"])));
+        await AssertBreaksAsync(SqlConstraintKind.DuplicateKey, () => batch.ExecuteAsync(Insert(orders, [1L, "Again"])));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => batch.ExecuteAsync(Insert(orders, [3L, "Edsger"])));
         await Assert.ThrowsAsync<InvalidOperationException>(() => batch.QueryAsync(AllRows(orders)));

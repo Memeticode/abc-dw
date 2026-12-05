@@ -41,7 +41,10 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
 
     public string Quote(SqlColumnName name) => Quote(name.Name);
 
-    /// <summary>The column type used when ABCDw creates a column of the given kind.</summary>
+    /// <summary>
+    /// The type used for a value of the given kind where a size does not apply, such as a
+    /// parameter of a routine.
+    /// </summary>
     public static string TypeName(SqlDataKind kind) => kind switch
     {
         SqlDataKind.Boolean => "boolean",
@@ -60,6 +63,19 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
         SqlDataKind.DateTimeOffset => "timestamptz",
         SqlDataKind.JSON => "jsonb",
         _ => throw new NotSupportedException($"PostgreSQL has no column type mapped for data kind '{kind}'."),
+    };
+
+    /// <summary>
+    /// The type of a column of a table: the type for its kind, with the column's max length
+    /// or its precision and scale.
+    /// </summary>
+    public static string ColumnTypeName(SqlColumn column) => column.DataKind switch
+    {
+        SqlDataKind.String when column.MaxLength is { } maxLength => $"varchar({maxLength})",
+        // A numeric with no precision would hold any number of digits, which other engines cannot.
+        SqlDataKind.Decimal =>
+            $"numeric({column.Precision ?? SqlColumnRules.DefaultPrecision}, {column.Scale ?? SqlColumnRules.DefaultScale})",
+        _ => TypeName(column.DataKind),
     };
 
     /// <summary>Maps a PostgreSQL type name from <c>pg_type.typname</c> to a data kind.</summary>

@@ -29,9 +29,13 @@ public sealed class PostgresRowsTests(PostgresFixture postgres) : RowsContractTe
 
 public sealed class PostgresRowCommandTests(PostgresFixture postgres) : RowCommandContractTests(postgres);
 
+public sealed class PostgresRowConstraintTests(PostgresFixture postgres) : RowConstraintContractTests(postgres);
+
 public sealed class PostgresAlterTableTests(PostgresFixture postgres) : AlterTableContractTests(postgres);
 
-public sealed class PostgresGeneratedColumnTests(PostgresFixture postgres) : GeneratedColumnContractTests(postgres);
+public sealed class PostgresIdentityColumnTests(PostgresFixture postgres) : IdentityColumnContractTests(postgres);
+
+public sealed class PostgresColumnSizeTests(PostgresFixture postgres) : ColumnSizeContractTests(postgres);
 
 public sealed class PostgresBatchTests(PostgresFixture postgres) : BatchContractTests(postgres);
 

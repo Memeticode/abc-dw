@@ -716,13 +716,22 @@ textarea::placeholder {
   border-color: var(--danger);
 }
 
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background: var(--surface-raised);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
 .field {
   display: grid;
   gap: 4px;
   margin-bottom: 14px;
 }
 
-.field label {
+.field label,
+.field-label {
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -771,9 +780,39 @@ textarea::placeholder {
   font-weight: 600;
 }
 
+/* The name gets the room that is left once the narrower columns have what they need. */
 .column-drafts table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.column-drafts th:nth-child(2) {
+  width: 168px;
+}
+
+.column-drafts th:nth-child(3) {
+  width: 148px;
+}
+
+.column-drafts th:nth-child(4) {
+  width: 44px;
+}
+
+.column-drafts th:nth-child(5) {
+  width: 84px;
+}
+
+.column-drafts th:nth-child(6) {
+  width: 64px;
+}
+
+.column-drafts th:nth-child(7) {
+  width: 36px;
+}
+
+.column-drafts th:nth-child(n + 4) {
+  text-align: center;
 }
 
 .column-drafts th {
@@ -782,6 +821,7 @@ textarea::placeholder {
   font-size: 12px;
   font-weight: 400;
   text-align: left;
+  white-space: nowrap;
 }
 
 .column-drafts td {
@@ -795,6 +835,25 @@ textarea::placeholder {
 .column-drafts td input[type='text'],
 .column-drafts td select {
   width: 100%;
+}
+
+/* The size of a column: one field for a max length, two for a precision and a scale. */
+.column-drafts td .size-pair input[type='text'] {
+  width: 50%;
+}
+
+.size-field {
+  width: 148px;
+}
+
+.size-pair {
+  display: flex;
+  gap: 4px;
+}
+
+.size-pair input {
+  width: 58px;
+  min-width: 0;
 }
 
 /* Dialogs: a box in the middle of the window, or a panel along its right edge. */
@@ -816,7 +875,7 @@ textarea::placeholder {
 }
 
 .dialog.wide {
-  width: min(720px, calc(100vw - 32px));
+  width: min(860px, calc(100vw - 32px));
 }
 
 .dialog.side {

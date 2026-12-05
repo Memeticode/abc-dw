@@ -54,18 +54,40 @@ public abstract partial class SqlDbController
         $"({string.Join(", ", foreignKey.ReferencedColumns.Select(Quote))})" +
         (foreignKey.OnDelete is SqlForeignKeyAction.Cascade ? " ON DELETE CASCADE" : "");
 
+    /// <summary>Reads the tables that a table's foreign keys refer to, other than the table itself.</summary>
+    /// <exception cref="InvalidOperationException">One of them does not exist.</exception>
+    private async Task<Dictionary<SqlObjectName, SqlTable>> GetReferencedTablesAsync(
+        SqlTable table, CancellationToken cancellationToken)
+    {
+        var referenced = new Dictionary<SqlObjectName, SqlTable>();
+        foreach (var foreignKey in table.ForeignKeys)
+        {
+            if (foreignKey.ReferencedTable == table.Name || referenced.ContainsKey(foreignKey.ReferencedTable))
+            {
+                continue;
+            }
+
+            referenced[foreignKey.ReferencedTable] =
+                await GetTableAsync(foreignKey.ReferencedTable, cancellationToken)
+                ?? throw new InvalidOperationException(
+                    $"Foreign key '{foreignKey.Name}' on {Label(table.Name)} refers to table " +
+                    $"{Label(foreignKey.ReferencedTable)}, which does not exist.");
+        }
+
+        return referenced;
+    }
+
     /// <summary>Checks each foreign key of a table against the table it refers to.</summary>
-    private async Task CheckForeignKeysAsync(SqlTable table, CancellationToken cancellationToken)
+    /// <param name="table">The table the foreign keys are on.</param>
+    /// <param name="referenced">The tables they refer to, as <see cref="GetReferencedTablesAsync"/> read them.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    private async Task CheckForeignKeysAsync(
+        SqlTable table, IReadOnlyDictionary<SqlObjectName, SqlTable> referenced, CancellationToken cancellationToken)
     {
         foreach (var foreignKey in table.ForeignKeys)
         {
-            var referenced = foreignKey.ReferencedTable == table.Name
-                ? table
-                : await GetTableAsync(foreignKey.ReferencedTable, cancellationToken)
-                    ?? throw new InvalidOperationException(
-                        $"Foreign key '{foreignKey.Name}' on {Label(table.Name)} refers to table " +
-                        $"{Label(foreignKey.ReferencedTable)}, which does not exist.");
-            SqlForeignKeyRules.CheckReference(table, foreignKey, referenced);
+            SqlForeignKeyRules.CheckReference(
+                table, foreignKey, foreignKey.ReferencedTable == table.Name ? table : referenced[foreignKey.ReferencedTable]);
         }
 
         await SqlForeignKeyRules.CheckCascadePathsAsync(table, name => GetTableAsync(name, cancellationToken));
@@ -81,23 +103,32 @@ public abstract partial class SqlDbController
 
         // The new foreign key is checked on its own, then the cascading routes of the table
         // are checked with its existing foreign keys included.
-        var alone = new SqlTable { Name = table.Name, Columns = table.Columns, ForeignKeys = [command.ForeignKey] };
+        var foreignKey = command.ForeignKey;
+        var alone = new SqlTable { Name = table.Name, Columns = table.Columns, ForeignKeys = [foreignKey] };
         SqlForeignKeyRules.Check(alone);
-        await CheckForeignKeysAsync(alone, cancellationToken);
+        SqlColumnRules.CheckIndexedSizes(alone);
+        var referenced = await GetReferencedTablesAsync(alone, cancellationToken);
+        await CheckForeignKeysAsync(alone, referenced, cancellationToken);
         await SqlForeignKeyRules.CheckCascadePathsAsync(
             new SqlTable
             {
                 Name = table.Name,
                 Columns = table.Columns,
-                ForeignKeys = [.. table.ForeignKeys, command.ForeignKey],
+                ForeignKeys = [.. table.ForeignKeys, foreignKey],
             },
             name => GetTableAsync(name, cancellationToken));
 
         // Some engines want a foreign key column to be the same size as the column it refers
         // to, which is part of a key or a unique index.
-        var statements = await IndexableColumnStatementsAsync(
-            command.Table, command.ForeignKey.Columns, cancellationToken);
-        statements.Add($"ALTER TABLE {Quote(command.Table)} ADD {ForeignKeySql(command.ForeignKey)}");
+        var target = foreignKey.ReferencedTable == table.Name ? table : referenced[foreignKey.ReferencedTable];
+        var sizes = foreignKey.Columns
+            .Select((column, i) => new SqlIndexableColumn(
+                column,
+                target.Columns.First(candidate => candidate.Name == foreignKey.ReferencedColumns[i]).MaxLength
+                    ?? SqlColumnRules.MaxIndexedLength))
+            .ToArray();
+        var statements = await IndexableColumnStatementsAsync(command.Table, sizes, cancellationToken);
+        statements.Add($"ALTER TABLE {Quote(command.Table)} ADD {ForeignKeySql(foreignKey)}");
         await RunInTransactionAsync(statements, cancellationToken);
     }
 

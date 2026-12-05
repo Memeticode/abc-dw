@@ -24,8 +24,12 @@ public sealed partial class SqlServerSqlDbController
     /// The statements that give the named text and binary columns an indexable size, for those
     /// that are unbounded now. A table created with the column already indexed needs none.
     /// </summary>
+    /// <remarks>
+    /// A text column is given the max length that comes with it: the one of the column it is
+    /// going to refer to, which SQL Server wants to be the same, or the most it can index.
+    /// </remarks>
     protected override async Task<List<string>> IndexableColumnStatementsAsync(
-        SqlObjectName table, IReadOnlyList<SqlColumnName> columns, CancellationToken cancellationToken)
+        SqlObjectName table, IReadOnlyList<SqlIndexableColumn> columns, CancellationToken cancellationToken)
     {
         // A max_length of -1 marks an unbounded column such as nvarchar(max).
         var unbounded = await ReadAsync(
@@ -43,14 +47,14 @@ public sealed partial class SqlServerSqlDbController
             ("schema", table.Schema),
             ("name", table.Name));
 
-        var wanted = columns.Select(column => column.Name).ToHashSet(StringComparer.Ordinal);
+        var wanted = columns.ToDictionary(column => column.Name.Name, column => column.MaxLength, StringComparer.Ordinal);
         return unbounded
-            .Where(column => wanted.Contains(column.Name))
+            .Where(column => wanted.ContainsKey(column.Name))
             .Select(column =>
             {
                 var type = column.Type switch
                 {
-                    "nvarchar" => TypeName(SqlDataKind.String, isKey: true),
+                    "nvarchar" => $"nvarchar({wanted[column.Name]})",
                     "varbinary" => TypeName(SqlDataKind.Binary, isKey: true),
                     _ => "varchar(900)",
                 };

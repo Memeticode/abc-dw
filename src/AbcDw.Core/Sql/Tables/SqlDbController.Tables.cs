@@ -7,8 +7,22 @@ public abstract partial class SqlDbController
     /// <param name="Name">The column's name.</param>
     /// <param name="TypeName">The engine's name for the column's type.</param>
     /// <param name="IsNullable">Whether the column allows null.</param>
-    /// <param name="IsGenerated">Whether the column is a table's column that the database fills in with increasing numbers.</param>
-    protected sealed record SqlCatalogColumn(string Name, string TypeName, bool IsNullable, bool IsGenerated = false);
+    /// <param name="IsIdentity">Whether the column is an identity column of a table.</param>
+    /// <param name="MaxLength">The most characters the column holds, when it is a table's text column with such a limit.</param>
+    /// <param name="Precision">How many digits the column holds, when it is a table's decimal column with such a limit.</param>
+    /// <param name="Scale">How many of those digits are after the decimal point.</param>
+    /// <remarks>
+    /// Everything after <paramref name="IsNullable"/> is reported for the columns of tables
+    /// only. Engines disagree on what a view's column says about them.
+    /// </remarks>
+    protected sealed record SqlCatalogColumn(
+        string Name,
+        string TypeName,
+        bool IsNullable,
+        bool IsIdentity = false,
+        int? MaxLength = null,
+        int? Precision = null,
+        int? Scale = null);
 
     /// <summary>Maps one of the engine's type names, as its system catalog gives it, to a data kind.</summary>
     /// <param name="typeName">The type name, for example <c>int4</c> or <c>nvarchar</c>.</param>
@@ -16,28 +30,40 @@ public abstract partial class SqlDbController
     /// <exception cref="NotSupportedException">No data kind represents the type.</exception>
     protected abstract SqlDataKind DataKindOf(string typeName, string owner);
 
-    protected SqlColumn ToColumn(SqlObjectName owner, SqlCatalogColumn column) => new()
+    protected SqlColumn ToColumn(SqlObjectName owner, SqlCatalogColumn column)
     {
-        Name = new SqlColumnName(column.Name),
-        DataKind = DataKindOf(column.TypeName, $"Column {Label(owner)}.{column.Name}"),
-        IsNullable = column.IsNullable,
-        IsGenerated = column.IsGenerated,
-    };
+        var kind = DataKindOf(column.TypeName, $"Column {Label(owner)}.{column.Name}");
+        return new SqlColumn
+        {
+            Name = new SqlColumnName(column.Name),
+            DataKind = kind,
+            IsNullable = column.IsNullable,
+            IsIdentity = column.IsIdentity,
+            MaxLength = kind is SqlDataKind.String ? column.MaxLength : null,
+            Precision = kind is SqlDataKind.Decimal ? column.Precision : null,
+            Scale = kind is SqlDataKind.Decimal ? column.Scale : null,
+        };
+    }
 
     /// <summary>
-    /// The definition of one column inside CREATE TABLE: its quoted name, its type, whether it
-    /// allows null, and whether the database fills it in with increasing numbers.
+    /// The definition of one column inside CREATE TABLE: its quoted name, its type with the
+    /// column's max length or precision and scale, whether it allows null, and whether it is
+    /// an identity column.
     /// </summary>
-    /// <param name="column">The column.</param>
+    /// <param name="column">
+    /// The column. A text column that is part of the key, of an index's key, or of a foreign
+    /// key always arrives with a max length.
+    /// </param>
     /// <param name="isKey">True when the column is part of the table's key, which never allows null.</param>
     /// <param name="isIndexed">
     /// True when the column is part of the key, of an index's key, or of a foreign key. Some
-    /// engines need such a column to have a bounded size.
+    /// engines need such a column to have a bounded size, also when it does not hold text.
     /// </param>
     protected abstract string ColumnSql(SqlColumn column, bool isKey, bool isIndexed);
 
     /// <summary>
-    /// The statements that add and drop columns of a table. An added column always allows null.
+    /// The statements that add and drop columns of a table. An added column always allows null,
+    /// and has the max length or the precision and scale it asks for.
     /// They are run together, so either every change is applied or none is.
     /// </summary>
     protected abstract IReadOnlyList<string> AlterTableSql(
@@ -56,16 +82,6 @@ public abstract partial class SqlDbController
 
     private async Task CreateTableAsync(SqlTable table, CancellationToken cancellationToken)
     {
-        var statements = CreateTableStatements(table);
-        await CheckIndexNamesAsync(table.Name, table.Indexes, cancellationToken);
-        await CheckForeignKeyNamesAsync(table.Name, table.ForeignKeys, cancellationToken);
-        await CheckForeignKeysAsync(table, cancellationToken);
-        await RunInTransactionAsync(statements, cancellationToken);
-    }
-
-    /// <summary>The statements that create a table and then each of its indexes.</summary>
-    private List<string> CreateTableStatements(SqlTable table)
-    {
         if (table.Columns.Count == 0)
         {
             throw new ArgumentException($"Table {Label(table.Name)} has no columns.");
@@ -75,12 +91,33 @@ public abstract partial class SqlDbController
         SqlIndexRules.Check(table);
         SqlForeignKeyRules.Check(table);
 
-        var indexed = table.Indexes
-            .SelectMany(index => index.KeyColumns.Select(key => key.Column))
-            .Concat(table.ForeignKeys.SelectMany(foreignKey => foreignKey.Columns))
-            .Concat(table.KeyColumns)
-            .ToHashSet();
+        // Writing the statements checks every name in the table, so a name that is not safe
+        // is refused before the database is asked anything.
+        _ = CreateTableStatements(table);
 
+        await CheckIndexNamesAsync(table.Name, table.Indexes, cancellationToken);
+        await CheckForeignKeyNamesAsync(table.Name, table.ForeignKeys, cancellationToken);
+
+        // How long a text column of a foreign key can be depends on the column it refers to.
+        // So the tables that are referred to are read first, the columns are given their
+        // sizes, and the foreign keys are checked against the table as it is going to be.
+        var referenced = await GetReferencedTablesAsync(table, cancellationToken);
+        var sized = new SqlTable
+        {
+            Name = table.Name,
+            Columns = SqlColumnRules.Sized(table, name => referenced.GetValueOrDefault(name)),
+            KeyColumns = table.KeyColumns,
+            Indexes = table.Indexes,
+            ForeignKeys = table.ForeignKeys,
+        };
+        await CheckForeignKeysAsync(sized, referenced, cancellationToken);
+        await RunInTransactionAsync(CreateTableStatements(sized), cancellationToken);
+    }
+
+    /// <summary>The statements that create a table and then each of its indexes.</summary>
+    private List<string> CreateTableStatements(SqlTable table)
+    {
+        var indexed = SqlColumnRules.IndexedColumns(table);
         var parts = table.Columns
             .Select(column => ColumnSql(column, table.KeyColumns.Contains(column.Name), indexed.Contains(column.Name)))
             .ToList();

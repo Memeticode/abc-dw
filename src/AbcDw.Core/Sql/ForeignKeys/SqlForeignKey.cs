@@ -37,8 +37,10 @@ public sealed class SqlForeignKey
 
     /// <summary>The columns of this table that refer to the other table. At least one is needed.</summary>
     /// <remarks>
-    /// A column can hold any kind of value except JSON. On SQL Server, a text column holds at
-    /// most 450 characters and a binary one at most 900 bytes, like a column of the table's key.
+    /// A column can hold any kind of value except JSON. It is the same size as the column it
+    /// refers to: text of the same max length, which is at most
+    /// <see cref="SqlColumnRules.MaxIndexedLength"/> characters, and decimal numbers of the same
+    /// precision and scale. On SQL Server, a binary column holds at most 900 bytes.
     /// </remarks>
     public required IReadOnlyList<SqlColumnName> Columns { get; init; }
 

@@ -157,4 +157,77 @@ public sealed class SqlForeignKeyRulesTests
 
         await SqlForeignKeyRules.CheckCascadePathsAsync(table, Database(Cascading("top")));
     }
+
+    // Sizes of the columns a foreign key matches
+
+    /// <summary>A table with one column <c>c0</c>, and a foreign key from it to <c>c0</c> of the target.</summary>
+    private static (SqlTable Table, SqlForeignKey ForeignKey) Referring(SqlColumn column)
+    {
+        var foreignKey = ForeignKey(1);
+        return (new SqlTable { Name = new("warehouse", "source"), Columns = [column], ForeignKeys = [foreignKey] }, foreignKey);
+    }
+
+    private static SqlTable TargetWith(SqlColumn column) => new() { Name = Target, Columns = [column] };
+
+    private static SqlColumn Text(int? maxLength) =>
+        new() { Name = new("c0"), DataKind = SqlDataKind.String, MaxLength = maxLength };
+
+    private static SqlColumn Number(int? precision, int? scale) =>
+        new() { Name = new("c0"), DataKind = SqlDataKind.Decimal, Precision = precision, Scale = scale };
+
+    [Theory]
+    [InlineData(5, 3)]
+    [InlineData(3, 5)]
+    [InlineData(100, null)]
+    public void ReferenceBetweenTextColumnsOfDifferentMaxLengthsIsRejectedAndNamesBoth(int maxLength, int? referenced)
+    {
+        var (table, foreignKey) = Referring(Text(maxLength));
+
+        var error = Assert.Throws<ArgumentException>(
+            () => SqlForeignKeyRules.CheckReference(table, foreignKey, TargetWith(Text(referenced))));
+
+        Assert.Contains($"at most {maxLength} characters", error.Message);
+        Assert.Contains($"at most {referenced ?? SqlColumnRules.MaxIndexedLength}", error.Message);
+    }
+
+    [Theory]
+    [InlineData(3, 3)]
+    [InlineData(450, null)]
+    [InlineData(null, 3)]
+    [InlineData(null, null)]
+    public void TextColumnOfTheSameMaxLengthOrWithNoneYetCanReferToATextColumn(int? maxLength, int? referenced)
+    {
+        var (table, foreignKey) = Referring(Text(maxLength));
+
+        SqlForeignKeyRules.CheckReference(table, foreignKey, TargetWith(Text(referenced)));
+    }
+
+    [Theory]
+    [InlineData(10, 2, 12, 2)]
+    [InlineData(10, 2, 10, 3)]
+    [InlineData(10, 2, null, null)]
+    [InlineData(null, null, 10, 2)]
+    public void ReferenceBetweenDecimalColumnsOfDifferentPrecisionOrScaleIsRejected(
+        int? precision, int? scale, int? referencedPrecision, int? referencedScale)
+    {
+        var (table, foreignKey) = Referring(Number(precision, scale));
+
+        var error = Assert.Throws<ArgumentException>(() => SqlForeignKeyRules.CheckReference(
+            table, foreignKey, TargetWith(Number(referencedPrecision, referencedScale))));
+
+        Assert.Contains("precision and scale", error.Message);
+    }
+
+    [Theory]
+    [InlineData(10, 2, 10, 2)]
+    [InlineData(null, null, null, null)]
+    [InlineData(38, 10, null, null)]
+    [InlineData(null, null, 38, 10)]
+    public void DecimalColumnOfTheSamePrecisionAndScaleCanReferToADecimalColumn(
+        int? precision, int? scale, int? referencedPrecision, int? referencedScale)
+    {
+        var (table, foreignKey) = Referring(Number(precision, scale));
+
+        SqlForeignKeyRules.CheckReference(table, foreignKey, TargetWith(Number(referencedPrecision, referencedScale)));
+    }
 }

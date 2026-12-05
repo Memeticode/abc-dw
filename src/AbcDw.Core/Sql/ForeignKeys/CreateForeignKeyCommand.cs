@@ -12,9 +12,11 @@ namespace AbcDw;
 /// refers to a missing row.
 /// </para>
 /// <para>
-/// On SQL Server, a text or binary column of the foreign key is given the size of a key column
-/// if it does not have one yet: 450 characters or 900 bytes. That fails, and nothing is
-/// changed, when the column already holds a longer value.
+/// A column of the foreign key must be the same size as the column it refers to, as
+/// <see cref="SqlForeignKeyRules.CheckReference"/> describes. On SQL Server, a text or binary
+/// column of the foreign key that has no size yet is given that size. That fails, and nothing
+/// is changed, when the column already holds a longer value. On PostgreSQL such a column
+/// stays as it is.
 /// </para>
 /// </remarks>
 public sealed record CreateForeignKeyCommand(SqlObjectName Table, SqlForeignKey ForeignKey) : ISqlCommand;

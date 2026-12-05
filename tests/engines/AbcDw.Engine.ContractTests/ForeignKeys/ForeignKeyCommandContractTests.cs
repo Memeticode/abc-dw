@@ -83,8 +83,8 @@ public abstract class ForeignKeyCommandContractTests(SqlEngineFixture engine) : 
         Assert.Equal(SqlDataKind.String, table.Columns[1].DataKind);
         Assert.True(table.Columns[1].IsNullable);
 
-        await Assert.ThrowsAnyAsync<DbException>(
-            () => Engine.InsertRowsAsync(invoices, ["invoice_id", "customer_code"], [3L, "NOBODY"]));
+        await AssertBreaksAsync(
+            SqlConstraintKind.MissingReferencedRow, () => Engine.InsertRowsAsync(invoices, ["invoice_id", "customer_code"], [3L, "NOBODY"]));
         await Engine.DeleteRowsAsync(customers);
         Assert.Equal(new object?[][] { new object?[] { 2L } }, await RowsAsync(invoices, "invoice_id"));
     }

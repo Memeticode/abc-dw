@@ -189,7 +189,7 @@ public abstract partial class SqlDbController
         var statements = ValuesLists(table, command.Columns, rows)
             .Select(values => new RowStatement($"{insertInto} VALUES {values.Sql}", values.Values))
             .ToList();
-        await ChangeRowsAsync(statements, null, "add", command.Table, cancellationToken);
+        await ChangeRowsAsync(statements, null, RowChange.Add, command.Table, command.Columns, cancellationToken);
     }
 
     private async Task UpsertRowsAsync(UpsertRowsCommand command, CancellationToken cancellationToken)
@@ -200,7 +200,8 @@ public abstract partial class SqlDbController
         var statements = ValuesLists(table, command.Columns, rows)
             .Select(values => new RowStatement(UpsertSql(table, command.Columns, values.Sql), values.Values))
             .ToList();
-        await ChangeRowsAsync(statements, null, "add or change", command.Table, cancellationToken);
+        await ChangeRowsAsync(
+            statements, null, RowChange.AddOrChange, command.Table, command.Columns, cancellationToken);
     }
 
     private async Task UpdateRowsAsync(UpdateRowsCommand command, CancellationToken cancellationToken)
@@ -219,7 +220,12 @@ public abstract partial class SqlDbController
 
         var sql = $"UPDATE {Quote(command.Table)} SET {string.Join(", ", sets)}{Where(table, command.Filters, values)}";
         await ChangeRowsAsync(
-            [new RowStatement(sql, values)], command.ExpectedRowCount, "change", command.Table, cancellationToken);
+            [new RowStatement(sql, values)],
+            command.ExpectedRowCount,
+            RowChange.Change,
+            command.Table,
+            assignments.Select(assignment => assignment.Column).ToArray(),
+            cancellationToken);
     }
 
     private async Task DeleteRowsAsync(DeleteRowsCommand command, CancellationToken cancellationToken)
@@ -230,7 +236,7 @@ public abstract partial class SqlDbController
         var values = new List<SqlParameterValue>();
         var sql = $"DELETE FROM {Quote(command.Table)}{Where(table, command.Filters, values)}";
         await ChangeRowsAsync(
-            [new RowStatement(sql, values)], command.ExpectedRowCount, "remove", command.Table, cancellationToken);
+            [new RowStatement(sql, values)], command.ExpectedRowCount, RowChange.Remove, command.Table, [], cancellationToken);
     }
 
     /// <summary>The table's columns and key, which is all that changing its rows needs to know.</summary>
@@ -291,28 +297,88 @@ public abstract partial class SqlDbController
         return conditions.Count > 0 ? $" WHERE {string.Join(" AND ", conditions)}" : "";
     }
 
+    private const string RowsSavepoint = "abcdw_rows";
+
     /// <summary>
     /// Runs the statements as one unit, and undoes them when they did not touch the expected
-    /// number of rows.
+    /// number of rows or when the database refused them.
     /// </summary>
+    /// <param name="statements">The statements to run.</param>
+    /// <param name="expectedRowCount">How many rows the statements must change in all, or null for any number.</param>
+    /// <param name="change">What the command does to the rows.</param>
+    /// <param name="table">The table whose rows are changed.</param>
+    /// <param name="written">The columns the statements give values to.</param>
+    /// <param name="cancellationToken">Cancels the statements.</param>
+    /// <exception cref="SqlConstraintException">
+    /// The database refused the rows because they would break the table's key, a unique index,
+    /// or a foreign key that the model can describe.
+    /// </exception>
     private async Task ChangeRowsAsync(
         IReadOnlyList<RowStatement> statements,
         int? expectedRowCount,
-        string verb,
+        RowChange change,
         SqlObjectName table,
+        IReadOnlyCollection<SqlColumnName> written,
         CancellationToken cancellationToken)
     {
         if (_session.Value is { } session)
         {
-            // Inside a batch, failing here fails the batch, which undoes everything.
+            // Inside a batch, failing here fails the batch, which undoes everything. The
+            // savepoint keeps the transaction usable for long enough to find out which rule
+            // of the table a refused change broke.
             session.Statements.AddRange(statements.Select(statement => statement.Sql));
-            CheckRowCount(await RunAllAsync(session.Connection, session.Transaction), expectedRowCount, verb, table);
+            await SaveAsync(session.Transaction, RowsSavepoint, cancellationToken);
+            long changed;
+            try
+            {
+                changed = await RunAllAsync(session.Connection, session.Transaction);
+            }
+            catch (Exception error) when (BrokenRuleOf(error) is { } broken)
+            {
+                SqlConstraintException? described = null;
+                try
+                {
+                    await RollbackToAsync(session.Transaction, RowsSavepoint, cancellationToken);
+                    described = await DescribeBrokenRuleAsync(broken, table, change, written, error, cancellationToken);
+                }
+                catch (Exception lookup) when (lookup is not OperationCanceledException)
+                {
+                    // The transaction cannot go on. What the database said is passed on as it is.
+                }
+
+                if (described is not null)
+                {
+                    throw described;
+                }
+
+                throw;
+            }
+
+            await ReleaseAsync(session.Transaction, RowsSavepoint, cancellationToken);
+            CheckRowCount(changed, expectedRowCount, change, table);
             return;
         }
 
         await using var connection = await OpenChangeConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        CheckRowCount(await RunAllAsync(connection, transaction), expectedRowCount, verb, table);
+        long affected;
+        try
+        {
+            affected = await RunAllAsync(connection, transaction);
+        }
+        catch (Exception error) when (BrokenRuleOf(error) is { } broken)
+        {
+            // Undone first, so that reading the table's rules does not wait for this change.
+            await transaction.RollbackAsync(CancellationToken.None);
+            if (await DescribeBrokenRuleAsync(broken, table, change, written, error, cancellationToken) is { } described)
+            {
+                throw described;
+            }
+
+            throw;
+        }
+
+        CheckRowCount(affected, expectedRowCount, change, table);
         await transaction.CommitAsync(cancellationToken);
 
         async Task<long> RunAllAsync(DbConnection onConnection, DbTransaction inTransaction)
@@ -329,12 +395,12 @@ public abstract partial class SqlDbController
         }
     }
 
-    private static void CheckRowCount(long affected, int? expected, string verb, SqlObjectName table)
+    private static void CheckRowCount(long affected, int? expected, RowChange change, SqlObjectName table)
     {
         if (expected is { } count && affected != count)
         {
             throw new InvalidOperationException(
-                $"The command was meant to {verb} {count} row(s) of {Label(table)} " +
+                $"The command was meant to {Verb(change)} {count} row(s) of {Label(table)} " +
                 $"but matched {affected}. Nothing was changed.");
         }
     }

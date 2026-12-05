@@ -69,7 +69,7 @@ public static class ReferenceDataAudit
     /// <summary>The audit table's own columns, in table order.</summary>
     internal static IReadOnlyList<SqlColumn> Columns { get; } =
     [
-        new SqlColumn { Name = EventIdColumn, DataKind = SqlDataKind.Int64, IsNullable = false, IsGenerated = true },
+        new SqlColumn { Name = EventIdColumn, DataKind = SqlDataKind.Int64, IsNullable = false, IsIdentity = true },
         new SqlColumn { Name = EventColumn, DataKind = SqlDataKind.String, IsNullable = false },
         new SqlColumn { Name = EventAtColumn, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
         new SqlColumn { Name = EventByColumn, DataKind = SqlDataKind.String },

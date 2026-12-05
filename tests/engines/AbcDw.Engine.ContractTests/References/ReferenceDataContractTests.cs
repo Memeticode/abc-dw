@@ -87,7 +87,7 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
             },
             DataKinds(audit.Columns));
         Assert.Equal(new[] { new SqlColumnName("__audit_event_id") }, audit.KeyColumns);
-        Assert.True(audit.Columns[0].IsGenerated);
+        Assert.True(audit.Columns[0].IsIdentity);
         Assert.Empty((await Controller.QueryAsync(new GetRowsQuery(countries.AuditTable, 10))).Rows);
     }
 
@@ -514,5 +514,213 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal(new object?[] { "created", "updated" }, south.Rows.Select(row => row[1]).ToArray());
         Assert.Equal(new object?[] { 12m, 13m }, south.Rows.Select(row => row[^1]).ToArray());
         Assert.Equal(new object?[] { "created" }, north.Rows.Select(row => row[1]).ToArray());
+    }
+
+    // Identity keys and sizes
+
+    /// <summary>A reference of products keyed on an identity column, with columns of a given size.</summary>
+    private static ReferenceData Products() => new()
+    {
+        Id = Unique("ref"),
+        Columns =
+        [
+            new SqlColumn { Name = new("id"), DataKind = SqlDataKind.Int64, IsIdentity = true },
+            new SqlColumn { Name = new("sku"), DataKind = SqlDataKind.String, MaxLength = 8, IsNullable = false },
+            new SqlColumn { Name = new("price"), DataKind = SqlDataKind.Decimal, Precision = 8, Scale = 2 },
+            new SqlColumn { Name = new("note"), DataKind = SqlDataKind.String },
+        ],
+        KeyColumns = [new("id")],
+    };
+
+    private static readonly SqlColumnName[] SkuAndPrice = [new("sku"), new("price")];
+
+    [Fact]
+    public async Task ReferenceKeyedOnAnIdentityColumnNumbersItsRowsAndKeepsTheirHistoryByThatNumber()
+    {
+        var products = Products();
+        await References.CreateAsync(products);
+
+        await Controller.ExecuteAsync(
+            new InsertRowsCommand(products.Table, SkuAndPrice, [["BOLT", 1.50m]]), new SqlContext { User = "ada" });
+        await Controller.ExecuteAsync(new InsertRowsCommand(products.Table, SkuAndPrice, [["NUT", 0.25m]]));
+        var rows = await RowsAsync(products.Table, "id", "sku");
+        var bolt = (long)rows[0][0]!;
+        var nut = (long)rows[1][0]!;
+        Assert.True(nut > bolt);
+
+        await Controller.ExecuteAsync(new UpdateRowsCommand(products.Table, [new SqlColumnValue(new("price"), 1.75m)])
+        {
+            Filters = [new SqlFilter(new("id"), SqlFilterOperator.Equal, bolt)],
+            ExpectedRowCount = 1,
+        });
+        await Controller.ExecuteAsync(new DeleteRowsCommand(products.Table)
+        {
+            Filters = [new SqlFilter(new("id"), SqlFilterOperator.Equal, nut)],
+            ExpectedRowCount = 1,
+        });
+
+        var boltHistory = await References.GetRowHistoryAsync(products.Id, [new SqlColumnValue(new("id"), bolt)]);
+        var nutHistory = await References.GetRowHistoryAsync(products.Id, [new SqlColumnValue(new("id"), nut)]);
+        var names = ColumnNames(boltHistory.Columns).ToList();
+        Assert.Equal(new object?[] { "created", "updated" }, boltHistory.Rows.Select(row => row[1]).ToArray());
+        Assert.Equal(new object?[] { 1.50m, 1.75m }, boltHistory.Rows.Select(row => row[names.IndexOf("price")]).ToArray());
+        Assert.Equal(new object?[] { "ada", null }, boltHistory.Rows.Select(row => row[3]).ToArray());
+        // The audit table holds the number the row was given, as an ordinary value.
+        Assert.All(boltHistory.Rows, row => Assert.Equal(bolt, row[names.IndexOf("id")]));
+        Assert.Equal(new object?[] { "created", "deleted" }, nutHistory.Rows.Select(row => row[1]).ToArray());
+    }
+
+    [Fact]
+    public async Task IdentityKeyCannotBeGivenOrChangedAndRowsCannotBeMatchedOnIt()
+    {
+        var products = Products();
+        await References.CreateAsync(products);
+        await Controller.ExecuteAsync(new InsertRowsCommand(products.Table, SkuAndPrice, [["BOLT", 1.50m]]));
+        SqlColumnName[] withId = [new("id"), new("sku")];
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => Controller.ExecuteAsync(new InsertRowsCommand(products.Table, withId, [[100L, "NUT"]])));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => Controller.ExecuteAsync(new UpsertRowsCommand(products.Table, withId, [[100L, "NUT"]])));
+        await Assert.ThrowsAsync<ArgumentException>(() => Controller.ExecuteAsync(
+            new UpdateRowsCommand(products.Table, [new SqlColumnValue(new("id"), 100L)]) { AllRows = true }));
+
+        Assert.Equal("BOLT", Assert.Single(await RowsAsync(products.Table, "sku"))[0]);
+        Assert.Equal(1, (await References.GetChangesAsync(products.Id)).TotalRowCount);
+    }
+
+    [Fact]
+    public async Task IdentityAndSizesReadBackAndTheAuditTableCopiesTheSizesOnly()
+    {
+        var products = Products();
+        await References.CreateAsync(products);
+
+        var read = await References.GetAsync(products.Id);
+        var audit = await Controller.QueryAsync(new GetTableQuery(products.AuditTable));
+
+        Assert.NotNull(read);
+        Assert.True(read.Columns[0].IsIdentity);
+        Assert.False(read.Columns[0].IsNullable);
+        Assert.Equal(8, read.Columns[1].MaxLength);
+        Assert.Equal((8, 2), (read.Columns[2].Precision, read.Columns[2].Scale));
+        Assert.Null(read.Columns[3].MaxLength);
+
+        // The audit table has its own identity column, and holds the reference's as a plain number.
+        var copies = audit!.Columns.ToDictionary(column => column.Name.Name);
+        Assert.True(copies["__audit_event_id"].IsIdentity);
+        Assert.False(copies["id"].IsIdentity);
+        Assert.True(copies["id"].IsNullable);
+        Assert.Equal(8, copies["sku"].MaxLength);
+        Assert.True(copies["sku"].IsNullable);
+        Assert.Equal((8, 2), (copies["price"].Precision, copies["price"].Scale));
+        Assert.Null(copies["note"].MaxLength);
+    }
+
+    [Fact]
+    public async Task TextKeyWithNoMaxLengthIsGivenTheSameOneInTheReferenceAndItsAuditTable()
+    {
+        var countries = await CreateCountriesAsync();
+
+        var read = await References.GetAsync(countries.Id);
+        var audit = await Controller.QueryAsync(new GetTableQuery(countries.AuditTable));
+
+        Assert.Equal(SqlColumnRules.MaxIndexedLength, read!.Columns[0].MaxLength);
+        Assert.Equal(SqlColumnRules.MaxIndexedLength, audit!.Columns.Single(column => column.Name.Name == "code").MaxLength);
+        Assert.Null(read.Columns[1].MaxLength);
+    }
+
+    [Fact]
+    public async Task ValueThatDoesNotFitItsColumnIsRefusedAndNotRecorded()
+    {
+        var products = Products();
+        await References.CreateAsync(products);
+
+        var tooLong = await Assert.ThrowsAsync<ArgumentException>(() => Controller.ExecuteAsync(
+            new InsertRowsCommand(products.Table, SkuAndPrice, [["NINE CHAR", 1m]])));
+        await Assert.ThrowsAsync<ArgumentException>(() => Controller.ExecuteAsync(
+            new InsertRowsCommand(products.Table, SkuAndPrice, [["BOLT", 1.005m]])));
+        await Assert.ThrowsAsync<ArgumentException>(() => Controller.ExecuteAsync(
+            new InsertRowsCommand(products.Table, SkuAndPrice, [["BOLT", 1234567.00m]])));
+
+        Assert.Contains("at most 8", tooLong.Message);
+        Assert.Empty(await RowsAsync(products.Table, "sku"));
+        Assert.Equal(0, (await References.GetChangesAsync(products.Id)).TotalRowCount);
+    }
+
+    [Fact]
+    public async Task ColumnAddedLaterHasItsSizeInBothTablesAndCannotBeAnIdentityColumn()
+    {
+        var products = Products();
+        await References.CreateAsync(products);
+
+        await References.AlterAsync(
+            products.Id,
+            [
+                new SqlColumn { Name = new("colour"), DataKind = SqlDataKind.String, MaxLength = 10 },
+                new SqlColumn { Name = new("weight"), DataKind = SqlDataKind.Decimal, Precision = 9, Scale = 3 },
+            ],
+            []);
+        await Assert.ThrowsAsync<ArgumentException>(() => References.AlterAsync(
+            products.Id, [new SqlColumn { Name = new("serial"), DataKind = SqlDataKind.Int64, IsIdentity = true }], []));
+        await Assert.ThrowsAsync<ArgumentException>(() => References.AlterAsync(
+            products.Id, [new SqlColumn { Name = new("stock"), DataKind = SqlDataKind.Int32, MaxLength = 5 }], []));
+
+        foreach (var table in new[] { products.Table, products.AuditTable })
+        {
+            var columns = (await Controller.QueryAsync(new GetTableQuery(table)))!.Columns
+                .ToDictionary(column => column.Name.Name);
+            Assert.Equal(10, columns["colour"].MaxLength);
+            Assert.Equal((9, 3), (columns["weight"].Precision, columns["weight"].Scale));
+            Assert.False(columns.ContainsKey("serial"));
+            Assert.False(columns.ContainsKey("stock"));
+        }
+    }
+
+    [Fact]
+    public async Task ReferenceWhoseColumnsBreakARuleIsRejectedBeforeAnythingIsCreated()
+    {
+        var products = Products();
+        var invalid = new ReferenceData
+        {
+            Id = products.Id,
+            Columns = [.. products.Columns, new SqlColumn { Name = new("serial"), DataKind = SqlDataKind.Int32, IsIdentity = true }],
+            KeyColumns = products.KeyColumns,
+        };
+
+        // Not a batch that failed: the reference is refused for what it says, before any SQL is run.
+        await Assert.ThrowsAsync<ArgumentException>(() => References.CreateAsync(invalid));
+
+        Assert.Null(await References.GetAsync(products.Id));
+    }
+
+    [Fact]
+    public async Task RowThatBreaksARuleOfTheReferenceIsRefusedInPlainWordsAndNotRecorded()
+    {
+        var countries = await CreateCountriesAsync();
+        await InsertAsync(countries, ["NO", "Norway"]);
+        var cities = new SqlObjectName("warehouse", Unique("cities"));
+        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = cities,
+            Columns = [new SqlColumn { Name = new("country"), DataKind = SqlDataKind.String }],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = Unique("fk"),
+                    Columns = [new("country")],
+                    ReferencedTable = countries.Table,
+                    ReferencedColumns = [new("code")],
+                },
+            ],
+        }));
+        await Engine.InsertRowsAsync(cities, ["country"], ["NO"]);
+
+        var repeated = await AssertBreaksAsync(SqlConstraintKind.DuplicateKey, () => InsertAsync(countries, ["NO", "Again"]));
+        var referredTo = await AssertBreaksAsync(SqlConstraintKind.StillReferenced, () => DeleteAsync(countries, "NO"));
+
+        Assert.Contains("the same key (code)", repeated.Message);
+        Assert.Contains($"rows of {cities.Schema}.{cities.Name} refer to them", referredTo.Message);
+        Assert.Equal(new[] { ("created", (string?)"Norway") }, await HistoryAsync(countries, "NO"));
     }
 }

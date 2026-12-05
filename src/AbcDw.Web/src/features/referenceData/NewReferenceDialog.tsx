@@ -4,6 +4,8 @@ import { createReference, dataKinds, queryKeys, type DataKind } from '../../api/
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { PlusIcon, TrashIcon } from '../../components/icons'
+import { ColumnSizeFields } from './ColumnSizeFields'
+import { canBeIdentity, noSize, sizeToSend, type SizeDraft } from './values'
 
 /** A column as it is typed into the form. */
 interface ColumnDraft {
@@ -11,8 +13,10 @@ interface ColumnDraft {
   draftId: number
   name: string
   dataKind: DataKind
+  size: SizeDraft
   isKey: boolean
   isNullable: boolean
+  isIdentity: boolean
 }
 
 interface NewReferenceDialogProps {
@@ -28,7 +32,7 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
   const [id, setId] = useState('')
   const [nextDraftId, setNextDraftId] = useState(1)
   const [columns, setColumns] = useState<ColumnDraft[]>([
-    { draftId: 0, name: '', dataKind: 'String', isKey: true, isNullable: false },
+    { draftId: 0, name: '', dataKind: 'String', size: noSize, isKey: true, isNullable: false, isIdentity: false },
   ])
 
   const create = useMutation({
@@ -38,8 +42,10 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
         columns: columns.map((column) => ({
           name: column.name.trim(),
           dataKind: column.dataKind,
-          // A key column never allows null.
-          isNullable: !column.isKey && column.isNullable,
+          // A key column and an identity column never allow null.
+          isNullable: !column.isKey && !column.isIdentity && column.isNullable,
+          isIdentity: column.isIdentity,
+          ...sizeToSend(column.dataKind, column.size),
         })),
         keyColumns: columns.filter((column) => column.isKey).map((column) => column.name.trim()),
       }),
@@ -55,7 +61,15 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
   const addColumn = () => {
     setColumns((current) => [
       ...current,
-      { draftId: nextDraftId, name: '', dataKind: 'String', isKey: false, isNullable: true },
+      {
+        draftId: nextDraftId,
+        name: '',
+        dataKind: 'String',
+        size: noSize,
+        isKey: false,
+        isNullable: true,
+        isIdentity: false,
+      },
     ])
     setNextDraftId(nextDraftId + 1)
   }
@@ -95,8 +109,10 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
                 <tr>
                   <th scope="col">Name</th>
                   <th scope="col">Kind of value</th>
+                  <th scope="col">Size</th>
                   <th scope="col">Key</th>
                   <th scope="col">Allows null</th>
+                  <th scope="col">Identity</th>
                   <th scope="col">
                     <span className="visually-hidden">Remove</span>
                   </th>
@@ -120,7 +136,14 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
                       <select
                         aria-label={`Kind of value of column ${index + 1}`}
                         value={column.dataKind}
-                        onChange={(event) => update(column.draftId, { dataKind: event.target.value as DataKind })}
+                        onChange={(event) => {
+                          const dataKind = event.target.value as DataKind
+                          // Only a column of whole numbers can be an identity column.
+                          update(column.draftId, {
+                            dataKind,
+                            isIdentity: column.isIdentity && canBeIdentity(dataKind),
+                          })
+                        }}
                       >
                         {dataKinds.map((kind) => (
                           <option key={kind} value={kind}>
@@ -128,6 +151,14 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
                           </option>
                         ))}
                       </select>
+                    </td>
+                    <td>
+                      <ColumnSizeFields
+                        dataKind={column.dataKind}
+                        size={column.size}
+                        describes={`of column ${index + 1}`}
+                        onChange={(size) => update(column.draftId, { size })}
+                      />
                     </td>
                     <td className="check">
                       <input
@@ -141,9 +172,23 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
                       <input
                         type="checkbox"
                         aria-label={`Column ${index + 1} allows null`}
-                        checked={!column.isKey && column.isNullable}
-                        disabled={column.isKey}
+                        checked={!column.isKey && !column.isIdentity && column.isNullable}
+                        disabled={column.isKey || column.isIdentity}
                         onChange={(event) => update(column.draftId, { isNullable: event.target.checked })}
+                      />
+                    </td>
+                    <td className="check">
+                      <input
+                        type="checkbox"
+                        aria-label={`Column ${index + 1} is an identity column`}
+                        title={
+                          canBeIdentity(column.dataKind)
+                            ? 'The database fills the column in with a number that is larger for each new row.'
+                            : 'Only a column of whole numbers can be an identity column.'
+                        }
+                        checked={column.isIdentity}
+                        disabled={!canBeIdentity(column.dataKind)}
+                        onChange={(event) => update(column.draftId, { isIdentity: event.target.checked })}
                       />
                     </td>
                     <td>
@@ -167,7 +212,9 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
             </button>
             <p className="field-hint">
               The key columns together tell one row from another. A reference needs at least one, and the
-              history of each row is kept by its key.
+              history of each row is kept by its key. An identity column is filled in by the database with
+              a number that is larger for each new row, which makes it a ready-made key. A size is a max
+              length for text, or the number of digits in all and after the decimal point for a decimal.
             </p>
           </fieldset>
 

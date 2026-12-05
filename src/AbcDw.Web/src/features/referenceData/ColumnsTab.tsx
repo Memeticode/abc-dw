@@ -10,7 +10,9 @@ import {
   type Reference,
 } from '../../api/references'
 import { KeyIcon, PlusIcon, TrashIcon } from '../../components/icons'
+import { ColumnSizeFields } from './ColumnSizeFields'
 import { ConfirmChangeDialog } from './ConfirmChangeDialog'
+import { describeKind, noSize, sizeToSend } from './values'
 
 /** The columns of a reference, with the ways to add one and to drop one. */
 export function ColumnsTab({ reference }: { reference: Reference }) {
@@ -18,6 +20,7 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
   const formId = useId()
   const [name, setName] = useState('')
   const [dataKind, setDataKind] = useState<DataKind>('String')
+  const [size, setSize] = useState(noSize)
 
   // The change the user asked for and has yet to confirm.
   const [change, setChange] = useState<ColumnChange | null>(null)
@@ -27,7 +30,10 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
   const add = (event: FormEvent) => {
     event.preventDefault()
     if (name.trim() !== '') {
-      setChange({ add: [{ name: name.trim(), dataKind, isNullable: true }], drop: [] })
+      setChange({
+        add: [{ name: name.trim(), dataKind, isNullable: true, ...sizeToSend(dataKind, size) }],
+        drop: [],
+      })
     }
   }
 
@@ -62,7 +68,7 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
                   <td className="mono">
                     {isKey && <KeyIcon />} {column.name}
                   </td>
-                  <td>{column.dataKind}</td>
+                  <td>{describeKind(column)}</td>
                   <td>{column.isNullable ? 'Yes' : 'No'}</td>
                   <td>{isKey ? 'Yes' : 'No'}</td>
                   <td className="actions">
@@ -108,6 +114,12 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
             ))}
           </select>
         </div>
+        {(dataKind === 'String' || dataKind === 'Decimal') && (
+          <div className="field">
+            <span className="field-label">{dataKind === 'String' ? 'Max length' : 'Precision and scale'}</span>
+            <ColumnSizeFields dataKind={dataKind} size={size} describes="of the new column" onChange={setSize} />
+          </div>
+        )}
         <button type="submit" className="button" disabled={name.trim() === ''}>
           <PlusIcon />
           Add column

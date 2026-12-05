@@ -72,9 +72,16 @@ public static class SqlRowRules
     /// listed on <see cref="SqlRowSet"/> for the column's data kind.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// The value is null and the column does not allow null, or the value has the wrong type
-    /// or does not fit.
+    /// The value is null and the column does not allow null, the value has the wrong type or
+    /// does not fit, text is longer than the column's <see cref="SqlColumn.MaxLength"/>, or a
+    /// decimal number has more digits before or after the decimal point than the column's
+    /// <see cref="SqlColumn.Precision"/> and <see cref="SqlColumn.Scale"/> leave room for.
     /// </exception>
+    /// <remarks>
+    /// The database would refuse text that is too long, and would round a number with too
+    /// many decimal places without saying so. Both are refused here, in the same words on
+    /// every engine.
+    /// </remarks>
     public static object? CheckValue(object? value, SqlColumn column)
     {
         if (value is null)
@@ -84,7 +91,45 @@ public static class SqlRowRules
                 : throw new ArgumentException($"Column '{column.Name.Name}' does not allow null.");
         }
 
-        return ConvertValue(value, column, forStorage: true);
+        var converted = ConvertValue(value, column, forStorage: true);
+        if (converted is string text && column.MaxLength is { } maxLength && text.Length > maxLength)
+        {
+            throw new ArgumentException(
+                $"The value for column '{column.Name.Name}' has {text.Length} characters, " +
+                $"but the column holds at most {maxLength}.");
+        }
+
+        if (converted is decimal number && column is { Precision: { } precision, Scale: { } scale })
+        {
+            CheckDigits(number, precision, scale, column);
+        }
+
+        return converted;
+    }
+
+    /// <summary>Checks that a number has no more digits on either side of the decimal point than a column holds.</summary>
+    private static void CheckDigits(decimal number, int precision, int scale, SqlColumn column)
+    {
+        // Written without zeros that carry no value, so 1.50 counts as having one decimal place.
+        var digits = Math.Abs(number).ToString("0.############################", CultureInfo.InvariantCulture);
+        var point = digits.IndexOf('.');
+        var whole = (point < 0 ? digits : digits[..point]).TrimStart('0').Length;
+        var decimals = point < 0 ? 0 : digits.Length - point - 1;
+        var shown = number.ToString(CultureInfo.InvariantCulture);
+
+        if (decimals > scale)
+        {
+            throw new ArgumentException(
+                $"The value {shown} for column '{column.Name.Name}' has {decimals} decimal places, " +
+                $"but the column holds at most {scale}.");
+        }
+
+        if (whole > precision - scale)
+        {
+            throw new ArgumentException(
+                $"The value {shown} for column '{column.Name.Name}' has {whole} digits before the decimal point, " +
+                $"but the column holds at most {precision - scale}.");
+        }
     }
 
     /// <summary>
@@ -95,8 +140,8 @@ public static class SqlRowRules
     /// <param name="columns">The columns that values are given for.</param>
     /// <param name="rows">The rows to add.</param>
     /// <exception cref="ArgumentException">
-    /// No column is named, a column is named twice, is not in the table, or is filled in by the
-    /// database, a column that does not allow null is left out, there are no rows or more than
+    /// No column is named, a column is named twice, is not in the table, or is an identity
+    /// column, a column that does not allow null is left out, there are no rows or more than
     /// <see cref="InsertRowsCommand.MaxRows"/>, a row has the wrong number of values, or a
     /// value cannot be stored in its column.
     /// </exception>
@@ -107,7 +152,7 @@ public static class SqlRowRules
         var targets = ResolveColumns(table, columns);
 
         var missing = table.Columns
-            .Where(column => !column.IsNullable && !column.IsGenerated && !columns.Contains(column.Name))
+            .Where(column => !column.IsNullable && !column.IsIdentity && !columns.Contains(column.Name))
             .Select(column => column.Name.Name)
             .ToList();
         if (missing.Count > 0)
@@ -143,7 +188,7 @@ public static class SqlRowRules
     /// with every value converted as <see cref="CheckValue"/> does.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// The table has no key, a key column is not named or is filled in by the database, two
+    /// The table has no key, a key column is not named or is an identity column, two
     /// rows have the same key, or the
     /// rows break a rule that <see cref="CheckInsert"/> checks.
     /// </exception>
@@ -157,15 +202,13 @@ public static class SqlRowRules
                 $"Rows cannot be matched to the rows of {label} because the table has no key.");
         }
 
-        var generated = table.Columns
-            .Where(column => column.IsGenerated && table.KeyColumns.Contains(column.Name))
-            .Select(column => column.Name.Name)
-            .ToList();
-        if (generated.Count > 0)
+        var identity = table.Columns
+            .FirstOrDefault(column => column.IsIdentity && table.KeyColumns.Contains(column.Name));
+        if (identity is not null)
         {
             throw new ArgumentException(
-                $"Rows cannot be matched to the rows of {label} because the database fills in its key " +
-                $"column '{generated[0]}', so a new row's key is not known beforehand.");
+                $"Rows cannot be matched to the rows of {label} because its key column '{identity.Name.Name}' " +
+                "is an identity column, so a new row's key is not known beforehand.");
         }
 
         var converted = CheckInsert(table, columns, rows);
@@ -190,8 +233,8 @@ public static class SqlRowRules
     /// them converted as <see cref="CheckValue"/> does.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// No value is given, a column is set twice, is not in the table, or is filled in by the
-    /// database, or a value cannot be stored in its column.
+    /// No value is given, a column is set twice, is not in the table, or is an identity
+    /// column, or a value cannot be stored in its column.
     /// </exception>
     public static IReadOnlyList<SqlColumnValue> CheckUpdate(SqlTable table, IReadOnlyList<SqlColumnValue> values)
     {
@@ -253,10 +296,11 @@ public static class SqlRowRules
                 throw new ArgumentException($"Column '{name.Name}' of {label} is named more than once.");
             }
 
-            if (column.IsGenerated)
+            if (column.IsIdentity)
             {
                 throw new ArgumentException(
-                    $"Column '{name.Name}' of {label} cannot be given a value because the database fills it in.");
+                    $"Column '{name.Name}' of {label} cannot be given a value because it is an identity column, " +
+                    "which the database fills in.");
             }
 
             columns.Add(column);

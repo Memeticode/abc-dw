@@ -1,3 +1,5 @@
+using Xunit;
+
 namespace AbcDw.Engine.ContractTests;
 
 /// <summary>Shared helpers for the contract tests.</summary>
@@ -22,6 +24,18 @@ public abstract class SqlContractTests(SqlEngineFixture engine)
         ],
         KeyColumns = [new("order_id")],
     };
+
+    /// <summary>
+    /// Checks that a change to rows is refused because it would break a rule of the table, and
+    /// that the refusal says which kind of rule and carries what the database itself said.
+    /// </summary>
+    protected static async Task<SqlConstraintException> AssertBreaksAsync(SqlConstraintKind kind, Func<Task> change)
+    {
+        var refusal = await Assert.ThrowsAsync<SqlConstraintException>(change);
+        Assert.Equal(kind, refusal.Kind);
+        Assert.IsAssignableFrom<System.Data.Common.DbException>(refusal.InnerException);
+        return refusal;
+    }
 
     protected static string[] ColumnNames(IEnumerable<SqlColumn> columns) =>
         columns.Select(column => column.Name.Name).ToArray();
