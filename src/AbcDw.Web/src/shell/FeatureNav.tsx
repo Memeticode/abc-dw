@@ -23,10 +23,10 @@ interface Feature {
 /** The features of the application, in the order they are listed. */
 const features: Feature[] = [
   { to: '/administration', label: 'Administration', icon: <SlidersIcon /> },
-  { to: '/ontology', label: 'Ontology', icon: <HierarchyIcon /> },
+  { to: '/reference-data', label: 'Reference Data', icon: <TableIcon /> },
   { to: '/data-sources', label: 'Data Sources', icon: <DatabaseIcon /> },
   { to: '/data-transformation', label: 'Data Transformation', icon: <FlowIcon /> },
-  { to: '/reference-data', label: 'Reference Data', icon: <TableIcon /> },
+  { to: '/ontology', label: 'Ontology', icon: <HierarchyIcon /> },
 ]
 
 /** Where the choice to collapse or expand the navigation is kept between visits. */
