@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+using Microsoft.Data.SqlClient;
 using static AbcDw.Engine.SqlServer.SqlServerSqlDialect;
 
 namespace AbcDw.Engine.SqlServer;
@@ -5,6 +7,12 @@ namespace AbcDw.Engine.SqlServer;
 // Tables and their columns.
 public sealed partial class SqlServerSqlDbController
 {
+    /// <summary>
+    /// The class of the errors SQL Server gives for a statement that is wrong in itself, such
+    /// as one that names a column that does not exist.
+    /// </summary>
+    private const byte StatementIsWrongClass = 16;
+
     protected override SqlDataKind DataKindOf(string typeName, string owner) =>
         SqlServerSqlDialect.DataKindOf(typeName, owner);
 
@@ -13,27 +21,170 @@ public sealed partial class SqlServerSqlDbController
     // its max length; a binary one gets the largest indexable size.
     protected override string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
         $"{Quote(column.Name)} {ColumnTypeName(column, isIndexed)} " +
-        (column.IsIdentity ? "IDENTITY(1, 1) NOT NULL" : column.IsNullable && !isKey ? "NULL" : "NOT NULL");
+        (column.IsIdentity ? $"{IdentitySql(column)} NOT NULL" : column.IsNullable && !isKey ? "NULL" : "NOT NULL");
 
-    protected override IReadOnlyList<string> AlterTableSql(
-        SqlObjectName table, IReadOnlyList<SqlColumn> addColumns, IReadOnlyList<SqlColumnName> dropColumns)
+    protected override string AddColumnsSql(SqlObjectName table, IReadOnlyList<SqlColumn> columns) =>
+        $"ALTER TABLE {Quote(table)} ADD " +
+        string.Join(", ", columns.Select(column => $"{Quote(column.Name)} {ColumnTypeName(column, isIndexed: false)} NULL"));
+
+    protected override string DropColumnsSql(SqlObjectName table, IReadOnlyList<SqlColumnName> columns) =>
+        $"ALTER TABLE {Quote(table)} DROP COLUMN {string.Join(", ", columns.Select(Quote))}";
+
+    // The procedure takes the new name as it is, without brackets. Quoting it checks that it
+    // is safe to write into the statement.
+    protected override string RenameColumnSql(SqlObjectName table, SqlColumnName column, SqlColumnName to)
     {
-        // SQL Server needs one statement to add columns and another to drop them.
-        var name = Quote(table);
-        var statements = new List<string>();
-        if (addColumns.Count > 0)
+        _ = Quote(to);
+        return $"EXEC sp_rename N'{Quote(table)}.{Quote(column)}', N'{to.Name}', N'COLUMN'";
+    }
+
+    // SQL Server alters one column in a statement and is told the column's whole type each
+    // time, also when only whether it allows null changes. A column whose kind and size stay
+    // is told the type it has, which need not be the one a new column like it would get. A
+    // text column keeps a collation of its own, which it would otherwise lose.
+    protected override async Task<IReadOnlyList<string>> AlterColumnsSqlAsync(
+        SqlObjectName table, IReadOnlyList<SqlColumnAlteration> columns, CancellationToken cancellationToken)
+    {
+        var declared = await GetDeclaredTypesAsync(table, cancellationToken);
+        return columns
+            .Select(column =>
+            {
+                var (type, collation) = declared[column.Current.Name.Name];
+                if (column.ChangesKindOrSize)
+                {
+                    type = ColumnTypeName(column.To, isIndexed: false);
+                }
+
+                var collate = collation is not null && column.To.DataKind is SqlDataKind.String ? $" COLLATE {collation}" : "";
+                return $"ALTER TABLE {Quote(table)} ALTER COLUMN {Quote(column.To.Name)} {type}{collate} " +
+                       (column.AllowsNull ? "NULL" : "NOT NULL");
+            })
+            .ToArray();
+    }
+
+    /// <summary>
+    /// The type of each column of a table as it was declared, by column name, with the
+    /// column's collation when that is not the database's own.
+    /// </summary>
+    private async Task<Dictionary<string, (string Type, string? Collation)>> GetDeclaredTypesAsync(
+        SqlObjectName table, CancellationToken cancellationToken)
+    {
+        // max_length is in bytes, two for each character of nvarchar and nchar, and -1 for an
+        // unbounded column.
+        var columns = await ReadAsync(
+            """
+            SELECT c.name, TYPE_NAME(c.system_type_id), CAST(c.max_length AS int), CAST(c.precision AS int),
+                   CAST(c.scale AS int),
+                   CASE WHEN c.collation_name <> CONVERT(sysname, DATABASEPROPERTYEX(DB_NAME(), 'Collation'))
+                        THEN c.collation_name END
+            FROM sys.columns c
+            WHERE c.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
+            """,
+            reader =>
+            {
+                var type = reader.GetString(1);
+                var length = reader.GetInt32(2);
+                var declared = type switch
+                {
+                    "nvarchar" or "nchar" => $"{type}({(length < 0 ? "max" : length / 2)})",
+                    "varchar" or "char" or "varbinary" or "binary" => $"{type}({(length < 0 ? "max" : length)})",
+                    "decimal" or "numeric" => $"{type}({reader.GetInt32(3)}, {reader.GetInt32(4)})",
+                    "datetime2" or "time" or "datetimeoffset" => $"{type}({reader.GetInt32(4)})",
+                    _ => type,
+                };
+                return (Name: reader.GetString(0), Type: declared, Collation: reader.IsDBNull(5) ? null : reader.GetString(5));
+            },
+            cancellationToken,
+            ("schema", table.Schema),
+            ("name", table.Name));
+
+        foreach (var column in columns.Where(column => column.Collation is not null))
         {
-            var added = addColumns.Select(
-                column => $"{Quote(column.Name)} {ColumnTypeName(column, isIndexed: false)} NULL");
-            statements.Add($"ALTER TABLE {name} ADD {string.Join(", ", added)}");
+            if (!Regex.IsMatch(column.Collation!, "^[A-Za-z0-9_]+$"))
+            {
+                throw new NotSupportedException(
+                    $"Column {Label(table)}.{column.Name} has the collation '{column.Collation}', " +
+                    "which is not safe to write into a statement.");
+            }
         }
 
-        if (dropColumns.Count > 0)
+        return columns.ToDictionary(column => column.Name, column => (column.Type, column.Collation), StringComparer.Ordinal);
+    }
+
+    // The size of the text in bytes, two for each character as .NET counts them. The spaces
+    // at the end count, which they do not when SQL Server is asked for the length.
+    protected override string TextLengthSql(string column) => $"(DATALENGTH(CAST({column} AS nvarchar(max))) / 2)";
+
+    // SQL Server keeps what each view, trigger, and routine refers to by name, and finds the
+    // views that name a table only by reading through all of it. Read the ordinary way, that
+    // waits for whatever another connection is in the middle of creating, and the two can end
+    // up waiting for each other. So the views are found by the table's name, without waiting,
+    // which also counts a view that such a connection is about to make. Each view found is
+    // then asked what it reads, and that answer is exact: a view that names another table of
+    // the same name, or that is gone again, reads none of this table's columns.
+    protected override async Task<List<SqlColumnReader>> GetColumnReadersAsync(
+        SqlObjectName table, CancellationToken cancellationToken)
+    {
+        var views = await ReadAsync(
+            """
+            SELECT SCHEMA_NAME(o.schema_id), o.name
+            FROM sys.sql_expression_dependencies d WITH (NOLOCK)
+            JOIN sys.objects o WITH (NOLOCK) ON o.object_id = d.referencing_id AND o.type = 'V'
+            WHERE d.referenced_entity_name = @name
+              AND (d.referenced_schema_name = @schema OR d.referenced_schema_name IS NULL)
+            GROUP BY o.schema_id, o.name
+            """,
+            reader => new SqlObjectName(reader.GetString(0), reader.GetString(1)),
+            cancellationToken,
+            ("schema", table.Schema),
+            ("name", table.Name));
+
+        var readers = new List<SqlColumnReader>();
+        foreach (var view in views)
         {
-            statements.Add($"ALTER TABLE {name} DROP COLUMN {string.Join(", ", dropColumns.Select(Quote))}");
+            var columns = await GetColumnsReadByAsync(view, table, cancellationToken);
+            readers.AddRange(columns.Select(column => new SqlColumnReader(column, view)));
         }
 
-        return statements;
+        return readers;
+    }
+
+    /// <summary>The columns of a table that one view reads.</summary>
+    private async Task<List<SqlColumnName>> GetColumnsReadByAsync(
+        SqlObjectName view, SqlObjectName table, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // A view written with * is said to read every column the table has now. It goes
+            // on returning the columns the table had when the view was made, so only the
+            // ones the view has count.
+            return await ReadAsync(
+                """
+                SELECT r.referenced_minor_name
+                FROM sys.dm_sql_referenced_entities(QUOTENAME(@viewSchema) + N'.' + QUOTENAME(@viewName), N'OBJECT') r
+                WHERE r.referenced_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
+                  AND r.referenced_minor_name IS NOT NULL
+                  AND (r.is_select_all = 0 OR EXISTS (
+                      SELECT 1
+                      FROM sys.columns vc
+                      WHERE vc.object_id = OBJECT_ID(QUOTENAME(@viewSchema) + N'.' + QUOTENAME(@viewName))
+                        AND vc.name = r.referenced_minor_name))
+                """,
+                reader => new SqlColumnName(reader.GetString(0)),
+                cancellationToken,
+                ("viewSchema", view.Schema),
+                ("viewName", view.Name),
+                ("schema", table.Schema),
+                ("name", table.Name));
+        }
+        catch (SqlException e) when (e.Class == StatementIsWrongClass)
+        {
+            // The view no longer works, for example because a column it names is gone, and
+            // SQL Server says what is wrong with it instead of what it reads. All that is
+            // known is that it names the table, so it counts as reading every column.
+            var columns = await GetCatalogColumnsAsync(table, TableTypes, cancellationToken);
+            return columns.Select(column => new SqlColumnName(column.Name)).ToList();
+        }
     }
 
     protected override Task<List<SqlColumn>> GetTableColumnsAsync(
@@ -90,12 +241,16 @@ public sealed partial class SqlServerSqlDbController
     {
         // TYPE_NAME of the system type resolves alias types such as sysname to their base type.
         // A view's column also says it is an identity, and has a size, when the table column
-        // behind it does, so those are read for tables only. max_length is in bytes, two for
-        // each character of nvarchar and nchar, and -1 for an unbounded column.
+        // behind it does, so those are read for tables only. A seed or increment too large
+        // for a whole number, which a decimal identity column can have, is left out.
+        // max_length is in bytes, two for each character of nvarchar and nchar, and -1 for an
+        // unbounded column.
         return ReadAsync(
             $"""
             SELECT c.name, TYPE_NAME(c.system_type_id), c.is_nullable,
                    CAST(CASE WHEN o.type = 'U' THEN c.is_identity ELSE 0 END AS bit),
+                   CASE WHEN o.type = 'U' THEN TRY_CAST(ic.seed_value AS bigint) END,
+                   CASE WHEN o.type = 'U' THEN TRY_CAST(ic.increment_value AS bigint) END,
                    CASE WHEN o.type <> 'U' OR c.max_length <= 0 THEN NULL
                         WHEN TYPE_NAME(c.system_type_id) IN ('nvarchar', 'nchar') THEN c.max_length / 2
                         WHEN TYPE_NAME(c.system_type_id) IN ('varchar', 'char') THEN CAST(c.max_length AS int) END,
@@ -106,6 +261,7 @@ public sealed partial class SqlServerSqlDbController
             FROM sys.columns c
             JOIN sys.objects o ON o.object_id = c.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
+            LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id
             WHERE s.name = @schema AND o.name = @name AND o.type IN ({InTypes(types)})
               AND c.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
             ORDER BY c.column_id
@@ -115,9 +271,11 @@ public sealed partial class SqlServerSqlDbController
                 reader.GetString(1),
                 reader.GetBoolean(2),
                 reader.GetBoolean(3),
-                reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                reader.IsDBNull(5) ? null : reader.GetInt32(5),
-                reader.IsDBNull(6) ? null : reader.GetInt32(6)),
+                reader.IsDBNull(4) ? null : reader.GetInt64(4),
+                reader.IsDBNull(5) ? null : reader.GetInt64(5),
+                reader.IsDBNull(6) ? null : reader.GetInt32(6),
+                reader.IsDBNull(7) ? null : reader.GetInt32(7),
+                reader.IsDBNull(8) ? null : reader.GetInt32(8)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name));

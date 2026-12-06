@@ -433,7 +433,7 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         await InsertAsync(countries, ["NO", "Norway"]);
 
         await References.AlterAsync(
-            countries.Id, [new SqlColumn { Name = new("continent"), DataKind = SqlDataKind.String }], []);
+            countries.Id, [new SqlColumn { Name = new("continent"), DataKind = SqlDataKind.String }], [], []);
         await Controller.ExecuteAsync(new UpdateRowsCommand(countries.Table, [new SqlColumnValue(new("continent"), "Europe")])
         {
             AllRows = true,
@@ -452,7 +452,7 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         var countries = await CreateCountriesAsync();
         await InsertAsync(countries, ["NO", "Norge"]);
 
-        await References.AlterAsync(countries.Id, [], [new("rank"), new("details")]);
+        await References.AlterAsync(countries.Id, [], [new("rank"), new("details")], []);
         await SetLabelAsync(countries, "NO", "Norway");
 
         var table = await Controller.QueryAsync(new GetTableQuery(countries.Table));
@@ -469,12 +469,12 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
 
         // A key column cannot be dropped, a column cannot be added twice, and the audit
         // table's own names are kept for it.
-        await Assert.ThrowsAsync<ArgumentException>(() => References.AlterAsync(countries.Id, [], [new("code")]));
+        await Assert.ThrowsAsync<ArgumentException>(() => References.AlterAsync(countries.Id, [], [new("code")], []));
         await Assert.ThrowsAsync<ArgumentException>(() => References.AlterAsync(
-            countries.Id, [new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String }], []));
+            countries.Id, [new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String }], [], []));
         await Assert.ThrowsAsync<ArgumentException>(() => References.AlterAsync(
-            countries.Id, [new SqlColumn { Name = new("__audit_note"), DataKind = SqlDataKind.String }], []));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => References.AlterAsync(Unique("ref"), [], []));
+            countries.Id, [new SqlColumn { Name = new("__audit_note"), DataKind = SqlDataKind.String }], [], []));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => References.AlterAsync(Unique("ref"), [], [], []));
 
         var table = await Controller.QueryAsync(new GetTableQuery(countries.Table));
         Assert.Equal(new[] { "code", "label", "rank", "details", "valid_from" }, ColumnNames(table!.Columns));
@@ -659,11 +659,12 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
                 new SqlColumn { Name = new("colour"), DataKind = SqlDataKind.String, MaxLength = 10 },
                 new SqlColumn { Name = new("weight"), DataKind = SqlDataKind.Decimal, Precision = 9, Scale = 3 },
             ],
+            [],
             []);
         await Assert.ThrowsAsync<ArgumentException>(() => References.AlterAsync(
-            products.Id, [new SqlColumn { Name = new("serial"), DataKind = SqlDataKind.Int64, IsIdentity = true }], []));
+            products.Id, [new SqlColumn { Name = new("serial"), DataKind = SqlDataKind.Int64, IsIdentity = true }], [], []));
         await Assert.ThrowsAsync<ArgumentException>(() => References.AlterAsync(
-            products.Id, [new SqlColumn { Name = new("stock"), DataKind = SqlDataKind.Int32, MaxLength = 5 }], []));
+            products.Id, [new SqlColumn { Name = new("stock"), DataKind = SqlDataKind.Int32, MaxLength = 5 }], [], []));
 
         foreach (var table in new[] { products.Table, products.AuditTable })
         {

@@ -37,6 +37,10 @@ public sealed class PostgresIdentityColumnTests(PostgresFixture postgres) : Iden
 
 public sealed class PostgresColumnSizeTests(PostgresFixture postgres) : ColumnSizeContractTests(postgres);
 
+public sealed class PostgresColumnChangeTests(PostgresFixture postgres) : ColumnChangeContractTests(postgres);
+
+public sealed class PostgresColumnUseTests(PostgresFixture postgres) : ColumnUseContractTests(postgres);
+
 public sealed class PostgresBatchTests(PostgresFixture postgres) : BatchContractTests(postgres);
 
 public sealed class PostgresOpenBatchTests(PostgresFixture postgres) : OpenBatchContractTests(postgres);
@@ -46,3 +50,5 @@ public sealed class PostgresDialectTests(PostgresFixture postgres) : DialectCont
 public sealed class PostgresContextTests(PostgresFixture postgres) : ContextContractTests(postgres);
 
 public sealed class PostgresReferenceDataTests(PostgresFixture postgres) : ReferenceDataContractTests(postgres);
+
+public sealed class PostgresReferenceColumnChangeTests(PostgresFixture postgres) : ReferenceColumnChangeContractTests(postgres);

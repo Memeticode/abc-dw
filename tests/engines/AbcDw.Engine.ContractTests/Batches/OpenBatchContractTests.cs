@@ -198,7 +198,8 @@ public abstract class OpenBatchContractTests(SqlEngineFixture engine) : SqlContr
         };
         SqlIndex Index() => new() { Name = Unique("ix"), KeyColumns = [new SqlSort(new("amount"))] };
 
-        // The batch creates a table with an index and a foreign key and leaves them uncommitted.
+        // The batch creates a table with an index and a foreign key, and a view over it, and
+        // leaves them uncommitted.
         await using var batch = await Controller.BeginBatchAsync();
         var mine = new SqlObjectName("warehouse", Unique("orders"));
         await batch.ExecuteAsync(new CreateTableCommand(new SqlTable
@@ -209,14 +210,30 @@ public abstract class OpenBatchContractTests(SqlEngineFixture engine) : SqlContr
             Indexes = [Index()],
             ForeignKeys = [ForeignKeyTo(target)],
         }));
+        await batch.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = new SqlObjectName("transform", Unique("v_orders")),
+            Definition = $"SELECT order_id, customer FROM {mine.Schema}.{mine.Name}",
+        }));
 
         // Reading and changing a table the batch has not touched goes ahead without waiting.
+        // Dropping and changing columns looks for the views that read them, which must not
+        // wait for the view the batch is making.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         Assert.NotNull(await Controller.QueryAsync(new GetTableQuery(other), cancellationToken: timeout.Token));
         await Controller.ExecuteAsync(new CreateIndexCommand(other, Index()), cancellationToken: timeout.Token);
         await Controller.ExecuteAsync(new CreateForeignKeyCommand(other, ForeignKeyTo(otherTarget)), cancellationToken: timeout.Token);
         await Controller.ExecuteAsync(
-            new AlterTableCommand(other) { DropColumns = [new("customer")] }, cancellationToken: timeout.Token);
+            new AlterTableCommand(other)
+            {
+                DropColumns = [new("customer")],
+                ChangeColumns =
+                [
+                    new SqlColumnChange(
+                        new("ordered_on"), new SqlColumn { Name = new("ordered_at"), DataKind = SqlDataKind.DateTime }),
+                ],
+            },
+            cancellationToken: timeout.Token);
         var preview = await Controller.QueryAsync(
             new PreviewBatchQuery([new CreateIndexCommand(other, Index())]), cancellationToken: timeout.Token);
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);

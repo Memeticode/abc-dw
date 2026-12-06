@@ -8,19 +8,74 @@ public sealed partial class PostgresSqlDbController
     protected override SqlDataKind DataKindOf(string typeName, string owner) =>
         PostgresSqlDialect.DataKindOf(typeName, owner);
 
-    // An identity column never allows null. ALWAYS makes PostgreSQL refuse a value given for it.
+    // An identity column never allows null.
     protected override string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
         $"{Quote(column.Name)} {ColumnTypeName(column)}" +
-        (column.IsIdentity ? " GENERATED ALWAYS AS IDENTITY" : column.IsNullable ? "" : " NOT NULL");
+        (column.IsIdentity ? $" {IdentitySql(column)}" : column.IsNullable ? "" : " NOT NULL");
 
-    protected override IReadOnlyList<string> AlterTableSql(
-        SqlObjectName table, IReadOnlyList<SqlColumn> addColumns, IReadOnlyList<SqlColumnName> dropColumns)
+    // An added column allows null unless told otherwise.
+    protected override string AddColumnsSql(SqlObjectName table, IReadOnlyList<SqlColumn> columns) =>
+        $"ALTER TABLE {Quote(table)} " +
+        string.Join(", ", columns.Select(column => $"ADD COLUMN {Quote(column.Name)} {ColumnTypeName(column)}"));
+
+    protected override string DropColumnsSql(SqlObjectName table, IReadOnlyList<SqlColumnName> columns) =>
+        $"ALTER TABLE {Quote(table)} {string.Join(", ", columns.Select(column => $"DROP COLUMN {Quote(column)}"))}";
+
+    protected override string RenameColumnSql(SqlObjectName table, SqlColumnName column, SqlColumnName to) =>
+        $"ALTER TABLE {Quote(table)} RENAME COLUMN {Quote(column)} TO {Quote(to)}";
+
+    // PostgreSQL takes every alteration in one statement, and changes whether a column allows
+    // null without being told its type again. It converts the values of a column to each of
+    // the kinds a column can become without being told how.
+    protected override Task<IReadOnlyList<string>> AlterColumnsSqlAsync(
+        SqlObjectName table, IReadOnlyList<SqlColumnAlteration> columns, CancellationToken cancellationToken)
     {
-        // PostgreSQL takes every change in one statement. An added column allows null unless told otherwise.
-        var changes = addColumns
-            .Select(column => $"ADD COLUMN {Quote(column.Name)} {ColumnTypeName(column)}")
-            .Concat(dropColumns.Select(column => $"DROP COLUMN {Quote(column)}"));
-        return [$"ALTER TABLE {Quote(table)} {string.Join(", ", changes)}"];
+        var actions = new List<string>();
+        foreach (var column in columns)
+        {
+            var name = Quote(column.To.Name);
+            if (column.ChangesKindOrSize)
+            {
+                actions.Add($"ALTER COLUMN {name} TYPE {ColumnTypeName(column.To)}");
+            }
+
+            if (column.AllowsNull != column.Current.IsNullable)
+            {
+                actions.Add($"ALTER COLUMN {name} {(column.AllowsNull ? "DROP" : "SET")} NOT NULL");
+            }
+        }
+
+        return Task.FromResult<IReadOnlyList<string>>([$"ALTER TABLE {Quote(table)} {string.Join(", ", actions)}"]);
+    }
+
+    // PostgreSQL counts characters, so a character outside the Basic Multilingual Plane counts
+    // as one where .NET counts two. Taking every other character away leaves those, to be
+    // counted once more.
+    protected override string TextLengthSql(string column) =>
+        $"(char_length({column}) + char_length(regexp_replace({column}, '[\\u0001-\\uFFFF]', '', 'g')))";
+
+    // PostgreSQL keeps track of the columns a view reads, and of nothing a function reads.
+    protected override Task<List<SqlColumnReader>> GetColumnReadersAsync(
+        SqlObjectName table, CancellationToken cancellationToken)
+    {
+        return ReadAsync(
+            """
+            SELECT DISTINCT a.attname::text, vn.nspname::text, v.relname::text
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_depend d ON d.refclassid = 'pg_class'::regclass AND d.refobjid = c.oid AND d.refobjsubid > 0
+                            AND d.classid = 'pg_rewrite'::regclass
+            JOIN pg_rewrite r ON r.oid = d.objid
+            JOIN pg_class v ON v.oid = r.ev_class AND v.oid <> c.oid
+            JOIN pg_namespace vn ON vn.oid = v.relnamespace
+            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.refobjsubid
+            WHERE n.nspname = @schema AND c.relname = @name
+            """,
+            reader => new SqlColumnReader(
+                new SqlColumnName(reader.GetString(0)), new SqlObjectName(reader.GetString(1), reader.GetString(2))),
+            cancellationToken,
+            ("schema", table.Schema),
+            ("name", table.Name));
     }
 
     protected override Task<List<SqlColumn>> GetTableColumnsAsync(
@@ -74,6 +129,9 @@ public sealed partial class PostgresSqlDbController
     private Task<List<SqlCatalogColumn>> GetCatalogColumnsAsync(
         SqlObjectName name, string[] relationKinds, CancellationToken cancellationToken)
     {
+        // An identity column counts with a sequence of its own, which is found by what it
+        // depends on and holds where the column starts and how far it goes on each time.
+        //
         // What a type is told in brackets, such as varchar(20) or numeric(10, 2), is kept in
         // atttypmod, four above the number for text. For a numeric the precision is in its
         // upper half and the scale in the lowest eleven bits, as a signed number.
@@ -81,6 +139,7 @@ public sealed partial class PostgresSqlDbController
             """
             SELECT a.attname::text, t.typname::text, a.attnotnull,
                    c.relkind IN ('r', 'p') AND a.attidentity::text <> '',
+                   s.seqstart, s.seqincrement,
                    CASE WHEN c.relkind IN ('r', 'p') AND t.typname IN ('varchar', 'bpchar') AND a.atttypmod > 4
                         THEN a.atttypmod - 4 END,
                    CASE WHEN c.relkind IN ('r', 'p') AND t.typname = 'numeric' AND a.atttypmod >= 4
@@ -91,6 +150,10 @@ public sealed partial class PostgresSqlDbController
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_type t ON t.oid = a.atttypid
+            LEFT JOIN (pg_depend d JOIN pg_sequence s ON s.seqrelid = d.objid)
+                   ON c.relkind IN ('r', 'p') AND a.attidentity::text <> ''
+                  AND d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
+                  AND d.refobjid = a.attrelid AND d.refobjsubid = a.attnum AND d.deptype = 'i'
             WHERE n.nspname = @schema AND c.relname = @name AND c.relkind::text = ANY (@kinds)
               AND a.attnum > 0 AND NOT a.attisdropped
             ORDER BY a.attnum
@@ -100,9 +163,11 @@ public sealed partial class PostgresSqlDbController
                 reader.GetString(1),
                 !reader.GetBoolean(2),
                 reader.GetBoolean(3),
-                reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                reader.IsDBNull(5) ? null : reader.GetInt32(5),
-                reader.IsDBNull(6) ? null : reader.GetInt32(6)),
+                reader.IsDBNull(4) ? null : reader.GetInt64(4),
+                reader.IsDBNull(5) ? null : reader.GetInt64(5),
+                reader.IsDBNull(6) ? null : reader.GetInt32(6),
+                reader.IsDBNull(7) ? null : reader.GetInt32(7),
+                reader.IsDBNull(8) ? null : reader.GetInt32(8)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name),

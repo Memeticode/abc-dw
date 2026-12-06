@@ -9,14 +9,16 @@ interface ConfirmChangeDialogProps {
   /** What the change means for the user, in a sentence or two. */
   children: ReactNode
   confirmLabel: string
+  /** What the button says instead when the change comes with warnings, which it then accepts. */
+  confirmWithWarningsLabel?: string
   /** True for a change that loses data, which is confirmed with a red button. */
   danger?: boolean
   /** Text the user must type before the change can be confirmed, for a change that loses a lot. */
   typeToConfirm?: string
   /** Asks the server what the change would do, without making it. */
   preview: () => Promise<Preview>
-  /** Makes the change. */
-  apply: () => Promise<unknown>
+  /** Makes the change, given what the server said it would do. */
+  apply: (plan: Preview) => Promise<unknown>
   onClose: () => void
   /** Called once the change has been made. */
   onDone: () => void
@@ -25,11 +27,14 @@ interface ConfirmChangeDialogProps {
 /**
  * Shows what a change to a reference's structure would do, step by step, before the user
  * decides to make it. The change can only be confirmed when the server says it would succeed.
+ * What it would cost beyond what was asked for, such as history that would be lost, is shown
+ * as a warning, and confirming is then a red button.
  */
 export function ConfirmChangeDialog({
   title,
   children,
   confirmLabel,
+  confirmWithWarningsLabel,
   danger = false,
   typeToConfirm,
   preview,
@@ -53,11 +58,12 @@ export function ConfirmChangeDialog({
 
   const canConfirm =
     plan.data?.wouldSucceed === true && (typeToConfirm === undefined || typed === typeToConfirm) && !change.isPending
+  const warnings = plan.data?.wouldSucceed ? plan.data.warnings : []
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (canConfirm) {
-      change.mutate()
+    if (canConfirm && plan.data) {
+      change.mutate(plan.data)
     }
   }
 
@@ -74,6 +80,19 @@ export function ConfirmChangeDialog({
               {!plan.data.wouldSucceed && (
                 <div className="note error" role="alert">
                   <p>This change cannot be made. {plan.data.failureReason}</p>
+                </div>
+              )}
+              {warnings.length > 0 && (
+                <div className="note warning" role="alert">
+                  <p>
+                    <strong>Some history will be lost.</strong>
+                  </p>
+                  <ul>
+                    {warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                  <p>The recorded changes stay. Only these values go, and they cannot be brought back.</p>
                 </div>
               )}
               <h3>What this {plan.data.wouldSucceed ? 'will' : 'would'} do</h3>
@@ -113,8 +132,16 @@ export function ConfirmChangeDialog({
           <button type="button" className="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className={`button ${danger ? 'danger solid' : 'primary'}`} disabled={!canConfirm}>
-            {change.isPending ? 'Working…' : confirmLabel}
+          <button
+            type="submit"
+            className={`button ${danger || warnings.length > 0 ? 'danger solid' : 'primary'}`}
+            disabled={!canConfirm}
+          >
+            {change.isPending
+              ? 'Working…'
+              : warnings.length > 0 && confirmWithWarningsLabel
+                ? confirmWithWarningsLabel
+                : confirmLabel}
           </button>
         </footer>
       </form>

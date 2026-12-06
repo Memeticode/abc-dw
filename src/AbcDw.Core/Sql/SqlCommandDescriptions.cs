@@ -63,6 +63,17 @@ public static class SqlCommandDescriptions
         return indexes + foreignKeys;
     }
 
+    /// <summary>
+    /// A change to a column, as what the column becomes: its new name when it gets one, its
+    /// kind and size, and whether it stops allowing null.
+    /// </summary>
+    private static string Change(SqlColumnChange change) =>
+        $"change {change.Column.Name} to " +
+        (change.To.Name != change.Column ? $"{change.To.Name.Name} " : "") +
+        SqlColumnRules.KindAndSize(change.To) +
+        (change.To.IsNullable || change.To.IsIdentity ? "" : ", not null") +
+        (change.ClearConflictingValues ? ", clearing the values that do not fit" : "");
+
     private static string Changes(AlterTableCommand command)
     {
         var parts = new List<string>();
@@ -75,6 +86,8 @@ public static class SqlCommandDescriptions
         {
             parts.Add($"drop {string.Join(", ", command.DropColumns.Select(column => column.Name))}");
         }
+
+        parts.AddRange(command.ChangeColumns.Select(Change));
 
         return parts.Count > 0 ? string.Join("; ", parts) : "no changes";
     }

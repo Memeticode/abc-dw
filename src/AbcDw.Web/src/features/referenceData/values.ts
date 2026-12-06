@@ -16,17 +16,72 @@ const wholeNumberKinds: ReadonlySet<DataKind> = new Set(['Int16', 'Int32', 'Int6
 export const canBeIdentity = (kind: DataKind) => wholeNumberKinds.has(kind)
 
 /**
+ * The kinds a column of a kind can become: the ones the server converts to in the same way
+ * on every database, keeping every value. The server decides; this only keeps a form from
+ * offering what it would refuse.
+ */
+const kindChanges: Partial<Record<DataKind, DataKind[]>> = {
+  Int16: ['Int32', 'Int64', 'Decimal', 'String'],
+  Int32: ['Int16', 'Int64', 'Decimal', 'String'],
+  Int64: ['Int16', 'Int32', 'Decimal', 'String'],
+  Float32: ['Float64'],
+  Date: ['DateTime'],
+}
+
+/** The kinds a column of a kind can be changed to, other than staying what it is. */
+export const kindsFrom = (kind: DataKind): DataKind[] => kindChanges[kind] ?? []
+
+/** A kind with its size, such as `String(20)` or `Decimal(10, 2)`. */
+function kindAndSize(dataKind: DataKind, maxLength: number | null, precision: number | null, scale: number | null) {
+  if (dataKind === 'String' && maxLength !== null) {
+    return `String(${maxLength})`
+  }
+
+  return dataKind === 'Decimal' && precision !== null ? `Decimal(${precision}, ${scale})` : dataKind
+}
+
+/**
  * The kind of a column in full: with its size, such as `String(20)` or `Decimal(10, 2)`, and
- * with a note when it is an identity column.
+ * with a note when it is an identity column that says where it starts and how it goes on
+ * when that is not from 1 by 1.
  */
 export function describeKind(column: Column): string {
-  const size =
-    column.dataKind === 'String' && column.maxLength !== null
-      ? `(${column.maxLength})`
-      : column.dataKind === 'Decimal' && column.precision !== null
-        ? `(${column.precision}, ${column.scale})`
-        : ''
-  return `${column.dataKind}${size}${column.isIdentity ? ', identity' : ''}`
+  const kind = kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)
+  if (!column.isIdentity) {
+    return kind
+  }
+
+  const seed = column.identitySeed ?? '1'
+  const increment = column.identityIncrement ?? '1'
+  return seed === '1' && increment === '1' ? `${kind}, identity` : `${kind}, identity from ${seed} by ${increment}`
+}
+
+/**
+ * What a change does to a column, as a sentence for each thing that differs. Empty when the
+ * change asks for what the column already is.
+ */
+export function describeAlteration(column: Column, to: NewColumn): string[] {
+  const sentences: string[] = []
+  if (to.name !== column.name) {
+    sentences.push(`It is renamed to ${to.name}.`)
+  }
+
+  // A decimal column that asks for no size gets the one a new column gets.
+  const asked = kindAndSize(
+    to.dataKind,
+    to.maxLength ?? null,
+    to.dataKind === 'Decimal' ? (to.precision ?? 38) : null,
+    to.dataKind === 'Decimal' ? (to.scale ?? 10) : null,
+  )
+  if (asked !== kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)) {
+    sentences.push(`It becomes ${asked}.`)
+  }
+
+  if (to.isNullable !== column.isNullable) {
+    sentences.push(to.isNullable ? 'It allows null from now on.' : 'It stops allowing null.')
+  }
+
+  return sentences
 }
 
 /** The size of a column as it is typed into a form: digits, or nothing. */
@@ -38,6 +93,41 @@ export interface SizeDraft {
 
 /** The size of a column that has had nothing typed for it yet. */
 export const noSize: SizeDraft = { maxLength: '', precision: '', scale: '' }
+
+/** The size a column has, as it is shown in a form for changing it. */
+export const sizeOf = (column: Column): SizeDraft => ({
+  maxLength: column.maxLength?.toString() ?? '',
+  precision: column.precision?.toString() ?? '',
+  scale: column.scale?.toString() ?? '',
+})
+
+/** Where an identity column starts and how it goes on, as typed into a form: whole numbers, or nothing. */
+export interface IdentityDraft {
+  seed: string
+  increment: string
+}
+
+/** An identity column that has had nothing typed for it yet, which starts at 1 and goes up by 1. */
+export const noIdentity: IdentityDraft = { seed: '', increment: '' }
+
+/** What is typed for a whole number: digits, with a minus sign in front for a negative one. */
+export const wholeNumberOf = (text: string) => (text.trimStart().startsWith('-') ? '-' : '') + text.replace(/\D/g, '')
+
+/**
+ * The identity settings to ask the server for. They are sent as the digits that were typed,
+ * never as numbers, so that a large one arrives exactly. A lone minus sign counts as nothing.
+ */
+export function identityToSend(
+  isIdentity: boolean,
+  identity: IdentityDraft,
+): Pick<NewColumn, 'isIdentity' | 'identitySeed' | 'identityIncrement'> {
+  const digits = (text: string) => (text === '' || text === '-' ? null : text)
+  return {
+    isIdentity,
+    identitySeed: isIdentity ? digits(identity.seed) : null,
+    identityIncrement: isIdentity ? digits(identity.increment) : null,
+  }
+}
 
 /**
  * The size to ask the server for, for a column of a kind. What does not apply to the kind is

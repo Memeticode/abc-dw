@@ -5,16 +5,18 @@ import {
   dataKinds,
   previewColumnChange,
   queryKeys,
+  type Column,
   type ColumnChange,
   type DataKind,
   type Reference,
 } from '../../api/references'
-import { KeyIcon, PlusIcon, TrashIcon } from '../../components/icons'
+import { KeyIcon, PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import { ColumnSizeFields } from './ColumnSizeFields'
 import { ConfirmChangeDialog } from './ConfirmChangeDialog'
-import { describeKind, noSize, sizeToSend } from './values'
+import { EditColumnDialog } from './EditColumnDialog'
+import { describeAlteration, describeKind, noSize, sizeToSend } from './values'
 
-/** The columns of a reference, with the ways to add one and to drop one. */
+/** The columns of a reference, with the ways to add one, to change one, and to drop one. */
 export function ColumnsTab({ reference }: { reference: Reference }) {
   const queryClient = useQueryClient()
   const formId = useId()
@@ -22,10 +24,15 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
   const [dataKind, setDataKind] = useState<DataKind>('String')
   const [size, setSize] = useState(noSize)
 
+  // The column whose form is open. It stays open under the confirmation, so that a change
+  // that cannot be made can be put right without typing it again.
+  const [editing, setEditing] = useState<Column | null>(null)
+
   // The change the user asked for and has yet to confirm.
   const [change, setChange] = useState<ColumnChange | null>(null)
   const added = change?.add[0]
   const dropped = change?.drop[0]
+  const altered = change?.change?.[0]
 
   const add = (event: FormEvent) => {
     event.preventDefault()
@@ -72,6 +79,15 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
                   <td>{column.isNullable ? 'Yes' : 'No'}</td>
                   <td>{isKey ? 'Yes' : 'No'}</td>
                   <td className="actions">
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Edit the column ${column.name}`}
+                      title="Edit"
+                      onClick={() => setEditing(column)}
+                    >
+                      <PencilIcon />
+                    </button>
                     <button
                       type="button"
                       className="icon-button danger"
@@ -126,16 +142,34 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
         </button>
       </form>
 
+      {editing && (
+        <EditColumnDialog
+          reference={reference}
+          column={editing}
+          onClose={() => setEditing(null)}
+          onReview={(alteration) => setChange({ add: [], drop: [], change: [alteration] })}
+        />
+      )}
+
       {change && (
         <ConfirmChangeDialog
-          title={added ? `Add the column ${added.name}` : `Drop the column ${dropped}`}
-          confirmLabel={added ? 'Add column' : 'Drop column'}
-          danger={!added}
+          title={
+            added
+              ? `Add the column ${added.name}`
+              : altered
+                ? `Change the column ${altered.column}`
+                : `Drop the column ${dropped}`
+          }
+          confirmLabel={added ? 'Add column' : altered ? 'Change column' : 'Drop column'}
+          confirmWithWarningsLabel="Change column and lose this history"
+          danger={!added && !altered}
           preview={() => previewColumnChange(reference.id, change)}
-          apply={() => changeColumns(reference.id, change)}
+          // History is only given up once the user has been shown what would be lost.
+          apply={(plan) => changeColumns(reference.id, { ...change, loseHistory: plan.warnings.length > 0 })}
           onClose={() => setChange(null)}
           onDone={() => {
             setChange(null)
+            setEditing(null)
             void queryClient.invalidateQueries({ queryKey: queryKeys.reference(reference.id) })
           }}
         >
@@ -144,6 +178,15 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
               The column is added to the reference and to its history. It allows null, and every row
               there is now gets null in it.
             </p>
+          ) : altered && editing ? (
+            <>
+              <ul className="changes">
+                {describeAlteration(editing, altered.to).map((sentence) => (
+                  <li key={sentence}>{sentence}</li>
+                ))}
+              </ul>
+              <p>The same is done in the history of the reference. Every value in its rows is kept as it is.</p>
+            </>
           ) : (
             <p>
               The column is dropped from the reference and from its history, together with every value

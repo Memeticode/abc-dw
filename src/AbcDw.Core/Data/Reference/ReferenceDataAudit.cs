@@ -20,6 +20,15 @@ namespace AbcDw;
 /// <para>
 /// The audit table always has the same columns as the reference: a column added to or dropped
 /// from the reference is added to or dropped from the audit table, along with what it held.
+/// A column that is renamed, or given another kind or size, is changed in the audit table too.
+/// Its copy of a column always allows null, whatever the reference's column does.
+/// </para>
+/// <para>
+/// A recorded change can hold a value that a column could not hold after it is given another
+/// kind or size, even when no row of the reference does any more. Such a change to a column is
+/// refused unless the caller accepts the loss, and then the value is cleared: the recorded
+/// change stays, with null for that column. So a null in the audit table means that the row
+/// held no value, or that the value was cleared this way.
 /// </para>
 /// </remarks>
 public static class ReferenceDataAudit

@@ -18,7 +18,7 @@ interface HistoryDialogProps {
 export function HistoryDialog({ reference, row, onClose }: HistoryDialogProps) {
   const key = keyOf(reference, row)
   const history = useQuery({
-    queryKey: queryKeys.history(reference.id, key),
+    queryKey: queryKeys.history(reference, key),
     queryFn: () => getRowHistory(reference.id, key, historyLimit),
   })
 

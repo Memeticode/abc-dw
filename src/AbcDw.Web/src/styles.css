@@ -759,6 +759,20 @@ textarea:disabled {
   font-size: 12px;
 }
 
+/* A box to tick with its label beside it. */
+.check-field {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.check-field input {
+  align-self: center;
+}
+
 .comment-field {
   margin-top: 20px;
   padding-top: 16px;
@@ -788,30 +802,31 @@ textarea:disabled {
 }
 
 .column-drafts th:nth-child(2) {
-  width: 168px;
+  width: 150px;
 }
 
 .column-drafts th:nth-child(3) {
-  width: 148px;
+  width: 128px;
 }
 
 .column-drafts th:nth-child(4) {
-  width: 44px;
+  width: 40px;
 }
 
 .column-drafts th:nth-child(5) {
-  width: 84px;
+  width: 76px;
 }
 
 .column-drafts th:nth-child(6) {
-  width: 64px;
+  width: 196px;
 }
 
 .column-drafts th:nth-child(7) {
   width: 36px;
 }
 
-.column-drafts th:nth-child(n + 4) {
+.column-drafts th:nth-child(4),
+.column-drafts th:nth-child(5) {
   text-align: center;
 }
 
@@ -830,6 +845,29 @@ textarea:disabled {
 
 .column-drafts td.check {
   text-align: center;
+}
+
+/* The box that makes a column an identity column, with where it starts and how it goes on. */
+.identity-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding-left: 2px;
+  white-space: nowrap;
+}
+
+.identity-fields {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.column-drafts td .identity-fields input[type='text'] {
+  width: 58px;
+  min-width: 0;
 }
 
 .column-drafts td input[type='text'],
@@ -1093,6 +1131,27 @@ textarea:disabled {
   background: var(--danger-soft);
   color: var(--danger);
   overflow-wrap: anywhere;
+}
+
+.note.warning {
+  display: grid;
+  gap: 6px;
+  border-color: var(--warn);
+  background: var(--warn-soft);
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.note.warning ul,
+.changes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.changes {
+  margin-bottom: 12px;
 }
 
 .empty-state {

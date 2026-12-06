@@ -34,8 +34,9 @@ public sealed class SqlColumnDiff
     public IReadOnlyList<SqlColumn> Removed { get; }
 
     /// <summary>
-    /// Columns on both sides whose data kind differs. <see cref="AlterTableCommand"/> cannot
-    /// change a column's kind, so the caller decides what to do about these.
+    /// Columns on both sides whose data kind differs. <see cref="AlterTableCommand"/> can
+    /// change a column's kind only in the few ways <see cref="SqlColumnChangeRules.KindsFrom"/>
+    /// lists, so the caller decides what to do about these.
     /// </summary>
     public IReadOnlyList<SqlColumnKindChange> Changed { get; }
 

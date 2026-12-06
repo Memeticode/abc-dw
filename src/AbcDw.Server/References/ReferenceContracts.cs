@@ -12,7 +12,16 @@ namespace AbcDw.Server;
 /// <param name="IsNullable">Whether the column allows null.</param>
 /// <param name="IsIdentity">
 /// Whether the column is an identity column, which the database fills in with a whole number
-/// that is larger for each new row.
+/// of its own for each new row.
+/// </param>
+/// <param name="IdentitySeed">
+/// The number the first row gets in an identity column, written as a string of digits because
+/// a JSON number in a browser cannot hold every such value exactly. Left out when a reference
+/// is created, it is 1. Null for a column that is not an identity column.
+/// </param>
+/// <param name="IdentityIncrement">
+/// How much further on each row's number is than that of the row before it, written as a
+/// string of digits. Left out when a reference is created, it is 1.
 /// </param>
 /// <param name="MaxLength">The most characters a String column holds, or null for text of any length.</param>
 /// <param name="Precision">
@@ -25,15 +34,23 @@ public sealed record ColumnDto(
     [property: JsonRequired] SqlDataKind DataKind,
     bool IsNullable = true,
     bool IsIdentity = false,
+    [property: JsonNumberHandling(ColumnDto.DigitsAsText)] long? IdentitySeed = null,
+    [property: JsonNumberHandling(ColumnDto.DigitsAsText)] long? IdentityIncrement = null,
     int? MaxLength = null,
     int? Precision = null,
     int? Scale = null)
 {
+    /// <summary>A whole number that is written as a string of digits, and read from a string or a number.</summary>
+    private const JsonNumberHandling DigitsAsText =
+        JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString;
+
     public static ColumnDto From(SqlColumn column) => new(
         column.Name.Name,
         column.DataKind,
         column.IsNullable,
         column.IsIdentity,
+        column.IdentitySeed,
+        column.IdentityIncrement,
         column.MaxLength,
         column.Precision,
         column.Scale);
@@ -44,6 +61,8 @@ public sealed record ColumnDto(
         DataKind = DataKind,
         IsNullable = IsNullable,
         IsIdentity = IsIdentity,
+        IdentitySeed = IdentitySeed,
+        IdentityIncrement = IdentityIncrement,
         MaxLength = MaxLength,
         Precision = Precision,
         Scale = Scale,
@@ -69,8 +88,31 @@ public sealed record ReferenceDto(string Id, IReadOnlyList<ColumnDto> Columns, I
 /// <summary>One entry in the list of references.</summary>
 public sealed record ReferenceSummaryDto(string Id);
 
-/// <summary>Columns to add to a reference and columns to drop from it.</summary>
-public sealed record AlterReferenceRequest(IReadOnlyList<ColumnDto>? Add, IReadOnlyList<string>? Drop);
+/// <summary>Columns to add to a reference, columns to drop from it, and columns to change.</summary>
+/// <param name="Add">Columns to add, after the existing ones.</param>
+/// <param name="Drop">The names of the columns to drop.</param>
+/// <param name="Change">Columns to rename, to give another kind or size, or to make allow null or stop allowing it.</param>
+/// <param name="LoseHistory">
+/// True to make a change that the rows of the reference allow but its history does not. The
+/// values in the history that the changed column could not hold are then cleared. Without it,
+/// such a change is refused.
+/// </param>
+public sealed record AlterReferenceRequest(
+    IReadOnlyList<ColumnDto>? Add,
+    IReadOnlyList<string>? Drop,
+    IReadOnlyList<ColumnChangeDto>? Change = null,
+    bool LoseHistory = false);
+
+/// <summary>A change to one column of a reference.</summary>
+/// <param name="Column">The name the column has now.</param>
+/// <param name="To">
+/// The column as it is to be. All of it counts: another name renames the column, and a size
+/// that is left out means what it means for a new column.
+/// </param>
+public sealed record ColumnChangeDto(string Column, [property: JsonRequired] ColumnDto To)
+{
+    public SqlColumnChange ToChange() => new(new SqlColumnName(Column), To.ToColumn());
+}
 
 /// <summary>
 /// A page of rows. Each row has one value per column, written as <see cref="SqlValueJson"/> describes.
@@ -111,12 +153,18 @@ public sealed record RowsChangedDto(int Rows);
 /// <param name="WouldSucceed">Whether every step would succeed.</param>
 /// <param name="Steps">The steps the change is made of, in order, up to the one that would fail.</param>
 /// <param name="FailureReason">Why the last step would fail, or null when the change would succeed.</param>
-public sealed record PreviewDto(bool WouldSucceed, IReadOnlyList<PreviewStepDto> Steps, string? FailureReason)
+/// <param name="Warnings">
+/// What the change would cost beyond what was asked for, in words, such as values in the
+/// history that would be cleared. Empty when it costs nothing more.
+/// </param>
+public sealed record PreviewDto(
+    bool WouldSucceed, IReadOnlyList<PreviewStepDto> Steps, string? FailureReason, IReadOnlyList<string> Warnings)
 {
-    public static PreviewDto From(SqlBatchPreview preview) => new(
+    public static PreviewDto From(SqlBatchPreview preview, IReadOnlyList<string>? warnings = null) => new(
         preview.WouldSucceed,
         preview.Steps.Select(step => new PreviewStepDto(step.Description, step.Statements)).ToArray(),
-        preview.Failure?.Reason);
+        preview.Failure?.Reason,
+        warnings ?? []);
 }
 
 /// <summary>One step of a change: what it does in plain words, and the SQL it runs.</summary>

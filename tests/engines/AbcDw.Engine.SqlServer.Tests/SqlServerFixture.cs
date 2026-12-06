@@ -47,4 +47,23 @@ public sealed class SqlServerFixture : SqlEngineFixture
         await using var command = new SqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();
     }
+
+    /// <summary>
+    /// Runs a query directly and returns the first value of each row as text, for what
+    /// SQL Server-only tests need to see that the model does not show.
+    /// </summary>
+    public async Task<List<string?>> ReadAsync(string sql)
+    {
+        await using var connection = new SqlConnection(_container.GetConnectionString());
+        await connection.OpenAsync();
+        await using var command = new SqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var values = new List<string?>();
+        while (await reader.ReadAsync())
+        {
+            values.Add(reader.IsDBNull(0) ? null : Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return values;
+    }
 }

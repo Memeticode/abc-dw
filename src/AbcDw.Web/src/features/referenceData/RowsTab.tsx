@@ -33,7 +33,7 @@ export function RowsTab({ reference }: { reference: Reference }) {
 
   const request: RowsRequest = { limit: pageSize, offset: page * pageSize, sort, filters }
   const rows = useQuery({
-    queryKey: queryKeys.rows(reference.id, request),
+    queryKey: queryKeys.rows(reference, request),
     queryFn: () => getRows(reference.id, request),
     // The page on screen stays while the next one is read, so the table does not flicker.
     placeholderData: keepPreviousData,

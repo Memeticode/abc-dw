@@ -14,7 +14,7 @@ export function ChangesTab({ reference }: { reference: Reference }) {
   const [page, setPage] = useState(0)
 
   const changes = useQuery({
-    queryKey: queryKeys.changes(reference.id, pageSize, page * pageSize),
+    queryKey: queryKeys.changes(reference, pageSize, page * pageSize),
     queryFn: () => getChanges(reference.id, pageSize, page * pageSize),
     placeholderData: keepPreviousData,
   })

@@ -75,6 +75,7 @@ public abstract partial class SqlDbController : ISqlDbController
             SchemaExistsQuery q => await SchemaExistsAsync(q.Schema, cancellationToken),
             ObjectExistsQuery q => await ObjectExistsAsync(q.Name, q.Kind, cancellationToken),
             GetTableQuery q => await GetTableAsync(q.Name, cancellationToken),
+            GetColumnChangeConflictsQuery q => await GetColumnChangeConflictsAsync(q, cancellationToken),
             GetTablesQuery q => (await GetTableNamesAsync(q.Schema, cancellationToken))
                 .OrderBy(name => name.Name, StringComparer.Ordinal)
                 .ToArray(),

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace AbcDw.Engine.SqlServer;
@@ -87,6 +88,11 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
             $"decimal({column.Precision ?? SqlColumnRules.DefaultPrecision}, {column.Scale ?? SqlColumnRules.DefaultScale})",
         _ => TypeName(column.DataKind, isIndexed),
     };
+
+    /// <summary>What makes a column of a table an identity column, with its seed and increment.</summary>
+    public static string IdentitySql(SqlColumn column) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"IDENTITY({column.IdentitySeed ?? SqlColumnRules.DefaultIdentitySeed}, {column.IdentityIncrement ?? SqlColumnRules.DefaultIdentityIncrement})");
 
     /// <summary>Maps a SQL Server system type name to a data kind.</summary>
     /// <param name="typeName">The system type name, for example <c>nvarchar</c>.</param>

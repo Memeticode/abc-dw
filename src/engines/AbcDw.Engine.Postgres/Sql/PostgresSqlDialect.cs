@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace AbcDw.Engine.Postgres;
@@ -77,6 +78,20 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
             $"numeric({column.Precision ?? SqlColumnRules.DefaultPrecision}, {column.Scale ?? SqlColumnRules.DefaultScale})",
         _ => TypeName(column.DataKind),
     };
+
+    /// <summary>What makes a column of a table an identity column, with its seed and increment.</summary>
+    /// <remarks>
+    /// ALWAYS makes PostgreSQL refuse a value given for the column. Left to itself, PostgreSQL
+    /// would not count below 1, or above -1 when counting down. So it is told the whole range
+    /// of the column's kind, which is where the other engines count.
+    /// </remarks>
+    public static string IdentitySql(SqlColumn column)
+    {
+        var (min, max) = SqlColumnRules.WholeNumberRange(column.DataKind);
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"GENERATED ALWAYS AS IDENTITY (START WITH {column.IdentitySeed ?? SqlColumnRules.DefaultIdentitySeed} INCREMENT BY {column.IdentityIncrement ?? SqlColumnRules.DefaultIdentityIncrement} MINVALUE {min} MAXVALUE {max})");
+    }
 
     /// <summary>Maps a PostgreSQL type name from <c>pg_type.typname</c> to a data kind.</summary>
     /// <param name="typeName">The type name as stored in the system catalog, for example <c>int4</c>.</param>

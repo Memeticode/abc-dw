@@ -4,10 +4,10 @@ namespace AbcDw;
 
 /// <summary>A column of a table, a view, or a function's result set.</summary>
 /// <remarks>
-/// <see cref="IsIdentity"/>, <see cref="MaxLength"/>, <see cref="Precision"/>, and
-/// <see cref="Scale"/> describe a column of a table. A column of a view or of a function's
-/// result set never has them: read from the database, they are left unset there.
-/// <see cref="SqlColumnRules"/> lists what is allowed.
+/// <see cref="IsIdentity"/>, <see cref="IdentitySeed"/>, <see cref="IdentityIncrement"/>,
+/// <see cref="MaxLength"/>, <see cref="Precision"/>, and <see cref="Scale"/> describe a column
+/// of a table. A column of a view or of a function's result set never has them: read from the
+/// database, they are left unset there. <see cref="SqlColumnRules"/> lists what is allowed.
 /// </remarks>
 public sealed class SqlColumn
 {
@@ -16,24 +16,41 @@ public sealed class SqlColumn
     public bool IsNullable { get; init; } = true;
 
     /// <summary>
-    /// True for an identity column, which the database fills in: each row added to the table
-    /// gets a whole number larger than the one before it.
+    /// True for an identity column, which the database fills in: the first row added to the
+    /// table gets the <see cref="IdentitySeed"/>, and each row after it gets a number that is
+    /// one <see cref="IdentityIncrement"/> further on.
     /// </summary>
     /// <remarks>
     /// <para>
     /// An identity column holds <see cref="SqlDataKind.Int16"/>, <see cref="SqlDataKind.Int32"/>,
     /// or <see cref="SqlDataKind.Int64"/> values and never allows null, whatever
     /// <see cref="IsNullable"/> says. A table can have one, and it can be the table's key. No
-    /// command can give it a value or change it, and <see cref="AlterTableCommand"/> cannot
-    /// add one to an existing table.
+    /// command can give it a value or change it. <see cref="AlterTableCommand"/> cannot add one
+    /// to an existing table, make an existing column one, or change its seed or increment.
     /// </para>
     /// <para>
-    /// The numbers go up but are not without gaps: a row that was not kept in the end still
-    /// used one up. They follow the order in which rows were added, not the order in which
-    /// the changes that added them were committed.
+    /// The numbers are not without gaps: a row that was not kept in the end still used one up.
+    /// They follow the order in which rows were added, not the order in which the changes that
+    /// added them were committed. Once the next number would be one the column's kind cannot
+    /// hold, no more rows can be added.
     /// </para>
     /// </remarks>
     public bool IsIdentity { get; init; }
+
+    /// <summary>
+    /// The number the first row gets in an identity column: any whole number the column's kind
+    /// holds. Left out, it is <see cref="SqlColumnRules.DefaultIdentitySeed"/>. Only an
+    /// identity column has one.
+    /// </summary>
+    public long? IdentitySeed { get; init; }
+
+    /// <summary>
+    /// How much further on each row's number is than that of the row before it, in an identity
+    /// column: any whole number the column's kind holds, other than 0. A negative one counts
+    /// down. Left out, it is <see cref="SqlColumnRules.DefaultIdentityIncrement"/>. Only an
+    /// identity column has one.
+    /// </summary>
+    public long? IdentityIncrement { get; init; }
 
     /// <summary>
     /// The most characters a <see cref="SqlDataKind.String"/> column holds, from 1 to
@@ -81,6 +98,8 @@ public sealed class SqlColumn
         DataKind = DataKind,
         IsNullable = IsNullable,
         IsIdentity = IsIdentity,
+        IdentitySeed = IdentitySeed,
+        IdentityIncrement = IdentityIncrement,
         MaxLength = maxLength,
         Precision = Precision,
         Scale = Scale,

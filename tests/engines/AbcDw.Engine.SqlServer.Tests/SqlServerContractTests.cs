@@ -37,6 +37,10 @@ public sealed class SqlServerIdentityColumnTests(SqlServerFixture sqlServer) : I
 
 public sealed class SqlServerColumnSizeTests(SqlServerFixture sqlServer) : ColumnSizeContractTests(sqlServer);
 
+public sealed class SqlServerColumnChangeTests(SqlServerFixture sqlServer) : ColumnChangeContractTests(sqlServer);
+
+public sealed class SqlServerColumnUseTests(SqlServerFixture sqlServer) : ColumnUseContractTests(sqlServer);
+
 public sealed class SqlServerBatchTests(SqlServerFixture sqlServer) : BatchContractTests(sqlServer);
 
 public sealed class SqlServerOpenBatchTests(SqlServerFixture sqlServer) : OpenBatchContractTests(sqlServer);
@@ -46,3 +50,5 @@ public sealed class SqlServerDialectTests(SqlServerFixture sqlServer) : DialectC
 public sealed class SqlServerContextTests(SqlServerFixture sqlServer) : ContextContractTests(sqlServer);
 
 public sealed class SqlServerReferenceDataTests(SqlServerFixture sqlServer) : ReferenceDataContractTests(sqlServer);
+
+public sealed class SqlServerReferenceColumnChangeTests(SqlServerFixture sqlServer) : ReferenceColumnChangeContractTests(sqlServer);

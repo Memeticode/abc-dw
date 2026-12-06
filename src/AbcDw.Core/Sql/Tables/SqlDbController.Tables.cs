@@ -1,6 +1,6 @@
 namespace AbcDw;
 
-// Creating, changing, and reading tables.
+// Creating and reading tables. Changing one is in SqlDbController.AlterTable.cs.
 public abstract partial class SqlDbController
 {
     /// <summary>A column as the system catalog describes it, before its type is mapped to a data kind.</summary>
@@ -8,6 +8,8 @@ public abstract partial class SqlDbController
     /// <param name="TypeName">The engine's name for the column's type.</param>
     /// <param name="IsNullable">Whether the column allows null.</param>
     /// <param name="IsIdentity">Whether the column is an identity column of a table.</param>
+    /// <param name="IdentitySeed">The number the first row got or gets, when the column is an identity column of a table.</param>
+    /// <param name="IdentityIncrement">How much further on each row's number is, when the column is an identity column of a table.</param>
     /// <param name="MaxLength">The most characters the column holds, when it is a table's text column with such a limit.</param>
     /// <param name="Precision">How many digits the column holds, when it is a table's decimal column with such a limit.</param>
     /// <param name="Scale">How many of those digits are after the decimal point.</param>
@@ -20,6 +22,8 @@ public abstract partial class SqlDbController
         string TypeName,
         bool IsNullable,
         bool IsIdentity = false,
+        long? IdentitySeed = null,
+        long? IdentityIncrement = null,
         int? MaxLength = null,
         int? Precision = null,
         int? Scale = null);
@@ -39,6 +43,8 @@ public abstract partial class SqlDbController
             DataKind = kind,
             IsNullable = column.IsNullable,
             IsIdentity = column.IsIdentity,
+            IdentitySeed = column.IsIdentity ? column.IdentitySeed : null,
+            IdentityIncrement = column.IsIdentity ? column.IdentityIncrement : null,
             MaxLength = kind is SqlDataKind.String ? column.MaxLength : null,
             Precision = kind is SqlDataKind.Decimal ? column.Precision : null,
             Scale = kind is SqlDataKind.Decimal ? column.Scale : null,
@@ -48,7 +54,7 @@ public abstract partial class SqlDbController
     /// <summary>
     /// The definition of one column inside CREATE TABLE: its quoted name, its type with the
     /// column's max length or precision and scale, whether it allows null, and whether it is
-    /// an identity column.
+    /// an identity column, with its seed and increment.
     /// </summary>
     /// <param name="column">
     /// The column. A text column that is part of the key, of an index's key, or of a foreign
@@ -59,15 +65,12 @@ public abstract partial class SqlDbController
     /// True when the column is part of the key, of an index's key, or of a foreign key. Some
     /// engines need such a column to have a bounded size, also when it does not hold text.
     /// </param>
+    /// <remarks>
+    /// An identity column counts within the whole range of its kind: it can start at any
+    /// number the kind holds and goes on, up or down, until the next number is one the kind
+    /// cannot hold.
+    /// </remarks>
     protected abstract string ColumnSql(SqlColumn column, bool isKey, bool isIndexed);
-
-    /// <summary>
-    /// The statements that add and drop columns of a table. An added column always allows null,
-    /// and has the max length or the precision and scale it asks for.
-    /// They are run together, so either every change is applied or none is.
-    /// </summary>
-    protected abstract IReadOnlyList<string> AlterTableSql(
-        SqlObjectName table, IReadOnlyList<SqlColumn> addColumns, IReadOnlyList<SqlColumnName> dropColumns);
 
     /// <summary>The tables of a schema, in any order. Empty when the schema does not exist.</summary>
     protected abstract Task<List<SqlObjectName>> GetTableNamesAsync(string schema, CancellationToken cancellationToken);
@@ -132,67 +135,6 @@ public abstract partial class SqlDbController
         var statements = new List<string> { $"CREATE TABLE {Quote(table.Name)} ({string.Join(", ", parts)})" };
         statements.AddRange(table.Indexes.Select(index => CreateIndexSql(table.Name, index)));
         return statements;
-    }
-
-    private async Task AlterTableAsync(AlterTableCommand command, CancellationToken cancellationToken)
-    {
-        if (command.AddColumns.Count == 0 && command.DropColumns.Count == 0)
-        {
-            return;
-        }
-
-        var label = Label(command.Table);
-        SqlColumnRules.CheckAdded(command.Table, command.AddColumns);
-        var table = await GetTableAsync(command.Table, cancellationToken)
-            ?? throw new InvalidOperationException($"Cannot alter table {label} because it does not exist.");
-        var existing = table.Columns.Select(column => column.Name).ToHashSet();
-
-        var repeated = command.AddColumns
-            .Where(column => existing.Contains(column.Name))
-            .Concat(command.AddColumns
-                .GroupBy(column => column.Name)
-                .Where(group => group.Count() > 1)
-                .Select(group => group.First()))
-            .ToList();
-        if (repeated.Count > 0)
-        {
-            throw new InvalidOperationException(
-                $"Cannot add columns to {label} that it already has or that are listed twice: " +
-                $"{string.Join(", ", repeated.Select(column => column.Name.Name))}.");
-        }
-
-        var missing = command.DropColumns.Where(column => !existing.Contains(column)).ToList();
-        if (missing.Count > 0)
-        {
-            throw new InvalidOperationException(
-                $"Cannot drop columns that {label} does not have: " +
-                $"{string.Join(", ", missing.Select(column => column.Name))}.");
-        }
-
-        var keys = command.DropColumns.Where(table.KeyColumns.Contains).ToList();
-        if (keys.Count > 0)
-        {
-            throw new InvalidOperationException(
-                $"Cannot drop key columns of {label}: {string.Join(", ", keys.Select(column => column.Name))}.");
-        }
-
-        // Engines disagree on what dropping such a column does: one refuses, another silently
-        // drops the index or foreign key with it. So it is refused everywhere.
-        var inUse = table.Indexes
-            .SelectMany(index => index.KeyColumns.Select(key => key.Column).Concat(index.IncludedColumns))
-            .Concat(table.ForeignKeys.SelectMany(foreignKey => foreignKey.Columns))
-            .ToHashSet();
-        var used = command.DropColumns.Where(inUse.Contains).ToList();
-        if (used.Count > 0)
-        {
-            throw new InvalidOperationException(
-                $"Cannot drop columns of {label} that an index or foreign key uses: " +
-                $"{string.Join(", ", used.Select(column => column.Name))}.");
-        }
-
-        await RunInTransactionAsync(
-            AlterTableSql(command.Table, command.AddColumns, command.DropColumns.Distinct().ToArray()),
-            cancellationToken);
     }
 
     protected async Task<SqlTable?> GetTableAsync(SqlObjectName name, CancellationToken cancellationToken)

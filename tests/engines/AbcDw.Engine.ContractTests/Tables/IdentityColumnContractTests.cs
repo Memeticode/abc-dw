@@ -47,6 +47,144 @@ public abstract class IdentityColumnContractTests(SqlEngineFixture engine) : Sql
         Assert.Equal(new[] { new SqlColumnName("event_id") }, table.KeyColumns);
     }
 
+    /// <summary>An events table whose <c>event_id</c> starts at a seed and goes on by an increment.</summary>
+    private async Task<SqlObjectName> CreateCountingAsync(SqlDataKind kind, long? seed, long? increment)
+    {
+        var name = new SqlObjectName("warehouse", Unique("events"));
+        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = name,
+            Columns =
+            [
+                new SqlColumn
+                {
+                    Name = new("event_id"),
+                    DataKind = kind,
+                    IsIdentity = true,
+                    IdentitySeed = seed,
+                    IdentityIncrement = increment,
+                },
+                new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String },
+            ],
+            KeyColumns = [new("event_id")],
+        }));
+        return name;
+    }
+
+    /// <summary>The numbers the rows of an events table were given, in the order the rows were added.</summary>
+    private async Task<long[]> NumbersAsync(SqlObjectName events, params string[] labels)
+    {
+        var rows = await RowsAsync(events, "event_id", "label");
+        var byLabel = rows.ToDictionary(row => (string)row[1]!, row => Convert.ToInt64(row[0]));
+        return labels.Select(label => byLabel[label]).ToArray();
+    }
+
+    [Theory]
+    [InlineData(SqlDataKind.Int32, 1000L, 5L)]
+    [InlineData(SqlDataKind.Int32, 0L, 1L)]
+    [InlineData(SqlDataKind.Int16, -5L, 2L)]
+    [InlineData(SqlDataKind.Int64, 10L, -3L)]
+    [InlineData(SqlDataKind.Int64, -9_000_000_000_000_000_000L, 4_000_000_000_000_000_000L)]
+    public async Task IdentityColumnStartsAtItsSeedAndGoesOnByItsIncrement(SqlDataKind kind, long seed, long increment)
+    {
+        var events = await CreateCountingAsync(kind, seed, increment);
+
+        // One row at a time, so the order in which the rows get their numbers is known.
+        await InsertLabelsAsync(events, "first");
+        await InsertLabelsAsync(events, "second");
+        await InsertLabelsAsync(events, "third");
+
+        Assert.Equal(
+            new[] { seed, seed + increment, seed + (2 * increment) },
+            await NumbersAsync(events, "first", "second", "third"));
+        var column = (await Controller.QueryAsync(new GetTableQuery(events)))!.Columns[0];
+        Assert.Equal((true, seed, increment), (column.IsIdentity, column.IdentitySeed, column.IdentityIncrement));
+    }
+
+    [Fact]
+    public async Task IdentityColumnWithNoSeedOrIncrementStartsAtOneAndGoesUpByOne()
+    {
+        var events = await CreateCountingAsync(SqlDataKind.Int64, null, null);
+        var fromTen = await CreateCountingAsync(SqlDataKind.Int32, 10, null);
+        var byTen = await CreateCountingAsync(SqlDataKind.Int32, null, 10);
+
+        foreach (var table in new[] { events, fromTen, byTen })
+        {
+            await InsertLabelsAsync(table, "first");
+            await InsertLabelsAsync(table, "second");
+        }
+
+        Assert.Equal(new[] { 1L, 2L }, await NumbersAsync(events, "first", "second"));
+        Assert.Equal(new[] { 10L, 11L }, await NumbersAsync(fromTen, "first", "second"));
+        Assert.Equal(new[] { 1L, 11L }, await NumbersAsync(byTen, "first", "second"));
+        var column = (await Controller.QueryAsync(new GetTableQuery(events)))!.Columns[0];
+        Assert.Equal((1L, 1L), (column.IdentitySeed, column.IdentityIncrement));
+    }
+
+    [Fact]
+    public async Task OnlyAnIdentityColumnReadsBackWithASeedAndAnIncrement()
+    {
+        var events = await CreateCountingAsync(SqlDataKind.Int32, 7, 3);
+        var view = new SqlObjectName("transform", Unique("v_events"));
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = view,
+            Definition = $"SELECT event_id, label FROM {events.Schema}.{events.Name}",
+        }));
+
+        var table = await Controller.QueryAsync(new GetTableQuery(events));
+        var read = await Controller.QueryAsync(new GetRowsQuery(view, 10));
+
+        Assert.Equal((null, null), (table!.Columns[1].IdentitySeed, table.Columns[1].IdentityIncrement));
+        Assert.All(read.Columns, column => Assert.Null(column.IdentitySeed));
+        Assert.All(read.Columns, column => Assert.Null(column.IdentityIncrement));
+    }
+
+    [Theory]
+    [InlineData(32000L, 500L)]
+    [InlineData(-32000L, -500L)]
+    public async Task IdentityColumnStopsWhenTheNextNumberIsOneItsKindCannotHold(long seed, long increment)
+    {
+        var events = await CreateCountingAsync(SqlDataKind.Int16, seed, increment);
+        await InsertLabelsAsync(events, "first");
+        await InsertLabelsAsync(events, "second");
+
+        await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() => InsertLabelsAsync(events, "third"));
+
+        Assert.Equal(new[] { seed, seed + increment }, await NumbersAsync(events, "first", "second"));
+        Assert.Equal(2, (await RowsAsync(events, "label")).Length);
+    }
+
+    [Theory]
+    [InlineData(SqlDataKind.Int16, 40000L, 1L)]
+    [InlineData(SqlDataKind.Int16, 1L, 40000L)]
+    [InlineData(SqlDataKind.Int32, 1L, 0L)]
+    [InlineData(SqlDataKind.Int32, -3_000_000_000L, 1L)]
+    public async Task SeedOrIncrementTheKindCannotHoldIsRejectedBeforeAnythingIsCreated(
+        SqlDataKind kind, long seed, long increment)
+    {
+        var name = new SqlObjectName("warehouse", Unique("events"));
+        var table = new SqlTable
+        {
+            Name = name,
+            Columns =
+            [
+                new SqlColumn
+                {
+                    Name = new("event_id"),
+                    DataKind = kind,
+                    IsIdentity = true,
+                    IdentitySeed = seed,
+                    IdentityIncrement = increment,
+                },
+            ],
+        };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Controller.ExecuteAsync(new CreateTableCommand(table)));
+
+        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(name, SqlObjectKind.Table)));
+    }
+
     [Fact]
     public async Task EachAddedRowGetsALargerNumber()
     {

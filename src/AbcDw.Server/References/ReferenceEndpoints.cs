@@ -13,7 +13,7 @@ namespace AbcDw.Server;
 /// <item><term>POST /references</term><description>Creates a reference. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /references/{id}</term><description>Reads a reference's columns and key.</description></item>
 /// <item><term>DELETE /references/{id}</term><description>Drops a reference and its history. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>POST /references/{id}/columns</term><description>Adds and drops columns. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /references/{id}/columns</term><description>Adds, drops, and changes columns. <c>?preview=true</c> shows what that would do, and what it would cost the history.</description></item>
 /// <item><term>GET /references/{id}/rows</term><description>Reads a page of rows, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c>.</description></item>
 /// <item><term>POST /references/{id}/rows</term><description>Adds rows.</description></item>
 /// <item><term>PUT /references/{id}/rows</term><description>Adds rows, or changes the rows whose key is already there.</description></item>
@@ -111,18 +111,26 @@ internal static class ReferenceEndpoints
 
         var add = (request.Add ?? []).Select(column => column.ToColumn()).ToArray();
         var drop = (request.Drop ?? []).Select(name => new SqlColumnName(name)).ToArray();
-        if (add.Length == 0 && drop.Length == 0)
+        var change = (request.Change ?? []).Select(column => column.ToChange()).ToArray();
+        if (add.Length == 0 && drop.Length == 0 && change.Length == 0)
         {
-            return ApiErrors.BadRequest("No columns to add or to drop were given.");
+            return ApiErrors.BadRequest("No columns to add, to drop, or to change were given.");
         }
 
         if (preview == true)
         {
-            var plan = await references.PlanAlterAsync(id, add, drop, context, cancellationToken);
-            return await PreviewAsync(plan, context, sql, cancellationToken);
+            // A preview shows the change as it would be made once the loss of history is
+            // accepted, and says what that loss is. Whether to accept it is for the user to say.
+            var loss = await references.GetHistoryLossAsync(id, change, context, cancellationToken);
+            var plan = await references.PlanAlterAsync(
+                id, add, drop, change, loseHistory: true, context, cancellationToken);
+            var warnings = loss
+                .Select(lost => $"{ReferenceDataController.DescribeHistoryLoss(lost)} and will be cleared from the history.")
+                .ToArray();
+            return await PreviewAsync(plan, context, sql, cancellationToken, warnings);
         }
 
-        await references.AlterAsync(id, add, drop, context, cancellationToken);
+        await references.AlterAsync(id, add, drop, change, request.LoseHistory, context, cancellationToken);
         var altered = await references.GetAsync(id, context, cancellationToken);
         return Results.Ok(ReferenceDto.From(altered!));
     }
@@ -147,10 +155,14 @@ internal static class ReferenceEndpoints
     }
 
     private static async Task<IResult> PreviewAsync(
-        BatchCommand plan, SqlContext context, ISqlDbController sql, CancellationToken cancellationToken)
+        BatchCommand plan,
+        SqlContext context,
+        ISqlDbController sql,
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? warnings = null)
     {
         var preview = await sql.QueryAsync(new PreviewBatchQuery(plan.Commands), context, cancellationToken);
-        return Results.Ok(PreviewDto.From(preview));
+        return Results.Ok(PreviewDto.From(preview, warnings));
     }
 
     // Rows

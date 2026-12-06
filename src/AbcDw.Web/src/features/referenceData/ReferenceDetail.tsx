@@ -2,7 +2,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../../api/client'
-import { dropReference, getReference, previewDropReference, queryKeys, type Reference } from '../../api/references'
+import {
+  dropReference,
+  getReference,
+  previewDropReference,
+  queryKeys,
+  shapeOf,
+  type Reference,
+} from '../../api/references'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { TrashIcon } from '../../components/icons'
 import { ChangesTab } from './ChangesTab'
@@ -55,7 +62,7 @@ function Loaded({ reference }: { reference: Reference }) {
 
   // The tabs remember choices that name columns, such as the sort and the filters. They
   // start afresh when the columns change, so that no choice names a column that is gone.
-  const shape = reference.columns.map((column) => column.name).join(',')
+  const shape = shapeOf(reference)
 
   return (
     <div className="detail">

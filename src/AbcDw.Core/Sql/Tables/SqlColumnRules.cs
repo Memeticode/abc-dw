@@ -2,9 +2,10 @@ namespace AbcDw;
 
 /// <summary>
 /// The rules every database engine applies to what a column of a table says about itself
-/// beyond its kind: whether it is an identity column, how long its text can be, and how many
-/// digits its numbers have. They make a table accepted or rejected the same way whichever
-/// engine creates it.
+/// beyond its kind: whether it is an identity column and how it counts, how long its text can
+/// be, and how many digits its numbers have. They make a table accepted or rejected the same
+/// way whichever engine creates it. <see cref="SqlColumnChangeRules"/> has the rules for
+/// changing a column that is already there.
 /// </summary>
 public static class SqlColumnRules
 {
@@ -25,6 +26,41 @@ public static class SqlColumnRules
 
     /// <summary>The scale of a decimal column that is created without one.</summary>
     public const int DefaultScale = 10;
+
+    /// <summary>The number the first row gets in an identity column that is created without a seed.</summary>
+    public const long DefaultIdentitySeed = 1;
+
+    /// <summary>
+    /// How much further on each row's number is in an identity column that is created without
+    /// an increment.
+    /// </summary>
+    public const long DefaultIdentityIncrement = 1;
+
+    /// <summary>Whether a column of the kind holds whole numbers, as an identity column must.</summary>
+    public static bool HoldsWholeNumbers(SqlDataKind kind) =>
+        kind is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64;
+
+    /// <summary>The smallest and the largest whole number a column of the kind holds.</summary>
+    /// <exception cref="ArgumentException">The kind does not hold whole numbers.</exception>
+    public static (long Min, long Max) WholeNumberRange(SqlDataKind kind) => kind switch
+    {
+        SqlDataKind.Int16 => (short.MinValue, short.MaxValue),
+        SqlDataKind.Int32 => (int.MinValue, int.MaxValue),
+        SqlDataKind.Int64 => (long.MinValue, long.MaxValue),
+        _ => throw new ArgumentException($"A column of {kind} values does not hold whole numbers."),
+    };
+
+    /// <summary>
+    /// A column's kind with its size, as it is written in messages: <c>String(20)</c>,
+    /// <c>Decimal(10, 2)</c>, <c>Int64</c>. A decimal column with no precision and scale is
+    /// shown with the ones it is created with.
+    /// </summary>
+    public static string KindAndSize(SqlColumn column) => column.DataKind switch
+    {
+        SqlDataKind.String when column.MaxLength is { } maxLength => $"String({maxLength})",
+        SqlDataKind.Decimal => $"Decimal({column.Precision ?? DefaultPrecision}, {column.Scale ?? DefaultScale})",
+        _ => column.DataKind.ToString(),
+    };
 
     /// <summary>Checks the columns of a table that is about to be created.</summary>
     /// <exception cref="ArgumentException">
@@ -71,23 +107,18 @@ public static class SqlColumnRules
 
     /// <summary>Checks what one column of a table says about itself.</summary>
     /// <exception cref="ArgumentException">
-    /// An identity column does not hold whole numbers; a max length is given to a column that
-    /// does not hold text, or is not from 1 to <see cref="LongestMaxLength"/>; a precision is
-    /// given without a scale or a scale without a precision, either is given to a column that
-    /// does not hold decimal numbers, the precision is not from 1 to <see cref="MaxPrecision"/>,
-    /// or the scale is not from 0 to the precision.
+    /// An identity column does not hold whole numbers, its seed is not a number its kind holds,
+    /// or its increment is 0 or not a number its kind holds; a seed or an increment is given to
+    /// a column that is not an identity column; a max length is given to a column that does
+    /// not hold text, or is not from 1 to <see cref="LongestMaxLength"/>; a precision is given
+    /// without a scale or a scale without a precision, either is given to a column that does
+    /// not hold decimal numbers, the precision is not from 1 to <see cref="MaxPrecision"/>, or
+    /// the scale is not from 0 to the precision.
     /// </exception>
     public static void CheckColumn(SqlObjectName table, SqlColumn column)
     {
         var label = $"Column '{column.Name.Name}' of {Label(table)}";
-
-        if (column.IsIdentity
-            && column.DataKind is not (SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64))
-        {
-            throw new ArgumentException(
-                $"{label} cannot be an identity column because it holds {column.DataKind} values. " +
-                "Only a column of whole numbers can.");
-        }
+        CheckIdentity(label, column);
 
         if (column.MaxLength is { } maxLength)
         {
@@ -136,6 +167,47 @@ public static class SqlColumnRules
         }
     }
 
+    /// <summary>Checks what a column says about being an identity column.</summary>
+    /// <remarks>
+    /// Every engine counts within the whole range of the column's kind and refuses an
+    /// increment that the kind cannot hold, so the seed and the increment are held to that range.
+    /// </remarks>
+    private static void CheckIdentity(string label, SqlColumn column)
+    {
+        if (!column.IsIdentity)
+        {
+            if (column.IdentitySeed is not null || column.IdentityIncrement is not null)
+            {
+                throw new ArgumentException(
+                    $"{label} cannot have an identity seed or increment because it is not an identity column.");
+            }
+
+            return;
+        }
+
+        if (!HoldsWholeNumbers(column.DataKind))
+        {
+            throw new ArgumentException(
+                $"{label} cannot be an identity column because it holds {column.DataKind} values. " +
+                "Only a column of whole numbers can.");
+        }
+
+        var (min, max) = WholeNumberRange(column.DataKind);
+        if (column.IdentitySeed is { } seed && (seed < min || seed > max))
+        {
+            throw new ArgumentException(
+                $"{label} has an identity seed of {seed}. A column of {column.DataKind} values holds " +
+                $"whole numbers from {min} to {max}.");
+        }
+
+        if (column.IdentityIncrement is { } increment && (increment == 0 || increment < min || increment > max))
+        {
+            throw new ArgumentException(
+                $"{label} has an identity increment of {increment}. It must be a whole number from " +
+                $"{min} to {max}, other than 0.");
+        }
+    }
+
     /// <summary>
     /// Checks that no text column of a table's key, of its indexes' keys, or of its foreign
     /// keys is given a max length over <see cref="MaxIndexedLength"/>.
@@ -148,15 +220,25 @@ public static class SqlColumnRules
     public static void CheckIndexedSizes(SqlTable table)
     {
         var indexed = IndexedColumns(table);
-        foreach (var column in table.Columns)
+        foreach (var column in table.Columns.Where(column => indexed.Contains(column.Name)))
         {
-            if (column.MaxLength > MaxIndexedLength && indexed.Contains(column.Name))
-            {
-                throw new ArgumentException(
-                    $"Column '{column.Name.Name}' of {Label(table.Name)} holds up to {column.MaxLength} " +
-                    "characters, but it is part of the table's key, of an index's key, or of a foreign key, " +
-                    $"where a text column can hold at most {MaxIndexedLength}.");
-            }
+            CheckIndexedSize(table.Name, column);
+        }
+    }
+
+    /// <summary>
+    /// Checks that a text column that is part of its table's key, of an index's key, or of a
+    /// foreign key is not given a max length over <see cref="MaxIndexedLength"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">The column is given a longer max length.</exception>
+    public static void CheckIndexedSize(SqlObjectName table, SqlColumn column)
+    {
+        if (column.MaxLength > MaxIndexedLength)
+        {
+            throw new ArgumentException(
+                $"Column '{column.Name.Name}' of {Label(table)} holds up to {column.MaxLength} " +
+                "characters, but it is part of the table's key, of an index's key, or of a foreign key, " +
+                $"where a text column can hold at most {MaxIndexedLength}.");
         }
     }
 

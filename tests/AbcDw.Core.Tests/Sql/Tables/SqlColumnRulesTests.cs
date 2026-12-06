@@ -280,4 +280,101 @@ public sealed class SqlColumnRulesTests
         Assert.Equal(SqlColumnRules.MaxIndexedLength, MaxLengthOf(sized, "loop_a"));
         Assert.Equal(SqlColumnRules.MaxIndexedLength, MaxLengthOf(sized, "loop_b"));
     }
+
+    // Where an identity column starts and how it goes on
+
+    private static SqlColumn Counting(SqlDataKind kind, long? seed, long? increment) => new()
+    {
+        Name = new("event_id"),
+        DataKind = kind,
+        IsIdentity = true,
+        IdentitySeed = seed,
+        IdentityIncrement = increment,
+    };
+
+    [Theory]
+    [InlineData(SqlDataKind.Int16, -32768L, 32767L)]
+    [InlineData(SqlDataKind.Int16, 32767L, -32768L)]
+    [InlineData(SqlDataKind.Int32, 1000L, 5L)]
+    [InlineData(SqlDataKind.Int32, 0L, 1L)]
+    [InlineData(SqlDataKind.Int64, long.MinValue, long.MaxValue)]
+    [InlineData(SqlDataKind.Int64, 10L, -3L)]
+    public void IdentityColumnCanStartAndGoOnByAnyNumberItsKindHolds(SqlDataKind kind, long seed, long increment)
+    {
+        SqlColumnRules.Check(Table(Counting(kind, seed, increment)));
+    }
+
+    [Fact]
+    public void SeedAndIncrementCanEachBeLeftOut()
+    {
+        SqlColumnRules.Check(Table(Counting(SqlDataKind.Int32, 1000, null)));
+        SqlColumnRules.Check(Table(Counting(SqlDataKind.Int32, null, 10)));
+
+        Assert.Equal(1, SqlColumnRules.DefaultIdentitySeed);
+        Assert.Equal(1, SqlColumnRules.DefaultIdentityIncrement);
+    }
+
+    [Theory]
+    [InlineData(SqlDataKind.Int16, 32768L)]
+    [InlineData(SqlDataKind.Int16, -32769L)]
+    [InlineData(SqlDataKind.Int32, 2147483648L)]
+    [InlineData(SqlDataKind.Int32, long.MinValue)]
+    public void SeedTheKindCannotHoldIsRejected(SqlDataKind kind, long seed)
+    {
+        var error = Assert.Throws<ArgumentException>(() => SqlColumnRules.Check(Table(Counting(kind, seed, null))));
+
+        Assert.Contains("identity seed", error.Message);
+    }
+
+    [Theory]
+    [InlineData(SqlDataKind.Int16, 0L)]
+    [InlineData(SqlDataKind.Int64, 0L)]
+    [InlineData(SqlDataKind.Int16, 40000L)]
+    [InlineData(SqlDataKind.Int16, -32769L)]
+    [InlineData(SqlDataKind.Int32, -2147483649L)]
+    public void IncrementThatIsZeroOrThatTheKindCannotHoldIsRejected(SqlDataKind kind, long increment)
+    {
+        var error = Assert.Throws<ArgumentException>(() => SqlColumnRules.Check(Table(Counting(kind, null, increment))));
+
+        Assert.Contains("identity increment", error.Message);
+    }
+
+    [Fact]
+    public void SeedOrIncrementOnAColumnThatIsNotAnIdentityColumnIsRejected()
+    {
+        Assert.Throws<ArgumentException>(() => SqlColumnRules.Check(Table(
+            new SqlColumn { Name = new("number"), DataKind = SqlDataKind.Int64, IdentitySeed = 1 })));
+        Assert.Throws<ArgumentException>(() => SqlColumnRules.Check(Table(
+            new SqlColumn { Name = new("number"), DataKind = SqlDataKind.Int64, IdentityIncrement = 1 })));
+    }
+
+    [Theory]
+    [InlineData(SqlDataKind.Int16, short.MinValue, short.MaxValue)]
+    [InlineData(SqlDataKind.Int32, int.MinValue, int.MaxValue)]
+    [InlineData(SqlDataKind.Int64, long.MinValue, long.MaxValue)]
+    public void WholeNumberKindsHaveTheRangeOfTheirNetType(SqlDataKind kind, long min, long max)
+    {
+        Assert.True(SqlColumnRules.HoldsWholeNumbers(kind));
+        Assert.Equal((min, max), SqlColumnRules.WholeNumberRange(kind));
+    }
+
+    [Fact]
+    public void KindsThatDoNotHoldWholeNumbersHaveNoRange()
+    {
+        Assert.False(SqlColumnRules.HoldsWholeNumbers(SqlDataKind.Decimal));
+        Assert.Throws<ArgumentException>(() => SqlColumnRules.WholeNumberRange(SqlDataKind.Decimal));
+    }
+
+    [Fact]
+    public void KindAndSizeAreWrittenAsOne()
+    {
+        Assert.Equal("String(20)", SqlColumnRules.KindAndSize(Text("code", 20)));
+        Assert.Equal("String", SqlColumnRules.KindAndSize(Text("notes")));
+        Assert.Equal("Decimal(10, 2)", SqlColumnRules.KindAndSize(
+            new SqlColumn { Name = new("price"), DataKind = SqlDataKind.Decimal, Precision = 10, Scale = 2 }));
+        // A decimal column with no precision and scale is created with these.
+        Assert.Equal("Decimal(38, 10)", SqlColumnRules.KindAndSize(
+            new SqlColumn { Name = new("rate"), DataKind = SqlDataKind.Decimal }));
+        Assert.Equal("Int64", SqlColumnRules.KindAndSize(Identity("event_id")));
+    }
 }

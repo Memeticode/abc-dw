@@ -46,9 +46,9 @@ public sealed class ReferenceData
     /// <see cref="ReferenceDataAudit.ColumnPrefix"/>.
     /// </summary>
     /// <remarks>
-    /// A column can be an identity column, which the database fills in, and can be given a
-    /// max length or a precision and scale, as <see cref="SqlColumn"/> describes. The audit
-    /// table's copy of a column has the same size.
+    /// A column can be an identity column, which the database fills in from a seed and by an
+    /// increment, and can be given a max length or a precision and scale, as
+    /// <see cref="SqlColumn"/> describes. The audit table's copy of a column has the same size.
     /// </remarks>
     public required IReadOnlyList<SqlColumn> Columns { get; init; }
 
