@@ -2,6 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router'
 import { ApiError } from './api/client'
 import { EmptyState } from './components/Feedback'
+import { AdministrationPage } from './features/administration/AdministrationPage'
+import { DataSourcesPage } from './features/dataSources/DataSourcesPage'
+import { DataTransformationPage } from './features/dataTransformation/DataTransformationPage'
+import { OntologyPage } from './features/ontology/OntologyPage'
 import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
 import { ReferenceDetail } from './features/referenceData/ReferenceDetail'
 import { FeatureNav } from './shell/FeatureNav'
@@ -31,6 +35,10 @@ export function App() {
           <main className="app-main">
             <Routes>
               <Route index element={<Navigate to="/reference-data" replace />} />
+              <Route path="administration" element={<AdministrationPage />} />
+              <Route path="ontology" element={<OntologyPage />} />
+              <Route path="data-sources" element={<DataSourcesPage />} />
+              <Route path="data-transformation" element={<DataTransformationPage />} />
               <Route path="reference-data" element={<ReferenceDataPage />}>
                 <Route
                   index

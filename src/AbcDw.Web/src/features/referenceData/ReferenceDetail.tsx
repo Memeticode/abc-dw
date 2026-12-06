@@ -68,7 +68,7 @@ function Loaded({ reference }: { reference: Reference }) {
     <div className="detail">
       <header className="detail-header">
         <div>
-          <h1 className="mono">{reference.id}</h1>
+          <h2 className="mono">{reference.id}</h2>
           <p className="muted">
             {reference.columns.length} {reference.columns.length === 1 ? 'column' : 'columns'} · keyed on{' '}
             {reference.keyColumns.join(', ')} · table <span className="mono">reference.{reference.id}</span>

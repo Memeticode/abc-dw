@@ -194,12 +194,70 @@ a {
   overflow: hidden;
 }
 
+/* The page of a feature: its header, and under it whatever the feature shows. */
+
+.feature {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: auto;
+}
+
+.feature-header {
+  flex: none;
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.feature-header h1 {
+  font-size: 20px;
+}
+
+.feature-header p {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+/* The body of a feature that is not built yet: a panel for each part planned for it. */
+
+.planned-body {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 12px;
+  padding: 16px 20px;
+}
+
+.planned-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.planned-parts li {
+  padding: 14px 16px;
+}
+
+.planned-parts h2 {
+  font-size: 14px;
+}
+
+.planned-parts p {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
 /* A feature with a list on the left and the chosen item beside it. */
 
 .split {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
-  height: 100%;
+  flex: 1;
+  min-height: 0;
 }
 
 .split-main {
@@ -224,7 +282,7 @@ a {
   padding: 14px 14px 10px;
 }
 
-.list-pane-header h1 {
+.list-pane-header h2 {
   font-size: 15px;
 }
 
@@ -307,8 +365,8 @@ a {
   padding: 16px 20px 12px;
 }
 
-.detail-header h1 {
-  font-size: 20px;
+.detail-header h2 {
+  font-size: 17px;
   overflow-wrap: anywhere;
 }
 
@@ -1184,9 +1242,18 @@ textarea:disabled {
   }
 
   .feature-nav .brand,
-  .feature-nav a span,
   .nav-user span {
     display: none;
+  }
+
+  /* The label of a feature is out of sight, but still there to be read out. */
+  .feature-nav a span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .feature-nav a,

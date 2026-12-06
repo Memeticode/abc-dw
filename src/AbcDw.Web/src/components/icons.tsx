@@ -22,10 +22,42 @@ function Icon({ children, size = 16 }: { children: ReactNode; size?: number }) {
   )
 }
 
+export const SlidersIcon = () => (
+  <Icon>
+    <path d="M2 4.5h6.5M12 4.5h2M2 11.5h2M7.5 11.5H14" />
+    <circle cx="10.25" cy="4.5" r="1.75" />
+    <circle cx="5.75" cy="11.5" r="1.75" />
+  </Icon>
+)
+
+export const HierarchyIcon = () => (
+  <Icon>
+    <circle cx="8" cy="3.75" r="1.75" />
+    <circle cx="3.75" cy="12.25" r="1.75" />
+    <circle cx="12.25" cy="12.25" r="1.75" />
+    <path d="M7.22 5.31 4.53 10.69M8.78 5.31l2.69 5.38" />
+  </Icon>
+)
+
+export const FlowIcon = () => (
+  <Icon>
+    <rect x="2" y="2" width="5" height="4.5" rx="1" />
+    <rect x="9" y="9.5" width="5" height="4.5" rx="1" />
+    <path d="M4.5 6.5v3.75a1.5 1.5 0 0 0 1.5 1.5h3" />
+  </Icon>
+)
+
 export const TableIcon = () => (
   <Icon>
     <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
     <path d="M2 6.5h12M2 10h12M6.5 6.5v7" />
+  </Icon>
+)
+
+export const DatabaseIcon = () => (
+  <Icon>
+    <ellipse cx="8" cy="4" rx="5" ry="2" />
+    <path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.24 2 5 2s5-.9 5-2" />
   </Icon>
 )
 
