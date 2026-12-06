@@ -124,28 +124,46 @@ a {
 
 .app {
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   height: 100%;
 }
 
 .feature-nav {
   display: flex;
   flex-direction: column;
+  width: 208px;
+  overflow: hidden;
+  transition: width 0.2s ease;
   padding: 12px 8px;
   background: var(--nav-bg);
   color: var(--nav-text);
 }
 
 .feature-nav .brand {
-  padding: 6px 10px 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
   color: #ffffff;
+  font: inherit;
   font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.01em;
+  cursor: pointer;
+}
+
+.feature-nav .brand:hover {
+  background: var(--nav-hover);
 }
 
 .feature-nav ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0;
   padding: 0;
@@ -185,7 +203,44 @@ a {
   padding: 12px 10px 4px;
   border-top: 1px solid var(--nav-border);
   font-size: 12px;
-  overflow-wrap: anywhere;
+}
+
+/* The name stays on one line, so the navigation sliding in or out never changes its height. */
+.nav-user span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+ * Collapsed, the feature navigation slides in to its icons. The icons stay where they are and
+ * the labels are cut off at the edge, so a label is out of sight but still there to be read out.
+ */
+
+.feature-nav a,
+.feature-nav .brand,
+.nav-user {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.feature-nav span {
+  transition: opacity 0.2s ease;
+}
+
+.feature-nav.collapsed {
+  width: 52px;
+}
+
+.feature-nav.collapsed span {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feature-nav,
+  .feature-nav span {
+    transition: none;
+  }
 }
 
 .app-main {
@@ -1234,33 +1289,7 @@ textarea:disabled {
   max-width: 44ch;
 }
 
-/* On a narrow window the feature navigation shrinks to its icons. */
-
 @media (max-width: 900px) {
-  .app {
-    grid-template-columns: 52px minmax(0, 1fr);
-  }
-
-  .feature-nav .brand,
-  .nav-user span {
-    display: none;
-  }
-
-  /* The label of a feature is out of sight, but still there to be read out. */
-  .feature-nav a span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .feature-nav a,
-  .nav-user {
-    justify-content: center;
-  }
-
   .split {
     grid-template-columns: 200px minmax(0, 1fr);
   }

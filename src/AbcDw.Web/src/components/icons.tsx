@@ -22,6 +22,12 @@ function Icon({ children, size = 16 }: { children: ReactNode; size?: number }) {
   )
 }
 
+export const HomeIcon = () => (
+  <Icon>
+    <path d="M2.5 7.5 8 2.5l5.5 5M4 6.5v7h8v-7M6.75 13.5V10h2.5v3.5" />
+  </Icon>
+)
+
 export const SlidersIcon = () => (
   <Icon>
     <path d="M2 4.5h6.5M12 4.5h2M2 11.5h2M7.5 11.5H14" />
