@@ -20,11 +20,12 @@ public sealed partial class PostgresSqlDbController : SqlDbController, IAsyncDis
         // so the reset that does this is never turned off.
         var settings = new NpgsqlConnectionStringBuilder(connectionString) { NoResetOnClose = false };
         _dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+        Connection = Describe(settings);
     }
 
     public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
 
-    protected override string EngineName => "PostgreSQL";
+    public override string EngineName => "PostgreSQL";
 
     public override ISqlDialect Dialect { get; } = new PostgresSqlDialect();
 

@@ -10,9 +10,9 @@ import {
   type DataKind,
   type Reference,
 } from '../../api/references'
+import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { KeyIcon, PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import { ColumnSizeFields } from './ColumnSizeFields'
-import { ConfirmChangeDialog } from './ConfirmChangeDialog'
 import { EditColumnDialog } from './EditColumnDialog'
 import { describeAlteration, describeKind, noSize, sizeToSend } from './values'
 
@@ -162,6 +162,8 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
           }
           confirmLabel={added ? 'Add column' : altered ? 'Change column' : 'Drop column'}
           confirmWithWarningsLabel="Change column and lose this history"
+          warningsTitle="Some history will be lost."
+          warningsNote="The recorded changes stay. Only these values go, and they cannot be brought back."
           danger={!added && !altered}
           preview={() => previewColumnChange(reference.id, change)}
           // History is only given up once the user has been shown what would be lost.

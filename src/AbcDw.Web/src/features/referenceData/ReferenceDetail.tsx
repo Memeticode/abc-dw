@@ -10,11 +10,11 @@ import {
   shapeOf,
   type Reference,
 } from '../../api/references'
+import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { TrashIcon } from '../../components/icons'
 import { ChangesTab } from './ChangesTab'
 import { ColumnsTab } from './ColumnsTab'
-import { ConfirmChangeDialog } from './ConfirmChangeDialog'
 import { RowsTab } from './RowsTab'
 
 const tabs = [

@@ -44,6 +44,12 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     /// </summary>
     public abstract Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table);
 
+    /// <summary>
+    /// Creates a controller of this engine whose settings name a server that is not there, and
+    /// that gives up within a few seconds. The caller disposes it.
+    /// </summary>
+    public abstract ISqlDbController CreateUnreachableController();
+
     /// <summary>How a routine body refers to one of its parameters, for example <c>@name</c>.</summary>
     public abstract string ParameterReference(string parameterName);
 

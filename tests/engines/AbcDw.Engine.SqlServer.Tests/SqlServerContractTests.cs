@@ -52,3 +52,7 @@ public sealed class SqlServerContextTests(SqlServerFixture sqlServer) : ContextC
 public sealed class SqlServerReferenceDataTests(SqlServerFixture sqlServer) : ReferenceDataContractTests(sqlServer);
 
 public sealed class SqlServerReferenceColumnChangeTests(SqlServerFixture sqlServer) : ReferenceColumnChangeContractTests(sqlServer);
+
+public sealed class SqlServerConnectionTests(SqlServerFixture sqlServer) : ConnectionContractTests(sqlServer);
+
+public sealed class SqlServerDatabaseTests(SqlServerFixture sqlServer) : DatabaseContractTests(sqlServer);

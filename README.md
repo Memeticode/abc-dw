@@ -1,96 +1,251 @@
 # AbcDw
 
-AbcDw is an all-in-one, self-hosted data warehouse with a business ontology and a semantic mapping layer. Its goal is to let an analyst start with a concept such as **Sales Order**, read its definition, find the table and key that represent an order, and see when the data was last refreshed.
+AbcDw is a self-hosted data warehouse platform that combines SQL-based data integration and transformation with a business ontology and a semantic mapping layer.
+
+Its goal is to make enterprise data accessible and understandable to engineers, analysts, applications, and AI agents. A consumer should be able to start with a business concept such as **Sales Order**, understand its definition, discover the data that represents it, and determine when that data was refreshed.
+
+AbcDw is designed around relational databases and native SQL rather than a proprietary transformation language. It targets PostgreSQL and SQL Server 2025 or later.
+
+> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. The data source abstraction, full transformation lifecycle, semantic query workflow, and refresh orchestration remain roadmap items unless otherwise noted.
 
 ## Architecture
 
-Each deployment uses two databases on one engine, either PostgreSQL or SQL Server 2025 or later. A planned ASP.NET Core host will serve the web UI and API, resolve catalog mappings, and run warehouse refreshes.
+A deployment uses one database on the selected engine, managed by an ASP.NET Core host that provides an API and web interface. The schemas of the database fall into two groups:
 
-The `AbcDw.Core` project holds the catalog definitions, the data transformation model, and the shared SQL commands and queries. [AbcDw repository](https://github.com/Memeticode/abc-dw)
+| Schema group | Responsibility |
+| --- | --- |
+| Warehouse | Source relations, transformation definitions, published warehouse data, and reference data. |
+| Catalog | Business ontology, semantic mappings, and planned source registration and operational metadata. |
+
+Both groups share one database so that a change touching both is a single transaction: registering a dataset, for example, records it in the catalog and creates its view in the warehouse, and either both happen or neither does. One backup also holds the catalog and the data it describes in the same state, and a SQL user can join the two on either engine. Access can still be granted separately for each group, schema by schema.
 
 ```mermaid
 flowchart TD
-    Clients["Web UI and CLI"] -->|request Sales Order members| Host["AbcDw host"]
-    subgraph Catalog["AbcDwCatalog"]
-        Ontology["ontology schema"]
-        Mapping["mapping schema"]
-        Mapping -->|references| Ontology
+    External["External systems and existing relations"] --> Sources
+    subgraph Database["AbcDw database"]
+        subgraph Data["Warehouse schemas"]
+            Sources["source_* — managed source views"] --> Transform["transform — SQL input views and procedures"]
+            Reference["reference — shared lookup data"] --> Transform
+            Transform -->|Refresh| Warehouse["warehouse — persisted output tables"]
+            Reference -.->|Foreign key references| Warehouse
+        end
+        subgraph Catalog["Catalog schemas"]
+            Ontology["ontology — populations, relations, rules"]
+            Mapping["mapping — semantic bindings"] --> Ontology
+            Registry["data_source_registry — source registration, planned"]
+            Operations["Operational metadata — planned"]
+        end
     end
-    Host -->|1. Find Sales Order| Ontology
-    Host -->|2. Look up its mapping| Mapping
-    Mapping -->|transformation ID and member key| Host
-    subgraph WarehouseDb["AbcDwData"]
-        Transform["transform schema"]
-        Warehouse["warehouse schema"]
-        Reference["reference schema"]
-        Transform -->|materializes into| Warehouse
-        Transform -->|reads lookup values| Reference
-        Warehouse -.->|can reference by foreign key| Reference
-    end
-    Host -->|inspects input views| Transform
-    Host -->|3. Query the mapped output table| Warehouse
+    Registry -.-> Sources
+    Mapping -.-> Warehouse
+    Host["AbcDw host — API and orchestration"] --> Database
+    Consumers["Web UI, analysts, applications, AI agents"] --> Host
 ```
 
-| Database | Responsibility |
-| --- | --- |
-| `AbcDwCatalog` | The `ontology` schema defines populations, relations, and rules. Population subset relationships form a directed acyclic graph (DAG). The `mapping` schema connects these definitions to warehouse data through transformation IDs, member keys, relation endpoint keys, and rule validation views. |
-| `AbcDwData` | The `transform` schema holds input views and maintenance procedures. The `warehouse` schema holds published tables and validation functions. The `reference` schema holds shared lookup tables such as `reference.currencies`. |
+### Warehouse schemas
 
-For example, when a consumer asks for **Sales Order** members, the host looks up the population in `ontology` and reads its binding from `mapping`. The binding identifies the `sales_orders` transformation and its `order_id` member key. The host resolves the transformation to its published output table, queries that table on the warehouse connection, and returns the order IDs to the consumer.
+| Schema | Purpose |
+| --- | --- |
+| `source_<id>` | Planned managed views exposing registered source datasets, one schema per source. |
+| `transform` | Native SQL input views and supporting procedures for creating, loading, and deleting transformation outputs. |
+| `warehouse` | Persisted transformation outputs and validation functions. |
+| `reference` | Shared, managed reference tables, such as currencies and other controlled lookup values. |
+
+### Catalog schemas
+
+The `ontology` schema defines business populations, relations, and rules. Population subset relationships form a directed acyclic graph (DAG), allowing concepts to have multiple parents.
+
+The `mapping` schema binds these definitions to warehouse data, using transformation identifiers, member keys, relation endpoint keys, and rule-validation views. The catalog describes what the data means; the warehouse stores the data that represents those meanings.
+
+The `data_source_registry` schema is planned to record the registered data sources, their datasets, and the columns of each dataset.
+
+## Data source abstraction
+
+**Normalize access to data before normalizing the data itself.**
+
+AbcDw will expose heterogeneous source datasets through a consistent relational interface in the AbcDw database. A transformation should be able to name a registered source view without knowing whether its backing data is local, federated, or ingested.
+
+The abstraction is engine-neutral. PostgreSQL foreign tables and SQL Server linked-server objects are possible backing mechanisms, not the public contract.
+
+### Conceptual model
+
+| Concept | Responsibility |
+| --- | --- |
+| Data source type | Describes a supported source technology and its connector capabilities. |
+| Data source | A configured instance of a source system or collection of existing relations. |
+| Source dataset | A registered dataset with a stable ID and explicitly defined columns using AbcDw data kinds. |
+| Source relation | An AbcDw-managed SQL view that implements the registered dataset's contract. |
+| Backing relation | The underlying table, view, foreign table, synonym, or other queryable object supplying the data. |
+
+The planned naming convention is `source_<source_id>.<dataset_id>`. A dataset ID is assigned at registration and remains independent of the original object's name or location.
+
+```text
+Existing relation / Remote source / Ingested table
+                      |
+                      v
+             Managed source view
+           source_erp.customers
+                      |
+                      v
+            Transformation view
+        transform.v_input_customers
+                      |
+                 Refresh/load
+                      |
+                      v
+              warehouse.customers
+```
+
+### Stable, typed source contract
+
+Each registered dataset exposes one managed view with explicit column names and types. AbcDw owns this contract and maps its data kinds to the warehouse engine's native types. Connector-specific representations must be normalized or rejected when they cannot preserve the registered semantics.
+
+A dataset has one active backing mechanism at a time. The mechanism can be replaced without changing downstream transformations when the source view's contract remains compatible. The view must remain the stable dependency target; replacing a foreign table by name alone is not sufficient to preserve PostgreSQL view dependencies.
+
+Schema drift is to be detected and reported, not silently applied. Proposed changes should identify affected transformations and require explicit approval. Compatibility checks must cover both the exposed SQL types and the meaning of the data, including precision and time-zone semantics where applicable.
+
+### Access mechanisms
+
+| Mechanism | How data is exposed | Additional source copy created by AbcDw? |
+| --- | --- | --- |
+| Direct registration | A managed view over an already-queryable relation. | No |
+| Federation | A managed view over a remote-access object such as a foreign table or synonym. | No |
+| Physical ingestion | A managed view over a locally stored copy populated by a connector. | Yes |
+
+Direct registration is the first planned implementation. It works with both warehouse engines and allows organizations to use their own data acquisition and connectivity infrastructure.
+
+For example, if `erp.customers` already exists and is accessible from the AbcDw database, registration would provision a view conceptually equivalent to:
+
+```sql
+CREATE VIEW source_erp.customers AS
+SELECT
+    customer_id,
+    customer_name,
+    created_at
+FROM erp.customers;
+```
+
+In practice, AbcDw would generate explicit type conversions where necessary to enforce the registered contract. Registration stores metadata and creates a view, in one transaction; it does not duplicate the underlying rows. A subsequent transformation may separately persist its output in `warehouse`.
+
+### Connector lifecycle and capabilities
+
+The proposed minimum connector contract covers connection testing, dataset and column discovery, source relation provisioning, and removal of connector-managed objects. Direct registration requires no separate remote credentials. Ingesting connectors additionally support refresh operations.
+
+Each connector declares its supported warehouse engines, access modes, and required database-side dependencies. Non-secret configuration belongs in the catalog. Federated credentials are provisioned to the database engine rather than duplicated in AbcDw's catalog; host-managed ingestion uses named secrets in deployment configuration. Removing a registration must not delete externally owned source data.
+
+The initial connector sequence is:
+
+1. Direct registration of existing relations.
+2. PostgreSQL federation using `postgres_fdw`.
+3. SQL Server connectivity, including native linked-server access on SQL Server and evaluation of `tds_fdw` on PostgreSQL.
+4. File-based ingestion and subsequent host-managed connectors for sources that cannot be queried live.
+
+A custom PostgreSQL container image is anticipated for optional connector extensions and dependencies. It is not intended to be a prerequisite for direct registration or deployments that already provide the necessary capabilities. Connector availability depends on the actual database deployment.
 
 ## Transformations and refresh
 
-Engineers author input views in native SQL. All six SQL object names derive from a stable transformation ID. The optional name supplies its display label. For ID `sales_orders`, the load procedure `transform.up_load_sales_orders` materializes `transform.v_input_sales_orders` into `warehouse.sales_orders`. The procedures `transform.up_create_sales_orders` and `transform.up_delete_sales_orders` create and drop that table. The function `warehouse.fn_validate_sales_orders` validates it. AbcDw can inspect SQL metadata to find the objects a view reads directly.
+Engineers define transformation inputs in native SQL. Each transformation has a stable identifier from which its managed database object names are derived.
 
-```mermaid
-flowchart TD
-    Source["ERP remote source"] --> Import["Import orders transformation"]
-    Import --> Orders["Sales orders transformation"]
-    Import --> Customers["Customer activity transformation"]
-```
+For example, the `sales_orders` transformation uses:
 
-The import design uses linked servers on SQL Server or foreign tables on PostgreSQL. The planned refresh worker will run transformations in dependency order. If an import fails, it will record the failure and skip dependent refreshes so consumers can still read the last published data.
-
-## Who uses it
-
-| Role | What they do |
+| Object | Purpose |
 | --- | --- |
-| **System Administrator** | Select the engine, configure database connections and import sources, and assign access. |
-| **System Engineer** | Author the ontology and SQL views, map business concepts to outputs, run refreshes, and trace failures. |
-| **Consumer** | Find business definitions, inspect lineage and freshness, and preview or query authorized data through AbcDw, SQL, or BI tools. |
+| `transform.v_input_sales_orders` | SQL definition of the transformation input. |
+| `transform.up_create_sales_orders` | Creates the output table. |
+| `transform.up_load_sales_orders` | Loads the transformation result. |
+| `transform.up_delete_sales_orders` | Removes the output table. |
+| `warehouse.sales_orders` | Published transformation data. |
+| `warehouse.fn_validate_sales_orders` | Validates the published data. |
 
-## Running it locally
+A transformation can read registered source views, reference data, and upstream transformation outputs. The resulting data is materialized into a warehouse table rather than requiring every consumer query to reach the original source.
 
-You need the .NET 10 SDK, Node.js 22 or later, and Docker.
+The planned refresh orchestrator will use a dependency graph and shared execution history. It will run prerequisites before dependent transformations. A failed refresh must preserve the last successfully published data and prevent dependent refreshes from proceeding on the failed input.
+
+A separate ingestion engine is not an initial requirement: a transformation reading a federated source can already materialize the result into a warehouse table. When ingestion is needed, its refresh operations should participate in the same execution graph and failure model.
+
+Source freshness should be reported as live access or as of the most recent successful copy, as applicable. Published transformation freshness is tracked separately. No stronger cross-source consistency or historical reproducibility guarantees are assumed at this stage.
+
+## Business ontology and semantic mappings
+
+AbcDw separates the business meaning of data from its physical representation.
+
+For example, a **Sales Order** population can be mapped to the `sales_orders` transformation with `order_id` as its member key. A consumer can discover the population's definition and resolve that mapping to the published table `warehouse.sales_orders` without knowing the original ERP system or how its data was acquired.
+
+This is intended to support both human and machine consumers. An AI agent, for example, should be able to discover business concepts, inspect their mappings, determine freshness, and query authorized warehouse data without inventing relationships from physical table names alone.
+
+## Users
+
+| Role | Responsibility |
+| --- | --- |
+| System Administrator | Configure the database engine, the database connection, available source types, and access controls. |
+| System Engineer | Register datasets, author transformations and ontology definitions, maintain semantic mappings, and inspect refresh failures. |
+| Consumer | Explore business definitions, lineage, and freshness; access authorized warehouse data through the UI, API, SQL, or BI tools. |
+
+These roles describe the intended product; authentication and authorization are not yet implemented in the development host.
+
+## Running locally
+
+Prerequisites: .NET 10 SDK, Node.js 22 or newer, and Docker.
+
+From the repository root:
 
 ```sh
-# 1. Start a PostgreSQL database for development (port 54329 on this machine only).
+# Start the development PostgreSQL database (local port 54329).
 docker compose -f .dev/docker-compose.yml up -d
 
-# 2. Build the front end into the host.
+# Build the React front end.
 cd src/AbcDw.Web
 npm install
 npm run build
 cd ../..
 
-# 3. Run the host, then open http://localhost:5080
+# Start the host.
 dotnet run --project src/AbcDw.Host
 ```
 
-The host reads two settings: `AbcDw:Engine` (`Postgres` or `SqlServer`) and the connection string `AbcDwData`. In development they come from `src/AbcDw.Host/appsettings.Development.json`, which points at the database above. There is no sign-in yet: every change is recorded under the name `test_user_no_auth`, so do not expose the host beyond your own machine.
+Open <http://localhost:5080>. On a new database, open **Administration** and create the missing schemas.
 
-To work on the front end, keep the host running and start the development server with `npm run dev` in `src/AbcDw.Web`. It serves the pages on http://localhost:5173, reloads them as you edit, and passes API requests on to the host.
+The host needs two settings: `AbcDw:Engine` (`Postgres` or `SqlServer`) and the `AbcDw` connection string. It does not start without both. For development they are set in `src/AbcDw.Host/appsettings.Development.json`.
 
-| Project | What it is |
+**Development only:** the application does not yet provide sign-in and records changes as `test_user_no_auth`. Do not expose this development deployment to other machines.
+
+For live front-end development, leave the host running and execute `npm run dev` from `src/AbcDw.Web`. The development UI runs at <http://localhost:5173> and proxies API calls to the host.
+
+Run automated tests from the repository root:
+
+```sh
+dotnet test --solution AbcDw.slnx
+```
+
+The integration tests use Docker-hosted database instances.
+
+## Repository structure
+
+| Path | Responsibility |
 | --- | --- |
-| `src/AbcDw.Core` | The SQL model, the reference-data model, and the catalog definitions. |
-| `src/engines` | The PostgreSQL and SQL Server implementations of the SQL model. |
-| `src/AbcDw.Server` | The HTTP API, under `/api`. It works on either engine. |
-| `src/AbcDw.Host` | The runnable application: it picks the engine, and serves the API and the front end. |
-| `src/AbcDw.Web` | The front end, written in React and TypeScript. |
+| `src/AbcDw.Core` | Shared SQL abstractions, reference-data model, transformation model, and catalog definitions. |
+| `src/engines` | PostgreSQL and SQL Server implementations. |
+| `src/AbcDw.Server` | Engine-independent HTTP API. |
+| `src/AbcDw.Host` | Executable ASP.NET Core application, engine selection, API hosting, and UI serving. |
+| `src/AbcDw.Web` | React and TypeScript web application. |
+| `tests` | Automated tests. |
+| `.dev` | Local development infrastructure. |
 
-Run the tests with `dotnet test --solution AbcDw.slnx`. They start their own databases in Docker.
+## Current status and roadmap
 
-## Project status
+The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and creates the schemas it lacks.
 
-Both SQL providers support transactional batches, preview, indexes, foreign keys, and table triggers. Reference data can be managed through the web UI and the API: creating references, adding, changing, and dropping their columns, changing their rows, and reading the history of every change. A column can be renamed, resized, made to allow null or to stop allowing it, and given another kind where both engines convert every value the same way. A change that a row's value does not fit is refused, and one that only the history does not fit is made once the loss is accepted. Sign-in, the transformation controller, and refresh scheduling are planned. The first end-to-end milestone is to import sales orders, refresh a downstream transformation, and browse the mapped **Sales Order** population on both engines.
+The following is the current architectural direction, not a completed-feature checklist or a release schedule:
+
+1. **Administration:** engine selection, database configuration, and visibility into available source connector capabilities.
+2. **Data sources:** direct registration, managed source views, typed dataset contracts, and source schema drift reporting.
+3. **Federation:** PostgreSQL connectivity followed by SQL Server connectivity, including packaging required optional extensions.
+4. **Transformation lifecycle:** transformation management, dependency-aware execution, failure isolation, and freshness reporting.
+5. **Semantic access:** ontology and mapping workflows that resolve business concepts to published warehouse data.
+6. **Physical ingestion:** file support followed by additional connectors as use cases require them.
+
+These are workstreams rather than strict sequential dependencies. The first end-to-end milestone remains making sales-order data available, refreshing downstream warehouse data, and browsing the mapped Sales Order population on both engines. The exact connector scope and release sequencing remain subject to engineering review.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

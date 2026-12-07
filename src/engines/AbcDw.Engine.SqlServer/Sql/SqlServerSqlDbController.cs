@@ -30,9 +30,10 @@ public sealed partial class SqlServerSqlDbController : SqlDbController
     public SqlServerSqlDbController(string connectionString)
     {
         _connectionString = connectionString;
+        Connection = Describe(new SqlConnectionStringBuilder(connectionString));
     }
 
-    protected override string EngineName => "SQL Server";
+    public override string EngineName => "SQL Server";
 
     public override ISqlDialect Dialect { get; } = new SqlServerSqlDialect();
 

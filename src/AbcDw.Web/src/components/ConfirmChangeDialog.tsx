@@ -1,8 +1,8 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
-import type { Preview } from '../../api/references'
-import { Dialog } from '../../components/Dialog'
-import { ErrorNote, Loading } from '../../components/Feedback'
+import type { Preview } from '../api/preview'
+import { Dialog } from './Dialog'
+import { ErrorNote, Loading } from './Feedback'
 
 interface ConfirmChangeDialogProps {
   title: string
@@ -11,6 +11,10 @@ interface ConfirmChangeDialogProps {
   confirmLabel: string
   /** What the button says instead when the change comes with warnings, which it then accepts. */
   confirmWithWarningsLabel?: string
+  /** What the warnings of this change amount to, in a few words, such as that history will be lost. */
+  warningsTitle?: string
+  /** What stays and what goes when the warnings are accepted. */
+  warningsNote?: string
   /** True for a change that loses data, which is confirmed with a red button. */
   danger?: boolean
   /** Text the user must type before the change can be confirmed, for a change that loses a lot. */
@@ -25,7 +29,7 @@ interface ConfirmChangeDialogProps {
 }
 
 /**
- * Shows what a change to a reference's structure would do, step by step, before the user
+ * Shows what a change to the structure of a database would do, step by step, before the user
  * decides to make it. The change can only be confirmed when the server says it would succeed.
  * What it would cost beyond what was asked for, such as history that would be lost, is shown
  * as a warning, and confirming is then a red button.
@@ -35,6 +39,8 @@ export function ConfirmChangeDialog({
   children,
   confirmLabel,
   confirmWithWarningsLabel,
+  warningsTitle = 'This change costs more than was asked for.',
+  warningsNote,
   danger = false,
   typeToConfirm,
   preview,
@@ -85,14 +91,14 @@ export function ConfirmChangeDialog({
               {warnings.length > 0 && (
                 <div className="note warning" role="alert">
                   <p>
-                    <strong>Some history will be lost.</strong>
+                    <strong>{warningsTitle}</strong>
                   </p>
                   <ul>
                     {warnings.map((warning) => (
                       <li key={warning}>{warning}</li>
                     ))}
                   </ul>
-                  <p>The recorded changes stay. Only these values go, and they cannot be brought back.</p>
+                  {warningsNote && <p>{warningsNote}</p>}
                 </div>
               )}
               <h3>What this {plan.data.wouldSucceed ? 'will' : 'would'} do</h3>

@@ -6,3 +6,4 @@ node_modules/
 
 # The front end is built into the host's wwwroot folder.
 src/AbcDw.Host/wwwroot/
+TestResults/

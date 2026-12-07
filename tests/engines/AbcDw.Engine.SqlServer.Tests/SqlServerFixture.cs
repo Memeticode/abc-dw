@@ -31,6 +31,11 @@ public sealed class SqlServerFixture : SqlEngineFixture
 
     public override async ValueTask DisposeAsync() => await _container.DisposeAsync();
 
+    // Nothing listens on port 1, so the connection is refused.
+    public override ISqlDbController CreateUnreachableController() => new SqlServerSqlDbController(
+        "Server=127.0.0.1,1;Database=nowhere;User Id=nobody;Password=nothing;Connect Timeout=3;" +
+        "ConnectRetryCount=0;TrustServerCertificate=True");
+
     public override string ParameterReference(string parameterName) => $"@{parameterName}";
 
     public override Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table) => ExecuteAsync(

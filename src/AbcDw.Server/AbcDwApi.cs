@@ -10,7 +10,7 @@ namespace AbcDw.Server;
 /// <summary>Adds the AbcDw HTTP API to an ASP.NET Core application.</summary>
 /// <remarks>
 /// The application that hosts the API registers an <see cref="ISqlDbController"/> for the
-/// warehouse database. The API itself knows nothing about which database engine that is.
+/// deployment's database. The API itself knows nothing about which database engine that is.
 /// </remarks>
 public static class AbcDwApi
 {
@@ -61,6 +61,7 @@ public static class AbcDwApi
         var api = app.MapGroup(BasePath).AddEndpointFilter(ApiErrors.Filter);
         api.MapGet("/health", HealthAsync);
         api.MapGet("/me", (HttpContext http) => Results.Ok(ApiUser.Describe(http)));
+        api.MapAdministrationEndpoints();
         api.MapReferenceEndpoints();
 
         // A path under /api that no endpoint handles is an error, not a page of the front end.
@@ -68,7 +69,7 @@ public static class AbcDwApi
         return app;
     }
 
-    /// <summary>Says whether the API can reach the warehouse database.</summary>
+    /// <summary>Says whether the API can reach the database.</summary>
     private static async Task<IResult> HealthAsync(ISqlDbController sql, CancellationToken cancellationToken)
     {
         try
@@ -80,12 +81,12 @@ public static class AbcDwApi
         {
             return Results.Problem(
                 statusCode: StatusCodes.Status503ServiceUnavailable,
-                title: "The warehouse database cannot be reached",
+                title: "The database cannot be reached",
                 detail: error.Message);
         }
     }
 }
 
 /// <summary>The answer of the health endpoint.</summary>
-/// <param name="Database"><c>ok</c> when the warehouse database answers.</param>
+/// <param name="Database"><c>ok</c> when the database answers.</param>
 public sealed record HealthDto(string Database);

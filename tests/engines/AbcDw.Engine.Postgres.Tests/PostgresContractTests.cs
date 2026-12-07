@@ -52,3 +52,7 @@ public sealed class PostgresContextTests(PostgresFixture postgres) : ContextCont
 public sealed class PostgresReferenceDataTests(PostgresFixture postgres) : ReferenceDataContractTests(postgres);
 
 public sealed class PostgresReferenceColumnChangeTests(PostgresFixture postgres) : ReferenceColumnChangeContractTests(postgres);
+
+public sealed class PostgresConnectionTests(PostgresFixture postgres) : ConnectionContractTests(postgres);
+
+public sealed class PostgresDatabaseTests(PostgresFixture postgres) : DatabaseContractTests(postgres);

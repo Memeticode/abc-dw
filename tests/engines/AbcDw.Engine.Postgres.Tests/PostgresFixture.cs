@@ -37,6 +37,10 @@ public sealed class PostgresFixture : SqlEngineFixture
         await _container.DisposeAsync();
     }
 
+    // Nothing listens on port 1, so the connection is refused at once.
+    public override ISqlDbController CreateUnreachableController() => new PostgresSqlDbController(
+        "Host=127.0.0.1;Port=1;Database=nowhere;Username=nobody;Password=nothing;Timeout=3");
+
     public override string ParameterReference(string parameterName) => parameterName;
 
     public override Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table) => ExecuteAsync(

@@ -1,4 +1,5 @@
 import { api } from './client'
+import type { Preview } from './preview'
 
 // The reference endpoints of the API, with the shapes they take and return.
 
@@ -85,20 +86,6 @@ export interface RowSet {
   columns: Column[]
   rows: Value[][]
   totalRowCount: number
-}
-
-export interface PreviewStep {
-  description: string
-  statements: string[]
-}
-
-/** What a change to a reference would do, worked out without making it. */
-export interface Preview {
-  wouldSucceed: boolean
-  steps: PreviewStep[]
-  failureReason: string | null
-  /** What the change would cost beyond what was asked for, such as values in the history that would be cleared. */
-  warnings: string[]
 }
 
 export type FilterOperator =

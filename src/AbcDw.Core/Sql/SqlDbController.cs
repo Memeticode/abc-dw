@@ -15,8 +15,7 @@ namespace AbcDw;
 /// </remarks>
 public abstract partial class SqlDbController : ISqlDbController
 {
-    /// <summary>The engine's name as it appears in messages, for example <c>PostgreSQL</c>.</summary>
-    protected abstract string EngineName { get; }
+    public abstract string EngineName { get; }
 
     /// <summary>
     /// The context of the operation the current call is part of, if it was given one. A
@@ -72,6 +71,7 @@ public abstract partial class SqlDbController : ISqlDbController
     {
         object? result = query switch
         {
+            GetServerVersionQuery => await GetServerVersionAsync(cancellationToken),
             SchemaExistsQuery q => await SchemaExistsAsync(q.Schema, cancellationToken),
             ObjectExistsQuery q => await ObjectExistsAsync(q.Name, q.Kind, cancellationToken),
             GetTableQuery q => await GetTableAsync(q.Name, cancellationToken),

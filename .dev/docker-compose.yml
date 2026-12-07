@@ -1,4 +1,4 @@
-# A warehouse database for development on this machine only.
+# The AbcDw database for development on this machine only.
 #
 #   docker compose -f .dev/docker-compose.yml up -d      start it
 #   docker compose -f .dev/docker-compose.yml down -v    stop it and throw its data away
@@ -11,7 +11,7 @@ services:
   postgres:
     image: postgres:17
     environment:
-      POSTGRES_DB: abcdw_data
+      POSTGRES_DB: abcdw
       POSTGRES_USER: abcdw
       POSTGRES_PASSWORD: abcdw_dev_only
     ports:
@@ -20,7 +20,7 @@ services:
     volumes:
       - abcdw-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U abcdw -d abcdw_data"]
+      test: ["CMD-SHELL", "pg_isready -U abcdw -d abcdw"]
       interval: 2s
       timeout: 3s
       retries: 20

@@ -13,6 +13,12 @@ namespace AbcDw;
 /// </remarks>
 public interface ISqlDbController
 {
+    /// <summary>The engine's name as people know it, for example <c>PostgreSQL</c>.</summary>
+    string EngineName { get; }
+
+    /// <summary>Where this controller connects, as its settings say. It holds nothing secret.</summary>
+    SqlConnectionInfo Connection { get; }
+
     /// <summary>The pieces of SQL text that are particular to this controller's database engine.</summary>
     ISqlDialect Dialect { get; }
 
