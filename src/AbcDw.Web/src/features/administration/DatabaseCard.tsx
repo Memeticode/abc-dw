@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import {
   administrationKeys,
-  createSchemas,
   getDatabaseState,
-  previewCreateSchemas,
+  previewSetUp,
+  setUp,
   type Database,
+  type DatabaseState,
+  type Schema,
   type SchemaGroup,
 } from '../../api/administration'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
@@ -18,18 +20,36 @@ const groups: { group: SchemaGroup; title: string; holds: string }[] = [
   { group: 'Catalog', title: 'Catalog schemas', holds: 'What describes the data: its business meaning, and where it comes from.' },
 ]
 
+/** How many there are of something, such as `1 schema` or `3 tables`. */
+const countOf = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+
+/** What the database lacks, such as `6 schemas and 3 tables`, or nothing when it lacks nothing. */
+function describeMissing(state: DatabaseState): string {
+  return [
+    state.missingSchemas.length > 0 ? countOf(state.missingSchemas.length, 'schema', 'schemas') : '',
+    state.missingTables.length > 0 ? countOf(state.missingTables.length, 'table', 'tables') : '',
+  ]
+    .filter((part) => part !== '')
+    .join(' and ')
+}
+
 /**
  * The deployment's database: where its settings point, whether it can be reached, and which of
- * AbcDw's schemas it has. What the settings say is shown at once; what the database answers is
- * asked for separately, so the card is not empty while a database that cannot be reached is waited for.
+ * AbcDw's schemas and tables it has. What the settings say is shown at once; what the database
+ * answers is asked for separately, so the card is not empty while a database that cannot be
+ * reached is waited for.
+ *
+ * This is the one place where AbcDw's own schemas and tables are created. Nothing creates them
+ * on the way to something else.
  */
 export function DatabaseCard({ database }: { database: Database }) {
   const queryClient = useQueryClient()
-  const [creating, setCreating] = useState(false)
+  const [settingUp, setSettingUp] = useState(false)
   const state = useQuery({ queryKey: administrationKeys.databaseState, queryFn: getDatabaseState })
 
-  const reached = state.data?.answers === true
-  const missing = state.data?.answers ? state.data.missingSchemas : []
+  // What the database answered, or null while it has not, or when it could not be reached.
+  const answer = state.data?.answers ? state.data : null
+  const missing = answer ? describeMissing(answer) : ''
 
   return (
     <div className="panel database-card">
@@ -37,7 +57,7 @@ export function DatabaseCard({ database }: { database: Database }) {
         <h3>Database</h3>
         {state.isPending ? (
           <span className="badge">Checking…</span>
-        ) : reached ? (
+        ) : answer ? (
           <span className="badge ok">Connected</span>
         ) : (
           <span className="badge danger">Not reachable</span>
@@ -94,47 +114,91 @@ export function DatabaseCard({ database }: { database: Database }) {
               {database.schemas
                 .filter((schema) => schema.group === group)
                 .map((schema) => (
-                  <li key={schema.name}>
-                    <span className="mono">{schema.name}</span>
-                    <span className="muted">{schema.holds}</span>
-                    {!reached ? (
-                      <span className="badge">{state.isPending ? 'Checking…' : 'Unknown'}</span>
-                    ) : missing.includes(schema.name) ? (
-                      <span className="badge warn">Missing</span>
-                    ) : (
-                      <span className="badge ok">Exists</span>
-                    )}
-                  </li>
+                  <SchemaRow key={schema.name} schema={schema} answer={answer} isChecking={state.isPending} />
                 ))}
             </ul>
           </section>
         ))}
       </div>
 
-      {missing.length > 0 && (
-        <div>
-          <button type="button" className="button primary" onClick={() => setCreating(true)}>
+      {missing !== '' && (
+        <div className="set-up">
+          <p>
+            The database lacks {missing}. AbcDw creates nothing in a database on its own: a feature that
+            needs what is missing says so until the database is set up here.
+          </p>
+          <button type="button" className="button primary" onClick={() => setSettingUp(true)}>
             <PlusIcon />
-            {missing.length === 1 ? 'Create the missing schema' : `Create the ${missing.length} missing schemas`}
+            Set up the database
           </button>
         </div>
       )}
 
-      {creating && (
+      {settingUp && (
         <ConfirmChangeDialog
-          title={missing.length === 1 ? 'Create the missing schema' : 'Create the missing schemas'}
-          confirmLabel={missing.length === 1 ? 'Create schema' : 'Create schemas'}
-          preview={previewCreateSchemas}
-          apply={createSchemas}
-          onClose={() => setCreating(false)}
+          title="Set up the database"
+          confirmLabel="Set up the database"
+          preview={previewSetUp}
+          apply={setUp}
+          onClose={() => setSettingUp(false)}
           onDone={() => {
-            setCreating(false)
-            void queryClient.invalidateQueries({ queryKey: administrationKeys.databaseState })
+            setSettingUp(false)
+            // What was refused for want of a schema or a table may be answered now.
+            void queryClient.invalidateQueries()
           }}
         >
-          <p>Each schema is created empty. The schemas the database already has are left as they are.</p>
+          <p>
+            Each schema that is missing is created empty, and each table of AbcDw's own that is missing is
+            created empty in its schema. What the database already has is left as it is.
+          </p>
         </ConfirmChangeDialog>
       )}
     </div>
+  )
+}
+
+interface SchemaRowProps {
+  schema: Schema
+  /** What the database answered, or null when it has not answered. */
+  answer: DatabaseState | null
+  isChecking: boolean
+}
+
+/** One schema: its name, what it holds, the tables of AbcDw's own in it, and whether all of that is there. */
+function SchemaRow({ schema, answer, isChecking }: SchemaRowProps) {
+  const isMissing = answer?.missingSchemas.includes(schema.name) === true
+  const missingTables = (answer?.missingTables ?? [])
+    .filter((table) => table.schema === schema.name)
+    .map((table) => table.name)
+
+  return (
+    <li>
+      <span className="mono">{schema.name}</span>
+      <span className="muted">
+        {schema.holds}
+        {schema.tables.length > 0 && (
+          <span className="schema-tables">
+            Tables of AbcDw's own:{' '}
+            {schema.tables.map((table, index) => (
+              <Fragment key={table}>
+                {index > 0 && ', '}
+                <span className="mono">{table}</span>
+                {/* A missing schema says it all: only a table missing from a schema that is there is pointed out. */}
+                {!isMissing && missingTables.includes(table) && <strong> (missing)</strong>}
+              </Fragment>
+            ))}
+          </span>
+        )}
+      </span>
+      {!answer ? (
+        <span className="badge">{isChecking ? 'Checking…' : 'Unknown'}</span>
+      ) : isMissing ? (
+        <span className="badge warn">Missing</span>
+      ) : missingTables.length > 0 ? (
+        <span className="badge warn">Incomplete</span>
+      ) : (
+        <span className="badge ok">Exists</span>
+      )}
+    </li>
   )
 }

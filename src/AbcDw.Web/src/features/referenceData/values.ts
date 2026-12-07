@@ -1,4 +1,5 @@
-import type { Column, DataKind, NewColumn, Reference, RowSet, RowValues, Value } from '../../api/references'
+import { kindAndSize, type DataKind } from '../../api/dataKinds'
+import type { Column, NewColumn, Reference, RowSet, RowValues, Value } from '../../api/references'
 
 // How the values of rows are shown, typed in, and told apart.
 
@@ -30,15 +31,6 @@ const kindChanges: Partial<Record<DataKind, DataKind[]>> = {
 
 /** The kinds a column of a kind can be changed to, other than staying what it is. */
 export const kindsFrom = (kind: DataKind): DataKind[] => kindChanges[kind] ?? []
-
-/** A kind with its size, such as `String(20)` or `Decimal(10, 2)`. */
-function kindAndSize(dataKind: DataKind, maxLength: number | null, precision: number | null, scale: number | null) {
-  if (dataKind === 'String' && maxLength !== null) {
-    return `String(${maxLength})`
-  }
-
-  return dataKind === 'Decimal' && precision !== null ? `Decimal(${precision}, ${scale})` : dataKind
-}
 
 /**
  * The kind of a column in full: with its size, such as `String(20)` or `Decimal(10, 2)`, and

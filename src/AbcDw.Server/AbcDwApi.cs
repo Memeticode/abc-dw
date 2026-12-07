@@ -63,6 +63,7 @@ public static class AbcDwApi
         api.MapGet("/me", (HttpContext http) => Results.Ok(ApiUser.Describe(http)));
         api.MapAdministrationEndpoints();
         api.MapReferenceEndpoints();
+        api.MapDataSourceEndpoints();
 
         // A path under /api that no endpoint handles is an error, not a page of the front end.
         api.MapFallback(() => ApiErrors.NotFound("There is no such endpoint."));

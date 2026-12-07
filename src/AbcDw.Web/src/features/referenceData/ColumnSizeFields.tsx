@@ -1,4 +1,4 @@
-import type { DataKind } from '../../api/references'
+import type { DataKind } from '../../api/dataKinds'
 import type { SizeDraft } from './values'
 
 interface ColumnSizeFieldsProps {

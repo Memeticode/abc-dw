@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { errorText } from '../api/client'
+import { Link } from 'react-router'
+import { errorText, isNotSetUp } from '../api/client'
 
 /** Says that something is being read. */
 export function Loading({ label = 'Loading…' }: { label?: string }) {
@@ -10,11 +11,15 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
   )
 }
 
-/** Shows what went wrong, with a way to try again when there is one. */
+/**
+ * Shows what went wrong, with a way to try again when there is one. An error that says the
+ * database is not set up comes with the way to the page where that is done.
+ */
 export function ErrorNote({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   return (
     <div className="note error" role="alert">
       <p>{errorText(error)}</p>
+      {isNotSetUp(error) && <Link to="/administration">Go to Administration</Link>}
       {onRetry && (
         <button type="button" className="button small" onClick={onRetry}>
           Try again

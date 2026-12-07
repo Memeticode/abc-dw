@@ -1,14 +1,21 @@
 namespace AbcDw;
 
 /// <summary>
-/// The one database of a deployment, as a whole: the schemas AbcDw keeps in it, whether it
-/// answers, which of those schemas it lacks, and creating them.
+/// The one database of a deployment, as a whole: the schemas and tables AbcDw keeps in it,
+/// whether it answers, which of them it lacks, and creating those.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A deployment keeps everything in one database. A change that touches both what describes
 /// the data and the data itself, such as registering a dataset, which writes a record and
 /// creates a view, is then one transaction, and one backup holds the whole in one state. The
 /// schemas fall into the two groups of <see cref="AbcDwSchemaGroup"/>.
+/// </para>
+/// <para>
+/// Setting up is the one place where AbcDw's own schemas and tables come into being. An
+/// operation that needs one of them does not create it on the way: it fails with
+/// <see cref="DatabaseNotSetUpException"/> until the database has been set up.
+/// </para>
 /// </remarks>
 public sealed class AbcDwDatabase
 {
@@ -24,30 +31,44 @@ public sealed class AbcDwDatabase
         new(ReferenceData.Schema, AbcDwSchemaGroup.Warehouse, "Shared, managed reference tables, such as currencies."),
         new("ontology", AbcDwSchemaGroup.Catalog, "Business populations, relations, and rules."),
         new("mapping", AbcDwSchemaGroup.Catalog, "The bindings from those definitions to warehouse data."),
-        new("data_source_registry", AbcDwSchemaGroup.Catalog,
+        new(DataSourceRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "The data sources that are registered, with their datasets and the columns of each."),
     ];
+
+    /// <summary>
+    /// The tables of AbcDw's own that it keeps in those schemas, each after the ones its
+    /// foreign keys refer to. A table that users define, such as a reference, is not one of them.
+    /// </summary>
+    public static IReadOnlyList<SqlTable> OwnTables { get; } = DataSourceRegistry.Tables;
 
     private readonly ISqlDbController _sql;
 
     /// <param name="sql">The controller that reaches the database.</param>
     public AbcDwDatabase(ISqlDbController sql)
-        : this(sql, OwnSchemas)
+        : this(sql, OwnSchemas, OwnTables)
     {
     }
 
     /// <param name="sql">The controller that reaches the database.</param>
     /// <param name="schemas">The schemas the database is to hold, in the order they are listed.</param>
-    public AbcDwDatabase(ISqlDbController sql, IReadOnlyList<AbcDwSchema> schemas)
+    /// <param name="tables">
+    /// The tables the database is to hold in those schemas, each after the ones its foreign keys refer to.
+    /// </param>
+    public AbcDwDatabase(ISqlDbController sql, IReadOnlyList<AbcDwSchema> schemas, IReadOnlyList<SqlTable> tables)
     {
         ArgumentNullException.ThrowIfNull(sql);
         ArgumentNullException.ThrowIfNull(schemas);
+        ArgumentNullException.ThrowIfNull(tables);
         _sql = sql;
         Schemas = schemas;
+        Tables = tables;
     }
 
     /// <summary>The schemas the database is to hold.</summary>
     public IReadOnlyList<AbcDwSchema> Schemas { get; }
+
+    /// <summary>The tables the database is to hold.</summary>
+    public IReadOnlyList<SqlTable> Tables { get; }
 
     /// <summary>
     /// Looks at the database as it is now. A database that does not answer is not an error:
@@ -58,27 +79,67 @@ public sealed class AbcDwDatabase
         try
         {
             var version = await _sql.QueryAsync(new GetServerVersionQuery(), cancellationToken: cancellationToken);
-            return new AbcDwDatabaseState(version, null, await GetMissingSchemasAsync(cancellationToken));
+            return new AbcDwDatabaseState(
+                version,
+                null,
+                await GetMissingSchemasAsync(cancellationToken),
+                await GetMissingTablesAsync(cancellationToken));
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            return new AbcDwDatabaseState(null, error.Message, []);
+            return new AbcDwDatabaseState(null, error.Message, [], []);
         }
     }
 
     /// <summary>
-    /// Works out the commands that create the schemas the database lacks. The batch is empty
-    /// when it lacks none.
+    /// Works out the commands that create what the database lacks: the schemas first, then
+    /// the tables. The batch is empty when it lacks nothing.
     /// </summary>
     public async Task<BatchCommand> PlanSetUpAsync(CancellationToken cancellationToken = default)
     {
-        var missing = await GetMissingSchemasAsync(cancellationToken);
-        return new BatchCommand(missing.Select(schema => new CreateSchemaCommand(schema.Name)).ToArray());
+        var schemas = await GetMissingSchemasAsync(cancellationToken);
+        var tables = await GetMissingTablesAsync(cancellationToken);
+        return new BatchCommand(
+        [
+            .. schemas.Select(schema => new CreateSchemaCommand(schema.Name)),
+            .. tables.Select(table => new CreateTableCommand(table)),
+        ]);
     }
 
-    /// <summary>Creates the schemas the database lacks. Schemas it already has are left as they are.</summary>
+    /// <summary>
+    /// Creates the schemas and tables the database lacks, all of them or none. What it already
+    /// has is left as it is.
+    /// </summary>
     public async Task SetUpAsync(SqlContext? context = null, CancellationToken cancellationToken = default) =>
         await _sql.ExecuteAsync(await PlanSetUpAsync(cancellationToken), context, cancellationToken);
+
+    /// <summary>Checks that the database has a schema that setting it up creates.</summary>
+    /// <exception cref="DatabaseNotSetUpException">The schema is missing.</exception>
+    public static async Task RequireSchemaAsync(
+        ISqlDbController sql, string schema, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        if (!await sql.QueryAsync(new SchemaExistsQuery(schema), context, cancellationToken))
+        {
+            throw new DatabaseNotSetUpException($"schema '{schema}'");
+        }
+    }
+
+    /// <summary>Checks that the database has tables that setting it up creates.</summary>
+    /// <exception cref="DatabaseNotSetUpException">One of the tables is missing.</exception>
+    public static async Task RequireTablesAsync(
+        ISqlDbController sql,
+        IEnumerable<SqlObjectName> tables,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        foreach (var table in tables)
+        {
+            if (!await sql.QueryAsync(new ObjectExistsQuery(table, SqlObjectKind.Table), context, cancellationToken))
+            {
+                throw new DatabaseNotSetUpException($"table '{table.Schema}.{table.Name}'");
+            }
+        }
+    }
 
     private async Task<IReadOnlyList<AbcDwSchema>> GetMissingSchemasAsync(CancellationToken cancellationToken)
     {
@@ -88,6 +149,22 @@ public sealed class AbcDwDatabase
             if (!await _sql.QueryAsync(new SchemaExistsQuery(schema.Name), cancellationToken: cancellationToken))
             {
                 missing.Add(schema);
+            }
+        }
+
+        return missing;
+    }
+
+    private async Task<IReadOnlyList<SqlTable>> GetMissingTablesAsync(CancellationToken cancellationToken)
+    {
+        var missing = new List<SqlTable>();
+        foreach (var table in Tables)
+        {
+            var exists = await _sql.QueryAsync(
+                new ObjectExistsQuery(table.Name, SqlObjectKind.Table), cancellationToken: cancellationToken);
+            if (!exists)
+            {
+                missing.Add(table);
             }
         }
 
@@ -116,12 +193,20 @@ public enum AbcDwSchemaGroup
 /// <param name="Error">
 /// Why the database could not be read, in the words of the engine or its driver, or null when it answered.
 /// </param>
-/// <param name="MissingSchemas">
-/// The schemas the database is to hold and does not have. Empty when the database did not
-/// answer, because nothing is known about it then.
+/// <param name="MissingSchemas">The schemas the database is to hold and does not have.</param>
+/// <param name="MissingTables">
+/// The tables the database is to hold and does not have. A table whose schema is missing is
+/// missing too.
 /// </param>
-public sealed record AbcDwDatabaseState(string? Version, string? Error, IReadOnlyList<AbcDwSchema> MissingSchemas)
+/// <remarks>
+/// Both lists are empty when the database did not answer, because nothing is known about it then.
+/// </remarks>
+public sealed record AbcDwDatabaseState(
+    string? Version, string? Error, IReadOnlyList<AbcDwSchema> MissingSchemas, IReadOnlyList<SqlTable> MissingTables)
 {
     /// <summary>True when the database answered.</summary>
     public bool Answers => Error is null;
+
+    /// <summary>True when the database answered and lacks nothing.</summary>
+    public bool IsSetUp => Answers && MissingSchemas.Count == 0 && MissingTables.Count == 0;
 }

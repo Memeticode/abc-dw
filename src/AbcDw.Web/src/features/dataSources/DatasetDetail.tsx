@@ -1,0 +1,165 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { ApiError } from '../../api/client'
+import { kindAndSize } from '../../api/dataKinds'
+import {
+  dataSourceKeys,
+  getDataset,
+  previewRemoveDataset,
+  relationText,
+  removeDataset,
+  type Dataset,
+} from '../../api/dataSources'
+import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
+import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
+import { ChevronLeftIcon, TrashIcon } from '../../components/icons'
+
+/** The dataset the address names. Opening another dataset starts this view afresh. */
+export function DatasetDetail() {
+  const { sourceId = '', datasetId = '' } = useParams()
+  return <Detail key={`${sourceId}/${datasetId}`} sourceId={sourceId} id={datasetId} />
+}
+
+function Detail({ sourceId, id }: { sourceId: string; id: string }) {
+  const dataset = useQuery({
+    queryKey: dataSourceKeys.dataset(sourceId, id),
+    queryFn: () => getDataset(sourceId, id),
+  })
+  const sourcePath = `/data-sources/${encodeURIComponent(sourceId)}`
+
+  if (dataset.isPending) {
+    return <Loading label="Loading the dataset…" />
+  }
+
+  if (dataset.isError) {
+    return dataset.error instanceof ApiError && dataset.error.status === 404 ? (
+      <EmptyState title="There is no such dataset">
+        The data source <strong className="mono">{sourceId}</strong> has no dataset called{' '}
+        <strong className="mono">{id}</strong>. It may have been removed.{' '}
+        <Link to={sourcePath}>See the datasets it has.</Link>
+      </EmptyState>
+    ) : (
+      <div className="pad">
+        <ErrorNote error={dataset.error} onRetry={() => dataset.refetch()} />
+      </div>
+    )
+  }
+
+  return <Loaded dataset={dataset.data} sourcePath={sourcePath} />
+}
+
+function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string }) {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [removing, setRemoving] = useState(false)
+
+  const view = relationText(dataset.relation)
+  const backing = relationText(dataset.backingRelation)
+  const agrees = dataset.problems.length === 0
+
+  return (
+    <div className="detail">
+      <header className="detail-header">
+        <div>
+          <Link className="back-link" to={sourcePath}>
+            <ChevronLeftIcon />
+            {dataset.sourceId}
+          </Link>
+          <div className="detail-title">
+            <h2 className="mono">{dataset.id}</h2>
+            {agrees ? (
+              <span className="badge ok">As registered</span>
+            ) : (
+              <span className="badge warn">No longer as registered</span>
+            )}
+          </div>
+          <p className="muted">
+            read as <span className="mono">{view}</span> · rows come from <span className="mono">{backing}</span>{' '}
+            · {dataset.columns.length} {dataset.columns.length === 1 ? 'column' : 'columns'}
+          </p>
+        </div>
+        <button type="button" className="button danger" onClick={() => setRemoving(true)}>
+          <TrashIcon />
+          Remove dataset
+        </button>
+      </header>
+
+      <div className="detail-body">
+        {!agrees && (
+          <div className="note warning" role="alert">
+            <p>
+              <strong>The database no longer agrees with what was registered.</strong>
+            </p>
+            <ul>
+              {dataset.problems.map((problem) => (
+                <li key={problem}>{problem}</li>
+              ))}
+            </ul>
+            <p>
+              Nothing was changed to make up for it. Put things back the way they were registered, or remove
+              the dataset and register it again as the table or view is now.
+            </p>
+          </div>
+        )}
+
+        <div className="panel">
+          <table className="grid plain">
+            <thead>
+              <tr>
+                <th scope="col">
+                  <span className="th-label">Column</span>
+                </th>
+                <th scope="col">
+                  <span className="th-label">Reads the column</span>
+                </th>
+                <th scope="col">
+                  <span className="th-label">Kind of value</span>
+                </th>
+                <th scope="col">
+                  <span className="th-label">Allows null</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {dataset.columns.map((column) => (
+                <tr key={column.name}>
+                  <td className="mono">{column.name}</td>
+                  <td className="mono">{column.backingColumn}</td>
+                  <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
+                  <td>{column.isNullable ? 'Yes' : 'No'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <p className="muted detail-note">
+          The columns are as they were registered. They are what a transformation that reads{' '}
+          <span className="mono">{view}</span> can rely on, whatever supplies the rows.
+        </p>
+      </div>
+
+      {removing && (
+        <ConfirmChangeDialog
+          title={`Remove dataset ${dataset.id}`}
+          confirmLabel="Remove dataset"
+          danger
+          preview={() => previewRemoveDataset(dataset.sourceId, dataset.id)}
+          apply={() => removeDataset(dataset.sourceId, dataset.id)}
+          onClose={() => setRemoving(false)}
+          onDone={() => {
+            navigate(sourcePath)
+            void queryClient.invalidateQueries({ queryKey: dataSourceKeys.definition(dataset.sourceId) })
+            void queryClient.invalidateQueries({ queryKey: dataSourceKeys.all, exact: true })
+          }}
+        >
+          <p>
+            This drops the view <span className="mono">{view}</span> and the record of the dataset.{' '}
+            <span className="mono">{backing}</span>, which it reads, is left as it is, with every row in it.
+          </p>
+        </ConfirmChangeDialog>
+      )}
+    </div>
+  )
+}

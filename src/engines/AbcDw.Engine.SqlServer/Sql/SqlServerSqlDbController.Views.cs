@@ -42,6 +42,50 @@ public sealed partial class SqlServerSqlDbController
             ("name", view.Name));
     }
 
+    // The views that name the relation are found first, as GetColumnReadersAsync finds them,
+    // and each is then asked whether what it reads is this relation.
+    protected override async Task<List<SqlObjectName>> GetReadingViewsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        var readers = new List<SqlObjectName>();
+        foreach (var view in await GetViewsNamingAsync(relation, cancellationToken))
+        {
+            if (await ReadsAsync(view, relation, cancellationToken))
+            {
+                readers.Add(view);
+            }
+        }
+
+        return readers;
+    }
+
+    private async Task<bool> ReadsAsync(SqlObjectName view, SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var rows = await ReadAsync(
+                """
+                SELECT TOP (1) 1
+                FROM sys.dm_sql_referenced_entities(QUOTENAME(@viewSchema) + N'.' + QUOTENAME(@viewName), N'OBJECT') r
+                WHERE r.referenced_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
+                """,
+                reader => reader.GetInt32(0),
+                cancellationToken,
+                ("viewSchema", view.Schema),
+                ("viewName", view.Name),
+                ("schema", relation.Schema),
+                ("name", relation.Name));
+            return rows.Count > 0;
+        }
+        catch (Microsoft.Data.SqlClient.SqlException e) when (e.Class == StatementIsWrongClass)
+        {
+            // The view no longer works, for example because the relation it names is gone,
+            // and SQL Server says what is wrong with it instead of what it reads. All that is
+            // known is that it names the relation, so it counts as reading it.
+            return true;
+        }
+    }
+
     protected override async Task<IReadOnlyList<SqlColumn>> GetQueryColumnsAsync(
         string sql, CancellationToken cancellationToken)
     {

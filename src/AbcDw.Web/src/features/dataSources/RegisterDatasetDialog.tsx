@@ -1,0 +1,299 @@
+import { skipToken, useQuery } from '@tanstack/react-query'
+import { useId, useState, type FormEvent } from 'react'
+import { kindAndSize } from '../../api/dataKinds'
+import {
+  dataSourceKeys,
+  getRelationColumns,
+  listRelations,
+  relationText,
+  type DataSource,
+  type RegisterDatasetRequest,
+  type Relation,
+  type RelationColumn,
+  type RelationKind,
+} from '../../api/dataSources'
+import { Dialog } from '../../components/Dialog'
+import { ErrorNote, Loading } from '../../components/Feedback'
+
+const kindLabels: Record<RelationKind, string> = {
+  Table: 'table',
+  View: 'view',
+  MaterializedView: 'materialized view',
+  ForeignTable: 'foreign table',
+  Synonym: 'synonym',
+}
+
+/** What the user has changed about a column of the relation. Whatever is left out is as the form starts. */
+interface ColumnChoice {
+  /** Whether the dataset is to have the column. Left out, it has every column that can be part of one. */
+  included?: boolean
+  /** The name the column is to have in the dataset. Left out, it keeps the name it has in the relation. */
+  name?: string
+}
+
+/**
+ * The ID to offer for a dataset made from a relation: its name in lower case, when that can
+ * be an ID. The server decides what an ID can be; this only saves typing the usual one.
+ */
+function suggestId(relation: Relation): string {
+  const id = relation.name.toLowerCase()
+  return /^[a-z_][a-z0-9_]*$/.test(id) && id.length <= 63 ? id : ''
+}
+
+/** The relations of each schema, in the order the server lists them. */
+function bySchema(relations: Relation[]): [string, Relation[]][] {
+  const groups = new Map<string, Relation[]>()
+  for (const relation of relations) {
+    groups.set(relation.schema, [...(groups.get(relation.schema) ?? []), relation])
+  }
+
+  return [...groups]
+}
+
+interface RegisterDatasetDialogProps {
+  source: DataSource
+  onClose: () => void
+  /** Called with the dataset that was asked for, which is then shown as it would be made and confirmed. */
+  onReview: (request: RegisterDatasetRequest) => void
+}
+
+/**
+ * Asks which table or view a new dataset reads, what the dataset is called, and which of the
+ * relation's columns it has, under which names. Nothing is registered here: the choice goes
+ * on to be shown as the change it would make.
+ */
+export function RegisterDatasetDialog({ source, onClose, onReview }: RegisterDatasetDialogProps) {
+  const formId = useId()
+  const [relation, setRelation] = useState<Relation | null>(null)
+  const [id, setId] = useState('')
+  const [choices, setChoices] = useState<Record<string, ColumnChoice>>({})
+
+  // What is in the database can change without AbcDw knowing, so both are asked for each time.
+  const relations = useQuery({
+    queryKey: dataSourceKeys.relations(source.id),
+    queryFn: () => listRelations(source.id),
+    staleTime: 0,
+  })
+  const columns = useQuery({
+    queryKey: dataSourceKeys.relationColumns(source.id, relation ?? { schema: '', name: '' }),
+    queryFn: relation ? () => getRelationColumns(source.id, relation) : skipToken,
+    staleTime: 0,
+  })
+
+  const isIncluded = (column: RelationColumn) => column.unusable === null && (choices[column.name]?.included ?? true)
+  const nameOf = (column: RelationColumn) => choices[column.name]?.name ?? column.name
+  const choose = (column: RelationColumn, choice: ColumnChoice) =>
+    setChoices((current) => ({ ...current, [column.name]: { ...current[column.name], ...choice } }))
+
+  const usable = (columns.data ?? []).filter((column) => column.unusable === null)
+  const included = usable.filter(isIncluded)
+  const canReview =
+    relation !== null &&
+    id.trim() !== '' &&
+    included.length > 0 &&
+    included.every((column) => nameOf(column).trim() !== '')
+
+  // A relation is told from the others by its schema and name, which is also what the list offers.
+  const chooseRelation = (text: string) => {
+    const chosen = relations.data?.find((each) => relationText(each) === text) ?? null
+
+    // An ID that was offered is replaced by the one for the new relation. An ID that was typed is kept.
+    const offered = relation ? suggestId(relation) : ''
+    if (id === offered) {
+      setId(chosen ? suggestId(chosen) : '')
+    }
+
+    setRelation(chosen)
+    setChoices({})
+  }
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (canReview) {
+      onReview({
+        id: id.trim(),
+        backingRelation: { schema: relation.schema, name: relation.name },
+        columns: included.map((column) => ({ name: nameOf(column).trim(), backingColumn: column.name })),
+      })
+    }
+  }
+
+  return (
+    <Dialog title={`Register a dataset of ${source.id}`} onClose={onClose} wide>
+      <form className="dialog-form" onSubmit={submit} noValidate>
+        <div className="dialog-body">
+          {relations.isPending && <Loading label="Looking for tables and views…" />}
+          {relations.isError && <ErrorNote error={relations.error} onRetry={() => relations.refetch()} />}
+          {relations.data?.length === 0 && (
+            <div className="note">
+              <p>
+                There is nothing to register yet. A dataset is made from a table or view that is already in
+                this database, outside the schemas AbcDw keeps for itself.
+              </p>
+            </div>
+          )}
+
+          {relations.data && relations.data.length > 0 && (
+            <>
+              <div className="field">
+                <label htmlFor={`${formId}-relation`}>Table or view</label>
+                <select
+                  id={`${formId}-relation`}
+                  className="mono"
+                  value={relation ? relationText(relation) : ''}
+                  autoFocus
+                  aria-describedby={`${formId}-relation-hint`}
+                  onChange={(event) => chooseRelation(event.target.value)}
+                >
+                  <option value="">Choose a table or view</option>
+                  {bySchema(relations.data).map(([schema, inSchema]) => (
+                    <optgroup key={schema} label={schema}>
+                      {inSchema.map((each) => (
+                        <option key={each.name} value={relationText(each)}>
+                          {each.name} ({kindLabels[each.kind]})
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <p className="field-hint" id={`${formId}-relation-hint`}>
+                  {relation ? (
+                    <>
+                      The dataset's rows come from <span className="mono">{relationText(relation)}</span>.
+                    </>
+                  ) : (
+                    "What supplies the dataset's rows."
+                  )}{' '}
+                  It is read where it is: no rows are copied, and nothing about it is changed.
+                </p>
+              </div>
+
+              <div className="field">
+                <label htmlFor={`${formId}-id`}>Dataset ID</label>
+                <input
+                  id={`${formId}-id`}
+                  type="text"
+                  className="mono"
+                  value={id}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={`${formId}-id-hint`}
+                  onChange={(event) => setId(event.target.value)}
+                />
+                <p className="field-hint" id={`${formId}-id-hint`}>
+                  Lower-case letters, digits, and underscores, up to 63 characters. Transformations read the
+                  dataset as{' '}
+                  <span className="mono">
+                    {source.schema}.{id.trim() === '' ? 'ID' : id.trim()}
+                  </span>
+                  , so the ID cannot be changed later. It need not be the name of the table or view.
+                </p>
+              </div>
+            </>
+          )}
+
+          {relation && columns.isPending && <Loading label="Reading its columns…" />}
+          {relation && columns.isError && <ErrorNote error={columns.error} onRetry={() => columns.refetch()} />}
+          {relation && columns.data && (
+            <fieldset className="column-choices">
+              <legend>Columns</legend>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      <input
+                        type="checkbox"
+                        aria-label="The dataset has every column"
+                        title="Every column"
+                        checked={usable.length > 0 && included.length === usable.length}
+                        disabled={usable.length === 0}
+                        onChange={(event) =>
+                          setChoices((current) =>
+                            Object.fromEntries(
+                              usable.map((column) => [
+                                column.name,
+                                { ...current[column.name], included: event.target.checked },
+                              ]),
+                            ),
+                          )
+                        }
+                      />
+                    </th>
+                    <th scope="col">Column</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Kind of value</th>
+                    <th scope="col">Allows null</th>
+                    <th scope="col">Name in the dataset</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {columns.data.map((column) =>
+                    column.dataKind !== null ? (
+                      <tr key={column.name}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`The dataset has the column ${column.name}`}
+                            checked={isIncluded(column)}
+                            onChange={(event) => choose(column, { included: event.target.checked })}
+                          />
+                        </td>
+                        <td className="mono">{column.name}</td>
+                        <td className="mono muted">{column.typeName}</td>
+                        <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
+                        <td>{column.isNullable ? 'Yes' : 'No'}</td>
+                        <td>
+                          <input
+                            type="text"
+                            className="mono"
+                            aria-label={`Name of the column ${column.name} in the dataset`}
+                            value={nameOf(column)}
+                            disabled={!isIncluded(column)}
+                            autoComplete="off"
+                            spellCheck={false}
+                            onChange={(event) => choose(column, { name: event.target.value })}
+                          />
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr key={column.name} className="unusable">
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`The column ${column.name} cannot be part of a dataset`}
+                            checked={false}
+                            disabled
+                            readOnly
+                          />
+                        </td>
+                        <td className="mono">{column.name}</td>
+                        <td className="mono muted">{column.typeName}</td>
+                        <td colSpan={3} className="muted">
+                          Cannot be part of a dataset. {column.unusable}
+                        </td>
+                      </tr>
+                    ),
+                  )}
+                </tbody>
+              </table>
+              <p className="field-hint">
+                The dataset has the columns that are ticked, in this order, each with the kind of value its
+                column has now. Those columns are what transformations can rely on: a later change to the
+                table or view is reported, and never taken over on its own.
+              </p>
+            </fieldset>
+          )}
+        </div>
+
+        <footer className="dialog-footer">
+          <button type="button" className="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="button primary" disabled={!canReview}>
+            Review
+          </button>
+        </footer>
+      </form>
+    </Dialog>
+  )
+}

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { takesValue, type Column, type DataKind, type Filter, type FilterOperator } from '../../api/references'
+import type { DataKind } from '../../api/dataKinds'
+import { takesValue, type Column, type Filter, type FilterOperator } from '../../api/references'
 import { CloseIcon, PlusIcon } from '../../components/icons'
 import { isNumeric } from './values'
 

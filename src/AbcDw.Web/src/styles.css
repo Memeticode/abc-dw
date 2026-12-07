@@ -397,6 +397,29 @@ a {
   overflow-wrap: anywhere;
 }
 
+/* The tables of AbcDw's own in a schema, on a line of their own under what the schema holds. */
+.schema-tables {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.schema-tables strong {
+  color: var(--warn);
+}
+
+/* What the database lacks, with the button that creates it. */
+.set-up {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  font-size: 13px;
+}
+
+.set-up p {
+  max-width: 78ch;
+}
+
 /* A feature with a list on the left and the chosen item beside it. */
 
 .split {
@@ -464,7 +487,7 @@ a {
   background: none;
 }
 
-.reference-list {
+.pane-list {
   flex: 1;
   min-height: 0;
   margin: 0;
@@ -473,8 +496,11 @@ a {
   list-style: none;
 }
 
-.reference-list a {
-  display: block;
+.pane-list a {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   padding: 6px 8px;
   border-radius: var(--radius);
   color: var(--text);
@@ -484,17 +510,52 @@ a {
   overflow-wrap: anywhere;
 }
 
-.reference-list a:hover {
+.pane-list a:hover {
   background: var(--surface-raised);
 }
 
-.reference-list a.active {
+.pane-list a.active {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
 }
 
-/* One reference: its heading, its tabs, and the tab that is open filling the rest. */
+/* How many things an item of the list holds, such as the datasets of a data source. */
+.pane-list .count {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* What is shown beside the list while nothing is open: what the feature is about. */
+.explainer {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  height: 100%;
+  padding: 20px;
+  overflow: auto;
+}
+
+.explainer h2 {
+  font-size: 15px;
+}
+
+.explainer h2:not(:first-child) {
+  margin-top: 14px;
+}
+
+.explainer > p {
+  max-width: 78ch;
+  font-size: 13px;
+}
+
+/*
+  One item of a feature, such as a reference or a data source: its heading, and under it
+  either its tabs with the one that is open, or its body, filling the rest.
+*/
 
 .detail {
   display: flex;
@@ -505,10 +566,17 @@ a {
 
 .detail-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px 16px;
   padding: 16px 20px 12px;
+}
+
+/* The name keeps room to be read. Where there is not enough beside it, the buttons go under it. */
+.detail-header > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
 }
 
 .detail-header h2 {
@@ -518,6 +586,70 @@ a {
 
 .detail-header p {
   margin-top: 2px;
+  font-size: 13px;
+}
+
+/* The name of an item with its state beside it. */
+.detail-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.detail-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+/* The way back from an item to what it belongs to, above its name. */
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 4px;
+  font-family: var(--mono);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.back-link:hover {
+  text-decoration: underline;
+}
+
+/* What an item without tabs shows under its heading. */
+.detail-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 16px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  overflow: auto;
+}
+
+.detail-body > * {
+  flex: none;
+}
+
+.detail-body > .empty-state {
+  flex: 1;
+}
+
+.detail-body .note {
+  margin: 0;
+}
+
+/* A table that is wider than the window is scrolled, not cut off. */
+.detail-body .panel {
+  overflow-x: auto;
+}
+
+.detail-note {
+  max-width: 78ch;
   font-size: 13px;
 }
 
@@ -810,6 +942,7 @@ a {
   font: inherit;
   font-size: 13px;
   font-weight: 600;
+  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -907,6 +1040,11 @@ textarea {
 
 textarea {
   resize: vertical;
+}
+
+/* A list to choose from is as wide as its longest choice, and no wider than what it is in. */
+select {
+  max-width: 100%;
 }
 
 input::placeholder,
@@ -1096,6 +1234,68 @@ textarea:disabled {
 .size-pair input {
   width: 58px;
   min-width: 0;
+}
+
+/* The columns of a table or view, to choose the columns of a dataset from. */
+.column-choices {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 0;
+  border: none;
+}
+
+.column-choices legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.column-choices table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.column-choices th {
+  padding: 4px 10px 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.column-choices td {
+  padding: 3px 10px 3px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.column-choices th:first-child,
+.column-choices td:first-child {
+  width: 28px;
+}
+
+.column-choices th:last-child,
+.column-choices td:last-child {
+  width: 34%;
+  padding-right: 0;
+}
+
+.column-choices td input[type='text'] {
+  width: 100%;
+}
+
+/* The engine's name for a type is one word, which reads badly when it is broken. */
+.column-choices td:nth-child(3) {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+.column-choices tr.unusable td {
+  padding-top: 7px;
+  padding-bottom: 7px;
 }
 
 /* Dialogs: a box in the middle of the window, or a panel along its right edge. */
@@ -1381,6 +1581,10 @@ textarea:disabled {
 
 .empty-state-body {
   max-width: 44ch;
+}
+
+.empty-state-body .button {
+  margin-top: 14px;
 }
 
 @media (max-width: 900px) {

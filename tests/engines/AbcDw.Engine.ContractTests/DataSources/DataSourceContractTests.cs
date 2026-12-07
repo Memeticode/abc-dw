@@ -1,0 +1,583 @@
+using Xunit;
+
+namespace AbcDw.Engine.ContractTests;
+
+/// <summary>
+/// Data sources and their datasets: creating and dropping a source, and registering a
+/// relation that is already in the database as a dataset, which is a record and a view.
+/// </summary>
+public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
+{
+    private DataSourceController Sources => new(Controller);
+
+    private static SourceDatasetColumnChoice Choice(string name, string? backingColumn = null) =>
+        new(new SqlColumnName(name), new SqlColumnName(backingColumn ?? name));
+
+    private async Task<DataSource> CreateSourceAsync()
+    {
+        var source = new DataSource { Id = Unique("erp") };
+        await Sources.CreateAsync(source);
+        return source;
+    }
+
+    /// <summary>An orders table with two rows, in a schema of its own that stands for an outside system.</summary>
+    private async Task<SqlObjectName> CreateOrdersAsync()
+    {
+        var schema = Unique("landed");
+        var table = new SqlObjectName(schema, "orders");
+        await Controller.ExecuteAsync(new CreateSchemaCommand(schema));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(table)));
+        await Engine.InsertRowsAsync(
+            table,
+            ["order_id", "customer", "amount", "ordered_on"],
+            [1L, "acme", 10.5m, new DateOnly(2026, 1, 2)],
+            [2L, "globex", 20m, new DateOnly(2026, 1, 3)]);
+        return table;
+    }
+
+    private async Task<(DataSource Source, SqlObjectName Orders, SourceDataset Dataset)> RegisterOrdersAsync()
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+        await Sources.RegisterAsync(source.Id, "orders", orders, [Choice("order_id"), Choice("amount")]);
+        return (source, orders, (await Sources.GetDatasetAsync(source.Id, "orders"))!);
+    }
+
+    // Data sources
+
+    [Fact]
+    public async Task CreatedSourceIsReadBackAndListedAndHasNoSchemaUntilItHasADataset()
+    {
+        var source = await CreateSourceAsync();
+
+        var read = await Sources.GetAsync(source.Id);
+        var listed = await Sources.ListAsync();
+
+        Assert.Equal(source.Id, read!.Id);
+        Assert.Equal(DataSourceType.ExistingRelations, read.Type);
+        Assert.Equal($"source_{source.Id}", read.Schema);
+        Assert.Contains(source.Id, listed.Select(each => each.Id));
+        Assert.Equal(listed.Select(each => each.Id).Order(StringComparer.Ordinal), listed.Select(each => each.Id));
+        Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(source.Schema)));
+        Assert.Empty(await Sources.ListDatasetsAsync(source.Id));
+    }
+
+    [Fact]
+    public async Task ASourceThatDoesNotExistReadsBackAsNull()
+    {
+        Assert.Null(await Sources.GetAsync(Unique("missing")));
+    }
+
+    [Fact]
+    public async Task CreatingASourceThatExistsIsRefused()
+    {
+        var source = await CreateSourceAsync();
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sources.CreateAsync(new DataSource { Id = source.Id }));
+
+        Assert.Equal($"Data source '{source.Id}' already exists.", refusal.Message);
+    }
+
+    [Fact]
+    public async Task ASourceWhoseSchemaIsAlreadyThereIsRefused()
+    {
+        var id = Unique("erp");
+        await Controller.ExecuteAsync(new CreateSchemaCommand($"source_{id}"));
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sources.CreateAsync(new DataSource { Id = id }));
+
+        Assert.Contains($"schema source_{id}, which would be its own, already exists", refusal.Message);
+        Assert.Null(await Sources.GetAsync(id));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("ERP")]
+    [InlineData("1erp")]
+    [InlineData("has space")]
+    [InlineData("erp-prod")]
+    [InlineData("a_data_source_id_that_is_fifty_seven_characters_long_xxxxx")]
+    public async Task ASourceIdThatBreaksTheRulesIsRefused(string id)
+    {
+        var refusal = await Assert.ThrowsAsync<ArgumentException>(() => Sources.CreateAsync(new DataSource { Id = id }));
+
+        Assert.Contains("lower-case", refusal.Message);
+    }
+
+    [Fact]
+    public async Task DroppingASourceRemovesItsRecordAndItsSchema()
+    {
+        var (source, _, _) = await RegisterOrdersAsync();
+        await Sources.RemoveAsync(source.Id, "orders");
+        Assert.True(await Controller.QueryAsync(new SchemaExistsQuery(source.Schema)));
+
+        await Sources.DropAsync(source.Id);
+
+        Assert.Null(await Sources.GetAsync(source.Id));
+        Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(source.Schema)));
+    }
+
+    [Fact]
+    public async Task ASourceThatStillHasDatasetsCannotBeDropped()
+    {
+        var (source, _, _) = await RegisterOrdersAsync();
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.DropAsync(source.Id));
+
+        Assert.Equal($"Data source '{source.Id}' still has 1 dataset. Remove them first.", refusal.Message);
+        Assert.NotNull(await Sources.GetAsync(source.Id));
+    }
+
+    [Fact]
+    public async Task DroppingASourceThatDoesNotExistIsRefused()
+    {
+        var id = Unique("missing");
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.DropAsync(id));
+
+        Assert.Equal($"Data source '{id}' does not exist.", refusal.Message);
+    }
+
+    [Fact]
+    public async Task ASourceWhoseSchemaHoldsSomethingElseIsNotDroppedAndKeepsItsRecord()
+    {
+        var (source, _, _) = await RegisterOrdersAsync();
+        await Sources.RemoveAsync(source.Id, "orders");
+        var stray = new SqlObjectName(source.Schema, "stray");
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(stray)));
+
+        var failure = await Assert.ThrowsAsync<SqlBatchException>(() => Sources.DropAsync(source.Id));
+
+        Assert.Equal($"Schema {source.Schema} cannot be dropped because it still holds something.", failure.Failure.Reason);
+        Assert.NotNull(await Sources.GetAsync(source.Id));
+        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(stray, SqlObjectKind.Table)));
+    }
+
+    // What can be registered
+
+    [Fact]
+    public async Task RelationsOutsideTheSchemasAbcDwKeepsForItselfCanBeRegistered()
+    {
+        var (source, orders, dataset) = await RegisterOrdersAsync();
+        var kept = new SqlObjectName("warehouse", Unique("orders"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(kept)));
+
+        var relations = await Sources.GetRegistrableRelationsAsync();
+
+        Assert.Contains(new SqlRelation(orders, SqlRelationKind.Table), relations);
+        Assert.DoesNotContain(relations, relation => relation.Name == kept);
+        Assert.DoesNotContain(relations, relation => relation.Name == dataset.Relation);
+        Assert.DoesNotContain(relations, relation => relation.Name.Schema == source.Schema);
+        Assert.DoesNotContain(relations, relation => relation.Name.Schema is
+            "transform" or "warehouse" or "reference" or "ontology" or "mapping" or "data_source_registry");
+    }
+
+    [Fact]
+    public async Task ColumnsOfARelationThatCanBeRegisteredAreReadWithTheirKinds()
+    {
+        var orders = await CreateOrdersAsync();
+
+        var columns = await Sources.GetRelationColumnsAsync(orders);
+
+        Assert.Equal(
+            ["order_id:Int64", "customer:String", "amount:Decimal", "ordered_on:Date"],
+            columns!.Select(column => $"{column.Name}:{column.Column!.DataKind}"));
+    }
+
+    [Fact]
+    public async Task ColumnsOfARelationThatCannotBeRegisteredAreNotRead()
+    {
+        var kept = new SqlObjectName("warehouse", Unique("orders"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(kept)));
+        var missing = new SqlObjectName(Unique("landed"), "orders");
+
+        var own = await Assert.ThrowsAsync<ArgumentException>(() => Sources.GetRelationColumnsAsync(kept));
+
+        Assert.Equal(
+            $"warehouse.{kept.Name} is in a schema AbcDw keeps for itself, so it cannot be registered as a dataset.",
+            own.Message);
+        Assert.Null(await Sources.GetRelationColumnsAsync(missing));
+    }
+
+    // Registering
+
+    [Fact]
+    public async Task ARegisteredDatasetIsAViewOverTheRelationWithTheChosenColumns()
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+
+        await Sources.RegisterAsync(
+            source.Id, "sales_orders", orders, [Choice("id", "order_id"), Choice("amount"), Choice("placed_on", "ordered_on")]);
+
+        var relation = new SqlObjectName(source.Schema, "sales_orders");
+        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(relation, SqlObjectKind.View)));
+        var view = await Controller.QueryAsync(new GetViewQuery(relation));
+        Assert.Equal(["id", "amount", "placed_on"], ColumnNames(view!.Columns));
+        Assert.Equal([SqlDataKind.Int64, SqlDataKind.Decimal, SqlDataKind.Date], DataKinds(view.Columns));
+        Assert.Equal([orders], await Controller.QueryAsync(new GetViewDependenciesQuery(relation)));
+
+        // The view reads the rows where they are: nothing was copied.
+        var rows = await RowsAsync(relation, "id", "amount", "placed_on");
+        Assert.Equal(
+            [[1L, 10.5m, new DateOnly(2026, 1, 2)], [2L, 20m, new DateOnly(2026, 1, 3)]],
+            rows.OrderBy(row => row[0]));
+        await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [3L, "initech"]);
+        Assert.Equal(3, (await RowsAsync(relation, "id")).Length);
+    }
+
+    [Fact]
+    public async Task ARegisteredDatasetIsReadBackAsItWasRegistered()
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+
+        await Sources.RegisterAsync(source.Id, "sales_orders", orders, [Choice("id", "order_id"), Choice("customer")]);
+
+        var dataset = await Sources.GetDatasetAsync(source.Id, "sales_orders");
+        Assert.NotNull(dataset);
+        Assert.Equal(source.Id, dataset.SourceId);
+        Assert.Equal("sales_orders", dataset.Id);
+        Assert.Equal(orders, dataset.BackingRelation);
+        Assert.Equal(new SqlObjectName(source.Schema, "sales_orders"), dataset.Relation);
+        Assert.Equal(["id", "customer"], dataset.Columns.Select(column => column.Column.Name.Name));
+        Assert.Equal(["order_id", "customer"], dataset.Columns.Select(column => column.BackingColumn.Name));
+        Assert.Equal([SqlDataKind.Int64, SqlDataKind.String], dataset.Columns.Select(column => column.Column.DataKind));
+        Assert.Equal([false, true], dataset.Columns.Select(column => column.Column.IsNullable));
+
+        var listed = await Sources.ListDatasetsAsync(source.Id);
+        Assert.Equal(["sales_orders"], listed.Select(each => each.Id));
+        Assert.Equal(["id", "customer"], listed[0].Columns.Select(column => column.Column.Name.Name));
+        Assert.Equal(1, (await Sources.CountDatasetsAsync())[source.Id]);
+        Assert.Empty(await Sources.GetProblemsAsync(dataset));
+    }
+
+    [Fact]
+    public async Task DatasetsOfASourceAreListedInOrderEachWithItsOwnColumns()
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+        await Sources.RegisterAsync(source.Id, "b_orders", orders, [Choice("amount"), Choice("order_id")]);
+        await Sources.RegisterAsync(source.Id, "a_orders", orders, [Choice("customer")]);
+
+        var listed = await Sources.ListDatasetsAsync(source.Id);
+
+        Assert.Equal(["a_orders", "b_orders"], listed.Select(each => each.Id));
+        Assert.Equal(["customer"], listed[0].Columns.Select(column => column.Column.Name.Name));
+        Assert.Equal(["amount", "order_id"], listed[1].Columns.Select(column => column.Column.Name.Name));
+    }
+
+    /// <summary>
+    /// The engines do not agree on where an underscore or a digit comes among letters, so a
+    /// list that the database put in order would differ from one engine to the other.
+    /// </summary>
+    [Fact]
+    public async Task SourcesAndDatasetsAreListedInTheSameOrderOnEveryEngine()
+    {
+        var prefix = Unique("s");
+        string[] ids = [$"{prefix}a", $"{prefix}_a", $"{prefix}_1", $"{prefix}1"];
+        foreach (var id in ids)
+        {
+            await Sources.CreateAsync(new DataSource { Id = id });
+        }
+
+        var orders = await CreateOrdersAsync();
+        foreach (var id in new[] { "oa", "o_a", "o_1", "o1" })
+        {
+            await Sources.RegisterAsync(ids[0], id, orders, [Choice("order_id")]);
+        }
+
+        var sources = (await Sources.ListAsync()).Select(each => each.Id).Where(id => id.StartsWith(prefix));
+        var datasets = (await Sources.ListDatasetsAsync(ids[0])).Select(each => each.Id);
+
+        // A digit comes before an underscore, and an underscore before a letter.
+        Assert.Equal([$"{prefix}1", $"{prefix}_1", $"{prefix}_a", $"{prefix}a"], sources);
+        Assert.Equal(["o1", "o_1", "o_a", "oa"], datasets);
+    }
+
+    [Fact]
+    public async Task AViewCanBeRegisteredLikeATable()
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+        var large = new SqlObjectName(orders.Schema, "large_orders");
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = large,
+            Definition = $"SELECT order_id, amount FROM {orders.Schema}.orders WHERE amount > 15",
+        }));
+
+        await Sources.RegisterAsync(source.Id, "large_orders", large, [Choice("order_id"), Choice("amount")]);
+
+        Assert.Equal([[2L]], await RowsAsync(new(source.Schema, "large_orders"), "order_id"));
+    }
+
+    [Fact]
+    public async Task RegisteringCanBePreviewedAsOneChangeThatChangesNothing()
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+
+        var plan = await Sources.PlanRegisterAsync(source.Id, "orders", orders, [Choice("order_id"), Choice("amount")]);
+        var preview = await Controller.QueryAsync(new PreviewBatchQuery(plan.Commands));
+
+        Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
+        Assert.Equal(
+            [
+                "Insert 1 row into table data_source_registry.dataset",
+                "Insert 2 rows into table data_source_registry.dataset_column",
+                $"Create schema {source.Schema} if it does not exist",
+                $"Create or replace view {source.Schema}.orders",
+            ],
+            preview.Steps.Select(step => step.Description));
+        Assert.Null(await Sources.GetDatasetAsync(source.Id, "orders"));
+        Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(source.Schema)));
+    }
+
+    [Fact]
+    public async Task WhenTheViewCannotBeMadeNothingIsRecorded()
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+        var plan = await Sources.PlanRegisterAsync(source.Id, "orders", orders, [Choice("order_id")]);
+
+        // Between the plan and its run, something else takes the name the view was to have.
+        await Controller.ExecuteAsync(new CreateSchemaCommand(source.Schema));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(new(source.Schema, "orders"))));
+
+        await Assert.ThrowsAsync<SqlBatchException>(() => Controller.ExecuteAsync(plan));
+
+        Assert.Null(await Sources.GetDatasetAsync(source.Id, "orders"));
+        Assert.Empty(await Sources.ListDatasetsAsync(source.Id));
+    }
+
+    [Fact]
+    public async Task ADatasetCannotBeRegisteredUnderASourceThatDoesNotExistOrTwice()
+    {
+        var (source, orders, _) = await RegisterOrdersAsync();
+        var missing = Unique("missing");
+
+        var noSource = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sources.RegisterAsync(missing, "orders", orders, [Choice("order_id")]));
+        var twice = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sources.RegisterAsync(source.Id, "orders", orders, [Choice("customer")]));
+
+        Assert.Equal($"Data source '{missing}' does not exist.", noSource.Message);
+        Assert.Equal($"Dataset 'orders' of data source '{source.Id}' is already registered.", twice.Message);
+        Assert.Equal(
+            ["order_id", "amount"],
+            (await Sources.GetDatasetAsync(source.Id, "orders"))!.Columns.Select(column => column.Column.Name.Name));
+    }
+
+    [Fact]
+    public async Task ADatasetCannotReadARelationThatIsMissingOrThatAbcDwKeepsForItself()
+    {
+        var (source, _, dataset) = await RegisterOrdersAsync();
+        var missing = new SqlObjectName(Unique("landed"), "orders");
+
+        var gone = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sources.RegisterAsync(source.Id, "other", missing, [Choice("order_id")]));
+        var own = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.RegisterAsync(source.Id, "other", dataset.Relation, [Choice("order_id")]));
+
+        Assert.Equal($"There is no table or view {missing.Schema}.orders to register.", gone.Message);
+        Assert.Contains("is in a schema AbcDw keeps for itself", own.Message);
+        Assert.Null(await Sources.GetDatasetAsync(source.Id, "other"));
+    }
+
+    [Fact]
+    public async Task ADatasetNeedsColumnsThatAreInTheRelationAndHaveNamesOfTheirOwn()
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+
+        var none = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.RegisterAsync(source.Id, "orders", orders, []));
+        var unknown = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.RegisterAsync(source.Id, "orders", orders, [Choice("order_id"), Choice("total")]));
+        var twice = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.RegisterAsync(source.Id, "orders", orders, [Choice("id", "order_id"), Choice("ID", "amount")]));
+
+        Assert.Equal($"Dataset 'orders' of data source '{source.Id}' has no columns.", none.Message);
+        Assert.Equal($"{orders.Schema}.orders has no column named 'total'.", unknown.Message);
+        Assert.Equal($"Dataset 'orders' of data source '{source.Id}' lists column 'ID' more than once.", twice.Message);
+        Assert.Null(await Sources.GetDatasetAsync(source.Id, "orders"));
+    }
+
+    [Fact]
+    public async Task AColumnWhoseTypeHasNoDataKindCannotBePartOfADatasetButTheOthersCan()
+    {
+        var source = await CreateSourceAsync();
+        var schema = Unique("landed");
+        var shapes = new SqlObjectName(schema, "shapes");
+        await Controller.ExecuteAsync(new CreateSchemaCommand(schema));
+        await Engine.CreateTableWithUnsupportedColumnAsync(shapes);
+
+        var refusal = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.RegisterAsync(source.Id, "shapes", shapes, [Choice("id"), Choice("outline")]));
+        await Sources.RegisterAsync(source.Id, "shapes", shapes, [Choice("id")]);
+
+        Assert.StartsWith($"Column 'outline' of {schema}.shapes cannot be part of a dataset. No data kind", refusal.Message);
+        Assert.Equal([[7L]], await RowsAsync(new(source.Schema, "shapes"), "id"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Orders")]
+    [InlineData("1st")]
+    [InlineData("has space")]
+    public async Task ADatasetIdThatBreaksTheRulesIsRefused(string id)
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+
+        var refusal = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.RegisterAsync(source.Id, id, orders, [Choice("order_id")]));
+
+        Assert.Contains("lower-case", refusal.Message);
+    }
+
+    [Fact]
+    public async Task ANameThatSomethingElseInTheSourcesSchemaHasIsNotTakenOver()
+    {
+        var (source, orders, _) = await RegisterOrdersAsync();
+        var stray = new SqlObjectName(source.Schema, "stray");
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = stray,
+            Definition = $"SELECT customer FROM {orders.Schema}.orders",
+        }));
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sources.RegisterAsync(source.Id, "stray", orders, [Choice("order_id")]));
+
+        Assert.Contains($"{source.Schema}.stray already exists and is not a dataset", refusal.Message);
+        Assert.Equal(["customer"], ColumnNames((await Controller.QueryAsync(new GetViewQuery(stray)))!.Columns));
+    }
+
+    // Removing
+
+    [Fact]
+    public async Task ARemovedDatasetIsGoneAndTheRelationItReadIsAsItWas()
+    {
+        var (source, orders, dataset) = await RegisterOrdersAsync();
+
+        await Sources.RemoveAsync(source.Id, "orders");
+
+        Assert.Null(await Sources.GetDatasetAsync(source.Id, "orders"));
+        Assert.Empty(await Sources.ListDatasetsAsync(source.Id));
+        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(dataset.Relation, SqlObjectKind.View)));
+        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(orders, SqlObjectKind.Table)));
+        Assert.Equal(2, (await RowsAsync(orders, "order_id")).Length);
+
+        // The ID is free again.
+        await Sources.RegisterAsync(source.Id, "orders", orders, [Choice("customer")]);
+        Assert.Equal(["customer"], ColumnNames((await Controller.QueryAsync(new GetViewQuery(dataset.Relation)))!.Columns));
+    }
+
+    [Fact]
+    public async Task RemovingCanBePreviewedAsOneChangeThatChangesNothing()
+    {
+        var (source, _, dataset) = await RegisterOrdersAsync();
+
+        var plan = await Sources.PlanRemoveAsync(source.Id, "orders");
+        var preview = await Controller.QueryAsync(new PreviewBatchQuery(plan.Commands));
+
+        Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
+        Assert.Equal($"Drop view {source.Schema}.orders if it exists", preview.Steps[0].Description);
+        Assert.Equal(3, preview.Steps.Count);
+        Assert.NotNull(await Sources.GetDatasetAsync(source.Id, "orders"));
+        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(dataset.Relation, SqlObjectKind.View)));
+    }
+
+    [Fact]
+    public async Task ADatasetThatAViewReadsCannotBeRemovedUntilThatViewIsGone()
+    {
+        var (source, _, dataset) = await RegisterOrdersAsync();
+        var reader = new SqlObjectName("transform", Unique("v_input_orders"));
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = reader,
+            Definition = $"SELECT order_id FROM {source.Schema}.orders",
+        }));
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.RemoveAsync(source.Id, "orders"));
+
+        Assert.Equal(
+            $"Dataset 'orders' of data source '{source.Id}' cannot be removed because view transform.{reader.Name} reads it.",
+            refusal.Message);
+        Assert.NotNull(await Sources.GetDatasetAsync(source.Id, "orders"));
+        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(dataset.Relation, SqlObjectKind.View)));
+
+        await Controller.ExecuteAsync(new DropObjectCommand(reader, SqlObjectKind.View));
+        await Sources.RemoveAsync(source.Id, "orders");
+        Assert.Null(await Sources.GetDatasetAsync(source.Id, "orders"));
+    }
+
+    [Fact]
+    public async Task RemovingADatasetThatIsNotRegisteredIsRefused()
+    {
+        var source = await CreateSourceAsync();
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.RemoveAsync(source.Id, "orders"));
+
+        Assert.Equal($"Dataset 'orders' of data source '{source.Id}' is not registered.", refusal.Message);
+    }
+
+    // What no longer agrees
+
+    [Fact]
+    public async Task AViewThatWasDroppedBehindTheRegistryIsReportedAndTheDatasetCanStillBeRemoved()
+    {
+        var (source, _, dataset) = await RegisterOrdersAsync();
+        await Controller.ExecuteAsync(new DropObjectCommand(dataset.Relation, SqlObjectKind.View));
+
+        var problems = await Sources.GetProblemsAsync(dataset);
+
+        Assert.Equal([$"Its view, {source.Schema}.orders, is missing."], problems);
+        await Sources.RemoveAsync(source.Id, "orders");
+        Assert.Null(await Sources.GetDatasetAsync(source.Id, "orders"));
+    }
+
+    [Fact]
+    public async Task AViewThatWasReplacedBehindTheRegistryIsReported()
+    {
+        var (source, orders, dataset) = await RegisterOrdersAsync();
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = dataset.Relation,
+            Definition = $"SELECT customer FROM {orders.Schema}.orders",
+        }));
+
+        var problems = await Sources.GetProblemsAsync(dataset);
+
+        Assert.Equal([$"Its view, {source.Schema}.orders, no longer has the columns that were registered."], problems);
+    }
+
+    // A database that is not set up
+
+    [Fact]
+    public async Task NothingCanBeDoneWithDataSourcesUntilTheDatabaseIsSetUp()
+    {
+        var empty = await Engine.CreateEmptyDatabaseAsync();
+        await using var disposal = empty as IAsyncDisposable;
+        var sources = new DataSourceController(empty);
+
+        var listing = await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => sources.ListAsync());
+        await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => sources.CreateAsync(new DataSource { Id = "erp" }));
+        await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => sources.ListDatasetsAsync("erp"));
+
+        Assert.Equal("table 'data_source_registry.data_source'", listing.Missing);
+        Assert.Equal(
+            "The database is not set up for this yet: table 'data_source_registry.data_source' is missing. " +
+            "It is created when the database is set up.",
+            listing.Message);
+        Assert.False(await empty.QueryAsync(new SchemaExistsQuery("data_source_registry")));
+
+        await new AbcDwDatabase(empty).SetUpAsync();
+        await sources.CreateAsync(new DataSource { Id = "erp" });
+        Assert.Equal(["erp"], (await sources.ListAsync()).Select(source => source.Id));
+    }
+}

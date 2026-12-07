@@ -56,3 +56,9 @@ public sealed class PostgresReferenceColumnChangeTests(PostgresFixture postgres)
 public sealed class PostgresConnectionTests(PostgresFixture postgres) : ConnectionContractTests(postgres);
 
 public sealed class PostgresDatabaseTests(PostgresFixture postgres) : DatabaseContractTests(postgres);
+
+public sealed class PostgresRelationTests(PostgresFixture postgres) : RelationContractTests(postgres);
+
+public sealed class PostgresReadingViewsTests(PostgresFixture postgres) : ReadingViewsContractTests(postgres);
+
+public sealed class PostgresDataSourceTests(PostgresFixture postgres) : DataSourceContractTests(postgres);

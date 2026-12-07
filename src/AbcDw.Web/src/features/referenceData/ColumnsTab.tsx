@@ -1,13 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
+import { dataKinds, type DataKind } from '../../api/dataKinds'
 import {
   changeColumns,
-  dataKinds,
   previewColumnChange,
   queryKeys,
   type Column,
   type ColumnChange,
-  type DataKind,
   type Reference,
 } from '../../api/references'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'

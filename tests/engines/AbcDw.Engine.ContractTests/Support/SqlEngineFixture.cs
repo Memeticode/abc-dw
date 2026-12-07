@@ -4,9 +4,9 @@ namespace AbcDw.Engine.ContractTests;
 
 /// <summary>
 /// What an engine's test project supplies so the contract tests can run against that engine:
-/// a running database with the <c>transform</c> and <c>warehouse</c> schemas, the controller
-/// under test, and the few setup steps that cannot be written in engine-neutral SQL. Rows
-/// are set up through the controller's own row commands.
+/// a running database that has been set up as <see cref="AbcDwDatabase"/> sets one up, the
+/// controller under test, and the few setup steps that cannot be written in engine-neutral
+/// SQL. Rows are set up through the controller's own row commands.
 /// </summary>
 public abstract class SqlEngineFixture : IAsyncLifetime
 {
@@ -43,6 +43,12 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     /// holding one row whose <c>id</c> is 7.
     /// </summary>
     public abstract Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table);
+
+    /// <summary>
+    /// Creates a database of its own on the same server, with nothing of AbcDw's in it, and
+    /// returns a controller that reaches it. The caller disposes the controller.
+    /// </summary>
+    public abstract Task<ISqlDbController> CreateEmptyDatabaseAsync();
 
     /// <summary>
     /// Creates a controller of this engine whose settings name a server that is not there, and

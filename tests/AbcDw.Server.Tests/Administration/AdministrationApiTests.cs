@@ -5,11 +5,14 @@ using Xunit;
 
 namespace AbcDw.Server.Tests;
 
-/// <summary>Reading how a deployment is set up, and creating the schemas its database lacks, through the API.</summary>
+/// <summary>Reading how a deployment is set up, and creating what its database lacks, through the API.</summary>
 public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 {
     private static readonly string[] Schemas =
         ["transform", "warehouse", "reference", "ontology", "mapping", "data_source_registry"];
+
+    /// <summary>The tables of its own that AbcDw keeps, all of them in the registry of data sources.</summary>
+    private static readonly string[] Tables = ["data_source", "dataset", "dataset_column"];
 
     private static async Task<JsonNode> GetAsync(HttpClient client, string path) =>
         await ReadAsync(await client.GetAsync(path), HttpStatusCode.OK);
@@ -19,12 +22,21 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 
     private static string[] Texts(JsonNode? array) => array!.AsArray().Select(item => item!.GetValue<string>()).ToArray();
 
+    /// <summary>The tables a state says are missing, each as <c>schema.name</c>.</summary>
+    private static string[] MissingTables(JsonNode state) => state["missingTables"]!.AsArray()
+        .Select(table => $"{table!["schema"]!.GetValue<string>()}.{table["name"]!.GetValue<string>()}")
+        .ToArray();
+
+    private static string[] Descriptions(JsonNode preview) => preview["steps"]!.AsArray()
+        .Select(step => step!["description"]!.GetValue<string>())
+        .ToArray();
+
     /// <summary>An API over an empty database of its own.</summary>
     private async Task<TestApi> StartApiOverNewDatabaseAsync() =>
         await Api.StartApiAsync(await Api.CreateDatabaseAsync());
 
     [Fact]
-    public async Task DatabaseSaysWhereTheSettingsPointAndWhichSchemasItIsToHold()
+    public async Task DatabaseSaysWhereTheSettingsPointAndWhatItIsToHold()
     {
         var settings = new NpgsqlConnectionStringBuilder(await Api.CreateDatabaseAsync());
         await using var own = await Api.StartApiAsync(settings.ConnectionString);
@@ -43,6 +55,10 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
             ["Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog"],
             schemas.Select(schema => schema!["group"]!.GetValue<string>()));
         Assert.All(schemas, schema => Assert.False(string.IsNullOrWhiteSpace(schema!["holds"]!.GetValue<string>())));
+
+        // Only the registry of data sources has tables of AbcDw's own so far.
+        Assert.Equal(Tables, Texts(schemas[5]!["tables"]));
+        Assert.All(schemas.Take(5), schema => Assert.Empty(schema!["tables"]!.AsArray()));
     }
 
     [Fact]
@@ -60,7 +76,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
-    public async Task ANewDatabaseLacksEverySchemaUntilTheyAreCreated()
+    public async Task ANewDatabaseLacksEverySchemaAndTableUntilItIsSetUp()
     {
         await using var own = await StartApiOverNewDatabaseAsync();
 
@@ -69,53 +85,104 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Null(before["error"]);
         Assert.Matches(@"^\d+\.\d+", before["version"]!.GetValue<string>());
         Assert.Equal(Schemas, Texts(before["missingSchemas"]));
+        Assert.Equal(Tables.Select(table => $"data_source_registry.{table}"), MissingTables(before));
 
-        var created = await PostAsync(own.Client, "/api/administration/database/schemas");
+        var created = await PostAsync(own.Client, "/api/administration/database/setup");
         Assert.True(created["answers"]!.GetValue<bool>());
         Assert.Empty(Texts(created["missingSchemas"]));
+        Assert.Empty(MissingTables(created));
 
         var after = await GetAsync(own.Client, "/api/administration/database/state");
         Assert.Empty(Texts(after["missingSchemas"]));
+        Assert.Empty(MissingTables(after));
         foreach (var schema in Schemas)
         {
             Assert.True(await own.Sql.QueryAsync(new SchemaExistsQuery(schema)));
         }
+
+        foreach (var table in Tables)
+        {
+            Assert.True(await own.Sql.QueryAsync(
+                new ObjectExistsQuery(new("data_source_registry", table), SqlObjectKind.Table)));
+        }
     }
 
     [Fact]
-    public async Task PreviewShowsTheSchemasThatWouldBeCreatedAndCreatesNone()
+    public async Task PreviewShowsTheSchemasAndThenTheTablesThatWouldBeCreatedAndCreatesNone()
     {
         await using var own = await StartApiOverNewDatabaseAsync();
         await own.Sql.ExecuteAsync(new CreateSchemaCommand("warehouse"));
         await own.Sql.ExecuteAsync(new CreateSchemaCommand("mapping"));
         string[] missing = ["transform", "reference", "ontology", "data_source_registry"];
 
-        var preview = await PostAsync(own.Client, "/api/administration/database/schemas?preview=true");
+        var preview = await PostAsync(own.Client, "/api/administration/database/setup?preview=true");
 
         Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
         Assert.Null(preview["failureReason"]);
         Assert.Empty(preview["warnings"]!.AsArray());
+        var descriptions = Descriptions(preview);
         Assert.Equal(
-            missing.Select(schema => $"Create schema {schema} if it does not exist"),
-            preview["steps"]!.AsArray().Select(step => step!["description"]!.GetValue<string>()));
+            missing.Select(schema => $"Create schema {schema} if it does not exist"), descriptions.Take(missing.Length));
+        Assert.Equal(Tables.Length, descriptions.Length - missing.Length);
+        Assert.All(
+            Tables.Zip(descriptions.Skip(missing.Length)),
+            pair => Assert.StartsWith($"Create table data_source_registry.{pair.First} with columns ", pair.Second));
         Assert.All(preview["steps"]!.AsArray(), step => Assert.NotEmpty(step!["statements"]!.AsArray()));
 
         var state = await GetAsync(own.Client, "/api/administration/database/state");
         Assert.Equal(missing, Texts(state["missingSchemas"]));
+        Assert.Equal(Tables.Length, MissingTables(state).Length);
+    }
+
+    /// <summary>
+    /// A database that was set up before AbcDw kept a table of its own has every schema and
+    /// lacks the tables. Setting it up again adds them and leaves what is there alone.
+    /// </summary>
+    [Fact]
+    public async Task ADatabaseThatHasTheSchemasAndLacksTheTablesGetsOnlyTheTables()
+    {
+        await using var own = await StartApiOverNewDatabaseAsync();
+        foreach (var schema in Schemas)
+        {
+            await own.Sql.ExecuteAsync(new CreateSchemaCommand(schema));
+        }
+
+        var kept = new SqlObjectName("reference", "currency");
+        await own.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = kept,
+            Columns = [new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, MaxLength = 3, IsNullable = false }],
+            KeyColumns = [new("code")],
+        }));
+
+        var before = await GetAsync(own.Client, "/api/administration/database/state");
+        Assert.Empty(Texts(before["missingSchemas"]));
+        Assert.Equal(Tables.Select(table => $"data_source_registry.{table}"), MissingTables(before));
+
+        var preview = await PostAsync(own.Client, "/api/administration/database/setup?preview=true");
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(Tables.Length, Descriptions(preview).Length);
+        Assert.All(Descriptions(preview), description => Assert.StartsWith("Create table ", description));
+
+        var after = await PostAsync(own.Client, "/api/administration/database/setup");
+        Assert.Empty(Texts(after["missingSchemas"]));
+        Assert.Empty(MissingTables(after));
+        Assert.True(await own.Sql.QueryAsync(new ObjectExistsQuery(kept, SqlObjectKind.Table)));
     }
 
     [Fact]
-    public async Task CreatingSchemasAgainChangesNothing()
+    public async Task SettingUpAgainChangesNothing()
     {
         await using var own = await StartApiOverNewDatabaseAsync();
-        await PostAsync(own.Client, "/api/administration/database/schemas");
+        await PostAsync(own.Client, "/api/administration/database/setup");
 
-        var preview = await PostAsync(own.Client, "/api/administration/database/schemas?preview=true");
-        var again = await PostAsync(own.Client, "/api/administration/database/schemas");
+        var preview = await PostAsync(own.Client, "/api/administration/database/setup?preview=true");
+        var again = await PostAsync(own.Client, "/api/administration/database/setup");
 
         Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
         Assert.Empty(preview["steps"]!.AsArray());
         Assert.Empty(Texts(again["missingSchemas"]));
+        Assert.Empty(MissingTables(again));
     }
 
     [Fact]
@@ -134,11 +201,12 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.False(string.IsNullOrWhiteSpace(state["error"]!.GetValue<string>()));
         Assert.Null(state["version"]);
         Assert.Empty(Texts(state["missingSchemas"]));
+        Assert.Empty(MissingTables(state));
 
         await AssertProblemAsync(
-            await own.Client.PostAsync("/api/administration/database/schemas", null), HttpStatusCode.Conflict);
+            await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.Conflict);
         await AssertProblemAsync(
-            await own.Client.PostAsync("/api/administration/database/schemas?preview=true", null),
+            await own.Client.PostAsync("/api/administration/database/setup?preview=true", null),
             HttpStatusCode.Conflict);
     }
 
@@ -146,5 +214,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     public async Task AnAddressUnderAdministrationThatIsNotAnEndpointIsNotFound()
     {
         await AssertProblemAsync(await Client.GetAsync("/api/administration/databases/catalog"), HttpStatusCode.NotFound);
+        await AssertProblemAsync(
+            await Client.PostAsync("/api/administration/database/schemas", null), HttpStatusCode.NotFound);
     }
 }

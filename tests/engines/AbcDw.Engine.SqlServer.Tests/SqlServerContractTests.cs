@@ -56,3 +56,9 @@ public sealed class SqlServerReferenceColumnChangeTests(SqlServerFixture sqlServ
 public sealed class SqlServerConnectionTests(SqlServerFixture sqlServer) : ConnectionContractTests(sqlServer);
 
 public sealed class SqlServerDatabaseTests(SqlServerFixture sqlServer) : DatabaseContractTests(sqlServer);
+
+public sealed class SqlServerRelationTests(SqlServerFixture sqlServer) : RelationContractTests(sqlServer);
+
+public sealed class SqlServerReadingViewsTests(SqlServerFixture sqlServer) : ReadingViewsContractTests(sqlServer);
+
+public sealed class SqlServerDataSourceTests(SqlServerFixture sqlServer) : DataSourceContractTests(sqlServer);

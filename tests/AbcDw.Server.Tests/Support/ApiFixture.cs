@@ -53,9 +53,8 @@ public sealed class ApiFixture : IAsyncLifetime
         await _container.StartAsync();
         _api = await StartApiAsync(ConnectionString);
 
-        // Tests create references at the same time, and each would try to create the schema.
-        await Sql.ExecuteAsync(new CreateSchemaCommand(ReferenceData.Schema));
-        await Sql.ExecuteAsync(new CreateSchemaCommand("warehouse"));
+        // The shared database is set up the way a deployment is, before any test uses it.
+        await new AbcDwDatabase(Sql).SetUpAsync();
     }
 
     /// <summary>Runs an API over the database the settings name. The caller disposes it.</summary>
@@ -79,11 +78,20 @@ public sealed class ApiFixture : IAsyncLifetime
     public async Task<string> CreateDatabaseAsync()
     {
         var name = $"db_{Guid.NewGuid():N}";
+        await ExecuteAsync($"CREATE DATABASE \"{name}\"");
+        return new NpgsqlConnectionStringBuilder(ConnectionString) { Database = name }.ConnectionString;
+    }
+
+    /// <summary>
+    /// Runs a statement in PostgreSQL's own words on the shared database, for setup that the
+    /// SQL model has no command for, such as a column of a type it does not know.
+    /// </summary>
+    public async Task ExecuteAsync(string statement)
+    {
         await using var connection = new NpgsqlConnection(ConnectionString);
         await connection.OpenAsync();
-        await using var command = new NpgsqlCommand($"CREATE DATABASE \"{name}\"", connection);
+        await using var command = new NpgsqlCommand(statement, connection);
         await command.ExecuteNonQueryAsync();
-        return new NpgsqlConnectionStringBuilder(ConnectionString) { Database = name }.ConnectionString;
     }
 
     public async ValueTask DisposeAsync()

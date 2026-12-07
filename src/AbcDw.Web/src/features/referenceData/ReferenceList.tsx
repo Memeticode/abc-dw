@@ -48,7 +48,7 @@ export function ReferenceList() {
           {references.data.length === 0 ? 'There are no references yet.' : 'No reference has that in its name.'}
         </p>
       ) : (
-        <ul className="reference-list">
+        <ul className="pane-list">
           {shown.map((reference) => (
             <li key={reference.id}>
               <NavLink

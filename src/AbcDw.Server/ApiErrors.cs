@@ -12,6 +12,12 @@ namespace AbcDw.Server;
 /// </remarks>
 internal static class ApiErrors
 {
+    /// <summary>
+    /// The <c>code</c> of the problem that says the database lacks something that setting it up
+    /// creates. A client can tell by it to send the user to the page where that is done.
+    /// </summary>
+    public const string NotSetUpCode = "database-not-set-up";
+
     /// <summary>Runs an endpoint and answers with a problem when it throws an error the API knows.</summary>
     public static async ValueTask<object?> Filter(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -38,6 +44,9 @@ internal static class ApiErrors
         // The request breaks a rule of the model, whatever the database holds.
         ArgumentException or NotSupportedException or FormatException => BadRequest(error.Message),
 
+        // The database lacks something of AbcDw's own, which is created where the database is set up.
+        DatabaseNotSetUpException notSetUp => NotSetUp(notSetUp),
+
         // A batch was undone. The reason is the failure of one of its commands.
         SqlBatchException batch => Conflict(batch.Failure.Reason),
 
@@ -50,4 +59,10 @@ internal static class ApiErrors
 
     private static IResult Conflict(string detail) => Results.Problem(
         statusCode: StatusCodes.Status409Conflict, title: "The change could not be made", detail: detail);
+
+    private static IResult NotSetUp(DatabaseNotSetUpException error) => Results.Problem(
+        statusCode: StatusCodes.Status409Conflict,
+        title: "The database is not set up",
+        detail: $"{error.Message} That is done on the Administration page.",
+        extensions: new Dictionary<string, object?> { ["code"] = NotSetUpCode });
 }

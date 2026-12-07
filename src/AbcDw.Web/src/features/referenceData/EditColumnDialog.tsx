@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
-import type { Column, ColumnAlteration, DataKind, NewColumn, Reference } from '../../api/references'
+import type { DataKind } from '../../api/dataKinds'
+import type { Column, ColumnAlteration, NewColumn, Reference } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ColumnSizeFields } from './ColumnSizeFields'
 import { describeAlteration, describeKind, kindsFrom, noSize, sizeOf, sizeToSend } from './values'

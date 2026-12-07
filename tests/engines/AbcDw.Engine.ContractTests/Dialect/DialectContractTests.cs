@@ -44,6 +44,9 @@ public abstract class DialectContractTests(SqlEngineFixture engine) : SqlContrac
         Assert.Throws<ArgumentException>(() => Dialect.Quote("orders; DROP TABLE x"));
         Assert.Throws<ArgumentException>(() => Dialect.Quote(new SqlColumnName("a\"b")));
         Assert.Throws<ArgumentException>(() => Dialect.Quote(new SqlObjectName("warehouse", "a]b")));
+
+        // A line break at the end is part of the name, and no name may have one.
+        Assert.Throws<ArgumentException>(() => Dialect.Quote("orders\n"));
     }
 
     [Fact]

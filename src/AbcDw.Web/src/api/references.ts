@@ -1,28 +1,8 @@
 import { api } from './client'
+import type { DataKind } from './dataKinds'
 import type { Preview } from './preview'
 
 // The reference endpoints of the API, with the shapes they take and return.
-
-export const dataKinds = [
-  'String',
-  'Int32',
-  'Int64',
-  'Decimal',
-  'Boolean',
-  'Date',
-  'DateTime',
-  'DateTimeOffset',
-  'Time',
-  'Int16',
-  'Float32',
-  'Float64',
-  'Uuid',
-  'Binary',
-  'JSON',
-] as const
-
-/** The kind of value a column holds. */
-export type DataKind = (typeof dataKinds)[number]
 
 export interface Column {
   name: string

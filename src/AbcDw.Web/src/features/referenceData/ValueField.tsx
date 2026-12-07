@@ -1,4 +1,5 @@
-import type { Column, DataKind, Value } from '../../api/references'
+import type { DataKind } from '../../api/dataKinds'
+import type { Column, Value } from '../../api/references'
 import { displayText, isNumeric } from './values'
 
 const placeholders: Partial<Record<DataKind, string>> = {

@@ -58,9 +58,14 @@ public sealed partial class SqlServerSqlDbController
     [GeneratedRegex("'([^']+)'")]
     private static partial Regex SingleQuotedName();
 
-    protected override Task<List<SqlCatalogColumn>> GetReadableColumnsAsync(
-        SqlObjectName source, CancellationToken cancellationToken) =>
-        GetCatalogColumnsAsync(source, ReadableTypes, cancellationToken);
+    protected override async Task<List<SqlCatalogColumn>> GetReadableColumnsAsync(
+        SqlObjectName source, CancellationToken cancellationToken)
+    {
+        var columns = await GetCatalogColumnsAsync(source, ReadableTypes, cancellationToken);
+        return columns.Count == 0 && await ObjectExistsAsync(source, SynonymTypes, cancellationToken)
+            ? await GetSynonymColumnsAsync(source, cancellationToken)
+            : columns;
+    }
 
     // SQL Server already sorts null as the smallest value.
     protected override string SortSql(SqlSort sort) => $"{Quote(sort.Column)} {(sort.Descending ? "DESC" : "ASC")}";

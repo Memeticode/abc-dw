@@ -13,6 +13,15 @@ namespace AbcDw.Server;
 public sealed record PreviewDto(
     bool WouldSucceed, IReadOnlyList<PreviewStepDto> Steps, string? FailureReason, IReadOnlyList<string> Warnings)
 {
+    /// <summary>Works out what a plan would do against the database as it is now, without running it.</summary>
+    public static async Task<PreviewDto> OfAsync(
+        ISqlDbController sql,
+        BatchCommand plan,
+        SqlContext context,
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? warnings = null) =>
+        From(await sql.QueryAsync(new PreviewBatchQuery(plan.Commands), context, cancellationToken), warnings);
+
     public static PreviewDto From(SqlBatchPreview preview, IReadOnlyList<string>? warnings = null) => new(
         preview.WouldSucceed,
         preview.Steps.Select(step => new PreviewStepDto(step.Description, step.Statements)).ToArray(),

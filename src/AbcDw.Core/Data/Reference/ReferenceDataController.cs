@@ -27,15 +27,22 @@ public sealed class ReferenceDataController(ISqlDbController sql)
 
     /// <summary>Creates the reference's table, audit table, and triggers.</summary>
     /// <exception cref="ArgumentException">The reference breaks a rule that <see cref="ReferenceData.Check"/> checks.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The schema that holds the references does not exist.</exception>
     /// <exception cref="SqlBatchException">The database refused a step, for example because the table already exists.</exception>
-    public Task CreateAsync(
+    public async Task CreateAsync(
         ReferenceData reference, SqlContext? context = null, CancellationToken cancellationToken = default) =>
-        sql.ExecuteAsync(PlanCreate(reference), context, cancellationToken);
+        await sql.ExecuteAsync(await PlanCreateAsync(reference, context, cancellationToken), context, cancellationToken);
 
     /// <summary>The commands that create the reference.</summary>
-    public BatchCommand PlanCreate(ReferenceData reference)
+    /// <remarks>
+    /// The schema that holds the references is not created on the way. It comes into being
+    /// when the database is set up, as <see cref="AbcDwDatabase"/> describes.
+    /// </remarks>
+    public async Task<BatchCommand> PlanCreateAsync(
+        ReferenceData reference, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         reference.Check();
+        await AbcDwDatabase.RequireSchemaAsync(sql, ReferenceData.Schema, context, cancellationToken);
 
         var table = new SqlTable
         {
@@ -65,7 +72,6 @@ public sealed class ReferenceDataController(ISqlDbController sql)
 
         return new BatchCommand(
         [
-            new CreateSchemaCommand(ReferenceData.Schema),
             new CreateTableCommand(table),
             new CreateTableCommand(audit),
             .. Triggers(reference),
@@ -303,9 +309,15 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     }
 
     /// <summary>The IDs of the references in the database, in order.</summary>
+    /// <exception cref="DatabaseNotSetUpException">
+    /// The schema that holds the references does not exist. That is told apart from a database
+    /// that has no references yet, because the first calls for setting the database up and
+    /// the second for creating a reference.
+    /// </exception>
     public async Task<IReadOnlyList<string>> ListAsync(
         SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        await AbcDwDatabase.RequireSchemaAsync(sql, ReferenceData.Schema, context, cancellationToken);
         var tables = await sql.QueryAsync(new GetTablesQuery(ReferenceData.Schema), context, cancellationToken);
         return tables
             .Where(table => !ReferenceData.IsAuditTable(table))

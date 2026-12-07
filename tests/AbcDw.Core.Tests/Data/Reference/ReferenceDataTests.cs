@@ -35,6 +35,7 @@ public sealed class ReferenceDataTests
     [InlineData("countries__audit")]
     [InlineData("a__b")]
     [InlineData("a_reference_id_that_is_one_character_long")]
+    [InlineData("countries\n")]
     public void InvalidIdIsRejected(string id)
     {
         Assert.Throws<ArgumentException>(() => Countries(id).Check());

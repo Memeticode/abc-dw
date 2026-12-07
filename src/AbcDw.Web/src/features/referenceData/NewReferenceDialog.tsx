@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
-import { createReference, dataKinds, queryKeys, type DataKind } from '../../api/references'
+import { dataKinds, type DataKind } from '../../api/dataKinds'
+import { createReference, queryKeys } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { PlusIcon, TrashIcon } from '../../components/icons'

@@ -45,6 +45,7 @@ public abstract partial class SqlDbController : ISqlDbController
     private Task RunCommandAsync(ISqlCommand command, CancellationToken cancellationToken) => command switch
     {
         CreateSchemaCommand c => RunAsync(CreateSchemaSql(c.Schema), cancellationToken),
+        DropSchemaCommand c => DropSchemaAsync(c.Schema, cancellationToken),
         CreateTableCommand c => CreateTableAsync(c.Table, cancellationToken),
         AlterTableCommand c => AlterTableAsync(c, cancellationToken),
         InsertRowsCommand c => InsertRowsAsync(c, cancellationToken),
@@ -89,6 +90,12 @@ public abstract partial class SqlDbController : ISqlDbController
             GetFunctionQuery q => await GetFunctionAsync(q.Name, cancellationToken),
             GetTriggerQuery q => await GetTriggerAsync(q.Name, cancellationToken),
             GetViewDependenciesQuery q => await GetViewDependenciesAsync(q.View, cancellationToken),
+            GetReadingViewsQuery q => (await GetReadingViewsAsync(q.Relation, cancellationToken))
+                .OrderBy(view => view.Schema, StringComparer.Ordinal)
+                .ThenBy(view => view.Name, StringComparer.Ordinal)
+                .ToArray(),
+            GetRelationsQuery => await GetRelationsAsync(cancellationToken),
+            GetRelationColumnsQuery q => await GetRelationColumnsAsync(q.Relation, cancellationToken),
             GetRowsQuery q => await GetRowsAsync(q, cancellationToken),
             GetQueryColumnsQuery q => await GetQueryColumnsAsync(q.Sql, cancellationToken),
             PreviewBatchQuery q => (await RunBatchAsync(q.Commands, commit: false, cancellationToken)).Preview,

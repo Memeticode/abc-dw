@@ -138,11 +138,44 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
     {
         var countries = Countries();
 
-        var preview = await Controller.QueryAsync(new PreviewBatchQuery(References.PlanCreate(countries).Commands));
+        var plan = await References.PlanCreateAsync(countries);
+        var preview = await Controller.QueryAsync(new PreviewBatchQuery(plan.Commands));
 
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
-        Assert.All(preview.Steps.Skip(1), step => Assert.NotEmpty(step.Statements));
+        Assert.All(preview.Steps, step => Assert.NotEmpty(step.Statements));
         Assert.Null(await References.GetAsync(countries.Id));
+    }
+
+    [Fact]
+    public async Task ReferencesCannotBeCreatedOrListedUntilTheDatabaseIsSetUp()
+    {
+        var empty = await Engine.CreateEmptyDatabaseAsync();
+        await using var disposal = empty as IAsyncDisposable;
+        var references = new ReferenceDataController(empty);
+        var countries = Countries();
+
+        var refusal = await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => references.CreateAsync(countries));
+        await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => references.PlanCreateAsync(countries));
+
+        Assert.Equal("schema 'reference'", refusal.Missing);
+        Assert.Equal(
+            "The database is not set up for this yet: schema 'reference' is missing. " +
+            "It is created when the database is set up.",
+            refusal.Message);
+
+        // Listing says the same, so that a database that is not set up is not taken for one
+        // with no references yet. A single reference is simply not there.
+        var unlisted = await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => references.ListAsync());
+        Assert.Equal(refusal.Message, unlisted.Message);
+        Assert.Null(await references.GetAsync(countries.Id));
+
+        // Nothing was created on the way.
+        Assert.False(await empty.QueryAsync(new SchemaExistsQuery(ReferenceData.Schema)));
+
+        await new AbcDwDatabase(empty).SetUpAsync();
+        Assert.Empty(await references.ListAsync());
+        await references.CreateAsync(countries);
+        Assert.Equal([countries.Id], await references.ListAsync());
     }
 
     [Fact]

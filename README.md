@@ -6,7 +6,7 @@ Its goal is to make enterprise data accessible and understandable to engineers, 
 
 AbcDw is designed around relational databases and native SQL rather than a proprietary transformation language. It targets PostgreSQL and SQL Server 2025 or later.
 
-> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. The data source abstraction, full transformation lifecycle, semantic query workflow, and refresh orchestration remain roadmap items unless otherwise noted.
+> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. Of the data source abstraction, direct registration is implemented. Federation and ingestion, the full transformation lifecycle, the semantic query workflow, and refresh orchestration remain roadmap items unless otherwise noted.
 
 ## Architecture
 
@@ -15,7 +15,7 @@ A deployment uses one database on the selected engine, managed by an ASP.NET Cor
 | Schema group | Responsibility |
 | --- | --- |
 | Warehouse | Source relations, transformation definitions, published warehouse data, and reference data. |
-| Catalog | Business ontology, semantic mappings, and planned source registration and operational metadata. |
+| Catalog | Business ontology, semantic mappings, source registration, and planned operational metadata. |
 
 Both groups share one database so that a change touching both is a single transaction: registering a dataset, for example, records it in the catalog and creates its view in the warehouse, and either both happen or neither does. One backup also holds the catalog and the data it describes in the same state, and a SQL user can join the two on either engine. Access can still be granted separately for each group, schema by schema.
 
@@ -32,7 +32,7 @@ flowchart TD
         subgraph Catalog["Catalog schemas"]
             Ontology["ontology — populations, relations, rules"]
             Mapping["mapping — semantic bindings"] --> Ontology
-            Registry["data_source_registry — source registration, planned"]
+            Registry["data_source_registry — source registration"]
             Operations["Operational metadata — planned"]
         end
     end
@@ -46,7 +46,7 @@ flowchart TD
 
 | Schema | Purpose |
 | --- | --- |
-| `source_<id>` | Planned managed views exposing registered source datasets, one schema per source. |
+| `source_<id>` | Managed views exposing registered source datasets, one schema per source. |
 | `transform` | Native SQL input views and supporting procedures for creating, loading, and deleting transformation outputs. |
 | `warehouse` | Persisted transformation outputs and validation functions. |
 | `reference` | Shared, managed reference tables, such as currencies and other controlled lookup values. |
@@ -57,13 +57,13 @@ The `ontology` schema defines business populations, relations, and rules. Popula
 
 The `mapping` schema binds these definitions to warehouse data, using transformation identifiers, member keys, relation endpoint keys, and rule-validation views. The catalog describes what the data means; the warehouse stores the data that represents those meanings.
 
-The `data_source_registry` schema is planned to record the registered data sources, their datasets, and the columns of each dataset.
+The `data_source_registry` schema records the registered data sources, their datasets, and the columns of each dataset.
 
 ## Data source abstraction
 
 **Normalize access to data before normalizing the data itself.**
 
-AbcDw will expose heterogeneous source datasets through a consistent relational interface in the AbcDw database. A transformation should be able to name a registered source view without knowing whether its backing data is local, federated, or ingested.
+AbcDw exposes heterogeneous source datasets through a consistent relational interface in the AbcDw database. A transformation should be able to name a registered source view without knowing whether its backing data is local, federated, or ingested. Direct registration of relations that are already in the database is implemented; the other mechanisms described here are planned.
 
 The abstraction is engine-neutral. PostgreSQL foreign tables and SQL Server linked-server objects are possible backing mechanisms, not the public contract.
 
@@ -77,7 +77,7 @@ The abstraction is engine-neutral. PostgreSQL foreign tables and SQL Server link
 | Source relation | An AbcDw-managed SQL view that implements the registered dataset's contract. |
 | Backing relation | The underlying table, view, foreign table, synonym, or other queryable object supplying the data. |
 
-The planned naming convention is `source_<source_id>.<dataset_id>`. A dataset ID is assigned at registration and remains independent of the original object's name or location.
+The naming convention is `source_<source_id>.<dataset_id>`. A dataset ID is assigned at registration and remains independent of the original object's name or location.
 
 ```text
 Existing relation / Remote source / Ingested table
@@ -102,7 +102,7 @@ Each registered dataset exposes one managed view with explicit column names and 
 
 A dataset has one active backing mechanism at a time. The mechanism can be replaced without changing downstream transformations when the source view's contract remains compatible. The view must remain the stable dependency target; replacing a foreign table by name alone is not sufficient to preserve PostgreSQL view dependencies.
 
-Schema drift is to be detected and reported, not silently applied. Proposed changes should identify affected transformations and require explicit approval. Compatibility checks must cover both the exposed SQL types and the meaning of the data, including precision and time-zone semantics where applicable.
+Schema drift is to be detected and reported, not silently applied. Today a dataset reports when its view or its backing relation is gone, when a column it reads is gone, and when such a column no longer holds the registered data kind. Proposed changes should identify affected transformations and require explicit approval. Compatibility checks must cover both the exposed SQL types and the meaning of the data, including precision and time-zone semantics where applicable.
 
 ### Access mechanisms
 
@@ -112,9 +112,9 @@ Schema drift is to be detected and reported, not silently applied. Proposed chan
 | Federation | A managed view over a remote-access object such as a foreign table or synonym. | No |
 | Physical ingestion | A managed view over a locally stored copy populated by a connector. | Yes |
 
-Direct registration is the first planned implementation. It works with both warehouse engines and allows organizations to use their own data acquisition and connectivity infrastructure.
+Direct registration is the first implementation. It works with both warehouse engines and allows organizations to use their own data acquisition and connectivity infrastructure.
 
-For example, if `erp.customers` already exists and is accessible from the AbcDw database, registration would provision a view conceptually equivalent to:
+For example, if `erp.customers` already exists and is accessible from the AbcDw database, registration provisions a view equivalent to:
 
 ```sql
 CREATE VIEW source_erp.customers AS
@@ -125,7 +125,7 @@ SELECT
 FROM erp.customers;
 ```
 
-In practice, AbcDw would generate explicit type conversions where necessary to enforce the registered contract. Registration stores metadata and creates a view, in one transaction; it does not duplicate the underlying rows. A subsequent transformation may separately persist its output in `warehouse`.
+Each column can be given a name of its own, and is registered with the data kind its backing column has at that moment. Explicit type conversions that keep enforcing the contract when a backing column changes are planned; until then such a change is reported as drift. Registration stores metadata and creates a view, in one transaction; it does not duplicate the underlying rows. A subsequent transformation may separately persist its output in `warehouse`.
 
 ### Connector lifecycle and capabilities
 
@@ -203,7 +203,7 @@ cd ../..
 dotnet run --project src/AbcDw.Host
 ```
 
-Open <http://localhost:5080>. On a new database, open **Administration** and create the missing schemas.
+Open <http://localhost:5080>. On a new database, open **Administration** and set up the database, which creates the schemas and tables of AbcDw's own. Nothing else creates them: a feature that needs one that is missing says so and points there.
 
 The host needs two settings: `AbcDw:Engine` (`Postgres` or `SqlServer`) and the `AbcDw` connection string. It does not start without both. For development they are set in `src/AbcDw.Host/appsettings.Development.json`.
 
@@ -223,7 +223,7 @@ The integration tests use Docker-hosted database instances.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/AbcDw.Core` | Shared SQL abstractions, reference-data model, transformation model, and catalog definitions. |
+| `src/AbcDw.Core` | Shared SQL abstractions, reference-data model, data-source model, transformation model, and catalog definitions. |
 | `src/engines` | PostgreSQL and SQL Server implementations. |
 | `src/AbcDw.Server` | Engine-independent HTTP API. |
 | `src/AbcDw.Host` | Executable ASP.NET Core application, engine selection, API hosting, and UI serving. |
@@ -233,7 +233,7 @@ The integration tests use Docker-hosted database instances.
 
 ## Current status and roadmap
 
-The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and creates the schemas it lacks.
+The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift.
 
 The following is the current architectural direction, not a completed-feature checklist or a release schedule:
 

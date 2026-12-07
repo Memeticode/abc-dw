@@ -24,12 +24,18 @@ public sealed class SqlServerFixture : SqlEngineFixture
     {
         await _container.StartAsync();
         _controller = new SqlServerSqlDbController(_container.GetConnectionString());
-        await _controller.ExecuteAsync(new CreateSchemaCommand("transform"));
-        await _controller.ExecuteAsync(new CreateSchemaCommand("warehouse"));
-        await _controller.ExecuteAsync(new CreateSchemaCommand(ReferenceData.Schema));
+        await new AbcDwDatabase(_controller).SetUpAsync();
     }
 
     public override async ValueTask DisposeAsync() => await _container.DisposeAsync();
+
+    public override async Task<ISqlDbController> CreateEmptyDatabaseAsync()
+    {
+        var name = Unique("empty");
+        await ExecuteAsync($"CREATE DATABASE [{name}]");
+        return new SqlServerSqlDbController(
+            new SqlConnectionStringBuilder(_container.GetConnectionString()) { InitialCatalog = name }.ConnectionString);
+    }
 
     // Nothing listens on port 1, so the connection is refused.
     public override ISqlDbController CreateUnreachableController() => new SqlServerSqlDbController(

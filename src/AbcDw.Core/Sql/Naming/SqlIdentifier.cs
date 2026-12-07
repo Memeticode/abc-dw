@@ -10,7 +10,11 @@ public static class SqlIdentifier
     /// Matches an identifier that starts with a letter or underscore and contains only
     /// ASCII letters, digits, and underscores.
     /// </summary>
-    public const string Pattern = "^[A-Za-z_][A-Za-z0-9_]*$";
+    /// <remarks>
+    /// It ends with <c>\z</c>, the very end of the text, and not with <c>$</c>, which also
+    /// matches before a line break at the end and so would let a name end with one.
+    /// </remarks>
+    public const string Pattern = @"^[A-Za-z_][A-Za-z0-9_]*\z";
 
     /// <summary>The validation message for a value that does not match <see cref="Pattern"/>.</summary>
     public const string PatternErrorMessage =

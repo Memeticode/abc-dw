@@ -3,7 +3,9 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router'
 import { ApiError } from './api/client'
 import { EmptyState } from './components/Feedback'
 import { AdministrationPage } from './features/administration/AdministrationPage'
-import { DataSourcesPage } from './features/dataSources/DataSourcesPage'
+import { DataSourceDetail } from './features/dataSources/DataSourceDetail'
+import { DataSourcesHome, DataSourcesPage } from './features/dataSources/DataSourcesPage'
+import { DatasetDetail } from './features/dataSources/DatasetDetail'
 import { DataTransformationPage } from './features/dataTransformation/DataTransformationPage'
 import { OntologyPage } from './features/ontology/OntologyPage'
 import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
@@ -37,7 +39,11 @@ export function App() {
               <Route index element={<Navigate to="/reference-data" replace />} />
               <Route path="administration" element={<AdministrationPage />} />
               <Route path="ontology" element={<OntologyPage />} />
-              <Route path="data-sources" element={<DataSourcesPage />} />
+              <Route path="data-sources" element={<DataSourcesPage />}>
+                <Route index element={<DataSourcesHome />} />
+                <Route path=":sourceId" element={<DataSourceDetail />} />
+                <Route path=":sourceId/datasets/:datasetId" element={<DatasetDetail />} />
+              </Route>
               <Route path="data-transformation" element={<DataTransformationPage />} />
               <Route path="reference-data" element={<ReferenceDataPage />}>
                 <Route

@@ -16,6 +16,13 @@ public abstract partial class SqlDbController
     protected abstract Task<List<SqlObjectName>> GetViewDependenciesAsync(
         SqlObjectName view, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The views that read a relation directly, in any order. Empty when none does, and when
+    /// there is no such relation.
+    /// </summary>
+    protected abstract Task<List<SqlObjectName>> GetReadingViewsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken);
+
     /// <summary>The columns a SELECT statement returns, without running it.</summary>
     /// <exception cref="InvalidOperationException">The statement is not valid.</exception>
     protected abstract Task<IReadOnlyList<SqlColumn>> GetQueryColumnsAsync(

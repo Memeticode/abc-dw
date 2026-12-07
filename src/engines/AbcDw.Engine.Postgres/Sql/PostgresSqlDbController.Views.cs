@@ -80,6 +80,29 @@ public sealed partial class PostgresSqlDbController
             ("name", view.Name));
     }
 
+    // PostgreSQL records what the rule behind each view depends on. A materialized view has
+    // such a rule too, so it is found as well.
+    protected override Task<List<SqlObjectName>> GetReadingViewsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        return ReadAsync(
+            """
+            SELECT DISTINCT vn.nspname::text, v.relname::text
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_depend d ON d.refclassid = 'pg_class'::regclass AND d.refobjid = c.oid
+                            AND d.classid = 'pg_rewrite'::regclass
+            JOIN pg_rewrite r ON r.oid = d.objid
+            JOIN pg_class v ON v.oid = r.ev_class AND v.oid <> c.oid
+            JOIN pg_namespace vn ON vn.oid = v.relnamespace
+            WHERE n.nspname = @schema AND c.relname = @name
+            """,
+            reader => new SqlObjectName(reader.GetString(0), reader.GetString(1)),
+            cancellationToken,
+            ("schema", relation.Schema),
+            ("name", relation.Name));
+    }
+
     protected override async Task<IReadOnlyList<SqlColumn>> GetQueryColumnsAsync(
         string sql, CancellationToken cancellationToken)
     {

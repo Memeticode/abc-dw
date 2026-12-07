@@ -11,9 +11,46 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
     /// <summary>The fixture's database, described as one that is to hold the schemas given.</summary>
     private AbcDwDatabase Database(params string[] schemas) => DatabaseOf(Controller, schemas);
 
-    private static AbcDwDatabase DatabaseOf(ISqlDbController controller, params string[] schemas) => new(
+    private static AbcDwDatabase DatabaseOf(ISqlDbController controller, params string[] schemas) =>
+        DatabaseOf(controller, schemas, []);
+
+    private static AbcDwDatabase DatabaseOf(ISqlDbController controller, string[] schemas, SqlTable[] tables) => new(
         controller,
-        schemas.Select(schema => new AbcDwSchema(schema, AbcDwSchemaGroup.Warehouse, $"What {schema} holds.")).ToArray());
+        schemas.Select(schema => new AbcDwSchema(schema, AbcDwSchemaGroup.Warehouse, $"What {schema} holds.")).ToArray(),
+        tables);
+
+    /// <summary>A table of customers, and a table of orders whose foreign key refers to it.</summary>
+    private static SqlTable[] CustomersAndOrders(string schema) =>
+    [
+        new SqlTable
+        {
+            Name = new(schema, "customers"),
+            Columns = [new SqlColumn { Name = new("customer_id"), DataKind = SqlDataKind.Int64, IsNullable = false }],
+            KeyColumns = [new("customer_id")],
+        },
+        new SqlTable
+        {
+            Name = new(schema, "orders"),
+            Columns =
+            [
+                new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.Int64, IsNullable = false },
+                new SqlColumn { Name = new("customer_id"), DataKind = SqlDataKind.Int64, IsNullable = false },
+            ],
+            KeyColumns = [new("order_id")],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_orders_customers",
+                    Columns = [new("customer_id")],
+                    ReferencedTable = new(schema, "customers"),
+                    ReferencedColumns = [new("customer_id")],
+                },
+            ],
+        },
+    ];
+
+    private static string[] Names(IEnumerable<SqlTable> tables) => tables.Select(table => table.Name.Name).ToArray();
 
     private static string[] Names(IEnumerable<AbcDwSchema> schemas) => schemas.Select(schema => schema.Name).ToArray();
 
@@ -84,6 +121,82 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
     }
 
     [Fact]
+    public async Task TablesAreMissingUntilSetUpCreatesThemAfterTheirSchema()
+    {
+        var schema = Unique("registry");
+        var database = DatabaseOf(Controller, [schema], CustomersAndOrders(schema));
+
+        var before = await database.GetStateAsync();
+        var plan = await database.PlanSetUpAsync();
+        var preview = await Controller.QueryAsync(new PreviewBatchQuery(plan.Commands));
+
+        Assert.Equal([schema], Names(before.MissingSchemas));
+        Assert.Equal(["customers", "orders"], Names(before.MissingTables));
+        Assert.False(before.IsSetUp);
+        Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
+        Assert.Equal(
+            [$"Create schema {schema} if it does not exist", $"Create table {schema}.customers", $"Create table {schema}.orders"],
+            preview.Steps.Select(step => step.Description.Split(" with ")[0]));
+        Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(schema)));
+
+        await database.SetUpAsync();
+
+        var after = await database.GetStateAsync();
+        Assert.True(after.IsSetUp);
+        Assert.Empty(after.MissingTables);
+        var orders = await Controller.QueryAsync(new GetTableQuery(new(schema, "orders")));
+        Assert.Equal(["order_id"], orders!.KeyColumns.Select(key => key.Name));
+        Assert.Equal(["fk_orders_customers"], orders.ForeignKeys.Select(key => key.Name));
+    }
+
+    [Fact]
+    public async Task SetUpCreatesOnlyTheTablesThatAreMissing()
+    {
+        var schema = Unique("registry");
+        var tables = CustomersAndOrders(schema);
+        await Controller.ExecuteAsync(new CreateSchemaCommand(schema));
+        await Controller.ExecuteAsync(new CreateTableCommand(tables[0]));
+        await Engine.InsertRowsAsync(tables[0].Name, ["customer_id"], [7L]);
+        var database = DatabaseOf(Controller, [schema], tables);
+
+        var state = await database.GetStateAsync();
+        var plan = await database.PlanSetUpAsync();
+        await database.SetUpAsync();
+
+        Assert.Empty(state.MissingSchemas);
+        Assert.Equal(["orders"], Names(state.MissingTables));
+        Assert.Equal([new CreateTableCommand(tables[1])], plan.Commands);
+        Assert.True((await database.GetStateAsync()).IsSetUp);
+
+        // The table that was there keeps its rows.
+        Assert.Equal([[7L]], await RowsAsync(tables[0].Name, "customer_id"));
+    }
+
+    [Fact]
+    public async Task AnEmptyDatabaseLacksEverythingOfAbcDwsAndHasItAllOnceSetUp()
+    {
+        var empty = await Engine.CreateEmptyDatabaseAsync();
+        await using var disposal = empty as IAsyncDisposable;
+        var database = new AbcDwDatabase(empty);
+
+        var before = await database.GetStateAsync();
+        await database.SetUpAsync();
+        var after = await database.GetStateAsync();
+
+        Assert.True(before.Answers);
+        Assert.Equal(
+            ["transform", "warehouse", "reference", "ontology", "mapping", "data_source_registry"],
+            Names(before.MissingSchemas));
+        Assert.Equal(["data_source", "dataset", "dataset_column"], Names(before.MissingTables));
+        Assert.True(after.IsSetUp);
+        Assert.Empty((await database.PlanSetUpAsync()).Commands);
+
+        var columns = await empty.QueryAsync(new GetTableQuery(new("data_source_registry", "dataset_column")));
+        Assert.Equal(["source_id", "dataset_id", "name"], columns!.KeyColumns.Select(key => key.Name));
+        Assert.Equal(["fk_dataset_column_dataset"], columns.ForeignKeys.Select(key => key.Name));
+    }
+
+    [Fact]
     public async Task ADatabaseThatDoesNotAnswerIsAStateNotAnError()
     {
         var unreachable = Engine.CreateUnreachableController();
@@ -96,6 +209,8 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
         Assert.False(string.IsNullOrWhiteSpace(state.Error));
         Assert.Null(state.Version);
         Assert.Empty(state.MissingSchemas);
+        Assert.Empty(state.MissingTables);
+        Assert.False(state.IsSetUp);
 
         // What cannot be looked at cannot be planned: the engine's own error is passed on.
         await Assert.ThrowsAnyAsync<Exception>(() => database.PlanSetUpAsync());

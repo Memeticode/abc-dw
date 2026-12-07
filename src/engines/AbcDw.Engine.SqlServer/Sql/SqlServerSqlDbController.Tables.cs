@@ -125,7 +125,24 @@ public sealed partial class SqlServerSqlDbController
     protected override async Task<List<SqlColumnReader>> GetColumnReadersAsync(
         SqlObjectName table, CancellationToken cancellationToken)
     {
-        var views = await ReadAsync(
+        var views = await GetViewsNamingAsync(table, cancellationToken);
+        var readers = new List<SqlColumnReader>();
+        foreach (var view in views)
+        {
+            var columns = await GetColumnsReadByAsync(view, table, cancellationToken);
+            readers.AddRange(columns.Select(column => new SqlColumnReader(column, view)));
+        }
+
+        return readers;
+    }
+
+    /// <summary>
+    /// The views whose definition names a relation of that name, found without waiting for
+    /// what other connections are in the middle of. A view found this way may name another
+    /// relation of the same name, so each is then asked what it really reads.
+    /// </summary>
+    private Task<List<SqlObjectName>> GetViewsNamingAsync(SqlObjectName relation, CancellationToken cancellationToken) =>
+        ReadAsync(
             """
             SELECT SCHEMA_NAME(o.schema_id), o.name
             FROM sys.sql_expression_dependencies d WITH (NOLOCK)
@@ -136,18 +153,8 @@ public sealed partial class SqlServerSqlDbController
             """,
             reader => new SqlObjectName(reader.GetString(0), reader.GetString(1)),
             cancellationToken,
-            ("schema", table.Schema),
-            ("name", table.Name));
-
-        var readers = new List<SqlColumnReader>();
-        foreach (var view in views)
-        {
-            var columns = await GetColumnsReadByAsync(view, table, cancellationToken);
-            readers.AddRange(columns.Select(column => new SqlColumnReader(column, view)));
-        }
-
-        return readers;
-    }
+            ("schema", relation.Schema),
+            ("name", relation.Name));
 
     /// <summary>The columns of a table that one view reads.</summary>
     private async Task<List<SqlColumnName>> GetColumnsReadByAsync(

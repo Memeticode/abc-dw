@@ -86,7 +86,8 @@ internal static class ReferenceEndpoints
 
         if (preview == true)
         {
-            return await PreviewAsync(references.PlanCreate(reference), context, sql, cancellationToken);
+            var plan = await references.PlanCreateAsync(reference, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
         }
 
         await references.CreateAsync(reference, context, cancellationToken);
@@ -127,7 +128,7 @@ internal static class ReferenceEndpoints
             var warnings = loss
                 .Select(lost => $"{ReferenceDataController.DescribeHistoryLoss(lost)} and will be cleared from the history.")
                 .ToArray();
-            return await PreviewAsync(plan, context, sql, cancellationToken, warnings);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken, warnings));
         }
 
         await references.AlterAsync(id, add, drop, change, request.LoseHistory, context, cancellationToken);
@@ -147,22 +148,11 @@ internal static class ReferenceEndpoints
 
         if (preview == true)
         {
-            return await PreviewAsync(references.PlanDrop(id), context, sql, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, references.PlanDrop(id), context, cancellationToken));
         }
 
         await references.DropAsync(id, context, cancellationToken);
         return Results.NoContent();
-    }
-
-    private static async Task<IResult> PreviewAsync(
-        BatchCommand plan,
-        SqlContext context,
-        ISqlDbController sql,
-        CancellationToken cancellationToken,
-        IReadOnlyList<string>? warnings = null)
-    {
-        var preview = await sql.QueryAsync(new PreviewBatchQuery(plan.Commands), context, cancellationToken);
-        return Results.Ok(PreviewDto.From(preview, warnings));
     }
 
     // Rows

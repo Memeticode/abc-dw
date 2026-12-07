@@ -7,6 +7,7 @@ public static class SqlCommandDescriptions
     public static string Describe(ISqlCommand command) => command switch
     {
         CreateSchemaCommand c => $"Create schema {c.Schema} if it does not exist",
+        DropSchemaCommand c => $"Drop schema {c.Schema} if it exists",
         CreateTableCommand c =>
             $"Create table {Name(c.Table.Name)} with columns {Columns(c.Table.Columns)}{Extras(c.Table)}",
         AlterTableCommand c => $"Alter table {Name(c.Table)}: {Changes(c)}",

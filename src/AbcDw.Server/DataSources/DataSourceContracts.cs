@@ -1,0 +1,144 @@
+using System.Text.Json.Serialization;
+
+namespace AbcDw.Server;
+
+// The JSON documents the data source endpoints take and return.
+
+/// <summary>A data source as it is listed.</summary>
+/// <param name="Id">The data source's ID.</param>
+/// <param name="Type">How the data of the source is reached.</param>
+/// <param name="Schema">The schema that holds the view of each of its datasets.</param>
+/// <param name="DatasetCount">How many datasets are registered under it.</param>
+public sealed record DataSourceSummaryDto(string Id, DataSourceType Type, string Schema, int DatasetCount);
+
+/// <summary>A data source with its datasets, in order of their IDs.</summary>
+public sealed record DataSourceDto(string Id, DataSourceType Type, string Schema, IReadOnlyList<DatasetSummaryDto> Datasets)
+{
+    public static DataSourceDto From(DataSource source, IReadOnlyList<SourceDataset> datasets) => new(
+        source.Id, source.Type, source.Schema, datasets.Select(DatasetSummaryDto.From).ToArray());
+}
+
+/// <summary>The request to create a data source.</summary>
+/// <param name="Id">The ID the data source is to have.</param>
+public sealed record CreateDataSourceRequest(string? Id);
+
+/// <summary>The schema and name of a relation.</summary>
+public sealed record RelationNameDto([property: JsonRequired] string Schema, [property: JsonRequired] string Name)
+{
+    public static RelationNameDto From(SqlObjectName name) => new(name.Schema, name.Name);
+
+    public SqlObjectName ToName() => new(Schema, Name);
+}
+
+/// <summary>A dataset as it is listed with its data source.</summary>
+/// <param name="Id">The dataset's ID.</param>
+/// <param name="Relation">The view that transformations read.</param>
+/// <param name="BackingRelation">The relation that supplies the rows.</param>
+/// <param name="ColumnCount">How many columns the dataset has.</param>
+public sealed record DatasetSummaryDto(string Id, RelationNameDto Relation, RelationNameDto BackingRelation, int ColumnCount)
+{
+    public static DatasetSummaryDto From(SourceDataset dataset) => new(
+        dataset.Id,
+        RelationNameDto.From(dataset.Relation),
+        RelationNameDto.From(dataset.BackingRelation),
+        dataset.Columns.Count);
+}
+
+/// <summary>A relation in the database that can be registered as a dataset.</summary>
+public sealed record RelationDto(string Schema, string Name, SqlRelationKind Kind)
+{
+    public static RelationDto From(SqlRelation relation) => new(relation.Name.Schema, relation.Name.Name, relation.Kind);
+}
+
+/// <summary>A column of a relation that can be registered.</summary>
+/// <param name="Name">The column's name in the relation.</param>
+/// <param name="TypeName">The engine's name for the column's type.</param>
+/// <param name="DataKind">The kind of value the column would have in a dataset, or null when it cannot be part of one.</param>
+/// <param name="IsNullable">Whether the column allows null, or null when it cannot be part of a dataset.</param>
+/// <param name="MaxLength">The most characters a String column holds, or null when it has no limit or is not one.</param>
+/// <param name="Precision">How many digits a Decimal column holds in all, or null when that is not set or it is not one.</param>
+/// <param name="Scale">How many of those digits are after the decimal point.</param>
+/// <param name="Unusable">Why the column cannot be part of a dataset, or null when it can.</param>
+public sealed record RelationColumnDto(
+    string Name,
+    string TypeName,
+    SqlDataKind? DataKind,
+    bool? IsNullable,
+    int? MaxLength,
+    int? Precision,
+    int? Scale,
+    string? Unusable)
+{
+    public static RelationColumnDto From(SqlRelationColumn column) => new(
+        column.Name,
+        column.TypeName,
+        column.Column?.DataKind,
+        column.Column?.IsNullable,
+        column.Column?.MaxLength,
+        column.Column?.Precision,
+        column.Column?.Scale,
+        column.Unusable);
+}
+
+/// <summary>The request to register a relation as a dataset.</summary>
+/// <param name="Id">The ID the dataset is to have, which is also the name of its view.</param>
+/// <param name="BackingRelation">The relation that supplies the rows.</param>
+/// <param name="Columns">The columns the dataset is to have, in order.</param>
+public sealed record RegisterDatasetRequest(
+    string? Id, RelationNameDto? BackingRelation, IReadOnlyList<DatasetColumnChoiceDto>? Columns);
+
+/// <summary>A column a dataset is to have.</summary>
+/// <param name="Name">The name of the column in the dataset.</param>
+/// <param name="BackingColumn">The column of the relation it reads. Left out, it is the column of the same name.</param>
+public sealed record DatasetColumnChoiceDto([property: JsonRequired] string Name, string? BackingColumn = null)
+{
+    public SourceDatasetColumnChoice ToChoice() => new(new SqlColumnName(Name), new SqlColumnName(BackingColumn ?? Name));
+}
+
+/// <summary>A dataset as it was registered, and what no longer agrees with the database.</summary>
+/// <param name="SourceId">The ID of the data source it belongs to.</param>
+/// <param name="Id">The dataset's ID.</param>
+/// <param name="Relation">The view that transformations read.</param>
+/// <param name="BackingRelation">The relation that supplies the rows.</param>
+/// <param name="Columns">The columns of the dataset, in order.</param>
+/// <param name="Problems">
+/// What no longer agrees between the registration and the database, in words, such as that
+/// the relation it reads is gone. Empty when everything agrees.
+/// </param>
+public sealed record DatasetDto(
+    string SourceId,
+    string Id,
+    RelationNameDto Relation,
+    RelationNameDto BackingRelation,
+    IReadOnlyList<DatasetColumnDto> Columns,
+    IReadOnlyList<string> Problems)
+{
+    public static DatasetDto From(SourceDataset dataset, IReadOnlyList<string> problems) => new(
+        dataset.SourceId,
+        dataset.Id,
+        RelationNameDto.From(dataset.Relation),
+        RelationNameDto.From(dataset.BackingRelation),
+        dataset.Columns.Select(DatasetColumnDto.From).ToArray(),
+        problems);
+}
+
+/// <summary>A column of a dataset.</summary>
+/// <param name="Name">The column's name in the dataset.</param>
+/// <param name="BackingColumn">The column of the backing relation it reads.</param>
+/// <param name="DataKind">The kind of value that was registered for it.</param>
+/// <param name="IsNullable">Whether the column allowed null when it was registered.</param>
+/// <param name="MaxLength">The most characters a String column held when it was registered, when that was known.</param>
+/// <param name="Precision">How many digits a Decimal column held in all when it was registered, when that was known.</param>
+/// <param name="Scale">How many of those digits were after the decimal point.</param>
+public sealed record DatasetColumnDto(
+    string Name, string BackingColumn, SqlDataKind DataKind, bool IsNullable, int? MaxLength, int? Precision, int? Scale)
+{
+    public static DatasetColumnDto From(SourceDatasetColumn column) => new(
+        column.Column.Name.Name,
+        column.BackingColumn.Name,
+        column.Column.DataKind,
+        column.Column.IsNullable,
+        column.Column.MaxLength,
+        column.Column.Precision,
+        column.Column.Scale);
+}

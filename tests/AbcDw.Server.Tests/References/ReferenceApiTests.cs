@@ -223,6 +223,38 @@ public sealed class ReferenceApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task ReferencesAreRefusedUntilTheDatabaseIsSetUp()
+    {
+        await using var own = await Api.StartApiAsync(await Api.CreateDatabaseAsync());
+        var id = Unique();
+
+        foreach (var response in new[]
+        {
+            await own.Client.GetAsync("/api/references"),
+            await own.Client.PostAsJsonAsync("/api/references", Countries(id)),
+            await own.Client.PostAsJsonAsync("/api/references?preview=true", Countries(id)),
+        })
+        {
+            var problem = await ReadAsync(response, HttpStatusCode.Conflict);
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("database-not-set-up", problem["code"]!.GetValue<string>());
+            Assert.Equal("The database is not set up", problem["title"]!.GetValue<string>());
+            Assert.Equal(
+                "The database is not set up for this yet: schema 'reference' is missing. " +
+                "It is created when the database is set up. That is done on the Administration page.",
+                problem["detail"]!.GetValue<string>());
+        }
+
+        // Nothing was created on the way, and a single reference is simply not there.
+        Assert.False(await own.Sql.QueryAsync(new SchemaExistsQuery("reference")));
+        await AssertProblemAsync(await own.Client.GetAsync($"/api/references/{id}"), HttpStatusCode.NotFound);
+
+        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
+        Assert.Empty((await ReadAsync(await own.Client.GetAsync("/api/references"), HttpStatusCode.OK)).AsArray());
+        await ReadAsync(await own.Client.PostAsJsonAsync("/api/references", Countries(id)), HttpStatusCode.Created);
+    }
+
+    [Fact]
     public async Task HealthSaysTheDatabaseAnswersAndAnUnknownPathIsNotFound()
     {
         var health = await GetAsync("/api/health");

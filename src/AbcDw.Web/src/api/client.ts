@@ -6,16 +6,28 @@ export class ApiError extends Error {
   /** The HTTP status, or 0 when the server could not be reached at all. */
   readonly status: number
 
-  constructor(status: number, message: string) {
+  /** The `code` of the problem, which only the few errors a page tells apart have. Null for the rest. */
+  readonly code: string | null
+
+  constructor(status: number, message: string, code: string | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
   }
 }
 
 /** The text to show for anything that was thrown. */
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong.'
+}
+
+/**
+ * Whether an error says that the database lacks a schema or table of AbcDw's own. Those are
+ * created on the Administration page and nowhere else, so that is where such an error points.
+ */
+export function isNotSetUp(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.code === 'database-not-set-up'
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -39,10 +51,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
 
   if (!response.ok) {
-    const problem = (json ?? {}) as { title?: string; detail?: string }
+    const problem = (json ?? {}) as { title?: string; detail?: string; code?: string }
     throw new ApiError(
       response.status,
       problem.detail ?? problem.title ?? `The server answered with an error (${response.status}).`,
+      typeof problem.code === 'string' ? problem.code : null,
     )
   }
 
