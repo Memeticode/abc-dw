@@ -12,7 +12,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         ["transform", "warehouse", "reference", "ontology", "mapping", "data_source_registry"];
 
     /// <summary>The tables of its own that AbcDw keeps, all of them in the registry of data sources.</summary>
-    private static readonly string[] Tables = ["data_source", "dataset", "dataset_column"];
+    private static readonly string[] Tables = ["connection", "data_source", "dataset", "dataset_column"];
 
     private static async Task<JsonNode> GetAsync(HttpClient client, string path) =>
         await ReadAsync(await client.GetAsync(path), HttpStatusCode.OK);
@@ -208,6 +208,58 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         await AssertProblemAsync(
             await own.Client.PostAsync("/api/administration/database/setup?preview=true", null),
             HttpStatusCode.Conflict);
+    }
+
+    // What the database can connect to
+
+    [Fact]
+    public async Task ConnectionKindsSayWhetherTheyCanBeMadeAndEnablingInstallsWhatIsMissing()
+    {
+        await using var own = await StartApiOverNewDatabaseAsync();
+
+        var before = (await GetAsync(own.Client, "/api/administration/database/connection-kinds")).AsArray();
+        var kind = Assert.Single(before)!;
+        Assert.Equal("Postgres", kind["kind"]!.GetValue<string>());
+        Assert.Equal("CanBeEnabled", kind["availability"]!.GetValue<string>());
+        Assert.Equal("The extension postgres_fdw is not installed in this database.", kind["reason"]!.GetValue<string>());
+
+        var preview = await PostAsync(own.Client, "/api/administration/database/connection-kinds/Postgres/enable?preview=true");
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(["Install what a link to a PostgreSQL server needs"], Descriptions(preview));
+        Assert.Equal(
+            ["CREATE EXTENSION IF NOT EXISTS postgres_fdw"], Texts(preview["steps"]![0]!["statements"]));
+        Assert.Equal(
+            "CanBeEnabled",
+            (await GetAsync(own.Client, "/api/administration/database/connection-kinds"))[0]!["availability"]!.GetValue<string>());
+
+        var enabled = await PostAsync(own.Client, "/api/administration/database/connection-kinds/Postgres/enable");
+        Assert.Equal("Available", enabled[0]!["availability"]!.GetValue<string>());
+        Assert.Null(enabled[0]!["reason"]);
+
+        var after = await GetAsync(own.Client, "/api/administration/database/connection-kinds");
+        Assert.Equal(enabled.ToJsonString(), after.ToJsonString());
+
+        // Enabling what is enabled changes nothing.
+        var again = await PostAsync(own.Client, "/api/administration/database/connection-kinds/Postgres/enable?preview=true");
+        Assert.Empty(again["steps"]![0]!["statements"]!.AsArray());
+        await PostAsync(own.Client, "/api/administration/database/connection-kinds/Postgres/enable");
+    }
+
+    [Fact]
+    public async Task AKindOfConnectionThatIsNotOneOfTheKindsCannotBeEnabled()
+    {
+        await AssertProblemAsync(
+            await Client.PostAsync("/api/administration/database/connection-kinds/Oracle/enable", null),
+            HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task ADatabaseThatDoesNotAnswerCannotSayWhatItCanConnectTo()
+    {
+        await using var own = await Api.StartApiAsync(ApiFixture.UnreachableConnectionString);
+
+        await AssertProblemAsync(
+            await own.Client.GetAsync("/api/administration/database/connection-kinds"), HttpStatusCode.Conflict);
     }
 
     [Fact]

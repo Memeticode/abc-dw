@@ -387,7 +387,7 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
             Assert.Equal("database-not-set-up", problem["code"]!.GetValue<string>());
             Assert.Equal("The database is not set up", problem["title"]!.GetValue<string>());
             Assert.Equal(
-                "The database is not set up for this yet: table 'data_source_registry.data_source' is missing. " +
+                "The database is not set up for this yet: table 'data_source_registry.connection' is missing. " +
                 "It is created when the database is set up. That is done on the Administration page.",
                 problem["detail"]!.GetValue<string>());
         }

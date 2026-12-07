@@ -1,0 +1,391 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Npgsql;
+
+namespace AbcDw.Engine.Postgres;
+
+// Links to other servers. A link to a PostgreSQL server is a foreign server of the extension
+// postgres_fdw, with a user mapping for the login this controller connects as.
+public sealed partial class PostgresSqlDbController
+{
+    protected override async Task<SqlLinkKindState> GetLinkKindStateAsync(
+        SqlLinkKind kind, CancellationToken cancellationToken)
+    {
+        var facts = (await ReadAsync(
+            """
+            SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgres_fdw'),
+                   EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'postgres_fdw'),
+                   COALESCE((SELECT bool_or(trusted) FROM pg_available_extension_versions
+                              WHERE name = 'postgres_fdw'), false),
+                   COALESCE((SELECT has_foreign_data_wrapper_privilege(oid, 'USAGE') FROM pg_foreign_data_wrapper
+                              WHERE fdwname = 'postgres_fdw'), false),
+                   (SELECT rolsuper FROM pg_roles WHERE rolname = current_user),
+                   has_database_privilege(current_database(), 'CREATE'),
+                   current_user::text,
+                   quote_ident(current_user)
+            """,
+            reader => (
+                Installed: reader.GetBoolean(0),
+                OnServer: reader.GetBoolean(1),
+                Trusted: reader.GetBoolean(2),
+                MayUse: reader.GetBoolean(3),
+                Superuser: reader.GetBoolean(4),
+                MayCreate: reader.GetBoolean(5),
+                Login: reader.GetString(6),
+                QuotedLogin: reader.GetString(7)),
+            cancellationToken))[0];
+
+        const string grant = "GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO";
+        if (facts.Installed)
+        {
+            return facts.MayUse
+                ? new SqlLinkKindState(kind, SqlLinkAvailability.Available, null)
+                : new SqlLinkKindState(
+                    kind,
+                    SqlLinkAvailability.NotAvailable,
+                    $"The extension postgres_fdw is installed in this database, and the login {facts.Login} may " +
+                    $"not use it. An administrator of the database can allow it with: {grant} {facts.QuotedLogin}");
+        }
+
+        if (!facts.OnServer)
+        {
+            return new SqlLinkKindState(
+                kind,
+                SqlLinkAvailability.NotAvailable,
+                "The extension postgres_fdw, which comes with PostgreSQL's additional modules, is not on this " +
+                "database's server.");
+        }
+
+        // An extension that is not marked as trusted is installed by a superuser only.
+        return facts.Superuser || (facts.Trusted && facts.MayCreate)
+            ? new SqlLinkKindState(
+                kind, SqlLinkAvailability.CanBeEnabled, "The extension postgres_fdw is not installed in this database.")
+            : new SqlLinkKindState(
+                kind,
+                SqlLinkAvailability.NotAvailable,
+                $"The extension postgres_fdw is not installed in this database, and the login {facts.Login} may " +
+                "not install it. An administrator of the database can, with: CREATE EXTENSION postgres_fdw; " +
+                $"{grant} {facts.QuotedLogin}");
+    }
+
+    protected override Task InstallLinkKindAsync(SqlLinkKind kind, CancellationToken cancellationToken) =>
+        RunAsync("CREATE EXTENSION IF NOT EXISTS postgres_fdw", cancellationToken);
+
+    // Of the login's options only the user name is read. The password is another of them,
+    // and it is left where it is.
+    protected override async Task<SqlLink?> ReadLinkAsync(string name, CancellationToken cancellationToken)
+    {
+        var links = await ReadAsync(
+            """
+            SELECT (SELECT substr(option, 6) FROM unnest(server.srvoptions) AS option WHERE option LIKE 'host=%'),
+                   (SELECT substr(option, 6) FROM unnest(server.srvoptions) AS option WHERE option LIKE 'port=%'),
+                   (SELECT substr(option, 8) FROM unnest(server.srvoptions) AS option WHERE option LIKE 'dbname=%'),
+                   (SELECT substr(option, 6) FROM pg_user_mappings mapping, unnest(mapping.umoptions) AS option
+                     WHERE mapping.srvid = server.oid AND mapping.usename = current_user AND option LIKE 'user=%')
+            FROM pg_foreign_server server
+            JOIN pg_foreign_data_wrapper wrapper ON wrapper.oid = server.srvfdw
+            WHERE wrapper.fdwname = 'postgres_fdw' AND server.srvname = @name
+            """,
+            reader => new SqlLink
+            {
+                Name = name,
+                Kind = SqlLinkKind.Postgres,
+                Server = reader.IsDBNull(0) ? "" : reader.GetString(0),
+                Port = !reader.IsDBNull(1) && int.TryParse(reader.GetString(1), CultureInfo.InvariantCulture, out var port)
+                    ? port
+                    : SqlLinkRules.DefaultPort(SqlLinkKind.Postgres),
+                Database = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                User = reader.IsDBNull(3) ? "" : reader.GetString(3),
+            },
+            cancellationToken,
+            ("name", name));
+        return links.FirstOrDefault();
+    }
+
+    // The settings a link is made from, the password among them, travel as the values of one
+    // statement and are kept for the rest of the transaction only. The statements that make
+    // or change the link read them from there, so no statement has a value in its text.
+    private const string SetLinkSettingsSql =
+        """
+        SELECT set_config('abcdw.link_name', @name, true), set_config('abcdw.link_server', @server, true),
+               set_config('abcdw.link_port', @port, true), set_config('abcdw.link_database', @database, true),
+               set_config('abcdw.link_user', @user, true), set_config('abcdw.link_password', @password, true)
+        """;
+
+    private const string ForgetPasswordSql = "SELECT set_config('abcdw.link_password', '', true)";
+
+    // When the statement that carries the password fails, PostgreSQL attaches that statement
+    // to the error, and would write it to its log with the password in it. So the error is
+    // caught where it happens and raised again with its reason only, which leaves the
+    // statement behind.
+    private const string CreateLinkSql =
+        """
+        DO $abcdw$
+        BEGIN
+            EXECUTE format(
+                'CREATE SERVER %I FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host %L, port %L, dbname %L)',
+                current_setting('abcdw.link_name'), current_setting('abcdw.link_server'),
+                current_setting('abcdw.link_port'), current_setting('abcdw.link_database'));
+            BEGIN
+                EXECUTE format(
+                    'CREATE USER MAPPING FOR CURRENT_USER SERVER %I OPTIONS (user %L, password %L)',
+                    current_setting('abcdw.link_name'), current_setting('abcdw.link_user'),
+                    current_setting('abcdw.link_password'));
+            EXCEPTION WHEN OTHERS THEN
+                RAISE EXCEPTION USING ERRCODE = SQLSTATE, MESSAGE = SQLERRM;
+            END;
+        END
+        $abcdw$
+        """;
+
+    private const string ChangeLinkServerSql =
+        """
+        DO $abcdw$
+        BEGIN
+            EXECUTE format(
+                'ALTER SERVER %I OPTIONS (SET host %L, SET port %L, SET dbname %L)',
+                current_setting('abcdw.link_name'), current_setting('abcdw.link_server'),
+                current_setting('abcdw.link_port'), current_setting('abcdw.link_database'));
+        END
+        $abcdw$
+        """;
+
+    private const string ChangeLinkUserSql =
+        """
+        DO $abcdw$
+        BEGIN
+            EXECUTE format(
+                'ALTER USER MAPPING FOR CURRENT_USER SERVER %I OPTIONS (SET user %L)',
+                current_setting('abcdw.link_name'), current_setting('abcdw.link_user'));
+        END
+        $abcdw$
+        """;
+
+    private const string ChangeLinkUserAndPasswordSql =
+        """
+        DO $abcdw$
+        BEGIN
+            EXECUTE format(
+                'ALTER USER MAPPING FOR CURRENT_USER SERVER %I OPTIONS (SET user %L, SET password %L)',
+                current_setting('abcdw.link_name'), current_setting('abcdw.link_user'),
+                current_setting('abcdw.link_password'));
+        EXCEPTION WHEN OTHERS THEN
+            RAISE EXCEPTION USING ERRCODE = SQLSTATE, MESSAGE = SQLERRM;
+        END
+        $abcdw$
+        """;
+
+    protected override async Task AddLinkAsync(SqlLink link, SqlSecret password, CancellationToken cancellationToken)
+    {
+        await KeepValuesOutOfTheLogAsync(cancellationToken);
+        await RunAsync(SetLinkSettingsSql, SettingsOf(link, password), cancellationToken);
+        await RunAsync(CreateLinkSql, cancellationToken);
+        await RunAsync(ForgetPasswordSql, cancellationToken);
+    }
+
+    protected override async Task ChangeLinkAsync(SqlLink link, SqlSecret? password, CancellationToken cancellationToken)
+    {
+        if (password is not null)
+        {
+            await KeepValuesOutOfTheLogAsync(cancellationToken);
+        }
+
+        await RunAsync(SetLinkSettingsSql, SettingsOf(link, password), cancellationToken);
+        await RunAsync(ChangeLinkServerSql, cancellationToken);
+        await RunAsync(password is null ? ChangeLinkUserSql : ChangeLinkUserAndPasswordSql, cancellationToken);
+        if (password is not null)
+        {
+            await RunAsync(ForgetPasswordSql, cancellationToken);
+        }
+    }
+
+    private static SqlParameterValue[] SettingsOf(SqlLink link, SqlSecret? password) =>
+    [
+        new("name", SqlDataKind.String, link.Name),
+        new("server", SqlDataKind.String, link.Server),
+        new("port", SqlDataKind.String, link.Port.ToString(CultureInfo.InvariantCulture)),
+        new("database", SqlDataKind.String, link.Database),
+        new("user", SqlDataKind.String, link.User),
+        new("password", SqlDataKind.String, password?.Reveal() ?? ""),
+    ];
+
+    /// <summary>
+    /// Makes sure that the values sent with the statements of this transaction are not written
+    /// to the server's log, before a password is one of them.
+    /// </summary>
+    /// <remarks>
+    /// A server logs those values only when it was set to log statements as they run, which
+    /// it is not as it comes. A login that may turn the logging of values off does so for
+    /// this transaction. A login that may not is refused when the server would log them.
+    /// </remarks>
+    private async Task KeepValuesOutOfTheLogAsync(CancellationToken cancellationToken)
+    {
+        var logging = (await ReadAsync(
+            """
+            SELECT has_parameter_privilege('log_parameter_max_length', 'SET'),
+                   current_setting('log_parameter_max_length') <> '0'
+                       AND (current_setting('log_statement') = 'all'
+                            OR current_setting('log_min_duration_statement') <> '-1'
+                            OR current_setting('log_min_duration_sample') <> '-1'
+                            OR current_setting('log_transaction_sample_rate')::float8 > 0),
+                   quote_ident(current_user)
+            """,
+            reader => (MayTurnOff: reader.GetBoolean(0), LogsValues: reader.GetBoolean(1), Login: reader.GetString(2)),
+            cancellationToken))[0];
+
+        if (logging.MayTurnOff)
+        {
+            await RunAsync("SET LOCAL log_parameter_max_length = 0", cancellationToken);
+        }
+        else if (logging.LogsValues)
+        {
+            throw new InvalidOperationException(
+                "This database writes the values that are sent with statements to its log, so the password would " +
+                "be written there. An administrator of the database can let this login keep it out, with: " +
+                $"GRANT SET ON PARAMETER log_parameter_max_length TO {logging.Login}");
+        }
+    }
+
+    // The login that made the link owns it, and so may drop the mappings other logins were
+    // given on it. A server of another extension that happens to have the name is left alone.
+    protected override Task<bool> TryRemoveLinkAsync(string name, CancellationToken cancellationToken)
+    {
+        var link = Quote(name);
+        return TryRunAsync(
+            $"""
+            DO $abcdw$
+            DECLARE
+                mapping record;
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_foreign_server server
+                    JOIN pg_foreign_data_wrapper wrapper ON wrapper.oid = server.srvfdw
+                    WHERE wrapper.fdwname = 'postgres_fdw' AND server.srvname = '{name}')
+                THEN
+                    FOR mapping IN SELECT umuser, usename FROM pg_user_mappings WHERE srvname = '{name}' LOOP
+                        EXECUTE format(
+                            'DROP USER MAPPING FOR %s SERVER {link}',
+                            CASE WHEN mapping.umuser = 0 THEN 'PUBLIC' ELSE quote_ident(mapping.usename) END);
+                    END LOOP;
+                    DROP SERVER {link} RESTRICT;
+                END IF;
+            END
+            $abcdw$
+            """,
+            e => IsError(e, PostgresErrorCodes.DependentObjectsStillExist),
+            cancellationToken);
+    }
+
+    private const string ProbeSavepoint = "abcdw_probe";
+
+    // Whatever the other server says is caught where it is said and kept as text, so that
+    // the reason reaches the caller whole. A server that takes too long is the one thing
+    // that cannot be caught there: the statement is stopped, and that is reported from here.
+    private const string ProbeSql =
+        """
+        DO $abcdw$
+        DECLARE
+            state text;
+            reason text;
+            detail text;
+        BEGIN
+            PERFORM set_config('abcdw.probe_version',
+                (SELECT setting FROM pg_temp.abcdw_probe_settings WHERE name = 'server_version'), true);
+            PERFORM set_config('abcdw.probe_databases',
+                (SELECT COALESCE(json_agg(datname), '[]')::text FROM pg_temp.abcdw_probe_databases
+                  WHERE NOT datistemplate AND datallowconn), true);
+            PERFORM set_config('abcdw.probe_state', '', true);
+        EXCEPTION WHEN OTHERS THEN
+            GET STACKED DIAGNOSTICS state = RETURNED_SQLSTATE, reason = MESSAGE_TEXT, detail = PG_EXCEPTION_DETAIL;
+            PERFORM set_config('abcdw.probe_state', state, true);
+            PERFORM set_config('abcdw.probe_reason', reason, true);
+            PERFORM set_config('abcdw.probe_detail', COALESCE(detail, ''), true);
+        END
+        $abcdw$
+        """;
+
+    protected override async Task<SqlLinkTest> ReachThroughLinkAsync(SqlLink link, CancellationToken cancellationToken)
+    {
+        var transaction = BatchTransaction!;
+        var server = Quote(link.Name);
+
+        // Everything the probe makes is undone with the savepoint, whatever it finds.
+        await SaveAsync(transaction, ProbeSavepoint, cancellationToken);
+        SqlLinkTest found;
+        try
+        {
+            string[] probe =
+            [
+                $"SET LOCAL statement_timeout = '{SqlLinkTest.TimeoutSeconds}s'",
+                $"""
+                CREATE FOREIGN TABLE pg_temp.abcdw_probe_settings (name text, setting text)
+                SERVER {server} OPTIONS (schema_name 'pg_catalog', table_name 'pg_settings')
+                """,
+                $"""
+                CREATE FOREIGN TABLE pg_temp.abcdw_probe_databases (datname text, datistemplate boolean, datallowconn boolean)
+                SERVER {server} OPTIONS (schema_name 'pg_catalog', table_name 'pg_database')
+                """,
+                ProbeSql,
+            ];
+            foreach (var sql in probe)
+            {
+                await using var command = CreateCommand(BatchConnection!, transaction, sql);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            var answer = (await ReadAsync(
+                """
+                SELECT current_setting('abcdw.probe_state'), current_setting('abcdw.probe_version', true),
+                       current_setting('abcdw.probe_databases', true), current_setting('abcdw.probe_reason', true),
+                       current_setting('abcdw.probe_detail', true)
+                """,
+                reader => (
+                    State: reader.GetString(0),
+                    Version: reader.IsDBNull(1) ? "" : reader.GetString(1),
+                    Databases: reader.IsDBNull(2) ? "[]" : reader.GetString(2),
+                    Reason: reader.IsDBNull(3) ? "" : reader.GetString(3),
+                    Detail: reader.IsDBNull(4) ? "" : reader.GetString(4)),
+                cancellationToken))[0];
+
+            if (answer.State.Length > 0)
+            {
+                found = new SqlLinkTest(null, [], ReasonOf(answer.State, answer.Reason, answer.Detail));
+            }
+            else
+            {
+                var databases = JsonSerializer.Deserialize<string[]>(answer.Databases) ?? [];
+                found = new SqlLinkTest(answer.Version, databases.Order(StringComparer.Ordinal).ToArray(), null);
+            }
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.QueryCanceled)
+        {
+            found = new SqlLinkTest(
+                null, [], $"The other server did not answer within {SqlLinkTest.TimeoutSeconds} seconds.");
+        }
+        catch (PostgresException error)
+        {
+            found = new SqlLinkTest(null, [], OnOneLine(error.MessageText));
+        }
+
+        // Any other failure is passed on as it is: the transaction cannot go on after it.
+        await RollbackToAsync(transaction, ProbeSavepoint, cancellationToken);
+        return found;
+    }
+
+    /// <summary>
+    /// Why the other server was not reached, in the database's words. When a connection fails,
+    /// the message only names the link and the reason is in the detail.
+    /// </summary>
+    private static string ReasonOf(string sqlState, string reason, string detail)
+    {
+        if (detail.Length == 0)
+        {
+            return OnOneLine(reason);
+        }
+
+        return OnOneLine(sqlState.StartsWith("08", StringComparison.Ordinal) ? detail : $"{reason}: {detail}");
+    }
+
+    private static string OnOneLine(string text) => Regex.Replace(text, @"\s+", " ").Trim();
+}

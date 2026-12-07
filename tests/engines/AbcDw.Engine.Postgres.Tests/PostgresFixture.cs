@@ -56,11 +56,93 @@ public sealed class PostgresFixture : SqlEngineFixture
         """);
 
     /// <summary>Runs SQL directly, for setup that PostgreSQL-only tests need.</summary>
-    public async Task ExecuteAsync(string sql)
+    /// <param name="sql">The statements to run, as the superuser of the container.</param>
+    /// <param name="database">The database to run them in, or null for the one the controller under test uses.</param>
+    public async Task ExecuteAsync(string sql, string? database = null)
     {
-        await using var connection = new NpgsqlConnection(_container.GetConnectionString());
+        await using var connection = new NpgsqlConnection(SettingsFor(database).ConnectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Runs a query directly, as the superuser of the container, and returns its one value as text.</summary>
+    public async Task<string?> ScalarAsync(string sql, string? database = null)
+    {
+        await using var connection = new NpgsqlConnection(SettingsFor(database).ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        return (await command.ExecuteScalarAsync())?.ToString();
+    }
+
+    // What link tests need: a server to link to, and logins that are not superusers.
+
+    /// <summary>
+    /// The address the server has inside the container's network. A link that goes there
+    /// reaches this same server over the network, which asks for a password, as another
+    /// server would. A connection to localhost is let in without one.
+    /// </summary>
+    public string ServerAddress => _container.IpAddress;
+
+    /// <summary>The port the server listens on at <see cref="ServerAddress"/>.</summary>
+    public const int ServerPort = 5432;
+
+    /// <summary>The name of the database the controller under test uses.</summary>
+    public string DatabaseName => SettingsFor(null).Database!;
+
+    /// <summary>
+    /// Creates a login that is not a superuser, with a password of its own, and returns its
+    /// name and password. It may connect to every database and owns nothing.
+    /// </summary>
+    public async Task<(string Name, string Password)> CreateLoginAsync()
+    {
+        var login = (Name: Unique("login"), Password: $"pw-{Guid.NewGuid():N}");
+        await ExecuteAsync($"CREATE ROLE \"{login.Name}\" LOGIN PASSWORD '{login.Password}'");
+        return login;
+    }
+
+    /// <summary>A controller that connects to a database as the given login. The caller disposes it.</summary>
+    public PostgresSqlDbController ControllerFor((string Name, string Password) login, string? database = null)
+    {
+        var settings = SettingsFor(database);
+        settings.Username = login.Name;
+        settings.Password = login.Password;
+        return new PostgresSqlDbController(settings.ConnectionString);
+    }
+
+    /// <summary>
+    /// Creates a database of its own on the server, with a table <c>public.items</c> of two
+    /// rows that the given login may read, and returns the database's name.
+    /// </summary>
+    public async Task<string> CreateDatabaseWithItemsAsync(string reader)
+    {
+        var name = Unique("remote");
+        await ExecuteAsync($"CREATE DATABASE \"{name}\"");
+        await ExecuteAsync(
+            $"""
+            CREATE TABLE public.items (id integer PRIMARY KEY, label text);
+            INSERT INTO public.items VALUES (1, 'one'), (2, 'two');
+            GRANT SELECT ON public.items TO "{reader}";
+            """,
+            name);
+        return name;
+    }
+
+    /// <summary>Everything the server has written to its log since the container started.</summary>
+    public async Task<string> ReadServerLogAsync()
+    {
+        var (stdout, stderr) = await _container.GetLogsAsync();
+        return stdout + stderr;
+    }
+
+    private NpgsqlConnectionStringBuilder SettingsFor(string? database)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(_container.GetConnectionString());
+        if (database is not null)
+        {
+            settings.Database = database;
+        }
+
+        return settings;
     }
 }

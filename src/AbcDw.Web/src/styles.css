@@ -330,7 +330,8 @@ a {
   font-size: 13px;
 }
 
-.database-card {
+.database-card,
+.connection-card {
   display: grid;
   align-content: start;
   gap: 14px;
@@ -338,24 +339,65 @@ a {
   padding: 14px 16px;
 }
 
-.database-card-header {
+.database-card-header,
+.connection-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
-.database-card-header h3 {
+.database-card-header h3,
+.connection-card-header h3 {
+  margin: 0;
   font-size: 15px;
 }
 
 .database-card .values,
-.database-card .note {
+.database-card .note,
+.connection-card .values,
+.connection-card .note {
   margin: 0;
 }
 
-.database-card .values {
+.database-card .values,
+.connection-card .values {
   max-width: 620px;
+}
+
+.connection-card > p {
+  max-width: 78ch;
+  font-size: 13px;
+}
+
+/* Names in columns, such as the databases a connection can see. */
+.name-list {
+  margin: 0;
+  padding: 0;
+  columns: 220px;
+  column-gap: 24px;
+  font-size: 13px;
+  list-style: none;
+}
+
+.name-list li {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+/* The kinds of connection: the last cell holds the state and, beside it, what can be done about it. */
+.schemas.kinds {
+  border-top: none;
+}
+
+.schemas.kinds li:last-child {
+  border-bottom: none;
+}
+
+.kind-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* The two groups of schemas sit side by side where there is room for both. */
@@ -520,6 +562,17 @@ a {
   font-weight: 600;
 }
 
+/* An item that is words and not an ID, and a remark among the items. */
+.pane-list .plain {
+  font-family: var(--font);
+}
+
+.pane-list-note {
+  padding: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 /* How many things an item of the list holds, such as the datasets of a data source. */
 .pane-list .count {
   flex: none;
@@ -676,6 +729,12 @@ a {
 .tabs a.active {
   border-bottom-color: var(--accent);
   color: var(--accent);
+}
+
+/* The tabs of a feature with more than one part, under its header. */
+.feature-tabs {
+  flex: none;
+  background: var(--surface);
 }
 
 .tab-content {
@@ -1024,6 +1083,7 @@ a {
 /* Form fields. */
 
 input[type='text'],
+input[type='password'],
 input[type='search'],
 input[type='date'],
 input[type='time'],
@@ -1094,6 +1154,38 @@ textarea:disabled {
 .field-hint {
   color: var(--muted);
   font-size: 12px;
+}
+
+/* Two fields side by side: a wide one and a narrow one, or two of a width. */
+.field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  gap: 12px;
+}
+
+.field-row.even {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.field-row .field {
+  margin-bottom: 4px;
+}
+
+.field-row input,
+.field-row select {
+  width: 100%;
+}
+
+/* A hint about a row of fields, under the row. */
+.field-hint.after-row {
+  margin-bottom: 14px;
+}
+
+/* The button that tries a connection, with what trying does beside it. */
+.try-connection {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
 }
 
 .field-error {
@@ -1546,6 +1638,13 @@ textarea:disabled {
   border-color: var(--warn);
   background: var(--warn-soft);
   color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.note.ok {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
   overflow-wrap: anywhere;
 }
 

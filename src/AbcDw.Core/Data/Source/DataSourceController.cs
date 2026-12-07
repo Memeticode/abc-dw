@@ -413,34 +413,15 @@ public sealed class DataSourceController(ISqlDbController sql)
         || AbcDwDatabase.OwnSchemas.Any(own => string.Equals(own.Name, schema, StringComparison.OrdinalIgnoreCase));
 
     private Task RequireRegistryAsync(SqlContext? context, CancellationToken cancellationToken) =>
-        AbcDwDatabase.RequireTablesAsync(
-            sql, DataSourceRegistry.Tables.Select(table => table.Name), context, cancellationToken);
+        DataSourceRegistry.RequireAsync(sql, context, cancellationToken);
 
-    /// <summary>
-    /// Reads every row of a registry table that meets the filters. A query returns one page,
-    /// so the pages are read one after another until there are no more.
-    /// </summary>
-    private async Task<List<DataSourceRegistry.Row>> ReadAllAsync(
+    private Task<List<DataSourceRegistry.Row>> ReadAllAsync(
         SqlObjectName table,
         IReadOnlyList<SqlFilter> filters,
         IReadOnlyList<SqlSort> sorts,
         SqlContext? context,
-        CancellationToken cancellationToken)
-    {
-        var rows = new List<DataSourceRegistry.Row>();
-        while (true)
-        {
-            var page = await sql.QueryAsync(
-                new GetRowsQuery(table, GetRowsQuery.MaxLimit, rows.Count) { Filters = filters, Sorts = sorts },
-                context,
-                cancellationToken);
-            rows.AddRange(page.Rows.Select(values => new DataSourceRegistry.Row(page.Columns, values)));
-            if (page.Rows.Count == 0 || rows.Count >= page.TotalRowCount)
-            {
-                return rows;
-            }
-        }
-    }
+        CancellationToken cancellationToken) =>
+        DataSourceRegistry.ReadAllAsync(sql, table, filters, sorts, context, cancellationToken);
 
     private static string Label(SqlObjectName name) => $"{name.Schema}.{name.Name}";
 }

@@ -7,10 +7,10 @@ import {
   DatabaseIcon,
   FlowIcon,
   HierarchyIcon,
-  HomeIcon,
   SlidersIcon,
   TableIcon,
   UserIcon,
+  WarehouseIcon,
 } from '../components/icons'
 
 interface Feature {
@@ -83,7 +83,7 @@ export function FeatureNav() {
         title={collapsed ? 'Expand the navigation' : 'Collapse the navigation'}
         onClick={toggle}
       >
-        <HomeIcon />
+        <WarehouseIcon />
         <span>AbcDw</span>
       </button>
       <ul>

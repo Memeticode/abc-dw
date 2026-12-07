@@ -83,15 +83,60 @@ public sealed class ApiFixture : IAsyncLifetime
     }
 
     /// <summary>
-    /// Runs a statement in PostgreSQL's own words on the shared database, for setup that the
-    /// SQL model has no command for, such as a column of a type it does not know.
+    /// Runs a statement in PostgreSQL's own words, for setup that the SQL model has no command
+    /// for, such as a column of a type it does not know.
     /// </summary>
-    public async Task ExecuteAsync(string statement)
+    /// <param name="statement">The statement, run as the superuser of the container.</param>
+    /// <param name="database">The database to run it in, or null for the shared one.</param>
+    public async Task ExecuteAsync(string statement, string? database = null)
     {
-        await using var connection = new NpgsqlConnection(ConnectionString);
+        var settings = new NpgsqlConnectionStringBuilder(ConnectionString);
+        if (database is not null)
+        {
+            settings.Database = database;
+        }
+
+        await using var connection = new NpgsqlConnection(settings.ConnectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(statement, connection);
         await command.ExecuteNonQueryAsync();
+    }
+
+    // What connection tests need: a server to connect to, a login on it, and its log.
+
+    /// <summary>
+    /// The address the server has inside the container's network. A connection that goes
+    /// there reaches this same server over the network, which asks for a password, as another
+    /// server would. A connection to localhost is let in without one.
+    /// </summary>
+    public string ServerAddress => _container.IpAddress;
+
+    /// <summary>
+    /// Creates a login that is not a superuser, with a password of its own, and a database
+    /// with a table <c>public.items</c> of two rows that the login may read.
+    /// </summary>
+    public async Task<(string Login, string LoginPassword, string Database)> CreateServerToConnectToAsync()
+    {
+        var login = $"reader_{Guid.NewGuid():N}";
+        var password = $"pw-{Guid.NewGuid():N}";
+        var database = $"remote_{Guid.NewGuid():N}";
+        await ExecuteAsync($"CREATE ROLE \"{login}\" LOGIN PASSWORD '{password}'");
+        await ExecuteAsync($"CREATE DATABASE \"{database}\"");
+        await ExecuteAsync(
+            $"""
+            CREATE TABLE public.items (id integer PRIMARY KEY, label text);
+            INSERT INTO public.items VALUES (1, 'one'), (2, 'two');
+            GRANT SELECT ON public.items TO "{login}";
+            """,
+            database);
+        return (login, password, database);
+    }
+
+    /// <summary>Everything the server has written to its log since the container started.</summary>
+    public async Task<string> ReadServerLogAsync()
+    {
+        var (stdout, stderr) = await _container.GetLogsAsync();
+        return stdout + stderr;
     }
 
     public async ValueTask DisposeAsync()

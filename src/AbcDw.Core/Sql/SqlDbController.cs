@@ -63,6 +63,10 @@ public abstract partial class SqlDbController : ISqlDbController
         CreateOrReplaceTriggerCommand c => CreateOrReplaceTriggerAsync(c.Trigger, cancellationToken),
         DropObjectCommand c => DropObjectAsync(c.Name, c.Kind, cancellationToken),
         ExecuteProcedureCommand c => RunAsync(ExecuteProcedureSql(c.Procedure), cancellationToken),
+        EnableLinkKindCommand c => EnableLinkKindAsync(c.Kind, cancellationToken),
+        CreateLinkCommand c => CreateLinkAsync(c, cancellationToken),
+        AlterLinkCommand c => AlterLinkAsync(c, cancellationToken),
+        DropLinkCommand c => DropLinkAsync(c.Name, cancellationToken),
         _ => throw new NotSupportedException(
             $"The {EngineName} engine does not support the command '{command.GetType().Name}'."),
     };
@@ -98,6 +102,9 @@ public abstract partial class SqlDbController : ISqlDbController
             GetRelationColumnsQuery q => await GetRelationColumnsAsync(q.Relation, cancellationToken),
             GetRowsQuery q => await GetRowsAsync(q, cancellationToken),
             GetQueryColumnsQuery q => await GetQueryColumnsAsync(q.Sql, cancellationToken),
+            GetLinkKindsQuery => await GetLinkKindsAsync(cancellationToken),
+            GetLinkQuery q => await GetLinkAsync(q.Name, cancellationToken),
+            TestLinkQuery q => await TestLinkAsync(q.Name, cancellationToken),
             PreviewBatchQuery q => (await RunBatchAsync(q.Commands, commit: false, cancellationToken)).Preview,
             _ => throw new NotSupportedException(
                 $"The {EngineName} engine does not support the query '{query.GetType().Name}'."),
@@ -190,18 +197,31 @@ public abstract partial class SqlDbController : ISqlDbController
     }
 
     /// <summary>Runs one statement, as part of the current batch when there is one.</summary>
-    protected async Task RunAsync(string sql, CancellationToken cancellationToken)
+    protected Task RunAsync(string sql, CancellationToken cancellationToken) => RunAsync(sql, [], cancellationToken);
+
+    /// <summary>
+    /// Runs one statement whose values are sent apart from its text, as part of the current
+    /// batch when there is one. What a batch records of the statement is its text, never the
+    /// values, so a value that must stay secret can be sent this way.
+    /// </summary>
+    /// <param name="sql">The statement to run. It refers to a value as <c>@name</c>.</param>
+    /// <param name="values">The values, by name without the prefix.</param>
+    /// <param name="cancellationToken">Cancels the statement.</param>
+    protected async Task RunAsync(
+        string sql, IReadOnlyList<SqlParameterValue> values, CancellationToken cancellationToken)
     {
         if (_session.Value is { } session)
         {
             session.Statements.Add(sql);
             await using var batched = CreateCommand(session.Connection, session.Transaction, sql);
+            AddParameters(batched, values);
             await batched.ExecuteNonQueryAsync(cancellationToken);
             return;
         }
 
         await using var connection = await OpenChangeConnectionAsync(cancellationToken);
         await using var command = CreateCommand(connection, null, sql);
+        AddParameters(command, values);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

@@ -6,7 +6,7 @@ Its goal is to make enterprise data accessible and understandable to engineers, 
 
 AbcDw is designed around relational databases and native SQL rather than a proprietary transformation language. It targets PostgreSQL and SQL Server 2025 or later.
 
-> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. Of the data source abstraction, direct registration is implemented. Federation and ingestion, the full transformation lifecycle, the semantic query workflow, and refresh orchestration remain roadmap items unless otherwise noted.
+> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. Of the data source abstraction, direct registration and connections to PostgreSQL servers are implemented. Sources read through a connection, ingestion, the full transformation lifecycle, the semantic query workflow, and refresh orchestration remain roadmap items unless otherwise noted.
 
 ## Architecture
 
@@ -57,7 +57,7 @@ The `ontology` schema defines business populations, relations, and rules. Popula
 
 The `mapping` schema binds these definitions to warehouse data, using transformation identifiers, member keys, relation endpoint keys, and rule-validation views. The catalog describes what the data means; the warehouse stores the data that represents those meanings.
 
-The `data_source_registry` schema records the registered data sources, their datasets, and the columns of each dataset.
+The `data_source_registry` schema records the connections, the sources, their datasets, and the columns of each dataset. A connection's password is not recorded there: the database keeps it with the connection's link.
 
 ## Data source abstraction
 
@@ -69,15 +69,28 @@ The abstraction is engine-neutral. PostgreSQL foreign tables and SQL Server link
 
 ### Conceptual model
 
+Data sources have three levels: a connection, the sources on it, and the datasets of each source. Each is made once and used by everything under it.
+
 | Concept | Responsibility |
 | --- | --- |
-| Data source type | Describes a supported source technology and its connector capabilities. |
-| Data source | A configured instance of a source system or collection of existing relations. |
-| Source dataset | A registered dataset with a stable ID and explicitly defined columns using AbcDw data kinds. |
-| Source relation | An AbcDw-managed SQL view that implements the registered dataset's contract. |
+| Connection | How the database gets into a server that holds data: where the server is and the login to use. One connection serves every source on that server. This database itself is a connection that is built in. |
+| Source | One collection of data that a connection reaches, such as a database on a server. It owns the schema that holds its datasets. |
+| Source dataset | One table, view, or file of a source, registered with a stable ID and explicitly defined columns using AbcDw data kinds. |
+| Source relation | An AbcDw-managed SQL view that implements the registered dataset's contract. It is what a transformation reads. |
 | Backing relation | The underlying table, view, foreign table, synonym, or other queryable object supplying the data. |
 
-The naming convention is `source_<source_id>.<dataset_id>`. A dataset ID is assigned at registration and remains independent of the original object's name or location.
+What each level is depends on the kind of connection:
+
+| Kind | Connection | Source | Source dataset |
+| --- | --- | --- | --- |
+| This database | Built in; nothing to make. | A named group. | A table or view that is already in the database. |
+| PostgreSQL | A server and a login. | A database on that server. | A table or view in that database. |
+| SQL Server | An instance and a login. | A database on that instance. | A table or view in that database. |
+| Files | A folder, share, or bucket, and how to get in. | A folder in it. | A file, loaded into a table. |
+
+Today a source reads this database, and connections to PostgreSQL servers can be made, tried, changed, and dropped. Reading a source through a connection, and the SQL Server and file kinds, are planned.
+
+The naming convention is `source_<source_id>.<dataset_id>`. A dataset ID is assigned at registration and remains independent of the original object's name or location. A connection's ID is no part of the name, so a source can move to another connection without a transformation changing.
 
 ```text
 Existing relation / Remote source / Ingested table
@@ -132,6 +145,8 @@ Each column can be given a name of its own, and is registered with the data kind
 The proposed minimum connector contract covers connection testing, dataset and column discovery, source relation provisioning, and removal of connector-managed objects. Direct registration requires no separate remote credentials. Ingesting connectors additionally support refresh operations.
 
 Each connector declares its supported warehouse engines, access modes, and required database-side dependencies. Non-secret configuration belongs in the catalog. Federated credentials are provisioned to the database engine rather than duplicated in AbcDw's catalog; host-managed ingestion uses named secrets in deployment configuration. Removing a registration must not delete externally owned source data.
+
+A connection's password is typed when the connection is made or changed. AbcDw passes it to the database and keeps no copy: it is in no table of AbcDw's own, no statement's text, no preview, no answer of the API, and no log of the host. On PostgreSQL the database keeps it in the user mapping of a foreign server. Its administrators can read it there, and a dump of the database includes it, so a dump is to be guarded as the passwords are. A server that is set to log the values sent with statements would log the password too. AbcDw turns that off for the statement that carries it when its login may, and refuses to make the connection when it may not.
 
 The initial connector sequence is:
 
@@ -190,7 +205,9 @@ Prerequisites: .NET 10 SDK, Node.js 22 or newer, and Docker.
 From the repository root:
 
 ```sh
-# Start the development PostgreSQL database (local port 54329).
+# Start the development PostgreSQL database (local port 54329), with a few tables to register
+# in a schema named landed, and a second PostgreSQL server to connect to. The compose file's
+# header gives that server's name and logins.
 docker compose -f .dev/docker-compose.yml up -d
 
 # Build the React front end.
@@ -203,7 +220,7 @@ cd ../..
 dotnet run --project src/AbcDw.Host
 ```
 
-Open <http://localhost:5080>. On a new database, open **Administration** and set up the database, which creates the schemas and tables of AbcDw's own. Nothing else creates them: a feature that needs one that is missing says so and points there.
+Open <http://localhost:5080>. On a new database, open **Administration** and set up the database, which creates the schemas and tables of AbcDw's own. Nothing else creates them: a feature that needs one that is missing says so and points there. The same page shows what the database can connect to, and installs what a kind of connection needs, such as the `postgres_fdw` extension, when the database's login may.
 
 The host needs two settings: `AbcDw:Engine` (`Postgres` or `SqlServer`) and the `AbcDw` connection string. It does not start without both. For development they are set in `src/AbcDw.Host/appsettings.Development.json`.
 
@@ -233,7 +250,7 @@ The integration tests use Docker-hosted database instances.
 
 ## Current status and roadmap
 
-The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift.
+The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift. Connections to other PostgreSQL servers can be made, tried, changed, and dropped on the same page, with the password kept by the database; sources are not yet read through them.
 
 The following is the current architectural direction, not a completed-feature checklist or a release schedule:
 

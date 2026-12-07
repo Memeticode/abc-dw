@@ -18,7 +18,7 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PlusIcon, TrashIcon } from '../../components/icons'
 import { RegisterDatasetDialog } from './RegisterDatasetDialog'
 
-/** The data source the address names. Opening another data source starts this view afresh. */
+/** The source the address names. Opening another source starts this view afresh. */
 export function DataSourceDetail() {
   const { sourceId = '' } = useParams()
   return <Detail key={sourceId} id={sourceId} />
@@ -28,13 +28,13 @@ function Detail({ id }: { id: string }) {
   const source = useQuery({ queryKey: dataSourceKeys.definition(id), queryFn: () => getDataSource(id) })
 
   if (source.isPending) {
-    return <Loading label="Loading the data source…" />
+    return <Loading label="Loading the source…" />
   }
 
   if (source.isError) {
     return source.error instanceof ApiError && source.error.status === 404 ? (
-      <EmptyState title="There is no such data source">
-        Nothing is called <strong className="mono">{id}</strong>. It may have been deleted. Pick another data
+      <EmptyState title="There is no such source">
+        Nothing is called <strong className="mono">{id}</strong>. It may have been deleted. Pick another
         source on the left.
       </EmptyState>
     ) : (
@@ -58,7 +58,7 @@ function Loaded({ source }: { source: DataSource }) {
   const [request, setRequest] = useState<RegisterDatasetRequest | null>(null)
 
   const hasDatasets = source.datasets.length > 0
-  const path = `/data-sources/${encodeURIComponent(source.id)}`
+  const path = `/data-sources/sources/${encodeURIComponent(source.id)}`
 
   return (
     <div className="detail">
@@ -79,11 +79,11 @@ function Loaded({ source }: { source: DataSource }) {
             type="button"
             className="button danger"
             disabled={hasDatasets}
-            title={hasDatasets ? 'A data source can be deleted once its datasets are removed' : undefined}
+            title={hasDatasets ? 'A source can be deleted once its datasets are removed' : undefined}
             onClick={() => setDropping(true)}
           >
             <TrashIcon />
-            Delete data source
+            Delete source
           </button>
         </div>
       </header>
@@ -163,19 +163,19 @@ function Loaded({ source }: { source: DataSource }) {
 
       {dropping && (
         <ConfirmChangeDialog
-          title={`Delete data source ${source.id}`}
-          confirmLabel="Delete data source"
+          title={`Delete source ${source.id}`}
+          confirmLabel="Delete source"
           danger
           preview={() => previewDropDataSource(source.id)}
           apply={() => dropDataSource(source.id)}
           onClose={() => setDropping(false)}
           onDone={() => {
-            navigate('/data-sources')
+            navigate('/data-sources/sources')
             void queryClient.invalidateQueries({ queryKey: dataSourceKeys.all, exact: true })
           }}
         >
           <p>
-            This removes the record of the data source and its schema,{' '}
+            This removes the record of the source and its schema,{' '}
             <span className="mono">{source.schema}</span>. It has no datasets, so nothing reads from it.
           </p>
         </ConfirmChangeDialog>

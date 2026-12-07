@@ -22,9 +22,9 @@ function Icon({ children, size = 16 }: { children: ReactNode; size?: number }) {
   )
 }
 
-export const HomeIcon = () => (
+export const WarehouseIcon = () => (
   <Icon>
-    <path d="M2.5 7.5 8 2.5l5.5 5M4 6.5v7h8v-7M6.75 13.5V10h2.5v3.5" />
+    <path d="M1.5 13.5V6L8 2.5 14.5 6v7.5M4.5 13.5v-5h7v5M4.5 10.25h7M4.5 12h7" />
   </Icon>
 )
 

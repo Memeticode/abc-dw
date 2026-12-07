@@ -1,0 +1,221 @@
+namespace AbcDw;
+
+/// <summary>
+/// Creates, changes, drops, reads, and tries connections. A connection is a record in the
+/// registry and a link in the database, managed as one.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every change is one <see cref="BatchCommand"/>: the record and the link are made, changed,
+/// or removed together, or not at all. The <c>Plan</c> methods return that batch without
+/// running it, for use with <see cref="PreviewBatchQuery"/>.
+/// </para>
+/// <para>
+/// A password is handed to the database with the link and kept there. It is never recorded,
+/// never read back, and in no statement, description, or message, as <see cref="SqlSecret"/>
+/// and <see cref="CreateLinkCommand"/> describe.
+/// </para>
+/// <para>
+/// Which kinds of connection can be made is for the database to say: ask it with
+/// <see cref="GetLinkKindsQuery"/>. The registry's own tables are not created here. They are
+/// created when the database is set up, and every method fails with
+/// <see cref="DatabaseNotSetUpException"/> until then.
+/// </para>
+/// </remarks>
+public sealed class DataConnectionController(ISqlDbController sql)
+{
+    /// <summary>The connections, in order of their IDs.</summary>
+    public async Task<IReadOnlyList<DataConnection>> ListAsync(
+        SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await DataSourceRegistry.RequireAsync(sql, context, cancellationToken);
+        var rows = await DataSourceRegistry.ReadAllAsync(
+            sql, DataSourceRegistry.Connections, [], [], context, cancellationToken);
+
+        // The order is worked out here, because the engines do not agree on where an
+        // underscore or a digit comes among letters.
+        return rows
+            .Select(DataSourceRegistry.ToConnection)
+            .OrderBy(connection => connection.Id, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <summary>Reads a connection as it was recorded, or null when there is none of that ID.</summary>
+    public async Task<DataConnection?> GetAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataConnection.CheckId(id);
+        await DataSourceRegistry.RequireAsync(sql, context, cancellationToken);
+        var rows = await DataSourceRegistry.ReadAllAsync(
+            sql, DataSourceRegistry.Connections, DataSourceRegistry.ConnectionIs(id), [], context, cancellationToken);
+        return rows.Count == 0 ? null : DataSourceRegistry.ToConnection(rows[0]);
+    }
+
+    /// <summary>
+    /// Makes a connection: records it, and makes its link with the password. The server is
+    /// not asked anything, so a connection that does not reach is made all the same.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The ID is not valid, or where the connection goes or the password breaks a rule of
+    /// <see cref="SqlLinkRules"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// There is a connection of that ID already, or a link of the name its link would have.
+    /// </exception>
+    /// <exception cref="SqlBatchException">
+    /// The database cannot make a link of the kind, or cannot keep the password out of its log.
+    /// </exception>
+    public async Task CreateAsync(
+        DataConnection connection,
+        SqlSecret password,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanCreateAsync(connection, password, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that make the connection.</summary>
+    public async Task<BatchCommand> PlanCreateAsync(
+        DataConnection connection,
+        SqlSecret password,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        connection.Check();
+        SqlLinkRules.CheckPassword(password);
+        if (await GetAsync(connection.Id, context, cancellationToken) is not null)
+        {
+            throw new InvalidOperationException($"Connection '{connection.Id}' already exists.");
+        }
+
+        // A link that is there already is someone else's, and is not taken over.
+        if (await sql.QueryAsync(new GetLinkQuery(connection.Link), context, cancellationToken) is not null)
+        {
+            throw new InvalidOperationException(
+                $"Connection '{connection.Id}' cannot be created because the database already has a link " +
+                $"named {connection.Link}.");
+        }
+
+        return new BatchCommand(
+        [
+            DataSourceRegistry.Insert(connection, context),
+            new CreateLinkCommand(connection.ToLink(), password),
+        ]);
+    }
+
+    /// <summary>
+    /// Changes where a connection goes and the login it signs in with, and its password when
+    /// one is given. Everything that reads through the connection follows.
+    /// </summary>
+    /// <param name="connection">The connection as it is to be. It is found by its ID.</param>
+    /// <param name="password">The new password, or null to keep the one the database has.</param>
+    /// <param name="context">Who is changing the connection and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="ArgumentException">Where the connection is to go, or the password, breaks a rule.</exception>
+    /// <exception cref="InvalidOperationException">The connection does not exist.</exception>
+    public async Task ChangeAsync(
+        DataConnection connection,
+        SqlSecret? password = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanChangeAsync(connection, password, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that change the connection.</summary>
+    public async Task<BatchCommand> PlanChangeAsync(
+        DataConnection connection,
+        SqlSecret? password = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        connection.Check();
+        if (password is not null)
+        {
+            SqlLinkRules.CheckPassword(password);
+        }
+
+        if (await GetAsync(connection.Id, context, cancellationToken) is null)
+        {
+            throw new InvalidOperationException($"Connection '{connection.Id}' does not exist.");
+        }
+
+        return new BatchCommand(
+        [
+            DataSourceRegistry.Update(connection),
+            new AlterLinkCommand(connection.ToLink(), password),
+        ]);
+    }
+
+    /// <summary>Drops a connection: its link, with the password the database kept, and its record.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The connection does not exist, or something in the database still reads through its link.
+    /// </exception>
+    public async Task DropAsync(string id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanDropAsync(id, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that drop the connection.</summary>
+    public async Task<BatchCommand> PlanDropAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var connection = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Connection '{id}' does not exist.");
+        return new BatchCommand(
+        [
+            new DropLinkCommand(connection.Link),
+            DataSourceRegistry.DeleteConnection(id),
+        ]);
+    }
+
+    /// <summary>
+    /// Reaches through a connection and reports what it found, and compares the connection
+    /// as it was recorded with its link as the database has it. Nothing is changed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The connection does not exist.</exception>
+    public async Task<DataConnectionState> GetStateAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var connection = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Connection '{id}' does not exist.");
+        var link = await sql.QueryAsync(new GetLinkQuery(connection.Link), context, cancellationToken);
+        if (link is null)
+        {
+            return new DataConnectionState(
+                null,
+                [],
+                "The connection could not be tried, because its link is missing.",
+                [$"Its link, {connection.Link}, is missing from the database."]);
+        }
+
+        var recorded = connection.ToLink();
+        string[] problems = link == recorded
+            ? []
+            : [$"Its link goes to {Target(link)}. The connection was recorded as going to {Target(recorded)}."];
+        var test = await sql.QueryAsync(new TestLinkQuery(connection.Link), context, cancellationToken);
+        return new DataConnectionState(test.Version, test.Databases, test.Error, problems);
+    }
+
+    /// <summary>
+    /// Tries where a connection would go and the password it would use, without making the
+    /// connection. Nothing is kept: the link it is tried with is undone. The connection's ID
+    /// plays no part, so it can be tried before it has one.
+    /// </summary>
+    /// <exception cref="ArgumentException">Where the connection goes, or the password, breaks a rule.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The database cannot make a link of the kind, or cannot keep the password out of its log.
+    /// </exception>
+    public async Task<SqlLinkTest> TestAsync(
+        DataConnection connection,
+        SqlSecret password,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        // A name no connection's link can have, so that trying never meets one that exists.
+        // Making the link checks where it goes and the password.
+        var link = connection.ToLink() with { Name = $"abcdw_trial_{Guid.NewGuid():N}" };
+        await using var batch = await sql.BeginBatchAsync(context, cancellationToken);
+        await batch.ExecuteAsync(new CreateLinkCommand(link, password), cancellationToken);
+        return await batch.QueryAsync(new TestLinkQuery(link.Name), cancellationToken);
+    }
+
+    private static string Target(SqlLink link) =>
+        $"{link.Server}:{link.Port}, database {link.Database}, as {link.User}";
+}

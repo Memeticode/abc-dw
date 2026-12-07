@@ -1,8 +1,8 @@
 namespace AbcDw;
 
 /// <summary>
-/// The tables that record the data sources, their datasets, and the columns of each dataset,
-/// in the <see cref="Schema"/> schema, and how a row of each is written and read.
+/// The tables that record the connections, the data sources, their datasets, and the columns
+/// of each dataset, in the <see cref="Schema"/> schema, and how a row of each is written and read.
 /// </summary>
 /// <remarks>
 /// The tables are AbcDw's own. They are created when the database is set up, as
@@ -12,6 +12,7 @@ internal static class DataSourceRegistry
 {
     public const string Schema = "data_source_registry";
 
+    public static readonly SqlObjectName Connections = new(Schema, "connection");
     public static readonly SqlObjectName Sources = new(Schema, "data_source");
     public static readonly SqlObjectName Datasets = new(Schema, "dataset");
     public static readonly SqlObjectName DatasetColumns = new(Schema, "dataset_column");
@@ -32,10 +33,32 @@ internal static class DataSourceRegistry
     private static readonly SqlColumnName MaxLength = new("max_length");
     private static readonly SqlColumnName Precision = new("precision");
     private static readonly SqlColumnName Scale = new("scale");
+    private static readonly SqlColumnName Kind = new("kind");
+    private static readonly SqlColumnName Server = new("server");
+    private static readonly SqlColumnName Port = new("port");
+    private static readonly SqlColumnName DatabaseName = new("database_name");
+    private static readonly SqlColumnName Login = new("login");
 
     /// <summary>The tables, each after the ones its foreign keys refer to.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
     [
+        // A connection's password is not here: the database keeps it with the connection's link.
+        new SqlTable
+        {
+            Name = Connections,
+            Columns =
+            [
+                Text(Id, DataConnection.MaxIdLength),
+                Text(Kind, 40),
+                Text(Server, SqlLinkRules.MaxServerLength),
+                new SqlColumn { Name = Port, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(DatabaseName, SqlLinkRules.MaxNameOnServerLength),
+                Text(Login, SqlLinkRules.MaxNameOnServerLength),
+                new SqlColumn { Name = CreatedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(CreatedBy, SqlContext.MaxUserLength, isNullable: true),
+            ],
+            KeyColumns = [Id],
+        },
         new SqlTable
         {
             Name = Sources,
@@ -107,6 +130,42 @@ internal static class DataSourceRegistry
 
     // Writing rows
 
+    /// <summary>The command that records a connection.</summary>
+    public static InsertRowsCommand Insert(DataConnection connection, SqlContext? context) => new(
+        Connections,
+        [Id, Kind, Server, Port, DatabaseName, Login, CreatedAt, CreatedBy],
+        [[
+            connection.Id,
+            connection.Kind.ToString(),
+            connection.Server,
+            connection.Port,
+            connection.Database,
+            connection.Login,
+            DateTimeOffset.UtcNow,
+            context?.User,
+        ]]);
+
+    /// <summary>The command that records where a connection goes now. Its ID and kind stay as they are.</summary>
+    public static UpdateRowsCommand Update(DataConnection connection) => new(
+        Connections,
+        [
+            new SqlColumnValue(Server, connection.Server),
+            new SqlColumnValue(Port, connection.Port),
+            new SqlColumnValue(DatabaseName, connection.Database),
+            new SqlColumnValue(Login, connection.Login),
+        ])
+    {
+        Filters = [Is(Id, connection.Id)],
+        ExpectedRowCount = 1,
+    };
+
+    /// <summary>The command that removes the record of a connection.</summary>
+    public static DeleteRowsCommand DeleteConnection(string id) => new(Connections)
+    {
+        Filters = [Is(Id, id)],
+        ExpectedRowCount = 1,
+    };
+
     /// <summary>The command that records a data source.</summary>
     public static InsertRowsCommand Insert(DataSource source, SqlContext? context) => new(
         Sources,
@@ -173,6 +232,51 @@ internal static class DataSourceRegistry
     }
 
     // Reading rows
+
+    /// <summary>Checks that the database has the registry's tables, which setting it up creates.</summary>
+    /// <exception cref="DatabaseNotSetUpException">One of the tables is missing.</exception>
+    public static Task RequireAsync(ISqlDbController sql, SqlContext? context, CancellationToken cancellationToken) =>
+        AbcDwDatabase.RequireTablesAsync(sql, Tables.Select(table => table.Name), context, cancellationToken);
+
+    /// <summary>
+    /// Reads every row of a registry table that meets the filters. A query returns one page,
+    /// so the pages are read one after another until there are no more.
+    /// </summary>
+    public static async Task<List<Row>> ReadAllAsync(
+        ISqlDbController sql,
+        SqlObjectName table,
+        IReadOnlyList<SqlFilter> filters,
+        IReadOnlyList<SqlSort> sorts,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var rows = new List<Row>();
+        while (true)
+        {
+            var page = await sql.QueryAsync(
+                new GetRowsQuery(table, GetRowsQuery.MaxLimit, rows.Count) { Filters = filters, Sorts = sorts },
+                context,
+                cancellationToken);
+            rows.AddRange(page.Rows.Select(values => new Row(page.Columns, values)));
+            if (page.Rows.Count == 0 || rows.Count >= page.TotalRowCount)
+            {
+                return rows;
+            }
+        }
+    }
+
+    /// <summary>The filter that finds one connection.</summary>
+    public static SqlFilter[] ConnectionIs(string id) => [Is(Id, id)];
+
+    public static DataConnection ToConnection(Row row) => new()
+    {
+        Id = row.Text(Id),
+        Kind = Enum.Parse<SqlLinkKind>(row.Text(Kind)),
+        Server = row.Text(Server),
+        Port = (int)row[Port]!,
+        Database = row.Text(DatabaseName),
+        Login = row.Text(Login),
+    };
 
     /// <summary>The filter that finds one data source.</summary>
     public static SqlFilter[] SourceIs(string id) => [Is(Id, id)];

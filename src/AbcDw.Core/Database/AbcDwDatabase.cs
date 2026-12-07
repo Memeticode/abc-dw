@@ -32,7 +32,7 @@ public sealed class AbcDwDatabase
         new("ontology", AbcDwSchemaGroup.Catalog, "Business populations, relations, and rules."),
         new("mapping", AbcDwSchemaGroup.Catalog, "The bindings from those definitions to warehouse data."),
         new(DataSourceRegistry.Schema, AbcDwSchemaGroup.Catalog,
-            "The data sources that are registered, with their datasets and the columns of each."),
+            "The connections to other servers, and the data sources with their datasets and the columns of each."),
     ];
 
     /// <summary>

@@ -26,7 +26,7 @@ function Detail({ sourceId, id }: { sourceId: string; id: string }) {
     queryKey: dataSourceKeys.dataset(sourceId, id),
     queryFn: () => getDataset(sourceId, id),
   })
-  const sourcePath = `/data-sources/${encodeURIComponent(sourceId)}`
+  const sourcePath = `/data-sources/sources/${encodeURIComponent(sourceId)}`
 
   if (dataset.isPending) {
     return <Loading label="Loading the dataset…" />
@@ -35,7 +35,7 @@ function Detail({ sourceId, id }: { sourceId: string; id: string }) {
   if (dataset.isError) {
     return dataset.error instanceof ApiError && dataset.error.status === 404 ? (
       <EmptyState title="There is no such dataset">
-        The data source <strong className="mono">{sourceId}</strong> has no dataset called{' '}
+        The source <strong className="mono">{sourceId}</strong> has no dataset called{' '}
         <strong className="mono">{id}</strong>. It may have been removed.{' '}
         <Link to={sourcePath}>See the datasets it has.</Link>
       </EmptyState>

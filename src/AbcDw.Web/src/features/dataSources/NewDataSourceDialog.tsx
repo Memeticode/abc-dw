@@ -6,11 +6,11 @@ import { ErrorNote } from '../../components/Feedback'
 
 interface NewDataSourceDialogProps {
   onClose: () => void
-  /** Called with the new data source's ID once it has been created. */
+  /** Called with the new source's ID once it has been created. */
   onCreated: (id: string) => void
 }
 
-/** Asks for the ID of a new data source, and creates it. */
+/** Asks for the ID of a new source, and creates it. */
 export function NewDataSourceDialog({ onClose, onCreated }: NewDataSourceDialogProps) {
   const queryClient = useQueryClient()
   const formId = useId()
@@ -19,7 +19,7 @@ export function NewDataSourceDialog({ onClose, onCreated }: NewDataSourceDialogP
   const create = useMutation({
     mutationFn: () => createDataSource(id.trim()),
     onSuccess: async (source) => {
-      // A data source of this ID that was read before it was deleted is not this one.
+      // A source of this ID that was read before it was deleted is not this one.
       void queryClient.resetQueries({ queryKey: dataSourceKeys.source(source.id) })
       await queryClient.invalidateQueries({ queryKey: dataSourceKeys.all, exact: true })
       onCreated(source.id)
@@ -32,11 +32,11 @@ export function NewDataSourceDialog({ onClose, onCreated }: NewDataSourceDialogP
   }
 
   return (
-    <Dialog title="New data source" onClose={onClose}>
+    <Dialog title="New source" onClose={onClose}>
       <form className="dialog-form" onSubmit={submit} noValidate>
         <div className="dialog-body">
           <p>
-            A data source holds datasets, each made from a table or view that is already in this
+            A source holds datasets, each made from a table or view that is already in this
             database. Creating one only records it: its schema is created with its first dataset.
           </p>
 
@@ -68,7 +68,7 @@ export function NewDataSourceDialog({ onClose, onCreated }: NewDataSourceDialogP
             Cancel
           </button>
           <button type="submit" className="button primary" disabled={create.isPending || id.trim() === ''}>
-            {create.isPending ? 'Creating…' : 'Create data source'}
+            {create.isPending ? 'Creating…' : 'Create source'}
           </button>
         </footer>
       </form>

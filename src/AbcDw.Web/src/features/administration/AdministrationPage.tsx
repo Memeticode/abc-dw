@@ -3,6 +3,7 @@ import { administrationKeys, getDatabase } from '../../api/administration'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { FeatureHeader } from '../../shell/FeatureHeader'
 import { PlannedParts } from '../../shell/PlannedFeature'
+import { ConnectionKindsCard } from './ConnectionKindsCard'
 import { DatabaseCard } from './DatabaseCard'
 
 /** The Administration feature: how the deployment is set up, and who has access to it. */
@@ -27,6 +28,16 @@ export function AdministrationPage() {
               <DatabaseCard database={database.data} />
             </>
           )}
+        </section>
+
+        <section aria-labelledby="connection-kinds">
+          <h2 id="connection-kinds">Connections to other servers</h2>
+          <p className="admin-intro">
+            What the database can connect to depends on its engine, on what is installed in it, and on what
+            its login may do. What a kind of connection needs is installed here. The connections themselves
+            are made on the Data Sources page.
+          </p>
+          <ConnectionKindsCard />
         </section>
 
         <section aria-labelledby="planned">

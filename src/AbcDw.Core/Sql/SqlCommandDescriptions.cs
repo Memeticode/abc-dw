@@ -33,6 +33,12 @@ public static class SqlCommandDescriptions
             $"{Events(c.Trigger.Events)} on table {Name(c.Trigger.Table)}",
         DropObjectCommand c => $"Drop {c.Kind.ToString().ToLowerInvariant()} {Name(c.Name)} if it exists",
         ExecuteProcedureCommand c => $"Run procedure {Name(c.Procedure)}",
+        EnableLinkKindCommand c => $"Install what a link to {SqlLinkRules.Describe(c.Kind)} needs",
+        CreateLinkCommand c => $"Create link {c.Link.Name} to {Target(c.Link)}",
+        AlterLinkCommand c =>
+            $"Change link {c.Link.Name} to go to {Target(c.Link)}, " +
+            (c.Password is null ? "keeping its password" : "with a new password"),
+        DropLinkCommand c => $"Drop link {c.Name} if it exists",
         BatchCommand c => $"Run {c.Flatten().Count} commands as one unit",
         null => throw new ArgumentNullException(nameof(command)),
         _ => command.GetType().Name,
@@ -41,6 +47,10 @@ public static class SqlCommandDescriptions
     private static string Name(SqlObjectName name) => $"{name.Schema}.{name.Name}";
 
     private static string Rows(int count) => count == 1 ? "1 row" : $"{count} rows";
+
+    /// <summary>Where a link goes and the login it signs in with. A password is never part of a description.</summary>
+    private static string Target(SqlLink link) =>
+        $"{SqlLinkRules.Describe(link.Kind)} at {link.Server}:{link.Port}, database {link.Database}, as {link.User}";
 
     private static string Target(IReadOnlyList<SqlFilter> filters) => filters.Count == 0
         ? "every row"

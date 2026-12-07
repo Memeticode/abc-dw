@@ -1,10 +1,22 @@
-# The AbcDw database for development on this machine only.
+# The AbcDw database for development on this machine only, and a second PostgreSQL server that
+# stands for another system to connect to.
 #
-#   docker compose -f .dev/docker-compose.yml up -d      start it
-#   docker compose -f .dev/docker-compose.yml down -v    stop it and throw its data away
+#   docker compose -f .dev/docker-compose.yml up -d      start them
+#   docker compose -f .dev/docker-compose.yml down -v    stop them and throw their data away
 #
-# The host's appsettings.Development.json points at it. The password is for this throwaway
-# container and must not be used anywhere else.
+# The host's appsettings.Development.json points at the AbcDw database. Every password here is
+# for these throwaway containers and must not be used anywhere else.
+#
+# To make a connection to the second server on the Data Sources page:
+#
+#   server    source-postgres      (its name on the network the two containers share)
+#   port      5432
+#   database  erp, crm, or postgres
+#   login     source_reader, password source_reader_dev_only    reads erp and crm
+#             erp_reader, password erp_reader_dev_only          reads erp; may not connect to crm
+#
+# What it holds is in seed/source-server. The AbcDw database also gets a schema named landed,
+# with tables to register as datasets, from seed/warehouse/landed.sql.
 name: abcdw-dev
 
 services:
@@ -25,5 +37,46 @@ services:
       timeout: 3s
       retries: 20
 
+  # Adds the landed schema to the AbcDw database when it is not there, then exits.
+  landed-seed:
+    image: postgres:17
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: abcdw_dev_only
+    volumes:
+      - ./seed/warehouse:/seed:ro
+    # Waits until the database answers over the network: on a new volume it reports healthy a
+    # moment before that, while it is still being initialized.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        until pg_isready -q -h postgres -U abcdw -d abcdw; do sleep 1; done;
+        exec psql -v ON_ERROR_STOP=1 -h postgres -U abcdw -d abcdw -f /seed/landed.sql
+    restart: "no"
+
+  # Another system's server. The AbcDw database reaches it as source-postgres, port 5432, over
+  # the network, so it asks for a password. Its seed runs once, when its volume is created.
+  source-postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: source_admin
+      POSTGRES_PASSWORD: source_admin_dev_only
+      POSTGRES_DB: postgres
+    ports:
+      # For looking at it with a tool on this machine. AbcDw does not use this port.
+      - "127.0.0.1:54330:5432"
+    volumes:
+      - source-data:/var/lib/postgresql/data
+      - ./seed/source-server:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U source_admin -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
 volumes:
   abcdw-data:
+  source-data:

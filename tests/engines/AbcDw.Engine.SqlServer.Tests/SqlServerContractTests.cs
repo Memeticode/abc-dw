@@ -62,3 +62,7 @@ public sealed class SqlServerRelationTests(SqlServerFixture sqlServer) : Relatio
 public sealed class SqlServerReadingViewsTests(SqlServerFixture sqlServer) : ReadingViewsContractTests(sqlServer);
 
 public sealed class SqlServerDataSourceTests(SqlServerFixture sqlServer) : DataSourceContractTests(sqlServer);
+
+public sealed class SqlServerLinkContractTests(SqlServerFixture sqlServer) : LinkContractTests(sqlServer);
+
+public sealed class SqlServerDataConnectionContractTests(SqlServerFixture sqlServer) : DataConnectionContractTests(sqlServer);

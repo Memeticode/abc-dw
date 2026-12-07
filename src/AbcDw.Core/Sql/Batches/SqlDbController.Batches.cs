@@ -141,6 +141,36 @@ public abstract partial class SqlDbController
         }
     }
 
+    /// <summary>
+    /// Runs work that needs a transaction: as part of the current batch when there is one,
+    /// and otherwise in a transaction of its own, which is kept when the work succeeds and
+    /// undone when it fails. Inside the work, every statement and every read of the
+    /// controller goes through that transaction.
+    /// </summary>
+    private async Task InTransactionAsync(Func<Task> work, CancellationToken cancellationToken)
+    {
+        if (_session.Value is not null)
+        {
+            await work();
+            return;
+        }
+
+        await using var connection = await OpenChangeConnectionAsync(cancellationToken);
+
+        // Disposing a transaction that was not committed undoes it.
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        _session.Value = new Session(connection, transaction);
+        try
+        {
+            await work();
+            await transaction.CommitAsync(cancellationToken);
+        }
+        finally
+        {
+            _session.Value = null;
+        }
+    }
+
     private async Task ExecuteBatchAsync(BatchCommand batch, CancellationToken cancellationToken)
     {
         var (preview, error) = await RunBatchAsync(batch.Commands, commit: true, cancellationToken);

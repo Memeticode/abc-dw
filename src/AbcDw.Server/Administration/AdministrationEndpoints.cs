@@ -10,6 +10,8 @@ namespace AbcDw.Server;
 /// <item><term>GET /administration/database</term><description>Reads the engine and where the settings of the database point. The database is not asked.</description></item>
 /// <item><term>GET /administration/database/state</term><description>Asks the database whether it answers, for its version, and which of AbcDw's schemas and tables it lacks.</description></item>
 /// <item><term>POST /administration/database/setup</term><description>Creates the schemas and tables the database lacks. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>GET /administration/database/connection-kinds</term><description>Tells, for each kind of connection, whether the database can make connections of that kind.</description></item>
+/// <item><term>POST /administration/database/connection-kinds/{kind}/enable</term><description>Installs in the database what connections of a kind need. <c>?preview=true</c> shows what that would do.</description></item>
 /// </list>
 /// <para>
 /// The settings themselves are the host's: they are read here and changed in the host's
@@ -20,6 +22,11 @@ namespace AbcDw.Server;
 /// Setting up is the one place where AbcDw's own schemas and tables are created. The other
 /// endpoints answer 409 with the code <c>database-not-set-up</c> when they need one that is missing.
 /// </para>
+/// <para>
+/// What a kind of connection needs, such as an extension, is likewise installed here and
+/// nowhere else, and only when someone asks. A database whose login may not install it says
+/// what its administrator can do.
+/// </para>
 /// </remarks>
 internal static class AdministrationEndpoints
 {
@@ -29,6 +36,8 @@ internal static class AdministrationEndpoints
         database.MapGet("/", (ISqlDbController sql) => Results.Ok(DatabaseDto.From(sql)));
         database.MapGet("/state", GetStateAsync);
         database.MapPost("/setup", SetUpAsync);
+        database.MapGet("/connection-kinds", GetConnectionKindsAsync);
+        database.MapPost("/connection-kinds/{kind}/enable", EnableConnectionKindAsync);
     }
 
     private static async Task<IResult> GetStateAsync(ISqlDbController sql, CancellationToken cancellationToken) =>
@@ -47,5 +56,27 @@ internal static class AdministrationEndpoints
 
         await database.SetUpAsync(context, cancellationToken);
         return Results.Ok(DatabaseStateDto.From(await database.GetStateAsync(cancellationToken)));
+    }
+
+    private static async Task<IResult> GetConnectionKindsAsync(
+        HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var kinds = await sql.QueryAsync(new GetLinkKindsQuery(), ApiUser.Context(http), cancellationToken);
+        return Results.Ok(kinds.Select(ConnectionKindDto.From));
+    }
+
+    private static async Task<IResult> EnableConnectionKindAsync(
+        SqlLinkKind kind, bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http);
+        var plan = new BatchCommand([new EnableLinkKindCommand(kind)]);
+        if (preview == true)
+        {
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await sql.ExecuteAsync(plan, context, cancellationToken);
+        var kinds = await sql.QueryAsync(new GetLinkKindsQuery(), context, cancellationToken);
+        return Results.Ok(kinds.Select(ConnectionKindDto.From));
     }
 }

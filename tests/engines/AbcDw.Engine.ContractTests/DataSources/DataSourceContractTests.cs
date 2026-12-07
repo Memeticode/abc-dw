@@ -569,9 +569,9 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => sources.CreateAsync(new DataSource { Id = "erp" }));
         await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => sources.ListDatasetsAsync("erp"));
 
-        Assert.Equal("table 'data_source_registry.data_source'", listing.Missing);
+        Assert.Equal("table 'data_source_registry.connection'", listing.Missing);
         Assert.Equal(
-            "The database is not set up for this yet: table 'data_source_registry.data_source' is missing. " +
+            "The database is not set up for this yet: table 'data_source_registry.connection' is missing. " +
             "It is created when the database is set up.",
             listing.Message);
         Assert.False(await empty.QueryAsync(new SchemaExistsQuery("data_source_registry")));

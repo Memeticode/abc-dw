@@ -69,7 +69,12 @@ public sealed class AbcDwDatabaseTests
     public void TheTablesOfItsOwnAreThoseOfTheRegistryOfDataSources()
     {
         Assert.Equal(
-            ["data_source_registry.data_source", "data_source_registry.dataset", "data_source_registry.dataset_column"],
+            [
+                "data_source_registry.connection",
+                "data_source_registry.data_source",
+                "data_source_registry.dataset",
+                "data_source_registry.dataset_column",
+            ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
 
@@ -112,6 +117,11 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(SqlIdentifier.MaxLength, MaxLength("dataset_column", "backing_column"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("data_source", "created_by"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("dataset", "created_by"));
+        Assert.Equal(DataConnection.MaxIdLength, MaxLength("connection", "id"));
+        Assert.Equal(SqlLinkRules.MaxServerLength, MaxLength("connection", "server"));
+        Assert.Equal(SqlLinkRules.MaxNameOnServerLength, MaxLength("connection", "database_name"));
+        Assert.Equal(SqlLinkRules.MaxNameOnServerLength, MaxLength("connection", "login"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("connection", "created_by"));
     }
 
     // A kind or a type is recorded by its name, which must fit its column.
@@ -122,5 +132,16 @@ public sealed class AbcDwDatabaseTests
             Enum.GetNames<SqlDataKind>(), name => Assert.InRange(name.Length, 1, MaxLength("dataset_column", "data_kind")));
         Assert.All(
             Enum.GetNames<DataSourceType>(), name => Assert.InRange(name.Length, 1, MaxLength("data_source", "type")));
+        Assert.All(Enum.GetNames<SqlLinkKind>(), name => Assert.InRange(name.Length, 1, MaxLength("connection", "kind")));
+    }
+
+    // The database keeps a connection's password with its link. AbcDw's own tables have no place for one.
+    [Fact]
+    public void NoTableOfItsOwnHasAColumnForAPassword()
+    {
+        Assert.DoesNotContain(
+            AbcDwDatabase.OwnTables.SelectMany(table => table.Columns),
+            column => column.Name.Name.Contains("password", StringComparison.OrdinalIgnoreCase)
+                || column.Name.Name.Contains("secret", StringComparison.OrdinalIgnoreCase));
     }
 }

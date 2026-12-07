@@ -1,0 +1,149 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+
+namespace AbcDw.Server;
+
+/// <summary>The endpoints for managing connections to other servers.</summary>
+/// <remarks>
+/// <list type="table">
+/// <item><term>GET /connections</term><description>Lists the connections.</description></item>
+/// <item><term>POST /connections</term><description>Makes a connection. <c>?preview=true</c> shows what that would do. <c>?test=true</c> tries where it would go and makes nothing.</description></item>
+/// <item><term>GET /connections/{id}</term><description>Reads a connection.</description></item>
+/// <item><term>GET /connections/{id}/state</term><description>Reaches through a connection, and says what no longer agrees with the database.</description></item>
+/// <item><term>PUT /connections/{id}</term><description>Changes where a connection goes, its login, and its password when one is given. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>DELETE /connections/{id}</term><description>Drops a connection. <c>?preview=true</c> shows what that would do.</description></item>
+/// </list>
+/// <para>
+/// A password comes in with a request and goes to the database, which keeps it with the
+/// connection's link. No answer holds one: not a connection, not a preview, not an error.
+/// </para>
+/// <para>
+/// Which kinds of connection the database can make is read from
+/// <c>GET /administration/database/connection-kinds</c>. Every endpoint answers 409 with the
+/// code <c>database-not-set-up</c> until the tables of the registry have been created.
+/// </para>
+/// </remarks>
+internal static class ConnectionEndpoints
+{
+    public static void MapConnectionEndpoints(this IEndpointRouteBuilder api)
+    {
+        var connections = api.MapGroup("/connections");
+        connections.MapGet("/", ListAsync);
+        connections.MapPost("/", CreateAsync);
+        connections.MapGet("/{id}", GetAsync);
+        connections.MapGet("/{id}/state", GetStateAsync);
+        connections.MapPut("/{id}", ChangeAsync);
+        connections.MapDelete("/{id}", DropAsync);
+    }
+
+    private static async Task<IResult> ListAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var connections = await new DataConnectionController(sql).ListAsync(ApiUser.Context(http), cancellationToken);
+        return Results.Ok(connections.Select(ConnectionDto.From));
+    }
+
+    private static async Task<IResult> CreateAsync(
+        CreateConnectionRequest request,
+        bool? preview,
+        bool? test,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        if (request.Kind is not { } kind)
+        {
+            return ApiErrors.BadRequest("The kind of connection was not given.");
+        }
+
+        var connections = new DataConnectionController(sql);
+        var context = ApiUser.Context(http);
+        var connection = request.ToConnection(kind);
+        var password = new SqlSecret(request.Password ?? "");
+
+        if (test == true)
+        {
+            return Results.Ok(ConnectionTestDto.From(
+                await connections.TestAsync(connection, password, context, cancellationToken)));
+        }
+
+        if (preview == true)
+        {
+            var plan = await connections.PlanCreateAsync(connection, password, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await connections.CreateAsync(connection, password, context, cancellationToken);
+        return Results.Created($"{AbcDwApi.BasePath}/connections/{connection.Id}", ConnectionDto.From(connection));
+    }
+
+    private static async Task<IResult> GetAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var connection = await new DataConnectionController(sql).GetAsync(id, ApiUser.Context(http), cancellationToken);
+        return connection is null ? NoSuchConnection(id) : Results.Ok(ConnectionDto.From(connection));
+    }
+
+    private static async Task<IResult> GetStateAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var connections = new DataConnectionController(sql);
+        var context = ApiUser.Context(http);
+        if (await connections.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchConnection(id);
+        }
+
+        return Results.Ok(ConnectionStateDto.From(await connections.GetStateAsync(id, context, cancellationToken)));
+    }
+
+    private static async Task<IResult> ChangeAsync(
+        string id,
+        ChangeConnectionRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var connections = new DataConnectionController(sql);
+        var context = ApiUser.Context(http);
+        if (await connections.GetAsync(id, context, cancellationToken) is not { } current)
+        {
+            return NoSuchConnection(id);
+        }
+
+        var connection = request.ToConnection(current);
+        var password = request.Password is null ? null : new SqlSecret(request.Password);
+
+        if (preview == true)
+        {
+            var plan = await connections.PlanChangeAsync(connection, password, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await connections.ChangeAsync(connection, password, context, cancellationToken);
+        return Results.Ok(ConnectionDto.From(connection));
+    }
+
+    private static async Task<IResult> DropAsync(
+        string id, bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var connections = new DataConnectionController(sql);
+        var context = ApiUser.Context(http);
+        if (await connections.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchConnection(id);
+        }
+
+        if (preview == true)
+        {
+            var plan = await connections.PlanDropAsync(id, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await connections.DropAsync(id, context, cancellationToken);
+        return Results.NoContent();
+    }
+
+    private static IResult NoSuchConnection(string id) => ApiErrors.NotFound($"Connection '{id}' does not exist.");
+}
