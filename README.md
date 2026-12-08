@@ -6,7 +6,7 @@ Its goal is to make enterprise data accessible and understandable to engineers, 
 
 AbcDw is designed around relational databases and native SQL rather than a proprietary transformation language. It targets PostgreSQL and SQL Server 2025 or later.
 
-> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. Of the data source abstraction, direct registration and federation of PostgreSQL databases are implemented: a table or view of another PostgreSQL server is registered through a connection and read where it is. SQL Server and file sources, ingestion, the full transformation lifecycle, the semantic query workflow, and refresh orchestration remain roadmap items unless otherwise noted.
+> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. Of the data source abstraction, direct registration and federation of PostgreSQL databases are implemented: a table or view of another PostgreSQL server is registered through a connection and read where it is. Of the transformation lifecycle, registering a transformation, removing it, and comparing it with the database are implemented in the core and on both engines, without an API or a page yet. SQL Server and file sources, ingestion, refreshing transformations, the semantic query workflow, and refresh orchestration remain roadmap items unless otherwise noted.
 
 ## Architecture
 
@@ -33,10 +33,12 @@ flowchart TD
             Ontology["ontology — populations, relations, rules"]
             Mapping["mapping — semantic bindings"] --> Ontology
             Registry["data_source_registry — source registration"]
+            Transformations["transformation_registry — transformation registration"]
             Operations["Operational metadata — planned"]
         end
     end
     Registry -.-> Sources
+    Transformations -.-> Transform
     Mapping -.-> Warehouse
     Host["AbcDw host — API and orchestration"] --> Database
     Consumers["Web UI, analysts, applications, AI agents"] --> Host
@@ -58,6 +60,8 @@ The `ontology` schema defines business populations, relations, and rules. Popula
 The `mapping` schema binds these definitions to warehouse data, using transformation identifiers, member keys, relation endpoint keys, and rule-validation views. The catalog describes what the data means; the warehouse stores the data that represents those meanings.
 
 The `data_source_registry` schema records the connections, the sources, the database each linked source reads, their datasets, and the columns of each dataset. A connection's password is not recorded there: the database keeps it with the connection's link.
+
+The `transformation_registry` schema records the transformations: what each is called, the SQL of each revision of its definition, the columns of its table, and what its input reads.
 
 ## Data source abstraction
 
@@ -188,7 +192,38 @@ For example, the `sales_orders` transformation uses:
 
 A transformation can read registered source views, reference data, and upstream transformation outputs. The resulting data is materialized into a warehouse table rather than requiring every consumer query to reach the original source.
 
-The planned refresh orchestrator will use a dependency graph and shared execution history. It will run prerequisites before dependent transformations. A failed refresh must preserve the last successfully published data and prevent dependent refreshes from proceeding on the failed input.
+### Definition and registration
+
+Registering a transformation is implemented in the core and on both engines. The API and the page for it are not built yet.
+
+A definition is the one thing an engineer writes: an ID, an optional name and description, one SELECT statement, the columns of the table, and the ID columns that tell one row from another. The six objects are generated from it and are never written by hand. The ID is in lower case, like the IDs of sources and datasets, so that it names the same objects on both engines.
+
+The columns are the ones the SQL returns, in the same order and of the same kinds. How long text can be, how many digits a number has, and whether a column must have a value are the engineer's to say, because the database does not always know: PostgreSQL cannot tell whether a column that is read through a view can be null, and does not work out the size of a computed column. Before a transformation is registered, the database is asked what its SQL returns and what it reads, without running it for its rows, and the answer is what the columns start from.
+
+An input may read registered datasets, references, and the tables of other transformations, and nothing else. What it reads is not worked out from the text of the SQL: the statement is made into a view inside a transaction that is then undone, and the database says what the view reads. A statement that reads anything else is refused with the list, and so is text that holds more than one statement, none of which is run. What the engine itself provides, such as its own functions and its catalog, is not recorded by the database as read and can be used.
+
+Registration records the definition and what its input reads in `transformation_registry` and creates the six objects, all in one transaction. It copies no rows: the table is empty until the transformation is refreshed. A definition has a revision number, which is 1 when it is registered and is to go up each time what produces its rows is changed, so that it can be told which definition produced the published data.
+
+### The generated objects
+
+| Object | What AbcDw generates |
+| --- | --- |
+| Create procedure | One statement that creates the table with the registered columns and the ID columns as its key. An ID column always has a value, and a text ID column holds at most 450 characters. |
+| Load procedure | The whole load, in the database and as one unit, as described below. |
+| Delete procedure | One statement that drops the table. |
+| Validation function | A function that returns one row, of `rule`, `message`, and `row_count`, for each rule the table breaks, and no rows when it breaks none. As generated it finds nothing wrong: it is where rules of a transformation's own are to go. |
+
+The load procedure reads the input view once, into a temporary table that has the registered columns, so that the rows that are checked are the rows that are loaded. It refuses the rows, and leaves the table as it was, when one of them has no value in a column that needs one, or when two of them have the same ID. It then changes the rows whose ID is already in the table and whose values differ, and adds the others. A row whose ID the input no longer returns stays: the strategy is a keyed upsert, so the table is not always exactly what the input returns now. Each engine writes the procedure in its own SQL, and both refuse in the same words.
+
+### Removing and comparing
+
+A transformation cannot be removed while another transformation, a view, or a foreign key reads its table. Removing one drops its six objects and its record and leaves what it read as it is. A dataset or a reference that an input reads cannot be removed either, on an engine that would let it go as well as on one that would not.
+
+A registered transformation can be compared with the database, which says in words what no longer agrees: an object that is missing, an input view that returns other columns, reads something else, or is not the view the registered SQL defines, a table whose columns or key are not the registered ones, a procedure that is not the generated one, and a validation function that returns something else.
+
+### Refresh
+
+Refreshing is not built yet. The planned refresh orchestrator will use a dependency graph and shared execution history. It will run prerequisites before dependent transformations. A failed refresh must preserve the last successfully published data and prevent dependent refreshes from proceeding on the failed input.
 
 A separate ingestion engine is not an initial requirement: a transformation reading a federated source can already materialize the result into a warehouse table. When ingestion is needed, its refresh operations should participate in the same execution graph and failure model.
 
@@ -265,6 +300,8 @@ The integration tests use Docker-hosted database instances.
 ## Current status and roadmap
 
 The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift. Connections to other PostgreSQL servers can be made, tried, changed, and dropped on the same page, with the password kept by the database. A source can be made for a database on such a connection, its tables and views discovered, and each registered as a dataset whose view reads the other server through a foreign table. The rows of any dataset can be looked at on its page, a page at a time and sorted, as its view returns them. The page shows connections, sources, and datasets as one tree, as a database client does. Beside what is registered it shows, in grey, the databases of a connection's server that are no source yet and the tables and views of a source that are no dataset yet, and each can be registered from there. A table or view that is not registered can be looked at first: its columns and its rows, a page at a time, with nothing kept in the database. Several can be registered at once, each under its name in lower case with every column that can be used, and either all of them are registered or none is.
+
+Transformations can be registered and removed in the core and on both engines, not yet through the API or the UI: a definition is checked against what the database says its SQL returns and reads, its six objects are generated, and a registered transformation can be compared with the database. Its table is not refreshed yet, other than by running the generated load procedure by hand.
 
 The following is the current architectural direction, not a completed-feature checklist or a release schedule:
 

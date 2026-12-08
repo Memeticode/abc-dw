@@ -54,6 +54,11 @@ public sealed partial class SqlServerSqlDbController
 
     protected override string ExecuteProcedureSql(SqlObjectName procedure) => $"EXEC {Quote(procedure)}";
 
+    // The first error is the refusal. SQL Server can add more behind it, about the
+    // transaction the refusal ended.
+    protected override string? LoadRefusalOf(Exception exception) =>
+        exception is SqlException { Number: LoadRefusedNumber } refusal ? refusal.Errors[0].Message : null;
+
     protected override async Task<SqlProcedure?> GetProcedureAsync(SqlObjectName name, CancellationToken cancellationToken)
     {
         var definition = await GetDefinitionAsync(name, ProcedureTypes, cancellationToken);

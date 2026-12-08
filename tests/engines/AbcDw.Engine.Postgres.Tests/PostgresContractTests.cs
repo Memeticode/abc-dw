@@ -25,6 +25,8 @@ public sealed class PostgresViewTests(PostgresFixture postgres) : ViewContractTe
 
 public sealed class PostgresRoutineTests(PostgresFixture postgres) : RoutineContractTests(postgres);
 
+public sealed class PostgresLoadTests(PostgresFixture postgres) : LoadContractTests(postgres);
+
 public sealed class PostgresRowsTests(PostgresFixture postgres) : RowsContractTests(postgres);
 
 public sealed class PostgresRowCommandTests(PostgresFixture postgres) : RowCommandContractTests(postgres);
@@ -66,3 +68,5 @@ public sealed class PostgresDataSourceTests(PostgresFixture postgres) : DataSour
 public sealed class PostgresLinkContractTests(PostgresFixture postgres) : LinkContractTests(postgres);
 
 public sealed class PostgresDataConnectionContractTests(PostgresFixture postgres) : DataConnectionContractTests(postgres);
+
+public sealed class PostgresDataTransformationTests(PostgresFixture postgres) : DataTransformationContractTests(postgres);

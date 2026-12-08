@@ -94,6 +94,130 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         CultureInfo.InvariantCulture,
         $"IDENTITY({column.IdentitySeed ?? SqlColumnRules.DefaultIdentitySeed}, {column.IdentityIncrement ?? SqlColumnRules.DefaultIdentityIncrement})");
 
+    // SQL Server cannot index its unbounded text and binary types, so a column that is part of
+    // a key, an index's key, or a foreign key has a bounded size. A text column arrives with
+    // its max length; a binary one gets the largest indexable size.
+    public string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
+        $"{Quote(column.Name)} {ColumnTypeName(column, isIndexed)} " +
+        (column.IsIdentity ? $"{IdentitySql(column)} NOT NULL" : column.IsNullable && !isKey ? "NULL" : "NOT NULL");
+
+    /// <summary>The number of the error with which the statements of <see cref="LoadSql"/> refuse rows.</summary>
+    /// <remarks>SQL Server leaves the numbers from 50000 on to whoever raises the error.</remarks>
+    internal const int LoadRefusedNumber = 51001;
+
+    /// <summary>The table the statements of <see cref="LoadSql"/> read the rows into, which is gone when the procedure ends.</summary>
+    private const string LoadStage = "#abcdw_load";
+
+    // SQL Server changes the rows that are there in one statement and adds the new ones in
+    // another, so the two are made one unit here. A transaction of the procedure's own inside
+    // the caller's only counts along: the caller's is the one that is kept or undone.
+    public string LoadSql(SqlObjectName from, SqlTable into)
+    {
+        var source = $"{from.Schema}.{from.Name}";
+        var target = $"{into.Name.Schema}.{into.Name.Name}";
+        var table = Quote(into.Name);
+        var columns = into.Columns.Select(column => Quote(column.Name)).ToList();
+        var keys = into.KeyColumns.Select(Quote).ToList();
+        var others = into.Columns.Where(column => !into.KeyColumns.Contains(column.Name)).ToList();
+        var columnList = string.Join(", ", columns);
+        var keyList = string.Join(", ", keys);
+        var sameKey = string.Join(" AND ", keys.Select(key => $"t.{key} = s.{key}"));
+        var refuse = string.Create(
+            CultureInfo.InvariantCulture, $"IF @refused IS NOT NULL THROW {LoadRefusedNumber}, @refused, 1;");
+
+        // An error undoes everything, the caller's transaction included, and ends the
+        // procedure. Every column of the stage allows null, so that a missing value is
+        // counted and reported by these statements and not refused by the database in its
+        // own words. The comments are for whoever reads the procedure in the database.
+        var lines = new List<string>
+        {
+            "SET NOCOUNT ON;",
+            "SET XACT_ABORT ON;",
+            "DECLARE @refused nvarchar(2048);",
+            "-- Read the input once, so that the rows that are checked are the rows that are loaded.",
+            $"CREATE TABLE {LoadStage} ({string.Join(", ", into.Columns.Select(StageColumnSql))});",
+            $"INSERT INTO {LoadStage} ({columnList}) SELECT {columnList} FROM {Quote(from)};",
+        };
+
+        lines.Add("-- Refuse rows that have no value in a column that needs one.");
+        foreach (var column in into.Columns.Where(column => !column.IsNullable || into.KeyColumns.Contains(column.Name)))
+        {
+            lines.Add(
+                $"SELECT @refused = CONCAT(CASE WHEN COUNT_BIG(*) = 1 THEN N'1 row of {source} has' " +
+                $"ELSE CONCAT(COUNT_BIG(*), N' rows of {source} have') END, " +
+                $"N' no value in ''{column.Name.Name}'', which {target} requires.') " +
+                $"FROM {LoadStage} WHERE {Quote(column.Name)} IS NULL HAVING COUNT_BIG(*) > 0;");
+            lines.Add(refuse);
+        }
+
+        // The first few keys that are repeated, in the order of the key, as an example.
+        var example = string.Join(
+            ", N', ', ",
+            into.KeyColumns.Select(key => $"N'{key.Name} = ', {TextOf(into, key)}"));
+        lines.Add("-- Refuse rows that have the same key.");
+        lines.Add(
+            $"SELECT @refused = CONCAT(N'{source} returns more than one row for the same " +
+            $"{string.Join(", ", into.KeyColumns.Select(key => key.Name))}, for example ', " +
+            $"STRING_AGG(example, N'; ') WITHIN GROUP (ORDER BY {keyList}), N'.') " +
+            $"FROM (SELECT TOP (3) {keyList}, " +
+            $"CAST(CONCAT({example}, N' (', COUNT_BIG(*), N' rows)') AS nvarchar(max)) AS example " +
+            $"FROM {LoadStage} GROUP BY {keyList} HAVING COUNT_BIG(*) > 1 ORDER BY {keyList}) AS repeated " +
+            "HAVING COUNT_BIG(*) > 0;");
+        lines.Add(refuse);
+
+        lines.Add("BEGIN TRANSACTION;");
+        if (others.Count > 0)
+        {
+            // EXCEPT tells two rows apart also where one of them holds null.
+            lines.Add("-- Change the rows that are in the table and differ. Text is compared by its bytes, capitals and all.");
+            lines.Add(
+                $"UPDATE t SET {string.Join(", ", others.Select(column => $"{Quote(column.Name)} = s.{Quote(column.Name)}"))} " +
+                $"FROM {table} AS t JOIN {LoadStage} AS s ON {sameKey} " +
+                $"WHERE EXISTS (SELECT {string.Join(", ", others.Select(column => Comparable("s", column)))} " +
+                $"EXCEPT SELECT {string.Join(", ", others.Select(column => Comparable("t", column)))});");
+        }
+
+        lines.Add("-- Add the rows whose key is not in the table yet.");
+        lines.Add(
+            $"INSERT INTO {table} ({columnList}) SELECT {string.Join(", ", columns.Select(column => $"s.{column}"))} " +
+            $"FROM {LoadStage} AS s WHERE NOT EXISTS (SELECT 1 FROM {table} AS t WHERE {sameKey});");
+        lines.Add("COMMIT TRANSACTION;");
+        return string.Join("\n", lines);
+    }
+
+    // A temporary table would give its text columns the collation of the server's own
+    // database for such tables, which need not be this database's.
+    private string StageColumnSql(SqlColumn column) =>
+        $"{Quote(column.Name)} {ColumnTypeName(column, isIndexed: false)}" +
+        (column.DataKind is SqlDataKind.String ? " COLLATE DATABASE_DEFAULT" : "") + " NULL";
+
+    /// <summary>
+    /// The expression for a column of a row as a value that tells whether the column changed.
+    /// </summary>
+    /// <remarks>
+    /// SQL Server takes two texts for the same when they differ only in the spaces at their
+    /// end, and, as most databases are set up, when they differ only in their capitals. Such a
+    /// change is a change all the same, so text is compared by its bytes. JSON cannot be
+    /// compared at all, so its text is.
+    /// </remarks>
+    private string Comparable(string row, SqlColumn column)
+    {
+        var value = $"{row}.{Quote(column.Name)}";
+        return column.DataKind switch
+        {
+            SqlDataKind.String => $"CAST({value} AS varbinary(max))",
+            SqlDataKind.JSON => $"CAST(CAST({value} AS nvarchar(max)) AS varbinary(max))",
+            _ => value,
+        };
+    }
+
+    /// <summary>The expression for a key column's value as text, for a message.</summary>
+    private string TextOf(SqlTable table, SqlColumnName key)
+    {
+        var column = table.Columns.First(column => column.Name == key);
+        return column.DataKind is SqlDataKind.Binary ? $"CONVERT(varchar(max), {Quote(key)}, 1)" : Quote(key);
+    }
+
     /// <summary>Maps a SQL Server system type name to a data kind.</summary>
     /// <param name="typeName">The system type name, for example <c>nvarchar</c>.</param>
     /// <param name="owner">What has this type, for the error message.</param>

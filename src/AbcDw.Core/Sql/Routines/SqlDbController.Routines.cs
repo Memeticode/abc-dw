@@ -15,6 +15,13 @@ public abstract partial class SqlDbController
     /// <summary>The statement that runs a procedure that takes no parameters.</summary>
     protected abstract string ExecuteProcedureSql(SqlObjectName procedure);
 
+    /// <summary>
+    /// Reads from an exception that statements written by <see cref="ISqlDialect.LoadSql"/>
+    /// refused the rows they read, and returns what they said was wrong. Null when the
+    /// exception says something else.
+    /// </summary>
+    protected abstract string? LoadRefusalOf(Exception exception);
+
     /// <summary>Reads a procedure, or null when it does not exist.</summary>
     protected abstract Task<SqlProcedure?> GetProcedureAsync(SqlObjectName name, CancellationToken cancellationToken);
 
@@ -29,5 +36,17 @@ public abstract partial class SqlDbController
         }
 
         return CreateOrReplaceFunctionCoreAsync(function, cancellationToken);
+    }
+
+    private async Task ExecuteProcedureAsync(SqlObjectName procedure, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RunAsync(ExecuteProcedureSql(procedure), cancellationToken);
+        }
+        catch (Exception error) when (LoadRefusalOf(error) is { } reason)
+        {
+            throw new SqlLoadException(procedure, reason, error);
+        }
     }
 }

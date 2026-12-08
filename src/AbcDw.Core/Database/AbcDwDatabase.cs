@@ -25,21 +25,25 @@ public sealed class AbcDwDatabase
     /// <summary>The schemas AbcDw keeps in its database, those of the warehouse first.</summary>
     public static IReadOnlyList<AbcDwSchema> OwnSchemas { get; } =
     [
-        new("transform", AbcDwSchemaGroup.Warehouse,
+        new(DataTransformationInternalDefinition.InputSchema, AbcDwSchemaGroup.Warehouse,
             "Native SQL input views, and the procedures that create, load, and delete their outputs."),
-        new("warehouse", AbcDwSchemaGroup.Warehouse, "Persisted transformation outputs and validation functions."),
+        new(DataTransformationInternalDefinition.OutputSchema, AbcDwSchemaGroup.Warehouse,
+            "Persisted transformation outputs and validation functions."),
         new(ReferenceData.Schema, AbcDwSchemaGroup.Warehouse, "Shared, managed reference tables, such as currencies."),
         new("ontology", AbcDwSchemaGroup.Catalog, "Business populations, relations, and rules."),
         new("mapping", AbcDwSchemaGroup.Catalog, "The bindings from those definitions to warehouse data."),
         new(DataSourceRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "The connections to other servers, and the data sources with their datasets and the columns of each."),
+        new(DataTransformationRegistry.Schema, AbcDwSchemaGroup.Catalog,
+            "The transformations: the SQL of each revision, the columns of each one's table, and what each one reads."),
     ];
 
     /// <summary>
     /// The tables of AbcDw's own that it keeps in those schemas, each after the ones its
     /// foreign keys refer to. A table that users define, such as a reference, is not one of them.
     /// </summary>
-    public static IReadOnlyList<SqlTable> OwnTables { get; } = DataSourceRegistry.Tables;
+    public static IReadOnlyList<SqlTable> OwnTables { get; } =
+        [.. DataSourceRegistry.Tables, .. DataTransformationRegistry.Tables];
 
     private readonly ISqlDbController _sql;
 

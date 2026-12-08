@@ -145,7 +145,8 @@ internal static class ReferenceEndpoints
 
         if (preview == true)
         {
-            return Results.Ok(await PreviewDto.OfAsync(sql, references.PlanDrop(id), context, cancellationToken));
+            return Results.Ok(await PreviewDto.OfAsync(
+                sql, await references.PlanDropAsync(id, context, cancellationToken), context, cancellationToken));
         }
 
         await references.DropAsync(id, context, cancellationToken);

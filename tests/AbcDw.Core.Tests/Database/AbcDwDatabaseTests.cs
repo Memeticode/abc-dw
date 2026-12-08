@@ -14,7 +14,8 @@ public sealed class AbcDwDatabaseTests
     public void TheSchemasAreTheOnesTheReadmeGivesEachGroup()
     {
         Assert.Equal(["transform", "warehouse", "reference"], Names(AbcDwSchemaGroup.Warehouse));
-        Assert.Equal(["ontology", "mapping", "data_source_registry"], Names(AbcDwSchemaGroup.Catalog));
+        Assert.Equal(
+            ["ontology", "mapping", "data_source_registry", "transformation_registry"], Names(AbcDwSchemaGroup.Catalog));
         Assert.Contains(ReferenceData.Schema, Names(AbcDwSchemaGroup.Warehouse));
     }
 
@@ -66,7 +67,7 @@ public sealed class AbcDwDatabaseTests
         .MaxLength ?? throw new InvalidOperationException($"Column {table}.{column} has no length.");
 
     [Fact]
-    public void TheTablesOfItsOwnAreThoseOfTheRegistryOfDataSources()
+    public void TheTablesOfItsOwnAreThoseOfTheTwoRegistries()
     {
         Assert.Equal(
             [
@@ -75,6 +76,10 @@ public sealed class AbcDwDatabaseTests
                 "data_source_registry.data_source_database",
                 "data_source_registry.dataset",
                 "data_source_registry.dataset_column",
+                "transformation_registry.transformation",
+                "transformation_registry.transformation_revision",
+                "transformation_registry.transformation_column",
+                "transformation_registry.transformation_dependency",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -123,6 +128,31 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(SqlLinkRules.MaxNameOnServerLength, MaxLength("connection", "database_name"));
         Assert.Equal(SqlLinkRules.MaxNameOnServerLength, MaxLength("connection", "login"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("connection", "created_by"));
+        Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation", "id"));
+        Assert.Equal(DataTransformation.MaxNameLength, MaxLength("transformation", "name"));
+        Assert.Equal(DataTransformation.MaxDescriptionLength, MaxLength("transformation", "description"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("transformation", "created_by"));
+        Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation_revision", "transformation_id"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("transformation_revision", "created_by"));
+        Assert.Equal(SqlContext.MaxCommentLength, MaxLength("transformation_revision", "comment"));
+        Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation_column", "transformation_id"));
+        Assert.Equal(SqlIdentifier.MaxLength, MaxLength("transformation_column", "name"));
+        Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation_dependency", "transformation_id"));
+        Assert.Equal(SqlIdentifier.MaxLength, MaxLength("transformation_dependency", "relation_schema"));
+        Assert.Equal(SqlIdentifier.MaxLength, MaxLength("transformation_dependency", "relation_name"));
+    }
+
+    // The SQL of a transformation can be as long as it needs to be.
+    [Fact]
+    public void TheSqlOfARevisionHasNoMaxLength()
+    {
+        var sql = AbcDwDatabase.OwnTables
+            .Single(table => table.Name.Name == "transformation_revision")
+            .Columns.Single(column => column.Name.Name == "input_sql");
+
+        Assert.Equal(SqlDataKind.String, sql.DataKind);
+        Assert.Null(sql.MaxLength);
+        Assert.False(sql.IsNullable);
     }
 
     // A kind or a type is recorded by its name, which must fit its column.
@@ -134,6 +164,15 @@ public sealed class AbcDwDatabaseTests
         Assert.All(
             Enum.GetNames<DataSourceType>(), name => Assert.InRange(name.Length, 1, MaxLength("data_source", "type")));
         Assert.All(Enum.GetNames<SqlLinkKind>(), name => Assert.InRange(name.Length, 1, MaxLength("connection", "kind")));
+        Assert.All(
+            Enum.GetNames<SqlDataKind>(),
+            name => Assert.InRange(name.Length, 1, MaxLength("transformation_column", "data_kind")));
+        Assert.All(
+            Enum.GetNames<DataTransformationLoadStrategy>(),
+            name => Assert.InRange(name.Length, 1, MaxLength("transformation", "load_strategy")));
+        Assert.All(
+            Enum.GetNames<DataTransformationDependencyKind>(),
+            name => Assert.InRange(name.Length, 1, MaxLength("transformation_dependency", "kind")));
     }
 
     // The database keeps a connection's password with its link. AbcDw's own tables have no place for one.

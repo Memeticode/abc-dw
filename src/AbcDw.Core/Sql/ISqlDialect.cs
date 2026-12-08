@@ -24,6 +24,67 @@ public interface ISqlDialect
     string Quote(SqlColumnName name);
 
     /// <summary>
+    /// The definition of one column inside CREATE TABLE: its quoted name, its type with the
+    /// column's max length or its precision and scale, whether it allows null, and whether it is
+    /// an identity column, with its seed and increment.
+    /// </summary>
+    /// <param name="column">
+    /// The column. A text column that is part of the key, of an index's key, or of a foreign
+    /// key always arrives with a max length.
+    /// </param>
+    /// <param name="isKey">True when the column is part of the table's key, which never allows null.</param>
+    /// <param name="isIndexed">
+    /// True when the column is part of the key, of an index's key, or of a foreign key. Some
+    /// engines need such a column to have a bounded size, also when it does not hold text.
+    /// </param>
+    /// <remarks>
+    /// An identity column counts within the whole range of its kind: it can start at any
+    /// number the kind holds and goes on, up or down, until the next number is one the kind
+    /// cannot hold.
+    /// </remarks>
+    string ColumnSql(SqlColumn column, bool isKey, bool isIndexed);
+
+    /// <summary>
+    /// The statements that load a table from a relation, written as the body of a procedure
+    /// that takes no parameters. Every row the relation returns is added to the table, or,
+    /// when the table already has a row with the same key, that row is given the values the
+    /// relation returns. A row of the table whose key the relation does not return is left as
+    /// it is.
+    /// </summary>
+    /// <param name="from">
+    /// The relation to read. It has a column for each column of the table, under the same name.
+    /// </param>
+    /// <param name="into">
+    /// The table to load, as it is created: its name, its columns, and its key. It has a key,
+    /// and none of its columns is an identity column.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// The relation is read once, into a table that lasts no longer than the procedure runs,
+    /// so the rows that are checked are the rows that are loaded. A value takes the type of
+    /// the table's column as it is read. The database refuses text that is longer than the
+    /// column holds and a number with more digits before the decimal point, and rounds a
+    /// number with more digits after the decimal point than the column keeps.
+    /// </para>
+    /// <para>
+    /// The rows are refused, and the table is left as it was, when one of them has no value in
+    /// a column that does not allow null, or when two of them have the same key. Whether two
+    /// keys of text are the same is for the database to say, as it is for the table's key: one
+    /// that is set up to ignore capitals takes keys that differ only in them for one. Run with
+    /// <see cref="ExecuteProcedureCommand"/>, a procedure that refuses fails with
+    /// <see cref="SqlLoadException"/>, which says what was wrong.
+    /// </para>
+    /// <para>
+    /// A row that is already in the table with the same values is not written again. Two texts
+    /// are the same when they are the same character for character: a change that is only in
+    /// capitals, or in the spaces at the end, is a change, also on an engine that takes such
+    /// texts for equal when it compares them. The procedure changes the table as one unit,
+    /// also when it is run outside a transaction, and it leaves a transaction it is run in open.
+    /// </para>
+    /// </remarks>
+    string LoadSql(SqlObjectName from, SqlTable into);
+
+    /// <summary>
     /// The expression for the moment it is evaluated, as a <see cref="SqlDataKind.DateTimeOffset"/> value.
     /// </summary>
     string CurrentTimestamp { get; }

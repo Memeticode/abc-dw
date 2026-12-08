@@ -1,0 +1,730 @@
+using System.Data.Common;
+
+namespace AbcDw;
+
+/// <summary>
+/// Registers and removes transformations, reads what is registered, says what the database
+/// makes of a SELECT statement that is to be an input, and compares a registered
+/// transformation with the database.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every change is one <see cref="BatchCommand"/>, so a transformation is never left half
+/// made. The <c>Plan</c> methods return that batch without running it, for use with
+/// <see cref="PreviewBatchQuery"/> or as part of a larger batch.
+/// </para>
+/// <para>
+/// Registering records the definition and creates its six SQL objects, as
+/// <see cref="DataTransformationInternalDefinition"/> describes them. It copies no rows: the
+/// transformation's table is empty until the transformation is refreshed.
+/// </para>
+/// </remarks>
+public sealed class DataTransformationController(ISqlDbController sql)
+{
+    // Reading what is registered
+
+    /// <summary>The registered transformations, in order of their IDs.</summary>
+    /// <remarks>
+    /// The order is worked out here and not by the database, because the engines do not agree
+    /// on where an underscore or a digit comes among letters.
+    /// </remarks>
+    /// <exception cref="DatabaseNotSetUpException">The tables that record the transformations do not exist.</exception>
+    public async Task<IReadOnlyList<DataTransformationSummary>> ListAsync(
+        SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await RequireRegistryAsync(context, cancellationToken);
+        var rows = await ReadAllAsync(DataTransformationRegistry.Transformations, [], [], context, cancellationToken);
+        return rows
+            .Select(DataTransformationRegistry.ToSummary)
+            .OrderBy(transformation => transformation.Id, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Reads a transformation as it is registered: its definition, with the columns as its
+    /// table has them and the revision it is at. Null when there is none of that ID.
+    /// </summary>
+    public async Task<DataTransformation?> GetAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataTransformation.CheckId(id);
+        await RequireRegistryAsync(context, cancellationToken);
+        var rows = await ReadAllAsync(
+            DataTransformationRegistry.Transformations,
+            DataTransformationRegistry.TransformationIs(id),
+            [],
+            context,
+            cancellationToken);
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+
+        var revision = DataTransformationRegistry.ToSummary(rows[0]).Revision;
+        var revisions = await ReadAllAsync(
+            DataTransformationRegistry.Revisions,
+            DataTransformationRegistry.RevisionIs(id, revision),
+            [],
+            context,
+            cancellationToken);
+        if (revisions.Count == 0)
+        {
+            throw new InvalidOperationException(
+                $"The SQL of revision {revision} of transformation '{id}' is not recorded.");
+        }
+
+        var columns = await ReadAllAsync(
+            DataTransformationRegistry.Columns,
+            DataTransformationRegistry.OfTransformation(id),
+            DataTransformationRegistry.ColumnOrder,
+            context,
+            cancellationToken);
+        return DataTransformationRegistry.ToTransformation(rows[0], revisions[0], columns);
+    }
+
+    /// <summary>
+    /// What the input of a registered transformation reads, in name order, as it was found
+    /// when its current revision was registered. Empty when there is no such transformation.
+    /// </summary>
+    public async Task<IReadOnlyList<DataTransformationDependency>> GetDependenciesAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataTransformation.CheckId(id);
+        await RequireRegistryAsync(context, cancellationToken);
+        var rows = await ReadAllAsync(
+            DataTransformationRegistry.Dependencies,
+            DataTransformationRegistry.OfTransformation(id),
+            [],
+            context,
+            cancellationToken);
+
+        // Put in order here and not by the database, as the transformations themselves are.
+        return rows
+            .Select(DataTransformationRegistry.ToDependency)
+            .OrderBy(dependency => dependency.Relation.Schema, StringComparer.Ordinal)
+            .ThenBy(dependency => dependency.Relation.Name, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    // Looking at a SELECT statement before it is registered
+
+    /// <summary>
+    /// Asks the database what a SELECT statement returns and what it reads, without running
+    /// it for its rows, and refuses a statement that cannot be the input of a transformation.
+    /// </summary>
+    /// <param name="inputSql">One SELECT statement in the database engine's own SQL.</param>
+    /// <param name="context">Who is asking and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="ArgumentException">No SQL was given.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The statement is not valid or is more than one statement, a column has no name, a name
+    /// the model cannot use, or the name of another column, the statement cannot be made into
+    /// a view, or it reads something other than a registered dataset, a reference, or the
+    /// table of a transformation.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A column's type has no data kind.</exception>
+    /// <remarks>
+    /// <para>
+    /// What a statement reads is known to the database only of a view. So the statement is
+    /// made into a view in a transaction that is then undone: nothing is left behind, and
+    /// while it lasts the database does the work of creating a view.
+    /// </para>
+    /// <para>
+    /// What the database engine itself provides, such as its own functions and its catalog, is
+    /// not recorded by the database as something a view reads. So a statement can use those,
+    /// and they are not among what it is said to read.
+    /// </para>
+    /// </remarks>
+    public async Task<DataTransformationInspection> InspectAsync(
+        string inputSql, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(inputSql))
+        {
+            throw new ArgumentException("There is no SQL to look at.");
+        }
+
+        await RequireRegistryAsync(context, cancellationToken);
+        var columns = await sql.QueryAsync(new GetQueryColumnsQuery(inputSql), context, cancellationToken);
+        var (_, reads) = await DescribeAsViewAsync(inputSql, context, cancellationToken);
+
+        var dependencies = new List<DataTransformationDependency>();
+        var unmanaged = new List<SqlObjectName>();
+        foreach (var relation in reads)
+        {
+            var dependency = DataTransformationDependency.Of(relation);
+            if (dependency is not null && await IsManagedAsync(dependency, context, cancellationToken))
+            {
+                dependencies.Add(dependency);
+            }
+            else
+            {
+                unmanaged.Add(relation);
+            }
+        }
+
+        if (unmanaged.Count > 0)
+        {
+            var linked = unmanaged
+                .Where(relation => relation.Schema.StartsWith(DataSource.LinkedSchemaPrefix, StringComparison.Ordinal))
+                .ToList();
+            throw new InvalidOperationException(
+                $"The input reads {string.Join(", ", unmanaged.Select(Label))}, which " +
+                $"{(unmanaged.Count == 1 ? "is" : "are")} not a registered dataset, a reference, or the table of a " +
+                "transformation. An input can read nothing else." +
+                (linked.Count > 0
+                    ? $" A table in a schema like {linked[0].Schema} is what stands behind a dataset: read the " +
+                      $"dataset itself, in {DataSource.SchemaPrefix}{linked[0].Schema[DataSource.LinkedSchemaPrefix.Length..]}."
+                    : ""));
+        }
+
+        return new DataTransformationInspection(columns, dependencies);
+    }
+
+    // Registering and removing
+
+    /// <summary>
+    /// Registers a transformation: records its definition and what its input reads, and
+    /// creates its input view, its three procedures, its table, and its validation function,
+    /// all of it or none. The table is empty until the transformation is refreshed.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The definition breaks a rule that <see cref="DataTransformation.Check"/> checks, or its
+    /// columns are not the ones its SQL returns, in the same order and of the same kinds.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A transformation of that ID is registered already, something else has a name one of
+    /// its objects would have, or its SQL cannot be the input of a transformation, as
+    /// <see cref="InspectAsync"/> tells.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A column of the SQL has a type no data kind represents.</exception>
+    /// <exception cref="SqlBatchException">The database refused a step.</exception>
+    public async Task RegisterAsync(
+        DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanRegisterAsync(transformation, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that register the transformation, with what its input reads as it is now.</summary>
+    public async Task<BatchCommand> PlanRegisterAsync(
+        DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(transformation);
+        transformation.Check();
+        var id = transformation.Id;
+        if (await GetAsync(id, context, cancellationToken) is not null)
+        {
+            throw new InvalidOperationException($"Transformation '{id}' is already registered.");
+        }
+
+        // What is recorded is the definition as its table has it: a column of the ID always
+        // has a value, and a text column of the ID has the size a key can have.
+        var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+        var registered = new DataTransformation
+        {
+            Id = id,
+            Name = Given(transformation.Name),
+            Description = Given(transformation.Description),
+            InputSql = objects.InputView.Definition,
+            Columns = objects.OutputTable.Columns,
+            IdColumns = transformation.IdColumns,
+            LoadStrategy = transformation.LoadStrategy,
+            Revision = 1,
+        };
+
+        await RequireNamesAreFreeAsync(id, objects, context, cancellationToken);
+        var inspection = await InspectAsync(registered.InputSql, context, cancellationToken);
+        CheckColumns(registered, inspection.Columns);
+
+        // The table is created before its validation function, which reads it.
+        return new BatchCommand(
+        [
+            new CreateOrReplaceViewCommand(objects.InputView),
+            .. DataTransformationRegistry.Insert(registered, inspection.Dependencies, context),
+            new CreateOrReplaceProcedureCommand(objects.CreateProcedure),
+            new CreateOrReplaceProcedureCommand(objects.LoadProcedure),
+            new CreateOrReplaceProcedureCommand(objects.DeleteProcedure),
+            new ExecuteProcedureCommand(objects.CreateProcedure.Name),
+            new CreateOrReplaceFunctionCommand(objects.ValidateFunction),
+        ]);
+    }
+
+    /// <summary>
+    /// Removes a transformation: drops its validation function, its table with every row in
+    /// it, its three procedures, and its input view, and removes the record of it. What its
+    /// input reads is left as it is.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The transformation is not registered, or another transformation, a view, or a foreign
+    /// key still reads its table.
+    /// </exception>
+    public async Task RemoveAsync(string id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanRemoveAsync(id, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that remove the transformation.</summary>
+    public async Task<BatchCommand> PlanRemoveAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataTransformation.CheckId(id);
+        await RequireRegistryAsync(context, cancellationToken);
+        if (!await IsRegisteredAsync(id, context, cancellationToken))
+        {
+            throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        }
+
+        var table = DataTransformationInternalDefinition.OutputTableOf(id);
+        var readers = await GetReadersAsync(table, context, cancellationToken);
+        if (readers.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' cannot be removed because {string.Join(", ", readers)} " +
+                $"{(readers.Count == 1 ? "reads" : "read")} its table, {Label(table)}.");
+        }
+
+        var references = await sql.QueryAsync(new GetReferencingForeignKeysQuery(table), context, cancellationToken);
+        if (references.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' cannot be removed because " +
+                string.Join(", ", references.Select(reference =>
+                    $"foreign key '{reference.ForeignKey.Name}' of {Label(reference.Table)}")) +
+                $" {(references.Count == 1 ? "refers" : "refer")} to its table, {Label(table)}.");
+        }
+
+        // The procedure that deletes the table is what deletes it. A transformation that has
+        // lost that procedure can still be removed.
+        var deleteProcedure = DataTransformationInternalDefinition.DeleteProcedureOf(id);
+        ISqlCommand deleteTable =
+            await sql.QueryAsync(new ObjectExistsQuery(deleteProcedure, SqlObjectKind.Procedure), context, cancellationToken)
+                ? new ExecuteProcedureCommand(deleteProcedure)
+                : new DropObjectCommand(table, SqlObjectKind.Table);
+
+        return new BatchCommand(
+        [
+            new DropObjectCommand(DataTransformationInternalDefinition.ValidateFunctionOf(id), SqlObjectKind.Function),
+            deleteTable,
+            new DropObjectCommand(DataTransformationInternalDefinition.CreateProcedureOf(id), SqlObjectKind.Procedure),
+            new DropObjectCommand(DataTransformationInternalDefinition.LoadProcedureOf(id), SqlObjectKind.Procedure),
+            new DropObjectCommand(deleteProcedure, SqlObjectKind.Procedure),
+            new DropObjectCommand(DataTransformationInternalDefinition.InputViewOf(id), SqlObjectKind.View),
+            .. DataTransformationRegistry.Delete(id),
+        ]);
+    }
+
+    // Comparing what is registered with the database
+
+    /// <summary>
+    /// Compares a transformation as it is registered with its SQL objects as they are in the
+    /// database now, and says in words what no longer agrees. Empty when everything does.
+    /// Nothing is changed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// What is looked at: that the input view is there, can be read, returns the registered
+    /// columns, reads what was recorded, and is the view the registered SQL defines; that
+    /// each thing it reads is still a dataset, a reference, or the table of a transformation;
+    /// that the table is there with the registered columns and key; that the three procedures
+    /// are there and are the ones AbcDw generates; and that the validation function is there
+    /// and returns what a validation function returns.
+    /// </para>
+    /// <para>
+    /// The rows of the table are not looked at. To tell whether the view is the one the
+    /// registered SQL defines, that SQL is made into a view in a transaction that is then undone.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The transformation is not registered.</exception>
+    public async Task<IReadOnlyList<string>> GetProblemsAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var transformation = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+
+        var problems = new List<string>();
+        await AddViewProblemsAsync(transformation, objects.InputView, problems, context, cancellationToken);
+        await AddTableProblemsAsync(objects.OutputTable, problems, context, cancellationToken);
+
+        (SqlProcedure Procedure, string Does)[] procedures =
+        [
+            (objects.CreateProcedure, "creates"),
+            (objects.LoadProcedure, "loads"),
+            (objects.DeleteProcedure, "deletes"),
+        ];
+        foreach (var (procedure, does) in procedures)
+        {
+            var what = $"The procedure that {does} its table, {Label(procedure.Name)},";
+            try
+            {
+                var actual = await sql.QueryAsync(new GetProcedureQuery(procedure.Name), context, cancellationToken);
+                if (actual is null)
+                {
+                    problems.Add($"{what} is missing.");
+                }
+                else if (actual.Definition != procedure.Definition)
+                {
+                    problems.Add($"{what} is not the one AbcDw generates for what is registered.");
+                }
+            }
+            catch (NotSupportedException changed)
+            {
+                // A procedure of AbcDw's takes no parameters, so there is nothing in one that
+                // the model cannot describe.
+                problems.Add($"{what} is not the one AbcDw generates for what is registered. {changed.Message}");
+            }
+        }
+
+        var validate = $"Its validation function, {Label(objects.ValidateFunction.Name)},";
+        var returns = $"does not return the columns {Names(objects.ValidateFunction.ReturnColumns)}.";
+        try
+        {
+            var function = await sql.QueryAsync(
+                new GetFunctionQuery(objects.ValidateFunction.Name), context, cancellationToken);
+            if (function is null)
+            {
+                problems.Add($"{validate} is missing.");
+            }
+            else if (!SqlColumnDiff.Between(function.ReturnColumns, objects.ValidateFunction.ReturnColumns).IsEmpty)
+            {
+                problems.Add($"{validate} {returns}");
+            }
+        }
+        catch (NotSupportedException changed)
+        {
+            problems.Add($"{validate} {returns} {changed.Message}");
+        }
+
+        return problems;
+    }
+
+    private async Task AddViewProblemsAsync(
+        DataTransformation transformation,
+        SqlView view,
+        List<string> problems,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var name = Label(view.Name);
+        if (!await sql.QueryAsync(new ObjectExistsQuery(view.Name, SqlObjectKind.View), context, cancellationToken))
+        {
+            problems.Add($"Its input view, {name}, is missing.");
+            return;
+        }
+
+        // What the view returns now. Not every engine stops what a view reads from being
+        // dropped or changed, so the view may no longer work at all.
+        try
+        {
+            var returned = await sql.QueryAsync(
+                new GetQueryColumnsQuery($"SELECT * FROM {sql.Dialect.Quote(view.Name)}"), context, cancellationToken);
+            if (!returned.Select(column => column.Name).SequenceEqual(transformation.Columns.Select(column => column.Name)))
+            {
+                problems.Add($"Its input view, {name}, no longer returns the registered columns. It returns {Names(returned)}.");
+            }
+            else
+            {
+                problems.AddRange(returned
+                    .Zip(transformation.Columns)
+                    .Where(pair => pair.First.DataKind != pair.Second.DataKind)
+                    .Select(pair =>
+                        $"Column '{pair.First.Name.Name}' of its input view now holds {pair.First.DataKind} values. " +
+                        $"It was registered as {pair.Second.DataKind}."));
+            }
+        }
+        catch (Exception unreadable) when (unreadable is InvalidOperationException or NotSupportedException)
+        {
+            problems.Add($"Its input view, {name}, can no longer be read. {unreadable.Message}");
+        }
+
+        // What the view reads now, against what was recorded.
+        var recorded = await GetDependenciesAsync(transformation.Id, context, cancellationToken);
+        try
+        {
+            var reads = await sql.QueryAsync(new GetViewDependenciesQuery(view.Name), context, cancellationToken);
+            problems.AddRange(recorded
+                .Where(dependency => !reads.Contains(dependency.Relation))
+                .Select(dependency =>
+                    $"Its input view no longer reads {Label(dependency.Relation)}, which it did when it was registered."));
+            problems.AddRange(reads
+                .Where(relation => recorded.All(dependency => dependency.Relation != relation))
+                .Select(relation =>
+                    $"Its input view now reads {Label(relation)}, which it did not when it was registered."));
+        }
+        catch (NotSupportedException unfollowed)
+        {
+            problems.Add($"What its input view reads can no longer be told. {unfollowed.Message}");
+        }
+
+        foreach (var dependency in recorded)
+        {
+            if (!await IsManagedAsync(dependency, context, cancellationToken))
+            {
+                problems.Add(
+                    $"{Label(dependency.Relation)}, which its input reads, is no longer " +
+                    dependency.Kind switch
+                    {
+                        DataTransformationDependencyKind.SourceDataset => "a registered dataset.",
+                        DataTransformationDependencyKind.Reference => "a reference.",
+                        _ => "the table of a transformation.",
+                    });
+            }
+        }
+
+        // Whether the view is the one the registered SQL defines. An engine can keep a view's
+        // definition in words of its own, so what is compared is what the database makes of
+        // the registered SQL now with what it holds for the view.
+        try
+        {
+            var (definition, _) = await DescribeAsViewAsync(view.Definition, context, cancellationToken);
+            var actual = await sql.QueryAsync(new GetViewQuery(view.Name), context, cancellationToken);
+            if (actual is not null && actual.Definition != definition)
+            {
+                problems.Add($"Its input view, {name}, is not the view its registered SQL defines. It was changed outside AbcDw.");
+            }
+        }
+        catch (Exception invalid) when (invalid is InvalidOperationException or NotSupportedException)
+        {
+            problems.Add($"Its registered SQL can no longer be made into a view. {invalid.Message}");
+        }
+    }
+
+    private async Task AddTableProblemsAsync(
+        SqlTable table, List<string> problems, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var name = Label(table.Name);
+        SqlTable? actual;
+        try
+        {
+            actual = await sql.QueryAsync(new GetTableQuery(table.Name), context, cancellationToken);
+        }
+        catch (NotSupportedException unusable)
+        {
+            problems.Add($"Its table, {name}, has a column that was not registered and cannot be used. {unusable.Message}");
+            return;
+        }
+
+        if (actual is null)
+        {
+            problems.Add($"Its table, {name}, is missing.");
+            return;
+        }
+
+        if (!actual.Columns.Select(column => column.Name).SequenceEqual(table.Columns.Select(column => column.Name)))
+        {
+            problems.Add($"Its table, {name}, no longer has the registered columns. It has {Names(actual.Columns)}.");
+        }
+        else
+        {
+            problems.AddRange(actual.Columns
+                .Zip(table.Columns)
+                .Where(pair => KindSizeAndNull(pair.First) != KindSizeAndNull(pair.Second))
+                .Select(pair =>
+                    $"Column '{pair.First.Name.Name}' of its table is {KindSizeAndNull(pair.First)}. " +
+                    $"It was registered as {KindSizeAndNull(pair.Second)}."));
+        }
+
+        if (!actual.KeyColumns.SequenceEqual(table.KeyColumns))
+        {
+            problems.Add(
+                $"The key of its table, {name}, is " +
+                (actual.KeyColumns.Count == 0 ? "missing" : string.Join(", ", actual.KeyColumns.Select(key => key.Name))) +
+                $". Its registered ID columns are {string.Join(", ", table.KeyColumns.Select(key => key.Name))}.");
+        }
+    }
+
+    // Helpers
+
+    /// <summary>
+    /// What the database makes of a SELECT statement as a view: the view's definition as the
+    /// database keeps it, and what the view reads. The view is created under a name of its
+    /// own in a transaction that is then undone, so nothing is left of it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The statement cannot be made into a view, or it reads something the database cannot
+    /// tell the place of.
+    /// </exception>
+    private async Task<(string Definition, IReadOnlyList<SqlObjectName> Reads)> DescribeAsViewAsync(
+        string inputSql, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var scratch = new SqlObjectName(DataTransformationInternalDefinition.InputSchema, $"v_inspect_{Guid.NewGuid():N}");
+        await using var batch = await sql.BeginBatchAsync(context, cancellationToken);
+        try
+        {
+            await batch.ExecuteAsync(
+                new CreateOrReplaceViewCommand(new SqlView { Name = scratch, Definition = inputSql.Trim() }),
+                cancellationToken);
+        }
+        catch (DbException refused)
+        {
+            throw new InvalidOperationException($"The SQL cannot be made into a view. {refused.Message}", refused);
+        }
+
+        try
+        {
+            var reads = await batch.QueryAsync(new GetViewDependenciesQuery(scratch), cancellationToken);
+            var view = await batch.QueryAsync(new GetViewQuery(scratch), cancellationToken);
+            return (view!.Definition, reads);
+        }
+        catch (NotSupportedException unfollowed)
+        {
+            throw new InvalidOperationException($"The SQL reads something that cannot be followed. {unfollowed.Message}", unfollowed);
+        }
+    }
+
+    /// <summary>
+    /// Whether what an input reads is something AbcDw manages: a dataset that is registered, a
+    /// table of a reference, or the table of a registered transformation.
+    /// </summary>
+    private async Task<bool> IsManagedAsync(
+        DataTransformationDependency dependency, SqlContext? context, CancellationToken cancellationToken) =>
+        dependency.Kind switch
+        {
+            DataTransformationDependencyKind.SourceDataset => (await ReadAllAsync(
+                DataSourceRegistry.Datasets,
+                DataSourceRegistry.DatasetIs(dependency.SourceId!, dependency.Id),
+                [],
+                context,
+                cancellationToken)).Count > 0,
+            DataTransformationDependencyKind.Reference => await sql.QueryAsync(
+                new ObjectExistsQuery(dependency.Relation, SqlObjectKind.Table), context, cancellationToken),
+            _ => await IsRegisteredAsync(dependency.Id, context, cancellationToken),
+        };
+
+    private async Task<bool> IsRegisteredAsync(string id, SqlContext? context, CancellationToken cancellationToken) =>
+        (await ReadAllAsync(
+            DataTransformationRegistry.Transformations,
+            DataTransformationRegistry.TransformationIs(id),
+            [],
+            context,
+            cancellationToken)).Count > 0;
+
+    /// <summary>
+    /// What reads a table, as it is written in messages: the transformations whose input was
+    /// recorded as reading it, and the views that read it now. A view that is the input of
+    /// one of those transformations is not listed again.
+    /// </summary>
+    /// <remarks>
+    /// Both are asked, because not every engine stops a table from being dropped while a view
+    /// reads it, and a view can be gone while the record of what it read is still there.
+    /// </remarks>
+    private async Task<IReadOnlyList<string>> GetReadersAsync(
+        SqlObjectName table, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var recorded = await ReadAllAsync(
+            DataTransformationRegistry.Dependencies, DataTransformationRegistry.Reading(table), [], context, cancellationToken);
+        var transformations = recorded.Select(DataTransformationRegistry.TransformationOf).ToList();
+
+        var views = new List<SqlObjectName>();
+        foreach (var view in await sql.QueryAsync(new GetReadingViewsQuery(table), context, cancellationToken))
+        {
+            var reader = DataTransformationInternalDefinition.IdOfInputView(view);
+            if (reader is not null && await IsRegisteredAsync(reader, context, cancellationToken))
+            {
+                transformations.Add(reader);
+            }
+            else
+            {
+                views.Add(view);
+            }
+        }
+
+        return
+        [
+            .. transformations.Distinct().Order(StringComparer.Ordinal).Select(reader => $"transformation '{reader}'"),
+            .. views.Select(view => $"view {Label(view)}"),
+        ];
+    }
+
+    /// <summary>
+    /// Checks that nothing has a name one of the transformation's objects would have, so that
+    /// nothing that is not a transformation's is replaced or taken over.
+    /// </summary>
+    private async Task RequireNamesAreFreeAsync(
+        string id, DataTransformationInternalDefinition objects, SqlContext? context, CancellationToken cancellationToken)
+    {
+        SqlObjectName? taken = null;
+        foreach (var relation in new[] { objects.InputView.Name, objects.OutputTable.Name })
+        {
+            if (await sql.QueryAsync(new GetRelationColumnsQuery(relation), context, cancellationToken) is not null)
+            {
+                taken ??= relation;
+            }
+        }
+
+        (SqlObjectName Name, SqlObjectKind Kind)[] routines =
+        [
+            (objects.CreateProcedure.Name, SqlObjectKind.Procedure),
+            (objects.LoadProcedure.Name, SqlObjectKind.Procedure),
+            (objects.DeleteProcedure.Name, SqlObjectKind.Procedure),
+            (objects.ValidateFunction.Name, SqlObjectKind.Function),
+        ];
+        foreach (var (name, kind) in routines)
+        {
+            if (await sql.QueryAsync(new ObjectExistsQuery(name, kind), context, cancellationToken))
+            {
+                taken ??= name;
+            }
+        }
+
+        if (taken is { } existing)
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' cannot be registered because {Label(existing)} already exists and is not " +
+                "part of a transformation.");
+        }
+    }
+
+    /// <summary>Checks that the columns of a definition are the ones its SQL returns.</summary>
+    private static void CheckColumns(DataTransformation transformation, IReadOnlyList<SqlColumn> returned)
+    {
+        if (!transformation.Columns.Select(column => column.Name).SequenceEqual(returned.Select(column => column.Name)))
+        {
+            throw new ArgumentException(
+                $"The columns of transformation '{transformation.Id}' must be the ones its SQL returns, in the same " +
+                $"order: {Names(returned)}.");
+        }
+
+        foreach (var (given, actual) in transformation.Columns.Zip(returned))
+        {
+            if (given.DataKind != actual.DataKind)
+            {
+                throw new ArgumentException(
+                    $"Column '{given.Name.Name}' of transformation '{transformation.Id}' is given as {given.DataKind}, " +
+                    $"but its SQL returns {actual.DataKind} values.");
+            }
+        }
+    }
+
+    /// <summary>Text that says something, or null for text that is missing or only spaces.</summary>
+    private static string? Given(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    /// <summary>A column's kind and size, and whether every row must have a value in it.</summary>
+    private static string KindSizeAndNull(SqlColumn column) =>
+        SqlColumnRules.KindAndSize(column) + (column.IsNullable ? "" : ", not null");
+
+    private static string Names(IEnumerable<SqlColumn> columns) =>
+        string.Join(", ", columns.Select(column => column.Name.Name));
+
+    private static string Label(SqlObjectName name) => $"{name.Schema}.{name.Name}";
+
+    /// <summary>
+    /// Checks that the database has what transformations need of it: the tables that record
+    /// them, the table that records the datasets an input can read, and the two schemas that
+    /// hold their objects. Setting the database up creates all of it.
+    /// </summary>
+    /// <exception cref="DatabaseNotSetUpException">One of them is missing.</exception>
+    private async Task RequireRegistryAsync(SqlContext? context, CancellationToken cancellationToken)
+    {
+        await DataTransformationRegistry.RequireAsync(sql, context, cancellationToken);
+        await AbcDwDatabase.RequireTablesAsync(sql, [DataSourceRegistry.Datasets], context, cancellationToken);
+        await AbcDwDatabase.RequireSchemaAsync(
+            sql, DataTransformationInternalDefinition.InputSchema, context, cancellationToken);
+        await AbcDwDatabase.RequireSchemaAsync(
+            sql, DataTransformationInternalDefinition.OutputSchema, context, cancellationToken);
+    }
+
+    private Task<List<RegistryRow>> ReadAllAsync(
+        SqlObjectName table,
+        IReadOnlyList<SqlFilter> filters,
+        IReadOnlyList<SqlSort> sorts,
+        SqlContext? context,
+        CancellationToken cancellationToken) =>
+        RegistryRow.ReadAllAsync(sql, table, filters, sorts, context, cancellationToken);
+}

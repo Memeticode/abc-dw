@@ -8,11 +8,6 @@ public sealed partial class PostgresSqlDbController
     protected override SqlDataKind DataKindOf(string typeName, string owner) =>
         PostgresSqlDialect.DataKindOf(typeName, owner);
 
-    // An identity column never allows null.
-    protected override string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
-        $"{Quote(column.Name)} {ColumnTypeName(column)}" +
-        (column.IsIdentity ? $" {IdentitySql(column)}" : column.IsNullable ? "" : " NOT NULL");
-
     // An added column allows null unless told otherwise.
     protected override string AddColumnsSql(SqlObjectName table, IReadOnlyList<SqlColumn> columns) =>
         $"ALTER TABLE {Quote(table)} " +

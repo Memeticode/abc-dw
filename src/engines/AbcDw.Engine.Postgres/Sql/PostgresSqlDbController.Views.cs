@@ -14,10 +14,56 @@ public sealed partial class PostgresSqlDbController
         // PostgreSQL only replaces a view in place when the existing columns keep their names,
         // types, and order. Otherwise the view has to be dropped and created again.
         var replace = $"CREATE OR REPLACE VIEW {name} AS {view.Definition}";
+        await CheckIsOneStatementAsync(replace, cancellationToken);
         if (!await TryRunAsync(replace, e => IsError(e, InvalidTableDefinition), cancellationToken))
         {
             await RunInTransactionAsync(
                 [$"DROP VIEW {name}", $"CREATE VIEW {name} AS {view.Definition}"], cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Refuses the statement that creates a view when PostgreSQL does not take it as exactly
+    /// one statement.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The text holds more than one statement, or cannot be read as a statement at all.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// The driver cuts the text of a command at each semicolon and sends the pieces one after
+    /// another, so text that a person wrote could carry a statement of its own behind a view's
+    /// SELECT. Asked to prepare the text as it is, without running it, PostgreSQL itself says
+    /// whether it is one statement. It is asked on a connection of its own, so that being
+    /// told no does not end a transaction the view is being created in.
+    /// </para>
+    /// <para>
+    /// PostgreSQL gives one code both for text that is more than one statement and for text it
+    /// cannot read as a statement, and either way the text is refused here, so that nothing
+    /// of it is run whatever a later version of the server calls the first. What else is wrong
+    /// with a definition, such as a column that does not exist, is said when the text is run.
+    /// </para>
+    /// </remarks>
+    private async Task CheckIsOneStatementAsync(string createView, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var batch = new NpgsqlBatch(connection) { BatchCommands = { new NpgsqlBatchCommand(createView) } };
+        try
+        {
+            await using var reader = await batch.ExecuteReaderAsync(CommandBehavior.SchemaOnly, cancellationToken);
+        }
+        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.SyntaxError)
+        {
+            // The part of the server that refuses more than one statement is the one that prepares.
+            throw new InvalidOperationException(
+                e.Routine == "exec_parse_message"
+                    ? "A view is defined by one SELECT statement, and this definition holds more than one statement."
+                    : $"The definition of the view is not valid: {e.MessageText}",
+                e);
+        }
+        catch (PostgresException)
+        {
+            // Said again, in full, when the statement is run.
         }
     }
 
@@ -103,10 +149,16 @@ public sealed partial class PostgresSqlDbController
             ("name", relation.Name));
     }
 
-    protected override async Task<IReadOnlyList<SqlColumn>> GetQueryColumnsAsync(
+    // What a type is told in brackets, such as varchar(20) or numeric(10, 2), comes with the
+    // description of a column that the statement passes on as it is. PostgreSQL does not
+    // work out the size of a computed column, and does not say whether any column of a
+    // statement can be null.
+    protected override async Task<List<SqlCatalogColumn>> DescribeQueryAsync(
         string sql, CancellationToken cancellationToken)
     {
-        // Asking for the result's shape only: the statement is planned but returns no rows.
+        // Asking for the result's shape only: the statement is planned but returns no rows. It
+        // is sent as it is, so text that holds more than one statement is refused by
+        // PostgreSQL and no part of it is run.
         var probe = $"SELECT * FROM (\n{sql.Trim().TrimEnd(';')}\n) AS abcdw_query LIMIT 0";
         await using var connection = BatchConnection is null
             ? await _dataSource.OpenConnectionAsync(cancellationToken)
@@ -114,20 +166,26 @@ public sealed partial class PostgresSqlDbController
 
         try
         {
-            await using var command = new NpgsqlCommand(
-                probe, (NpgsqlConnection?)BatchConnection ?? connection, (NpgsqlTransaction?)BatchTransaction);
-            await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SchemaOnly, cancellationToken);
-
-            var columns = new List<SqlColumn>();
-            for (var i = 0; i < reader.FieldCount; i++)
+            await using var batch = new NpgsqlBatch(
+                (NpgsqlConnection?)BatchConnection ?? connection, (NpgsqlTransaction?)BatchTransaction)
             {
-                var name = reader.GetName(i);
-                columns.Add(new SqlColumn
-                {
-                    Name = new SqlColumnName(name),
-                    DataKind = DataKindOf(reader.GetPostgresType(i).InternalName, $"Query column '{name}'"),
-                    IsNullable = true,
-                });
+                BatchCommands = { new NpgsqlBatchCommand(probe) },
+            };
+            await using var reader = await batch.ExecuteReaderAsync(CommandBehavior.SchemaOnly, cancellationToken);
+            var described = await reader.GetColumnSchemaAsync(cancellationToken);
+
+            var columns = new List<SqlCatalogColumn>();
+            for (var i = 0; i < described.Count; i++)
+            {
+                var type = reader.GetPostgresType(i).InternalName;
+                var column = described[i];
+                columns.Add(new SqlCatalogColumn(
+                    column.ColumnName,
+                    type,
+                    IsNullable: true,
+                    MaxLength: type is "varchar" or "bpchar" && column.ColumnSize > 0 ? column.ColumnSize : null,
+                    Precision: type is "numeric" && column.NumericPrecision > 0 ? column.NumericPrecision : null,
+                    Scale: type is "numeric" && column.NumericPrecision > 0 ? column.NumericScale : null));
             }
 
             return columns;

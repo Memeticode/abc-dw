@@ -25,6 +25,8 @@ public sealed class SqlServerViewTests(SqlServerFixture sqlServer) : ViewContrac
 
 public sealed class SqlServerRoutineTests(SqlServerFixture sqlServer) : RoutineContractTests(sqlServer);
 
+public sealed class SqlServerLoadTests(SqlServerFixture sqlServer) : LoadContractTests(sqlServer);
+
 public sealed class SqlServerRowsTests(SqlServerFixture sqlServer) : RowsContractTests(sqlServer);
 
 public sealed class SqlServerRowCommandTests(SqlServerFixture sqlServer) : RowCommandContractTests(sqlServer);
@@ -66,3 +68,5 @@ public sealed class SqlServerDataSourceTests(SqlServerFixture sqlServer) : DataS
 public sealed class SqlServerLinkContractTests(SqlServerFixture sqlServer) : LinkContractTests(sqlServer);
 
 public sealed class SqlServerDataConnectionContractTests(SqlServerFixture sqlServer) : DataConnectionContractTests(sqlServer);
+
+public sealed class SqlServerDataTransformationTests(SqlServerFixture sqlServer) : DataTransformationContractTests(sqlServer);

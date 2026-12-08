@@ -22,24 +22,49 @@ public sealed partial class SqlServerSqlDbController
         };
     }
 
-    protected override Task<List<SqlObjectName>> GetViewDependenciesAsync(
+    // SQL Server keeps what a view names, and the object each name stands for when it can
+    // tell. It cannot for a name outside the database, for a name that was written without
+    // its schema, and for something that has been dropped since, which it allows.
+    protected override async Task<List<SqlObjectName>> GetViewDependenciesAsync(
         SqlObjectName view, CancellationToken cancellationToken)
     {
-        return ReadAsync(
+        var named = await ReadAsync(
             """
-            SELECT DISTINCT rs.name, ro.name
+            SELECT DISTINCT
+                   CASE WHEN d.referenced_database_name <> DB_NAME() OR d.referenced_server_name IS NOT NULL
+                        THEN CONCAT(d.referenced_server_name + N'.', d.referenced_database_name + N'.',
+                                    d.referenced_schema_name, N'.', d.referenced_entity_name) END,
+                   COALESCE(rs.name, d.referenced_schema_name),
+                   COALESCE(ro.name, d.referenced_entity_name)
             FROM sys.sql_expression_dependencies d
             JOIN sys.objects v ON v.object_id = d.referencing_id
             JOIN sys.schemas vs ON vs.schema_id = v.schema_id
-            JOIN sys.objects ro ON ro.object_id = d.referenced_id
-            JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
-            WHERE vs.name = @schema AND v.name = @name AND v.type = 'V'
-            ORDER BY rs.name, ro.name
+            LEFT JOIN sys.objects ro ON ro.object_id = d.referenced_id
+            LEFT JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
+            WHERE vs.name = @schema AND v.name = @name AND v.type = 'V' AND d.referenced_class = 1
+            ORDER BY 2, 3
             """,
-            reader => new SqlObjectName(reader.GetString(0), reader.GetString(1)),
+            reader => (
+                Outside: reader.IsDBNull(0) ? null : reader.GetString(0),
+                Schema: reader.IsDBNull(1) ? null : reader.GetString(1),
+                Name: reader.GetString(2)),
             cancellationToken,
             ("schema", view.Schema),
             ("name", view.Name));
+
+        if (named.FirstOrDefault(each => each.Outside is not null).Outside is { } outside)
+        {
+            throw new NotSupportedException(
+                $"{outside} is outside this database, so what a view reads there cannot be told.");
+        }
+
+        if (named.FirstOrDefault(each => each.Schema is null) is { Name: not null } bare)
+        {
+            throw new NotSupportedException(
+                $"{bare.Name} is named without its schema, so which object a view means by it cannot be told.");
+        }
+
+        return named.Select(each => new SqlObjectName(each.Schema!, each.Name)).ToList();
     }
 
     // The views that name the relation are found first, as GetColumnReadersAsync finds them,
@@ -86,53 +111,56 @@ public sealed partial class SqlServerSqlDbController
         }
     }
 
-    protected override async Task<IReadOnlyList<SqlColumn>> GetQueryColumnsAsync(
+    // SQL Server describes a statement's result without running it: the type of each column
+    // with its size, also where the column is computed, and whether it can be null. A
+    // statement that is not valid comes back as one row carrying the error. Of text that
+    // holds more than one statement, the first is described and none is run.
+    protected override async Task<List<SqlCatalogColumn>> DescribeQueryAsync(
         string sql, CancellationToken cancellationToken)
     {
-        // SQL Server describes a statement's result without running it. A statement that is
-        // not valid comes back as one row carrying the error.
+        // max_length is in bytes, two for each character of nvarchar and nchar, and -1 for an
+        // unbounded column.
         var described = await ReadAsync(
             """
-            SELECT name, system_type_name, is_nullable, error_message
+            SELECT name, TYPE_NAME(system_type_id), is_nullable, error_message,
+                   CAST(max_length AS int), CAST(precision AS int), CAST(scale AS int)
             FROM sys.dm_exec_describe_first_result_set(@sql, NULL, 0)
             WHERE is_hidden = 0 OR error_message IS NOT NULL
             ORDER BY column_ordinal
             """,
             reader => (
-                Name: reader.IsDBNull(0) ? null : reader.GetString(0),
+                Name: reader.IsDBNull(0) ? "" : reader.GetString(0),
                 Type: reader.IsDBNull(1) ? null : reader.GetString(1),
                 IsNullable: reader.IsDBNull(2) || reader.GetBoolean(2),
-                Error: reader.IsDBNull(3) ? null : reader.GetString(3)),
+                Error: reader.IsDBNull(3) ? null : reader.GetString(3),
+                MaxLength: reader.IsDBNull(4) ? 0 : reader.GetInt32(4),
+                Precision: reader.IsDBNull(5) ? 0 : reader.GetInt32(5),
+                Scale: reader.IsDBNull(6) ? 0 : reader.GetInt32(6)),
             cancellationToken,
             ("sql", sql.Trim().TrimEnd(';')));
 
-        var columns = new List<SqlColumn>();
+        var columns = new List<SqlCatalogColumn>();
         foreach (var column in described)
         {
-            if (column.Error is not null)
-            {
-                throw new InvalidOperationException($"The query is not valid: {column.Error}");
-            }
-
-            if (string.IsNullOrEmpty(column.Name) || column.Type is null)
+            if (column.Error is not null || column.Type is null)
             {
                 throw new InvalidOperationException(
-                    "The query is not valid: every column needs a name. Give computed columns an alias.");
+                    $"The query is not valid: {column.Error ?? "the type of one of its columns cannot be told."}");
             }
 
-            // The type arrives with its size, such as decimal(38,10) or nvarchar(max).
-            var baseType = column.Type.Split('(')[0];
-            columns.Add(new SqlColumn
-            {
-                Name = new SqlColumnName(column.Name),
-                DataKind = DataKindOf(baseType, $"Query column '{column.Name}'"),
-                IsNullable = column.IsNullable,
-            });
-        }
-
-        if (columns.Count == 0)
-        {
-            throw new InvalidOperationException("The query is not valid: it returns no columns.");
+            var isDecimal = column.Type is "decimal" or "numeric" or "money" or "smallmoney";
+            columns.Add(new SqlCatalogColumn(
+                column.Name,
+                column.Type,
+                column.IsNullable,
+                MaxLength: column.Type switch
+                {
+                    "nvarchar" or "nchar" when column.MaxLength > 0 => column.MaxLength / 2,
+                    "varchar" or "char" when column.MaxLength > 0 => column.MaxLength,
+                    _ => null,
+                },
+                Precision: isDecimal ? column.Precision : null,
+                Scale: isDecimal ? column.Scale : null));
         }
 
         return columns;

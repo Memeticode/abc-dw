@@ -280,13 +280,33 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// Drops the reference's table and its audit table, with everything they hold. Does nothing
     /// when the reference does not exist. Fails while a foreign key of another table refers to it.
     /// </summary>
-    public Task DropAsync(string id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
-        sql.ExecuteAsync(PlanDrop(id), context, cancellationToken);
+    /// <exception cref="InvalidOperationException">
+    /// A view, such as the input of a transformation, reads the reference's table or its audit table.
+    /// </exception>
+    public async Task DropAsync(string id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanDropAsync(id, context, cancellationToken), context, cancellationToken);
 
     /// <summary>The commands that drop the reference.</summary>
-    public BatchCommand PlanDrop(string id)
+    public async Task<BatchCommand> PlanDropAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ReferenceData.CheckId(id);
+
+        // Not every engine stops a table from being dropped while a view reads it.
+        var readers = new List<SqlObjectName>();
+        foreach (var table in new[] { ReferenceData.TableOf(id), ReferenceData.AuditTableOf(id) })
+        {
+            readers.AddRange(await sql.QueryAsync(new GetReadingViewsQuery(table), context, cancellationToken));
+        }
+
+        if (readers.Count > 0)
+        {
+            var views = readers.Distinct().Select(view => $"{view.Schema}.{view.Name}").ToList();
+            throw new InvalidOperationException(
+                $"Reference '{id}' cannot be dropped because {(views.Count == 1 ? "view" : "views")} " +
+                $"{string.Join(", ", views)} {(views.Count == 1 ? "reads" : "read")} it.");
+        }
+
         return new BatchCommand(
         [
             // Dropping the table drops its triggers.

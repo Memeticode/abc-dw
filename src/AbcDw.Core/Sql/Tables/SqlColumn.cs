@@ -7,7 +7,9 @@ namespace AbcDw;
 /// <see cref="IsIdentity"/>, <see cref="IdentitySeed"/>, <see cref="IdentityIncrement"/>,
 /// <see cref="MaxLength"/>, <see cref="Precision"/>, and <see cref="Scale"/> describe a column
 /// of a table. A column of a view or of a function's result set never has them: read from the
-/// database, they are left unset there. <see cref="SqlColumnRules"/> lists what is allowed.
+/// database, they are left unset there. A column of a query has its size where
+/// <see cref="GetQueryColumnsQuery"/> can report it. <see cref="SqlColumnRules"/> lists what
+/// is allowed.
 /// </remarks>
 public sealed class SqlColumn
 {

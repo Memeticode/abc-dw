@@ -80,6 +80,13 @@ public sealed class ReferenceData
     /// <summary>Whether a table in the reference schema is an audit table.</summary>
     internal static bool IsAuditTable(SqlObjectName table) => table.Name.EndsWith(AuditSuffix, StringComparison.Ordinal);
 
+    /// <summary>
+    /// The ID of the reference a table in the reference schema belongs to: the table's own
+    /// name, or, for an audit table, the name it was made from.
+    /// </summary>
+    internal static string IdOf(SqlObjectName table) =>
+        IsAuditTable(table) ? table.Name[..^AuditSuffix.Length] : table.Name;
+
     /// <summary>Checks that an ID can name a reference.</summary>
     /// <exception cref="ArgumentException">The ID breaks a rule listed on <see cref="Id"/>.</exception>
     public static void CheckId(string id)

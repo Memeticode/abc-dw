@@ -16,13 +16,6 @@ public sealed partial class SqlServerSqlDbController
     protected override SqlDataKind DataKindOf(string typeName, string owner) =>
         SqlServerSqlDialect.DataKindOf(typeName, owner);
 
-    // SQL Server cannot index its unbounded text and binary types, so a column that is part of
-    // a key, an index's key, or a foreign key has a bounded size. A text column arrives with
-    // its max length; a binary one gets the largest indexable size.
-    protected override string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
-        $"{Quote(column.Name)} {ColumnTypeName(column, isIndexed)} " +
-        (column.IsIdentity ? $"{IdentitySql(column)} NOT NULL" : column.IsNullable && !isKey ? "NULL" : "NOT NULL");
-
     protected override string AddColumnsSql(SqlObjectName table, IReadOnlyList<SqlColumn> columns) =>
         $"ALTER TABLE {Quote(table)} ADD " +
         string.Join(", ", columns.Select(column => $"{Quote(column.Name)} {ColumnTypeName(column, isIndexed: false)} NULL"));

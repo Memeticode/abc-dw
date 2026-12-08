@@ -56,6 +56,57 @@ public abstract class ViewContractTests(SqlEngineFixture engine) : SqlContractTe
         Assert.Equal(new[] { "customer", "ordered_on" }, ColumnNames(actual.Columns));
     }
 
+    // A definition can be text that a person wrote, so it must not be able to carry a statement
+    // of its own behind the view's SELECT.
+
+    [Theory]
+    [InlineData("SELECT 1 AS a; DROP TABLE {0}")]
+    [InlineData("SELECT 1 AS a; DROP TABLE {0};")]
+    [InlineData("SELECT 1 AS a;\nDROP TABLE {0}; SELECT 2 AS b")]
+    [InlineData("SELECT 1 AS a\nDROP TABLE {0}")]
+    public async Task ADefinitionThatHoldsASecondStatementIsRefusedAndNoneOfItIsRun(string definition)
+    {
+        var victim = new SqlObjectName("warehouse", Unique("victim"));
+        var view = new SqlObjectName("transform", Unique("v_two"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(victim)));
+        var command = new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = view,
+            Definition = string.Format(definition, Controller.Dialect.Quote(victim)),
+        });
+
+        var refusal = await Assert.ThrowsAnyAsync<Exception>(() => Controller.ExecuteAsync(command));
+        var inBatch = await Assert.ThrowsAsync<SqlBatchException>(() => Controller.ExecuteAsync(new BatchCommand([command])));
+        var preview = await Controller.QueryAsync(new PreviewBatchQuery([command]));
+
+        Assert.True(
+            refusal is InvalidOperationException or System.Data.Common.DbException,
+            $"Refused with {refusal.GetType().Name}: {refusal.Message}");
+        Assert.Equal(0, inBatch.Failure.CommandIndex);
+        Assert.False(preview.WouldSucceed);
+        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(victim, SqlObjectKind.Table)));
+        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(view, SqlObjectKind.View)));
+    }
+
+    [Fact]
+    public async Task ADefinitionCanEndWithASemicolonAndHaveOneInsideTextOrAComment()
+    {
+        var view = new SqlObjectName("transform", Unique("v_semicolons"));
+
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = view,
+            Definition = "SELECT 'a; b' AS quoted, 1 AS one /* not; a statement */ -- nor; this\n;",
+        }));
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = view,
+            Definition = "SELECT 'c; d' AS quoted, 2 AS two;",
+        }));
+
+        Assert.Equal(new object?[][] { ["c; d", 2] }, await RowsAsync(view, "quoted", "two"));
+    }
+
     [Fact]
     public async Task ViewDependenciesListTheTablesItReads()
     {

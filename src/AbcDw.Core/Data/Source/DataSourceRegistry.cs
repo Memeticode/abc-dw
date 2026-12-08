@@ -286,37 +286,10 @@ internal static class DataSourceRegistry
     public static Task RequireAsync(ISqlDbController sql, SqlContext? context, CancellationToken cancellationToken) =>
         AbcDwDatabase.RequireTablesAsync(sql, Tables.Select(table => table.Name), context, cancellationToken);
 
-    /// <summary>
-    /// Reads every row of a registry table that meets the filters. A query returns one page,
-    /// so the pages are read one after another until there are no more.
-    /// </summary>
-    public static async Task<List<Row>> ReadAllAsync(
-        ISqlDbController sql,
-        SqlObjectName table,
-        IReadOnlyList<SqlFilter> filters,
-        IReadOnlyList<SqlSort> sorts,
-        SqlContext? context,
-        CancellationToken cancellationToken)
-    {
-        var rows = new List<Row>();
-        while (true)
-        {
-            var page = await sql.QueryAsync(
-                new GetRowsQuery(table, GetRowsQuery.MaxLimit, rows.Count) { Filters = filters, Sorts = sorts },
-                context,
-                cancellationToken);
-            rows.AddRange(page.Rows.Select(values => new Row(page.Columns, values)));
-            if (page.Rows.Count == 0 || rows.Count >= page.TotalRowCount)
-            {
-                return rows;
-            }
-        }
-    }
-
     /// <summary>The filter that finds one connection.</summary>
     public static SqlFilter[] ConnectionIs(string id) => [Is(Id, id)];
 
-    public static DataConnection ToConnection(Row row) => new()
+    public static DataConnection ToConnection(RegistryRow row) => new()
     {
         Id = row.Text(Id),
         Kind = Enum.Parse<SqlLinkKind>(row.Text(Kind)),
@@ -348,7 +321,7 @@ internal static class DataSourceRegistry
     /// The data sources that rows of the data source table record, each with the connection
     /// and database that a row of the source database table gives it, when there is one.
     /// </summary>
-    public static IEnumerable<DataSource> ToSources(IEnumerable<Row> sources, IEnumerable<Row> databases)
+    public static IEnumerable<DataSource> ToSources(IEnumerable<RegistryRow> sources, IEnumerable<RegistryRow> databases)
     {
         var databaseOf = databases.ToDictionary(row => row.Text(SourceId));
         return sources.Select(row =>
@@ -364,11 +337,11 @@ internal static class DataSourceRegistry
     }
 
     /// <summary>The source a row of the source database table belongs to, and the database it reads.</summary>
-    public static (string SourceId, string Database) ToSourceDatabase(Row row) =>
+    public static (string SourceId, string Database) ToSourceDatabase(RegistryRow row) =>
         (row.Text(SourceId), row.Text(DatabaseName));
 
     /// <summary>The dataset a row of the dataset table records, with the columns that belong to it.</summary>
-    public static SourceDataset ToDataset(Row row, IEnumerable<Row> columns) => new()
+    public static SourceDataset ToDataset(RegistryRow row, IEnumerable<RegistryRow> columns) => new()
     {
         SourceId = row.Text(SourceId),
         Id = row.Text(Id),
@@ -377,16 +350,16 @@ internal static class DataSourceRegistry
     };
 
     /// <summary>The dataset a row of the dataset table records, without its columns.</summary>
-    public static SourceDatasetName ToDatasetName(Row row) => new(
+    public static SourceDatasetName ToDatasetName(RegistryRow row) => new(
         row.Text(SourceId), row.Text(Id), new SqlObjectName(row.Text(BackingSchema), row.Text(BackingName)));
 
     /// <summary>The source and dataset a row of the dataset table records.</summary>
-    public static (string SourceId, string DatasetId) KeyOf(Row dataset) => (dataset.Text(SourceId), dataset.Text(Id));
+    public static (string SourceId, string DatasetId) KeyOf(RegistryRow dataset) => (dataset.Text(SourceId), dataset.Text(Id));
 
     /// <summary>The source and dataset a row of the dataset column table belongs to.</summary>
-    public static (string SourceId, string DatasetId) DatasetOf(Row column) => (column.Text(SourceId), column.Text(DatasetId));
+    public static (string SourceId, string DatasetId) DatasetOf(RegistryRow column) => (column.Text(SourceId), column.Text(DatasetId));
 
-    private static SourceDatasetColumn ToColumn(Row row) => new(
+    private static SourceDatasetColumn ToColumn(RegistryRow row) => new(
         new SqlColumn
         {
             Name = new SqlColumnName(row.Text(Name)),
@@ -399,26 +372,4 @@ internal static class DataSourceRegistry
         new SqlColumnName(row.Text(BackingColumn)));
 
     private static SqlFilter Is(SqlColumnName column, string value) => new(column, SqlFilterOperator.Equal, value);
-
-    /// <summary>One row of a registry table, read by column name.</summary>
-    public sealed class Row(IReadOnlyList<SqlColumn> columns, IReadOnlyList<object?> values)
-    {
-        public object? this[SqlColumnName column]
-        {
-            get
-            {
-                for (var i = 0; i < columns.Count; i++)
-                {
-                    if (columns[i].Name == column)
-                    {
-                        return values[i];
-                    }
-                }
-
-                throw new InvalidOperationException($"The registry has no column named '{column.Name}'.");
-            }
-        }
-
-        public string Text(SqlColumnName column) => (string)this[column]!;
-    }
 }

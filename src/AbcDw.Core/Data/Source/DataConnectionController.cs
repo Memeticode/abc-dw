@@ -29,7 +29,7 @@ public sealed class DataConnectionController(ISqlDbController sql)
         SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         await DataSourceRegistry.RequireAsync(sql, context, cancellationToken);
-        var rows = await DataSourceRegistry.ReadAllAsync(
+        var rows = await RegistryRow.ReadAllAsync(
             sql, DataSourceRegistry.Connections, [], [], context, cancellationToken);
 
         // The order is worked out here, because the engines do not agree on where an
@@ -46,7 +46,7 @@ public sealed class DataConnectionController(ISqlDbController sql)
     {
         DataConnection.CheckId(id);
         await DataSourceRegistry.RequireAsync(sql, context, cancellationToken);
-        var rows = await DataSourceRegistry.ReadAllAsync(
+        var rows = await RegistryRow.ReadAllAsync(
             sql, DataSourceRegistry.Connections, DataSourceRegistry.ConnectionIs(id), [], context, cancellationToken);
         return rows.Count == 0 ? null : DataSourceRegistry.ToConnection(rows[0]);
     }
@@ -236,7 +236,7 @@ public sealed class DataConnectionController(ISqlDbController sql)
     private async Task<IReadOnlyList<(string SourceId, string Database)>> GetSourceDatabasesAsync(
         string connectionId, SqlContext? context, CancellationToken cancellationToken)
     {
-        var rows = await DataSourceRegistry.ReadAllAsync(
+        var rows = await RegistryRow.ReadAllAsync(
             sql,
             DataSourceRegistry.SourceDatabases,
             DataSourceRegistry.OnConnection(connectionId),

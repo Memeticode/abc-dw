@@ -174,7 +174,8 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         Assert.DoesNotContain(relations, relation => relation.Name == dataset.Relation);
         Assert.DoesNotContain(relations, relation => relation.Name.Schema == source.Schema);
         Assert.DoesNotContain(relations, relation => relation.Name.Schema is
-            "transform" or "warehouse" or "reference" or "ontology" or "mapping" or "data_source_registry");
+            "transform" or "warehouse" or "reference" or "ontology" or "mapping" or "data_source_registry"
+            or "transformation_registry");
     }
 
     [Fact]

@@ -224,6 +224,40 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(countries.AuditTable, SqlObjectKind.Table)));
     }
 
+    // Not every engine stops a table from being dropped while a view reads it, and a
+    // transformation reads a reference through the view that is its input.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReferenceThatAViewReadsCannotBeDropped(bool readsItsHistory)
+    {
+        var countries = await CreateCountriesAsync();
+        await InsertAsync(countries, ["NO", "Norway"]);
+        var read = readsItsHistory ? countries.AuditTable : countries.Table;
+        var view = new SqlObjectName("transform", Unique("v_countries"));
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = view,
+            Definition = $"SELECT code FROM {Controller.Dialect.Quote(read)}",
+        }));
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => References.DropAsync(countries.Id));
+        var planned = await Assert.ThrowsAsync<InvalidOperationException>(() => References.PlanDropAsync(countries.Id));
+
+        Assert.Equal(
+            $"Reference '{countries.Id}' cannot be dropped because view {view.Schema}.{view.Name} reads it.",
+            refusal.Message);
+        Assert.Equal(refusal.Message, planned.Message);
+        Assert.NotNull(await References.GetAsync(countries.Id));
+        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(countries.AuditTable, SqlObjectKind.Table)));
+        Assert.Equal(new object?[][] { ["NO"] }, await RowsAsync(view, "code"));
+
+        // Once nothing reads it, it can go.
+        await Controller.ExecuteAsync(new DropObjectCommand(view, SqlObjectKind.View));
+        await References.DropAsync(countries.Id);
+        Assert.Null(await References.GetAsync(countries.Id));
+    }
+
     // Recording changes
 
     [Fact]

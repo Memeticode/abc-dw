@@ -63,6 +63,9 @@ public sealed partial class PostgresSqlDbController
 
     protected override string ExecuteProcedureSql(SqlObjectName procedure) => $"CALL {Quote(procedure)}()";
 
+    protected override string? LoadRefusalOf(Exception exception) =>
+        exception is Npgsql.PostgresException { SqlState: LoadRefusedState } refusal ? refusal.MessageText : null;
+
     protected override async Task<SqlProcedure?> GetProcedureAsync(SqlObjectName name, CancellationToken cancellationToken)
     {
         var routine = await GetRoutineAsync(name, "p", cancellationToken);

@@ -1,60 +1,199 @@
-using System.ComponentModel.DataAnnotations;
 using AbcDw;
 using Xunit;
 
 namespace AbcDw.Core.Tests.Data.Transformation;
 
+/// <summary>The six SQL objects that are worked out from a transformation's definition.</summary>
 public sealed class DataTransformationInternalDefinitionTests
 {
+    /// <summary>
+    /// A dialect that quotes with double quotes and writes a column as its kind and size, so
+    /// that what is asked of a dialect shows in what is written.
+    /// </summary>
+    private sealed class PlainDialect : ISqlDialect
+    {
+        public string Quote(string identifier) => $"\"{identifier}\"";
+
+        public string Quote(SqlObjectName name) => $"{Quote(name.Schema)}.{Quote(name.Name)}";
+
+        public string Quote(SqlColumnName name) => Quote(name.Name);
+
+        public string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
+            $"{Quote(column.Name)} {SqlColumnRules.KindAndSize(column)}" +
+            (column.IsNullable ? "" : " NOT NULL") + (isKey ? " KEY" : "") + (isIndexed ? " INDEXED" : "");
+
+        public string LoadSql(SqlObjectName from, SqlTable into) =>
+            $"LOAD {Quote(into.Name)} ({string.Join(", ", into.Columns.Select(column => column.Name.Name))}) " +
+            $"FROM {Quote(from)} BY {string.Join(", ", into.KeyColumns.Select(key => key.Name))};";
+
+        public string CurrentTimestamp => "NOW";
+
+        public string ContextUser => "USER";
+
+        public string ContextComment => "COMMENT";
+    }
+
+    private static DataTransformationInternalDefinition ObjectsOf(DataTransformation transformation) =>
+        new(transformation, new PlainDialect());
+
+    private static DataTransformation SalesOrders(string id = "sales_orders") => new()
+    {
+        Id = id,
+        InputSql = "  SELECT order_id, region, amount, note FROM source_erp.orders\n",
+        Columns =
+        [
+            new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.Int64 },
+            new SqlColumn { Name = new("region"), DataKind = SqlDataKind.String },
+            new SqlColumn { Name = new("amount"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2, IsNullable = false },
+            new SqlColumn { Name = new("note"), DataKind = SqlDataKind.String },
+        ],
+        IdColumns = [new("order_id"), new("region")],
+    };
+
     [Fact]
-    public void IdAtTheMaximumLengthPassesValidation()
+    public void EveryObjectIsNamedAfterTheId()
     {
-        Assert.Empty(Validate(new string('a', DataTransformationInternalDefinition.MaxIdLength)));
+        var objects = ObjectsOf(SalesOrders());
+
+        Assert.Equal(new SqlObjectName("transform", "v_input_sales_orders"), objects.InputView.Name);
+        Assert.Equal(new SqlObjectName("transform", "up_create_sales_orders"), objects.CreateProcedure.Name);
+        Assert.Equal(new SqlObjectName("transform", "up_load_sales_orders"), objects.LoadProcedure.Name);
+        Assert.Equal(new SqlObjectName("transform", "up_delete_sales_orders"), objects.DeleteProcedure.Name);
+        Assert.Equal(new SqlObjectName("warehouse", "sales_orders"), objects.OutputTable.Name);
+        Assert.Equal(new SqlObjectName("warehouse", "fn_validate_sales_orders"), objects.ValidateFunction.Name);
     }
 
-    [Theory]
-    [InlineData(DataTransformationInternalDefinition.MaxIdLength + 1)]
-    [InlineData(109)]
-    public void IdLongerThanTheMaximumFailsValidation(int length)
+    [Fact]
+    public void TheNamesFollowFromTheIdAlone()
     {
-        Assert.NotEmpty(Validate(new string('a', length)));
-    }
+        var objects = ObjectsOf(SalesOrders());
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("sales-orders")]
-    [InlineData("1st_orders")]
-    public void UnsafeIdFailsValidation(string id)
-    {
-        Assert.NotEmpty(Validate(id));
+        Assert.Equal(objects.InputView.Name, DataTransformationInternalDefinition.InputViewOf("sales_orders"));
+        Assert.Equal(objects.CreateProcedure.Name, DataTransformationInternalDefinition.CreateProcedureOf("sales_orders"));
+        Assert.Equal(objects.LoadProcedure.Name, DataTransformationInternalDefinition.LoadProcedureOf("sales_orders"));
+        Assert.Equal(objects.DeleteProcedure.Name, DataTransformationInternalDefinition.DeleteProcedureOf("sales_orders"));
+        Assert.Equal(objects.OutputTable.Name, DataTransformationInternalDefinition.OutputTableOf("sales_orders"));
+        Assert.Equal(objects.ValidateFunction.Name, DataTransformationInternalDefinition.ValidateFunctionOf("sales_orders"));
     }
 
     [Fact]
     public void LongestGeneratedObjectNameFitsThePostgresLimit()
     {
-        var definition = Definition(new string('a', DataTransformationInternalDefinition.MaxIdLength));
+        var objects = ObjectsOf(SalesOrders(new string('a', DataTransformation.MaxIdLength)));
 
-        var names = new[]
-        {
-            definition.InputView, definition.LoadProcedure, definition.CreateProcedure,
-            definition.DeleteProcedure, definition.OutputTable, definition.ValidateFunction,
-        };
+        SqlObjectName[] names =
+        [
+            objects.InputView.Name, objects.CreateProcedure.Name, objects.LoadProcedure.Name,
+            objects.DeleteProcedure.Name, objects.OutputTable.Name, objects.ValidateFunction.Name,
+        ];
 
         Assert.All(names, name => Assert.True(name.Name.Length <= 63, $"{name.Name} is too long."));
+        Assert.Equal(63, names.Max(name => name.Name.Length));
     }
 
-    private static DataTransformationInternalDefinition Definition(string id) => new()
+    [Fact]
+    public void TheObjectsAreInTheSchemasThatAreSetUpForThem()
     {
-        Id = id,
-        IdColumns = [new SqlColumnName("order_id")],
-    };
+        var schemas = AbcDwDatabase.OwnSchemas.Select(schema => schema.Name).ToArray();
 
-    private static List<ValidationResult> Validate(string id)
+        Assert.Contains(DataTransformationInternalDefinition.InputSchema, schemas);
+        Assert.Contains(DataTransformationInternalDefinition.OutputSchema, schemas);
+    }
+
+    // The table
+
+    [Fact]
+    public void TheTableHasTheColumnsOfTheDefinitionAndItsIdColumnsAsItsKey()
     {
-        var definition = Definition(id);
-        var results = new List<ValidationResult>();
-        Validator.TryValidateObject(
-            definition, new ValidationContext(definition), results, validateAllProperties: true);
-        return results;
+        var table = ObjectsOf(SalesOrders()).OutputTable;
+
+        Assert.Equal(["order_id", "region", "amount", "note"], table.Columns.Select(column => column.Name.Name));
+        Assert.Equal(["order_id", "region"], table.KeyColumns.Select(key => key.Name));
+        Assert.Empty(table.Indexes);
+        Assert.Empty(table.ForeignKeys);
+        SqlColumnRules.Check(table);
+    }
+
+    [Fact]
+    public void AnIdColumnAlwaysHasAValueWhateverTheDefinitionSays()
+    {
+        var table = ObjectsOf(SalesOrders()).OutputTable;
+
+        Assert.Equal([false, false, false, true], table.Columns.Select(column => column.IsNullable));
+    }
+
+    [Fact]
+    public void ATextIdColumnWithNoMaxLengthGetsTheOneAKeyCanHave()
+    {
+        var table = ObjectsOf(SalesOrders()).OutputTable;
+
+        Assert.Equal(
+            [null, SqlColumnRules.MaxIndexedLength, null, null], table.Columns.Select(column => column.MaxLength));
+        Assert.Equal((12, 2), (table.Columns[2].Precision, table.Columns[2].Scale));
+    }
+
+    // The view and the routines
+
+    [Fact]
+    public void TheViewIsTheSqlOfTheDefinitionWithoutTheSpaceAroundIt()
+    {
+        var view = ObjectsOf(SalesOrders()).InputView;
+
+        Assert.Equal("SELECT order_id, region, amount, note FROM source_erp.orders", view.Definition);
+    }
+
+    [Fact]
+    public void TheCreateProcedureCreatesTheTableWithItsKey()
+    {
+        var procedure = ObjectsOf(SalesOrders()).CreateProcedure;
+
+        Assert.Empty(procedure.Parameters);
+        Assert.Equal(
+            "CREATE TABLE \"warehouse\".\"sales_orders\" (" +
+            "\"order_id\" Int64 NOT NULL KEY INDEXED, " +
+            "\"region\" String(450) NOT NULL KEY INDEXED, " +
+            "\"amount\" Decimal(12, 2) NOT NULL, " +
+            "\"note\" String, " +
+            "PRIMARY KEY (\"order_id\", \"region\"));",
+            procedure.Definition);
+    }
+
+    [Fact]
+    public void TheLoadProcedureIsWhatTheDialectWritesForTheViewAndTheTable()
+    {
+        var procedure = ObjectsOf(SalesOrders()).LoadProcedure;
+
+        Assert.Empty(procedure.Parameters);
+        Assert.Equal(
+            "LOAD \"warehouse\".\"sales_orders\" (order_id, region, amount, note) " +
+            "FROM \"transform\".\"v_input_sales_orders\" BY order_id, region;",
+            procedure.Definition);
+    }
+
+    [Fact]
+    public void TheDeleteProcedureDropsTheTable()
+    {
+        var procedure = ObjectsOf(SalesOrders()).DeleteProcedure;
+
+        Assert.Empty(procedure.Parameters);
+        Assert.Equal("DROP TABLE IF EXISTS \"warehouse\".\"sales_orders\";", procedure.Definition);
+    }
+
+    [Fact]
+    public void TheValidationFunctionReturnsARowForEachRuleThatIsBrokenAndFindsNoneAsItIsGenerated()
+    {
+        var function = ObjectsOf(SalesOrders()).ValidateFunction;
+
+        Assert.Empty(function.Parameters);
+        Assert.Null(function.ReturnKind);
+        Assert.Same(DataTransformationInternalDefinition.ValidationColumns, function.ReturnColumns);
+        Assert.Equal(["rule", "message", "row_count"], function.ReturnColumns.Select(column => column.Name.Name));
+        Assert.Equal(
+            [SqlDataKind.String, SqlDataKind.String, SqlDataKind.Int64],
+            function.ReturnColumns.Select(column => column.DataKind));
+        Assert.Equal(
+            "SELECT CAST(NULL AS varchar(200)) AS \"rule\", CAST(NULL AS varchar(2000)) AS \"message\", " +
+            "CAST(NULL AS bigint) AS \"row_count\" WHERE 1 = 0",
+            function.Definition);
     }
 }

@@ -15,7 +15,8 @@ public abstract partial class SqlDbController
     /// <param name="Scale">How many of those digits are after the decimal point.</param>
     /// <remarks>
     /// Everything after <paramref name="IsNullable"/> is reported for the columns of tables
-    /// only. Engines disagree on what a view's column says about them.
+    /// only, and the three sizes for the columns of a query as well. Engines disagree on what
+    /// a view's column says about them.
     /// </remarks>
     protected sealed record SqlCatalogColumn(
         string Name,
@@ -50,27 +51,6 @@ public abstract partial class SqlDbController
             Scale = kind is SqlDataKind.Decimal ? column.Scale : null,
         };
     }
-
-    /// <summary>
-    /// The definition of one column inside CREATE TABLE: its quoted name, its type with the
-    /// column's max length or precision and scale, whether it allows null, and whether it is
-    /// an identity column, with its seed and increment.
-    /// </summary>
-    /// <param name="column">
-    /// The column. A text column that is part of the key, of an index's key, or of a foreign
-    /// key always arrives with a max length.
-    /// </param>
-    /// <param name="isKey">True when the column is part of the table's key, which never allows null.</param>
-    /// <param name="isIndexed">
-    /// True when the column is part of the key, of an index's key, or of a foreign key. Some
-    /// engines need such a column to have a bounded size, also when it does not hold text.
-    /// </param>
-    /// <remarks>
-    /// An identity column counts within the whole range of its kind: it can start at any
-    /// number the kind holds and goes on, up or down, until the next number is one the kind
-    /// cannot hold.
-    /// </remarks>
-    protected abstract string ColumnSql(SqlColumn column, bool isKey, bool isIndexed);
 
     /// <summary>The tables of a schema, in any order. Empty when the schema does not exist.</summary>
     protected abstract Task<List<SqlObjectName>> GetTableNamesAsync(string schema, CancellationToken cancellationToken);
@@ -122,7 +102,8 @@ public abstract partial class SqlDbController
     {
         var indexed = SqlColumnRules.IndexedColumns(table);
         var parts = table.Columns
-            .Select(column => ColumnSql(column, table.KeyColumns.Contains(column.Name), indexed.Contains(column.Name)))
+            .Select(column => Dialect.ColumnSql(
+                column, table.KeyColumns.Contains(column.Name), indexed.Contains(column.Name)))
             .ToList();
 
         if (table.KeyColumns.Count > 0)

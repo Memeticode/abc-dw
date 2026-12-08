@@ -249,6 +249,89 @@ public abstract class BatchContractTests(SqlEngineFixture engine) : SqlContractT
     }
 
     [Fact]
+    public async Task QueryColumnsHaveTheSizeOfTheTableColumnsTheyPassOn()
+    {
+        var table = new SqlObjectName("warehouse", Unique("sized"));
+        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = table,
+            Columns =
+            [
+                new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, MaxLength = 3, IsNullable = false },
+                new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String, MaxLength = 40 },
+                new SqlColumn { Name = new("notes"), DataKind = SqlDataKind.String },
+                new SqlColumn { Name = new("price"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2 },
+                new SqlColumn { Name = new("stock"), DataKind = SqlDataKind.Int32 },
+            ],
+            KeyColumns = [new("code")],
+        }));
+        var view = new SqlObjectName("transform", Unique("v_sized"));
+        await Controller.ExecuteAsync(View(view, $"SELECT code, label, notes, price, stock FROM {table.Schema}.{table.Name}"));
+
+        // Asked of the table and of a view over it, which is how a dataset is read.
+        foreach (var from in new[] { table, view })
+        {
+            var columns = await Controller.QueryAsync(new GetQueryColumnsQuery(
+                $"SELECT code, label, notes, price, stock FROM {from.Schema}.{from.Name}"));
+
+            Assert.Equal([3, 40, null, null, null], columns.Select(column => column.MaxLength));
+            Assert.Equal([null, null, null, 12, null], columns.Select(column => column.Precision));
+            Assert.Equal([null, null, null, 2, null], columns.Select(column => column.Scale));
+        }
+    }
+
+    [Fact]
+    public async Task QueryColumnsNeverHaveASizeThatAColumnOfATableCannotHave()
+    {
+        var table = new SqlObjectName("warehouse", Unique("orders"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(table)));
+
+        var columns = await Controller.QueryAsync(new GetQueryColumnsQuery(
+            $"SELECT order_id, customer, amount * amount AS squared, amount / 3 AS third FROM {table.Schema}.{table.Name}"));
+
+        // Whatever an engine works out for a computed column, a table could be created from it.
+        SqlColumnRules.Check(new SqlTable { Name = table, Columns = columns, KeyColumns = [new("order_id")] });
+        Assert.All(columns, column => Assert.Equal(column.Precision is null, column.Scale is null));
+    }
+
+    [Theory]
+    [InlineData("SELECT 1", "every column needs a name|cannot be used")]
+    [InlineData("SELECT order_id, order_id FROM {0}", "more than one column named 'order_id'")]
+    [InlineData("SELECT order_id AS amount, AMOUNT FROM {0}", "more than one column named")]
+    public async Task AQueryWhoseColumnsCannotBeToldApartByNameIsRejected(string select, string reason)
+    {
+        var table = new SqlObjectName("warehouse", Unique("orders"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(table)));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Controller.QueryAsync(
+            new GetQueryColumnsQuery(string.Format(select, $"{table.Schema}.{table.Name}"))));
+
+        Assert.StartsWith("The query is not valid: ", error.Message);
+        Assert.Matches(reason, error.Message);
+    }
+
+    [Fact]
+    public async Task NoPartOfTextThatHoldsMoreThanOneStatementIsRunWhenItIsDescribed()
+    {
+        var victim = new SqlObjectName("warehouse", Unique("victim"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(victim)));
+        var text = $"SELECT 1 AS a; DROP TABLE {victim.Schema}.{victim.Name}";
+
+        // One engine refuses the text and another describes its first statement.
+        try
+        {
+            var columns = await Controller.QueryAsync(new GetQueryColumnsQuery(text));
+            Assert.Equal(["a"], ColumnNames(columns));
+        }
+        catch (InvalidOperationException refusal)
+        {
+            Assert.StartsWith("The query is not valid: ", refusal.Message);
+        }
+
+        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(victim, SqlObjectKind.Table)));
+    }
+
+    [Fact]
     public async Task InvalidQueryIsRejectedWithTheDatabaseReason()
     {
         var table = new SqlObjectName("warehouse", Unique("orders"));

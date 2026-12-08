@@ -93,6 +93,100 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
             $"GENERATED ALWAYS AS IDENTITY (START WITH {column.IdentitySeed ?? SqlColumnRules.DefaultIdentitySeed} INCREMENT BY {column.IdentityIncrement ?? SqlColumnRules.DefaultIdentityIncrement} MINVALUE {min} MAXVALUE {max})");
     }
 
+    // An identity column never allows null, and neither does a column of the key, which
+    // PostgreSQL knows from the key itself.
+    public string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
+        $"{Quote(column.Name)} {ColumnTypeName(column)}" +
+        (column.IsIdentity ? $" {IdentitySql(column)}" : column.IsNullable ? "" : " NOT NULL");
+
+    /// <summary>The error code with which the statements of <see cref="LoadSql"/> refuse rows.</summary>
+    /// <remarks>
+    /// PostgreSQL leaves the codes whose first character is a letter from I to Z, or a digit
+    /// from 5 to 9, to whoever raises the error.
+    /// </remarks>
+    internal const string LoadRefusedState = "ZW001";
+
+    /// <summary>The table the statements of <see cref="LoadSql"/> read the rows into, which only their own session sees.</summary>
+    private const string LoadStage = "pg_temp.abcdw_load";
+
+    // PostgreSQL adds and changes rows in one statement, and leaves a row alone when the
+    // statement says so. The procedure runs as one statement, so it is one unit by itself.
+    public string LoadSql(SqlObjectName from, SqlTable into)
+    {
+        var source = $"{from.Schema}.{from.Name}";
+        var target = $"{into.Name.Schema}.{into.Name.Name}";
+        var columns = into.Columns.Select(column => Quote(column.Name)).ToList();
+        var keys = into.KeyColumns.Select(Quote).ToList();
+        var others = columns.Except(keys).ToList();
+        var columnList = string.Join(", ", columns);
+        var keyList = string.Join(", ", keys);
+
+        // Every column of the stage allows null, so that a missing value is counted and
+        // reported by these statements and not refused by the database in its own words. The
+        // comments are for whoever reads the procedure in the database.
+        var lines = new List<string>
+        {
+            "DECLARE",
+            "  refused text;",
+            "BEGIN",
+            "  -- Read the input once, so that the rows that are checked are the rows that are loaded.",
+            $"  CREATE TEMPORARY TABLE {LoadStage} (" +
+            string.Join(", ", into.Columns.Select(column => $"{Quote(column.Name)} {ColumnTypeName(column)}")) +
+            ") ON COMMIT DROP;",
+            $"  INSERT INTO {LoadStage} ({columnList}) SELECT {columnList} FROM {Quote(from)};",
+        };
+
+        const string refuse =
+            $"  IF refused IS NOT NULL THEN RAISE EXCEPTION '%', refused USING ERRCODE = '{LoadRefusedState}'; END IF;";
+        lines.Add("  -- Refuse rows that have no value in a column that needs one.");
+        foreach (var column in into.Columns.Where(column => !column.IsNullable || into.KeyColumns.Contains(column.Name)))
+        {
+            lines.Add(
+                $"  SELECT CASE WHEN count(*) = 1 THEN '1 row of {source} has' " +
+                $"ELSE count(*) || ' rows of {source} have' END || " +
+                $"' no value in ''{column.Name.Name}'', which {target} requires.' INTO refused " +
+                $"FROM {LoadStage} WHERE {Quote(column.Name)} IS NULL HAVING count(*) > 0;");
+            lines.Add(refuse);
+        }
+
+        // The first few keys that are repeated, in the order of the key, as an example.
+        var example = string.Join(
+            " || ', ' || ",
+            into.KeyColumns.Select(key => $"'{key.Name} = ' || {TextOf(into, key)}"));
+        lines.Add("  -- Refuse rows that have the same key.");
+        lines.Add(
+            $"  SELECT '{source} returns more than one row for the same " +
+            $"{string.Join(", ", into.KeyColumns.Select(key => key.Name))}, for example ' || " +
+            $"string_agg(example, '; ' ORDER BY {keyList}) || '.' INTO refused " +
+            $"FROM (SELECT {keyList}, {example} || ' (' || count(*) || ' rows)' AS example " +
+            $"FROM {LoadStage} GROUP BY {keyList} HAVING count(*) > 1 ORDER BY {keyList} LIMIT 3) AS repeated " +
+            "HAVING count(*) > 0;");
+        lines.Add(refuse);
+
+        // EXCLUDED is the row that could not be added because its key is already there.
+        var onConflict = others.Count == 0
+            ? "DO NOTHING"
+            : $"DO UPDATE SET {string.Join(", ", others.Select(column => $"{column} = EXCLUDED.{column}"))} " +
+              $"WHERE ({string.Join(", ", others.Select(column => $"t.{column}"))}) IS DISTINCT FROM " +
+              $"({string.Join(", ", others.Select(column => $"EXCLUDED.{column}"))})";
+        lines.Add(others.Count == 0
+            ? "  -- Add the rows whose key is not in the table yet."
+            : "  -- Add the rows whose key is not in the table yet, and change the ones that are there and differ.");
+        lines.Add(
+            $"  INSERT INTO {Quote(into.Name)} AS t ({columnList}) SELECT {columnList} FROM {LoadStage} " +
+            $"ON CONFLICT ({keyList}) {onConflict};");
+        lines.Add($"  DROP TABLE {LoadStage};");
+        lines.Add("END;");
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>The expression for a key column's value as text, for a message.</summary>
+    private string TextOf(SqlTable table, SqlColumnName key)
+    {
+        var column = table.Columns.First(column => column.Name == key);
+        return column.DataKind is SqlDataKind.Binary ? $"encode({Quote(key)}, 'hex')" : $"{Quote(key)}::text";
+    }
+
     /// <summary>Maps a PostgreSQL type name from <c>pg_type.typname</c> to a data kind.</summary>
     /// <param name="typeName">The type name as stored in the system catalog, for example <c>int4</c>.</param>
     /// <param name="owner">What has this type, for the error message.</param>

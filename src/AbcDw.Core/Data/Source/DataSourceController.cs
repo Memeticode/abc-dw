@@ -849,13 +849,13 @@ public sealed class DataSourceController(ISqlDbController sql)
     private Task RequireRegistryAsync(SqlContext? context, CancellationToken cancellationToken) =>
         DataSourceRegistry.RequireAsync(sql, context, cancellationToken);
 
-    private Task<List<DataSourceRegistry.Row>> ReadAllAsync(
+    private Task<List<RegistryRow>> ReadAllAsync(
         SqlObjectName table,
         IReadOnlyList<SqlFilter> filters,
         IReadOnlyList<SqlSort> sorts,
         SqlContext? context,
         CancellationToken cancellationToken) =>
-        DataSourceRegistry.ReadAllAsync(sql, table, filters, sorts, context, cancellationToken);
+        RegistryRow.ReadAllAsync(sql, table, filters, sorts, context, cancellationToken);
 
     private static string Label(SqlObjectName name) => $"{name.Schema}.{name.Name}";
 }

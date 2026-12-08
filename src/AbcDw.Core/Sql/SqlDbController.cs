@@ -62,7 +62,7 @@ public abstract partial class SqlDbController : ISqlDbController
         CreateOrReplaceFunctionCommand c => CreateOrReplaceFunctionAsync(c.Function, cancellationToken),
         CreateOrReplaceTriggerCommand c => CreateOrReplaceTriggerAsync(c.Trigger, cancellationToken),
         DropObjectCommand c => DropObjectAsync(c.Name, c.Kind, cancellationToken),
-        ExecuteProcedureCommand c => RunAsync(ExecuteProcedureSql(c.Procedure), cancellationToken),
+        ExecuteProcedureCommand c => ExecuteProcedureAsync(c.Procedure, cancellationToken),
         EnableLinkKindCommand c => EnableLinkKindAsync(c.Kind, cancellationToken),
         CreateLinkCommand c => CreateLinkAsync(c, cancellationToken),
         AlterLinkCommand c => AlterLinkAsync(c, cancellationToken),
@@ -96,7 +96,10 @@ public abstract partial class SqlDbController : ISqlDbController
             GetProcedureQuery q => await GetProcedureAsync(q.Name, cancellationToken),
             GetFunctionQuery q => await GetFunctionAsync(q.Name, cancellationToken),
             GetTriggerQuery q => await GetTriggerAsync(q.Name, cancellationToken),
-            GetViewDependenciesQuery q => await GetViewDependenciesAsync(q.View, cancellationToken),
+            GetViewDependenciesQuery q => (await GetViewDependenciesAsync(q.View, cancellationToken))
+                .OrderBy(name => name.Schema, StringComparer.Ordinal)
+                .ThenBy(name => name.Name, StringComparer.Ordinal)
+                .ToArray(),
             GetReadingViewsQuery q => (await GetReadingViewsAsync(q.Relation, cancellationToken))
                 .OrderBy(view => view.Schema, StringComparer.Ordinal)
                 .ThenBy(view => view.Name, StringComparer.Ordinal)
