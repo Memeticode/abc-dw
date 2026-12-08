@@ -1,23 +1,49 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
+import { connectionKeys, getConnectionState, listConnections } from '../../api/connections'
 import { createDataSource, dataSourceKeys } from '../../api/dataSources'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 
 interface NewDataSourceDialogProps {
+  /** The connection the dialog starts with. Left out, it starts with this database. */
+  connectionId?: string
+  /** The database on that connection the dialog starts with. */
+  database?: string
   onClose: () => void
   /** Called with the new source's ID once it has been created. */
   onCreated: (id: string) => void
 }
 
-/** Asks for the ID of a new source, and creates it. */
-export function NewDataSourceDialog({ onClose, onCreated }: NewDataSourceDialogProps) {
+/**
+ * Asks what a new source reads and what it is called, and creates it. A source reads either
+ * this database, or one database on the server of a connection.
+ */
+export function NewDataSourceDialog({ connectionId, database, onClose, onCreated }: NewDataSourceDialogProps) {
   const queryClient = useQueryClient()
   const formId = useId()
   const [id, setId] = useState('')
+  const [chosenConnection, setChosenConnection] = useState(connectionId ?? '')
+  const [chosenDatabase, setChosenDatabase] = useState(database ?? '')
+  const linked = chosenConnection !== ''
+
+  const connections = useQuery({ queryKey: connectionKeys.all, queryFn: listConnections })
+
+  // The databases to choose from are the ones the connection's server lists right now.
+  const state = useQuery({
+    queryKey: connectionKeys.state(chosenConnection),
+    queryFn: linked ? () => getConnectionState(chosenConnection) : skipToken,
+    staleTime: 0,
+  })
+  const databases = state.data?.reached ? state.data.databases : null
 
   const create = useMutation({
-    mutationFn: () => createDataSource(id.trim()),
+    mutationFn: () =>
+      createDataSource(
+        linked
+          ? { id: id.trim(), connectionId: chosenConnection, database: chosenDatabase.trim() }
+          : { id: id.trim() },
+      ),
     onSuccess: async (source) => {
       // A source of this ID that was read before it was deleted is not this one.
       void queryClient.resetQueries({ queryKey: dataSourceKeys.source(source.id) })
@@ -31,14 +57,91 @@ export function NewDataSourceDialog({ onClose, onCreated }: NewDataSourceDialogP
     create.mutate()
   }
 
+  const incomplete = id.trim() === '' || (linked && chosenDatabase.trim() === '')
+
   return (
     <Dialog title="New source" onClose={onClose}>
       <form className="dialog-form" onSubmit={submit} noValidate>
         <div className="dialog-body">
           <p>
-            A source holds datasets, each made from a table or view that is already in this
-            database. Creating one only records it: its schema is created with its first dataset.
+            A source holds datasets, each made from one table or view. Creating one only records it: its
+            schema is created with its first dataset.
           </p>
+
+          <div className="field">
+            <label htmlFor={`${formId}-connection`}>Reads from</label>
+            <select
+              id={`${formId}-connection`}
+              value={chosenConnection}
+              onChange={(event) => {
+                setChosenConnection(event.target.value)
+                setChosenDatabase('')
+              }}
+            >
+              <option value="">This database</option>
+              {(connections.data ?? []).map((connection) => (
+                <option key={connection.id} value={connection.id}>
+                  Connection {connection.id} ({connection.server})
+                </option>
+              ))}
+            </select>
+            <p className="field-hint">
+              {linked
+                ? 'The tables and views of one database on that server, read where they are.'
+                : 'The tables and views that are already in the database AbcDw runs on.'}
+            </p>
+            {connections.isError && <ErrorNote error={connections.error} onRetry={() => connections.refetch()} />}
+          </div>
+
+          {linked && (
+            <div className="field">
+              <label htmlFor={`${formId}-database`}>Database</label>
+              {databases ? (
+                <select
+                  id={`${formId}-database`}
+                  className="mono"
+                  value={chosenDatabase}
+                  onChange={(event) => setChosenDatabase(event.target.value)}
+                >
+                  <option value="">Choose a database</option>
+                  {/* A database that was given and is no longer listed stays, so it is not lost silently. */}
+                  {(databases.includes(chosenDatabase) || chosenDatabase === ''
+                    ? databases
+                    : [chosenDatabase, ...databases]
+                  ).map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id={`${formId}-database`}
+                  type="text"
+                  className="mono"
+                  value={chosenDatabase}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={state.isPending}
+                  placeholder={state.isPending ? 'Asking the server for its databases…' : undefined}
+                  onChange={(event) => setChosenDatabase(event.target.value)}
+                />
+              )}
+              {state.data && !state.data.reached && (
+                <p className="field-hint">
+                  The server was not reached, so its databases cannot be listed. {state.data.error} You can
+                  type the name of the database and create the source all the same.
+                </p>
+              )}
+              {state.isError && <ErrorNote error={state.error} onRetry={() => state.refetch()} />}
+              {databases && (
+                <p className="field-hint">
+                  The source gets a link of its own to this database, with the login and password of the
+                  connection. Nothing is typed again.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="field">
             <label htmlFor={`${formId}-id`}>ID</label>
@@ -67,7 +170,7 @@ export function NewDataSourceDialog({ onClose, onCreated }: NewDataSourceDialogP
           <button type="button" className="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="button primary" disabled={create.isPending || id.trim() === ''}>
+          <button type="submit" className="button primary" disabled={create.isPending || incomplete}>
             {create.isPending ? 'Creating…' : 'Create source'}
           </button>
         </footer>

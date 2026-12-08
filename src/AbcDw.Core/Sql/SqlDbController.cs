@@ -67,6 +67,9 @@ public abstract partial class SqlDbController : ISqlDbController
         CreateLinkCommand c => CreateLinkAsync(c, cancellationToken),
         AlterLinkCommand c => AlterLinkAsync(c, cancellationToken),
         DropLinkCommand c => DropLinkAsync(c.Name, cancellationToken),
+        CopyLinkCommand c => CopyLinkAsync(c, cancellationToken),
+        CreateLinkedTableCommand c => CreateLinkedTableAsync(c, cancellationToken),
+        DropLinkedTableCommand c => RemoveLinkedTableAsync(c.Name, cancellationToken),
         _ => throw new NotSupportedException(
             $"The {EngineName} engine does not support the command '{command.GetType().Name}'."),
     };
@@ -105,6 +108,9 @@ public abstract partial class SqlDbController : ISqlDbController
             GetLinkKindsQuery => await GetLinkKindsAsync(cancellationToken),
             GetLinkQuery q => await GetLinkAsync(q.Name, cancellationToken),
             TestLinkQuery q => await TestLinkAsync(q.Name, cancellationToken),
+            GetLinkRelationsQuery q => await GetLinkRelationsAsync(q.Link, cancellationToken),
+            GetLinkRelationColumnsQuery q => await GetLinkRelationColumnsAsync(q, cancellationToken),
+            GetLinkRowsQuery q => await GetLinkRowsAsync(q, cancellationToken),
             PreviewBatchQuery q => (await RunBatchAsync(q.Commands, commit: false, cancellationToken)).Preview,
             _ => throw new NotSupportedException(
                 $"The {EngineName} engine does not support the query '{query.GetType().Name}'."),

@@ -69,8 +69,13 @@ public sealed partial class PostgresSqlDbController
                 $"{grant} {facts.QuotedLogin}");
     }
 
+    // When two connections install the extension at the same moment, the second is told
+    // that it is there already, which is all that was wanted.
     protected override Task InstallLinkKindAsync(SqlLinkKind kind, CancellationToken cancellationToken) =>
-        RunAsync("CREATE EXTENSION IF NOT EXISTS postgres_fdw", cancellationToken);
+        TryRunAsync(
+            "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
+            e => IsError(e, PostgresErrorCodes.UniqueViolation),
+            cancellationToken);
 
     // Of the login's options only the user name is read. The password is another of them,
     // and it is left where it is.
@@ -119,12 +124,19 @@ public sealed partial class PostgresSqlDbController
     // to the error, and would write it to its log with the password in it. So the error is
     // caught where it happens and raised again with its reason only, which leaves the
     // statement behind.
+    //
+    // PostgreSQL keeps the connection a link opens for as long as the session that used it
+    // lasts, and AbcDw's sessions are pooled and last long. Every one of them would come to
+    // hold a connection to every server it once read, and would go on using it after the
+    // login's password was changed. So a link is told to close its connection when the
+    // transaction that used it ends.
     private const string CreateLinkSql =
         """
         DO $abcdw$
         BEGIN
             EXECUTE format(
-                'CREATE SERVER %I FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host %L, port %L, dbname %L)',
+                'CREATE SERVER %I FOREIGN DATA WRAPPER postgres_fdw '
+                    'OPTIONS (host %L, port %L, dbname %L, keep_connections ''off'')',
                 current_setting('abcdw.link_name'), current_setting('abcdw.link_server'),
                 current_setting('abcdw.link_port'), current_setting('abcdw.link_database'));
             BEGIN

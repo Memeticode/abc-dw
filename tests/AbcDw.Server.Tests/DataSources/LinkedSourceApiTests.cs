@@ -1,0 +1,447 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Xunit;
+
+namespace AbcDw.Server.Tests;
+
+/// <summary>
+/// The whole way from a connection to a dataset of another server through the API: a source
+/// on the connection, what its database holds, a dataset of one of its tables, and its view.
+/// </summary>
+/// <remarks>
+/// The "other server" is the container's own server, reached at its address in the
+/// container's network, where a connection is asked for a password.
+/// </remarks>
+public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsyncLifetime
+{
+    private string _login = "";
+    private string _password = "";
+    private string _database = "";
+    private string _connection = "";
+
+    public async ValueTask InitializeAsync()
+    {
+        (_login, _password, _database) = await Api.CreateServerToConnectToAsync();
+        await ReadAsync(
+            await Client.PostAsync("/api/administration/database/connection-kinds/Postgres/enable", null),
+            HttpStatusCode.OK);
+
+        // The connection goes to another database of the server than the one a source reads.
+        _connection = Unique("pg");
+        await ReadAsync(
+            await Client.PostAsJsonAsync("/api/connections", new
+            {
+                id = _connection,
+                kind = "Postgres",
+                server = Api.ServerAddress,
+                port = 5432,
+                database = "postgres",
+                login = _login,
+                password = _password,
+            }),
+            HttpStatusCode.Created);
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private static string[] Texts(JsonNode? array, string property) =>
+        array!.AsArray().Select(item => item![property]!.GetValue<string>()).ToArray();
+
+    private async Task<string> CreateSourceAsync(string? database = null)
+    {
+        var id = Unique("src");
+        await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/data-sources", new { id, connectionId = _connection, database = database ?? _database }),
+            HttpStatusCode.Created);
+        return id;
+    }
+
+    private static object Items(string id = "items") => new
+    {
+        id,
+        backingRelation = new { schema = "public", name = "items" },
+        columns = new[]
+        {
+            new { name = "item_id", backingColumn = "id" },
+            new { name = "label", backingColumn = "label" },
+        },
+    };
+
+    [Fact]
+    public async Task ASourceOnAConnectionIsReturnedReadBackAndListedWithItsConnectionAndDatabase()
+    {
+        var id = Unique("src");
+
+        var response = await Client.PostAsJsonAsync(
+            "/api/data-sources", new { id, connectionId = _connection, database = _database });
+
+        var created = await ReadAsync(response, HttpStatusCode.Created);
+        Assert.Equal($"/api/data-sources/{id}", response.Headers.Location?.OriginalString);
+        Assert.Equal(
+            ["id", "type", "schema", "connectionId", "database", "datasets"],
+            created.AsObject().Select(property => property.Key));
+        Assert.Equal("LinkedDatabase", created["type"]!.GetValue<string>());
+        Assert.Equal($"source_{id}", created["schema"]!.GetValue<string>());
+        Assert.Equal(_connection, created["connectionId"]!.GetValue<string>());
+        Assert.Equal(_database, created["database"]!.GetValue<string>());
+
+        var read = await GetAsync($"/api/data-sources/{id}");
+        Assert.Equal(created.ToJsonString(), read.ToJsonString());
+
+        var entry = (await GetAsync("/api/data-sources")).AsArray().Single(source => source!["id"]!.GetValue<string>() == id)!;
+        Assert.Equal(_connection, entry["connectionId"]!.GetValue<string>());
+        Assert.Equal(_database, entry["database"]!.GetValue<string>());
+        Assert.Equal(0, entry["datasetCount"]!.GetValue<int>());
+
+        var state = await GetAsync($"/api/data-sources/{id}/state");
+        Assert.Equal("""{"reached":true,"error":null,"problems":[]}""", state.ToJsonString());
+
+        // The source has a link of its own, to its own database, with the connection's login.
+        var link = await Api.Sql.QueryAsync(new GetLinkQuery($"source_{id}"));
+        Assert.Equal(_database, link!.Database);
+        Assert.Equal(_login, link.User);
+    }
+
+    [Fact]
+    public async Task ASourceThatReadsThisDatabaseSaysSoAndHasNothingToReach()
+    {
+        var id = Unique("src");
+
+        var created = await ReadAsync(await Client.PostAsJsonAsync("/api/data-sources", new { id }), HttpStatusCode.Created);
+
+        Assert.Equal("ExistingRelations", created["type"]!.GetValue<string>());
+        Assert.Null(created["connectionId"]);
+        Assert.Null(created["database"]);
+        Assert.Equal(
+            """{"reached":true,"error":null,"problems":[]}""",
+            (await GetAsync($"/api/data-sources/{id}/state")).ToJsonString());
+    }
+
+    [Fact]
+    public async Task CreatingASourceCanBePreviewedShowsNoPasswordAndCreatesNothing()
+    {
+        var id = Unique("src");
+
+        var preview = await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/data-sources?preview=true", new { id, connectionId = _connection, database = _database }),
+            HttpStatusCode.OK);
+
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(
+            [
+                "Insert 1 row into table data_source_registry.data_source",
+                "Insert 1 row into table data_source_registry.data_source_database",
+                $"Make link source_{id} go to database {_database} on the server of link connection_{_connection}, " +
+                "with the same login and password",
+            ],
+            Texts(preview["steps"], "description"));
+        Assert.DoesNotContain(_password, preview.ToJsonString());
+        await AssertProblemAsync(await Client.GetAsync($"/api/data-sources/{id}"), HttpStatusCode.NotFound);
+        Assert.Null(await Api.Sql.QueryAsync(new GetLinkQuery($"source_{id}")));
+    }
+
+    [Fact]
+    public async Task ASourceIsRefusedWithoutItsConnectionOrItsDatabase()
+    {
+        var id = Unique("src");
+        var unknown = Unique("pg");
+
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync("/api/data-sources", new { id, connectionId = unknown, database = _database }),
+            HttpStatusCode.Conflict,
+            $"Connection '{unknown}' does not exist.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync("/api/data-sources", new { id, connectionId = _connection }),
+            HttpStatusCode.BadRequest,
+            $"Data source '{id}' does not say which database on connection '{_connection}' it reads.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync("/api/data-sources", new { id, database = _database }),
+            HttpStatusCode.BadRequest,
+            $"Data source '{id}' names the database '{_database}' and no connection to reach it through.");
+        await AssertProblemAsync(await Client.GetAsync($"/api/data-sources/{id}"), HttpStatusCode.NotFound);
+        await AssertProblemAsync(await Client.GetAsync($"/api/data-sources/{id}/state"), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task WhatASourceCanRegisterIsWhatItsDatabaseHolds()
+    {
+        await Api.ExecuteAsync("CREATE VIEW public.item_labels AS SELECT label FROM public.items", _database);
+        var id = await CreateSourceAsync();
+
+        var relations = await GetAsync($"/api/data-sources/{id}/relations");
+
+        Assert.Equal(
+            """[{"schema":"public","name":"item_labels","kind":"View"},{"schema":"public","name":"items","kind":"Table"}]""",
+            relations.ToJsonString());
+
+        var columns = await GetAsync($"/api/data-sources/{id}/relations/public/items/columns");
+        Assert.Equal(["id", "label"], Texts(columns, "name"));
+        Assert.Equal(["Int32", "String"], Texts(columns, "dataKind"));
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/relations/public/nothing/columns"),
+            HttpStatusCode.NotFound,
+            "There is no table or view public.nothing.");
+    }
+
+    [Fact]
+    public async Task ADatabaseThatDoesNotAnswerIsSaidWithTheReason()
+    {
+        var nowhere = Unique("nowhere");
+        var id = await CreateSourceAsync(nowhere);
+
+        var state = await GetAsync($"/api/data-sources/{id}/state");
+        Assert.False(state["reached"]!.GetValue<bool>());
+        Assert.Contains($"database \"{nowhere}\" does not exist", state["error"]!.GetValue<string>());
+
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/relations"),
+            HttpStatusCode.Conflict,
+            $"Database {nowhere} on {Api.ServerAddress} could not be read.");
+    }
+
+    [Fact]
+    public async Task ARegisteredDatasetIsReadThroughItsViewFromTheOtherDatabase()
+    {
+        var id = await CreateSourceAsync();
+
+        var preview = await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/datasets?preview=true", Items()), HttpStatusCode.OK);
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(
+            [
+                "Insert 1 row into table data_source_registry.dataset",
+                "Insert 2 rows into table data_source_registry.dataset_column",
+                $"Create schema source_{id} if it does not exist",
+                $"Create schema remote_{id} if it does not exist",
+                $"Create linked table remote_{id}.items, which reads public.items through link source_{id}, with columns id, label",
+                $"Create or replace view source_{id}.items",
+            ],
+            Texts(preview["steps"], "description"));
+        await AssertProblemAsync(await Client.GetAsync($"/api/data-sources/{id}/datasets/items"), HttpStatusCode.NotFound);
+
+        var registered = await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/datasets", Items()), HttpStatusCode.Created);
+        Assert.Equal("""{"schema":"public","name":"items"}""", registered["backingRelation"]!.ToJsonString());
+        Assert.Equal($$"""{"schema":"source_{{id}}","name":"items"}""", registered["relation"]!.ToJsonString());
+
+        var dataset = await GetAsync($"/api/data-sources/{id}/datasets/items");
+        Assert.Equal(["item_id", "label"], Texts(dataset["columns"], "name"));
+        Assert.Equal(["Int32", "String"], Texts(dataset["columns"], "dataKind"));
+        Assert.Empty(dataset["problems"]!.AsArray());
+
+        // The view returns the rows of the other database, under the dataset's column names.
+        var view = new SqlObjectName($"source_{id}", "items");
+        var rows = await Api.Sql.QueryAsync(new GetRowsQuery(view, 10, 0) { Sorts = [new SqlSort(new SqlColumnName("item_id"))] });
+        Assert.Equal(["item_id", "label"], rows.Columns.Select(column => column.Name.Name));
+        Assert.Equal(["1:one", "2:two"], rows.Rows.Select(row => $"{row[0]}:{row[1]}"));
+
+        // What changes there is told here.
+        await Api.ExecuteAsync("ALTER TABLE public.items DROP COLUMN label", _database);
+        var drifted = await GetAsync($"/api/data-sources/{id}/datasets/items");
+        Assert.Equal(
+            [$"public.items in database {_database} no longer has the column 'label'."],
+            drifted["problems"]!.AsArray().Select(problem => problem!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task ATableTheLoginMayNotReadIsRefusedInThePreviewAndWhenRegistered()
+    {
+        await Api.ExecuteAsync("CREATE TABLE public.salaries (id integer)", _database);
+        var id = await CreateSourceAsync();
+        var request = new
+        {
+            id = "salaries",
+            backingRelation = new { schema = "public", name = "salaries" },
+            columns = new[] { new { name = "id", backingColumn = "id" } },
+        };
+        var reason =
+            $"public.salaries in database {_database} on {Api.ServerAddress} cannot be read as {_login}. " +
+            "Permission denied for table salaries.";
+
+        var preview = await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/datasets?preview=true", request), HttpStatusCode.OK);
+        Assert.False(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(reason, preview["failureReason"]!.GetValue<string>());
+
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/datasets", request), HttpStatusCode.Conflict, reason);
+        await AssertProblemAsync(await Client.GetAsync($"/api/data-sources/{id}/datasets/salaries"), HttpStatusCode.NotFound);
+        Assert.False(await Api.Sql.QueryAsync(new SchemaExistsQuery($"remote_{id}")));
+    }
+
+    [Fact]
+    public async Task AConnectionIsNotDeletedWhileASourceIsReadThroughItAndEverythingIsTakenAwayInOrder()
+    {
+        var id = await CreateSourceAsync();
+        await ReadAsync(await Client.PostAsJsonAsync($"/api/data-sources/{id}/datasets", Items()), HttpStatusCode.Created);
+
+        await AssertProblemAsync(
+            await Client.DeleteAsync($"/api/connections/{_connection}"),
+            HttpStatusCode.Conflict,
+            $"Connection '{_connection}' is still used by data source '{id}'. Drop it first.");
+        await AssertProblemAsync(
+            await Client.DeleteAsync($"/api/data-sources/{id}"), HttpStatusCode.Conflict, "still has 1 dataset");
+
+        var removal = await ReadAsync(
+            await Client.DeleteAsync($"/api/data-sources/{id}/datasets/items?preview=true"), HttpStatusCode.OK);
+        Assert.Equal(
+            [$"Drop view source_{id}.items if it exists", $"Drop linked table remote_{id}.items if it exists"],
+            Texts(removal["steps"], "description").Take(2));
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"/api/data-sources/{id}/datasets/items")).StatusCode);
+
+        var drop = await ReadAsync(await Client.DeleteAsync($"/api/data-sources/{id}?preview=true"), HttpStatusCode.OK);
+        Assert.Equal(
+            [
+                $"Drop schema source_{id} if it exists",
+                $"Drop schema remote_{id} if it exists",
+                $"Drop link source_{id} if it exists",
+            ],
+            Texts(drop["steps"], "description").Take(3));
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"/api/data-sources/{id}")).StatusCode);
+        Assert.Null(await Api.Sql.QueryAsync(new GetLinkQuery($"source_{id}")));
+        Assert.False(await Api.Sql.QueryAsync(new SchemaExistsQuery($"remote_{id}")));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"/api/connections/{_connection}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ChangingTheConnectionChangesTheLinkOfItsSourceWithoutThePasswordBeingShown()
+    {
+        var id = await CreateSourceAsync();
+        var (otherLogin, otherPassword, _) = await Api.CreateServerToConnectToAsync();
+        await Api.ExecuteAsync($"GRANT SELECT ON public.items TO \"{otherLogin}\"", _database);
+        var change = new { server = Api.ServerAddress, port = 5432, database = "postgres", login = otherLogin, password = otherPassword };
+
+        var preview = await ReadAsync(
+            await Client.PutAsJsonAsync($"/api/connections/{_connection}?preview=true", change), HttpStatusCode.OK);
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(
+            $"Make link source_{id} go to database {_database} on the server of link connection_{_connection}, " +
+            "with the same login and password",
+            Texts(preview["steps"], "description")[^1]);
+        Assert.DoesNotContain(otherPassword, preview.ToJsonString());
+
+        await ReadAsync(await Client.PutAsJsonAsync($"/api/connections/{_connection}", change), HttpStatusCode.OK);
+
+        var link = await Api.Sql.QueryAsync(new GetLinkQuery($"source_{id}"));
+        Assert.Equal(otherLogin, link!.User);
+        Assert.Equal(_database, link.Database);
+        var state = await GetAsync($"/api/data-sources/{id}/state");
+        Assert.Equal("""{"reached":true,"error":null,"problems":[]}""", state.ToJsonString());
+        Assert.DoesNotContain(otherPassword, await Api.ReadServerLogAsync());
+    }
+    [Fact]
+    public async Task TheRowsOfADatasetAreReadAPageAtATimeInTheOrderAskedFor()
+    {
+        var id = await CreateSourceAsync();
+        await ReadAsync(await Client.PostAsJsonAsync($"/api/data-sources/{id}/datasets", Items()), HttpStatusCode.Created);
+        var path = $"/api/data-sources/{id}/datasets/items/rows";
+
+        var rows = await GetAsync(path);
+        Assert.Equal(["item_id", "label"], Texts(rows["columns"], "name"));
+        Assert.Equal(["Int32", "String"], Texts(rows["columns"], "dataKind"));
+        Assert.Equal("""[[1,"one"],[2,"two"]]""", rows["rows"]!.ToJsonString());
+        Assert.Equal(2, rows["totalRowCount"]!.GetValue<long>());
+
+        var descending = await GetAsync($"{path}?sort=-label");
+        Assert.Equal("""[[2,"two"],[1,"one"]]""", descending["rows"]!.ToJsonString());
+
+        var second = await GetAsync($"{path}?limit=1&offset=1");
+        Assert.Equal("""[[2,"two"]]""", second["rows"]!.ToJsonString());
+        Assert.Equal(2, second["totalRowCount"]!.GetValue<long>());
+
+        // The rows are those of the other database at this moment.
+        await Api.ExecuteAsync("INSERT INTO public.items VALUES (3, 'three')", _database);
+        Assert.Equal(3, (await GetAsync(path))["totalRowCount"]!.GetValue<long>());
+
+        await AssertProblemAsync(
+            await Client.GetAsync($"{path}?sort=colour"),
+            HttpStatusCode.BadRequest,
+            $"Dataset 'items' of data source '{id}' has no column named 'colour'.");
+        await AssertProblemAsync(await Client.GetAsync($"{path}?limit=0"), HttpStatusCode.BadRequest);
+        await AssertProblemAsync(await Client.GetAsync($"{path}?limit=many"), HttpStatusCode.BadRequest);
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/datasets/nothing/rows"), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task RowsThatCannotBeReadFromTheOtherServerSayWhy()
+    {
+        var id = await CreateSourceAsync();
+        await ReadAsync(await Client.PostAsJsonAsync($"/api/data-sources/{id}/datasets", Items()), HttpStatusCode.Created);
+
+        // The table there is taken from the login.
+        await Api.ExecuteAsync($"REVOKE SELECT ON public.items FROM \"{_login}\"", _database);
+
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/datasets/items/rows"),
+            HttpStatusCode.Conflict,
+            $"The rows of dataset 'items' of data source '{id}' could not be read.");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/datasets/items/rows"),
+            HttpStatusCode.Conflict,
+            "permission denied for table items");
+    }
+    [Fact]
+    public async Task TheRowsOfATableThatIsNotRegisteredCanBeLookedAt()
+    {
+        var id = await CreateSourceAsync();
+        var path = $"/api/data-sources/{id}/relations/public/items/rows";
+
+        var rows = await GetAsync(path);
+        Assert.Equal(["id", "label"], Texts(rows["columns"], "name"));
+        Assert.Equal("""[[1,"one"],[2,"two"]]""", rows["rows"]!.ToJsonString());
+        Assert.Equal(2, rows["totalRowCount"]!.GetValue<long>());
+        Assert.Equal("""[[2,"two"]]""", (await GetAsync($"{path}?sort=-id&limit=1"))["rows"]!.ToJsonString());
+
+        // Looking registers nothing.
+        Assert.Empty((await GetAsync($"/api/data-sources/{id}"))["datasets"]!.AsArray());
+        Assert.False(await Api.Sql.QueryAsync(new SchemaExistsQuery($"remote_{id}")));
+
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/relations/public/nothing/rows"), HttpStatusCode.NotFound);
+        await AssertProblemAsync(await Client.GetAsync($"{path}?sort=colour"), HttpStatusCode.BadRequest, "colour");
+        await AssertProblemAsync(await Client.GetAsync($"{path}?limit=0"), HttpStatusCode.BadRequest);
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{Unique("src")}/relations/public/items/rows"), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task SeveralTablesAreRegisteredAtOnce()
+    {
+        await Api.ExecuteAsync(
+            $"CREATE TABLE public.\"Notes\" (id integer, body text); GRANT SELECT ON public.\"Notes\" TO \"{_login}\"",
+            _database);
+        var id = await CreateSourceAsync();
+        var request = new { relations = new[] { new { schema = "public", name = "items" }, new { schema = "public", name = "Notes" } } };
+
+        var preview = await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/dataset-batches?preview=true", request), HttpStatusCode.OK);
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(
+            [$"Create or replace view source_{id}.items", $"Create or replace view source_{id}.notes"],
+            Texts(preview["steps"], "description").Where(step => step.StartsWith("Create or replace view")));
+        Assert.Empty((await GetAsync($"/api/data-sources/{id}"))["datasets"]!.AsArray());
+
+        var registered = await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/dataset-batches", request), HttpStatusCode.OK);
+        Assert.Equal(["items", "notes"], Texts(registered["datasets"], "id"));
+        Assert.Equal(2, (await GetAsync($"/api/data-sources/{id}/datasets/items/rows"))["totalRowCount"]!.GetValue<long>());
+
+        // Registering them again is refused as a whole, and so is asking for none.
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/dataset-batches", request),
+            HttpStatusCode.Conflict,
+            "is already registered");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/dataset-batches", new { relations = Array.Empty<object>() }),
+            HttpStatusCode.BadRequest,
+            "No table or view was given to register.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{Unique("src")}/dataset-batches", request),
+            HttpStatusCode.NotFound);
+    }
+}

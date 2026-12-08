@@ -81,6 +81,10 @@ public sealed class DataConnection
         SqlLinkRules.Check(ToLink());
     }
 
+    /// <summary>Where a link goes and the login it signs in with, as it is written in messages.</summary>
+    internal static string Describe(SqlLink link) =>
+        $"{link.Server}:{link.Port}, database {link.Database}, as {link.User}";
+
     /// <summary>The link the database keeps for the connection.</summary>
     public SqlLink ToLink() => new()
     {

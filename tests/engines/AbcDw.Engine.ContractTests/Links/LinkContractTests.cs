@@ -184,4 +184,76 @@ public abstract class LinkContractTests(SqlEngineFixture engine) : SqlContractTe
         Assert.Equal("The port 0 is not between 1 and 65535.", failure.Failure.Reason);
         Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(schema)));
     }
+    // Reading through a link
+
+    [Fact]
+    public async Task NothingIsReadCopiedOrMadeThroughALinkThatIsNotThere()
+    {
+        var name = Unique("link");
+        var relation = new SqlObjectName("sales", "orders");
+        var table = new SqlObjectName(Unique("linked"), "orders");
+
+        var relations = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationsQuery(name)));
+        var columns = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationColumnsQuery(name, relation)));
+        var copy = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CopyLinkCommand(name, Unique("link"), "erp")));
+        var linked = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateLinkedTableCommand(table, name, relation, [new SqlColumnName("id")])));
+
+        Assert.All(
+            new[] { relations, columns, copy, linked },
+            refusal => Assert.Equal($"Link {name} does not exist.", refusal.Message));
+    }
+
+    [Fact]
+    public async Task ALinkIsNotCopiedOntoItselfOrUnderANameThatBreaksTheRules()
+    {
+        var name = Unique("link");
+
+        var itself = await Assert.ThrowsAsync<ArgumentException>(
+            () => Controller.ExecuteAsync(new CopyLinkCommand(name, name, "erp")));
+        var badName = await Assert.ThrowsAsync<ArgumentException>(
+            () => Controller.ExecuteAsync(new CopyLinkCommand(name, "not a name", "erp")));
+
+        Assert.Equal($"Link {name} cannot be copied onto itself.", itself.Message);
+        Assert.StartsWith("The link name 'not a name' must be 1 to 63 characters", badName.Message);
+    }
+
+    [Fact]
+    public async Task ALinkedTableNeedsColumnsEachOnceUnderNamesThatCanBeWritten()
+    {
+        var link = Unique("link");
+        var table = new SqlObjectName(Unique("linked"), "orders");
+        var relation = new SqlObjectName("sales", "orders");
+
+        var none = await Assert.ThrowsAsync<ArgumentException>(
+            () => Controller.ExecuteAsync(new CreateLinkedTableCommand(table, link, relation, [])));
+        var twice = await Assert.ThrowsAsync<ArgumentException>(
+            () => Controller.ExecuteAsync(new CreateLinkedTableCommand(
+                table, link, relation, [new SqlColumnName("id"), new SqlColumnName("id")])));
+        var badName = await Assert.ThrowsAsync<ArgumentException>(
+            () => Controller.ExecuteAsync(new CreateLinkedTableCommand(
+                table, link, new SqlObjectName("sales", "order lines"), [new SqlColumnName("id")])));
+
+        Assert.Equal($"Linked table {table.Schema}.orders has no columns.", none.Message);
+        Assert.Equal($"Linked table {table.Schema}.orders lists a column more than once.", twice.Message);
+        Assert.Equal(
+            "The name 'order lines' must be 1 to 128 characters, start with a letter or underscore, and contain " +
+            "only ASCII letters, digits, and underscores.",
+            badName.Message);
+    }
+
+    [Fact]
+    public async Task DroppingALinkedTableThatIsNotThereDoesNothing()
+    {
+        var table = new SqlObjectName(Unique("linked"), "orders");
+
+        await Controller.ExecuteAsync(new DropLinkedTableCommand(table));
+
+        var preview = await Controller.QueryAsync(new PreviewBatchQuery([new DropLinkedTableCommand(table)]));
+        Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
+        Assert.Equal($"Drop linked table {table.Schema}.orders if it exists", Assert.Single(preview.Steps).Description);
+    }
 }

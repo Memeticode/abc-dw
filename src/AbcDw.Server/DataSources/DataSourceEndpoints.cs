@@ -7,14 +7,18 @@ namespace AbcDw.Server;
 /// <summary>The endpoints for managing data sources and the datasets registered under them.</summary>
 /// <remarks>
 /// <list type="table">
-/// <item><term>GET /data-sources</term><description>Lists the data sources.</description></item>
-/// <item><term>POST /data-sources</term><description>Creates a data source.</description></item>
+/// <item><term>GET /data-sources</term><description>Lists the data sources, each with the IDs of its datasets and the relation each reads.</description></item>
+/// <item><term>POST /data-sources</term><description>Creates a data source, which reads this database or one database on a connection. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}</term><description>Reads a data source and its datasets.</description></item>
+/// <item><term>GET /data-sources/{id}/state</term><description>Reaches the database of a linked source and says whether it answered.</description></item>
 /// <item><term>DELETE /data-sources/{id}</term><description>Drops a data source that has no datasets. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}/relations</term><description>Lists the relations that can be registered under the data source.</description></item>
 /// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/columns</term><description>Reads the columns of such a relation, with the kind each would have.</description></item>
+/// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/rows</term><description>Reads a page of such a relation's rows without registering it, with <c>limit</c>, <c>offset</c>, and <c>sort</c> as for a dataset's rows.</description></item>
+/// <item><term>POST /data-sources/{id}/dataset-batches</term><description>Registers several relations at once, each under its name in lower case and with every column that can be used. All are registered or none. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /data-sources/{id}/datasets</term><description>Registers a relation as a dataset. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}/datasets/{datasetId}</term><description>Reads a dataset, and what no longer agrees with the database.</description></item>
+/// <item><term>GET /data-sources/{id}/datasets/{datasetId}/rows</term><description>Reads a page of the dataset's rows through its view. <c>limit</c> (50 unless given, at most 1000) and <c>offset</c> page through them, and <c>sort</c> orders them, as <c>column</c> or <c>-column</c>, several separated by commas.</description></item>
 /// <item><term>DELETE /data-sources/{id}/datasets/{datasetId}</term><description>Removes a dataset. <c>?preview=true</c> shows what that would do.</description></item>
 /// </list>
 /// <para>
@@ -31,11 +35,15 @@ internal static class DataSourceEndpoints
         sources.MapGet("/", ListAsync);
         sources.MapPost("/", CreateAsync);
         sources.MapGet("/{id}", GetAsync);
+        sources.MapGet("/{id}/state", GetStateAsync);
         sources.MapDelete("/{id}", DropAsync);
         sources.MapGet("/{id}/relations", GetRelationsAsync);
         sources.MapGet("/{id}/relations/{schema}/{name}/columns", GetRelationColumnsAsync);
+        sources.MapGet("/{id}/relations/{schema}/{name}/rows", GetRelationRowsAsync);
+        sources.MapPost("/{id}/dataset-batches", RegisterManyAsync);
         sources.MapPost("/{id}/datasets", RegisterAsync);
         sources.MapGet("/{id}/datasets/{datasetId}", GetDatasetAsync);
+        sources.MapGet("/{id}/datasets/{datasetId}/rows", GetRowsAsync);
         sources.MapDelete("/{id}/datasets/{datasetId}", RemoveAsync);
     }
 
@@ -46,17 +54,56 @@ internal static class DataSourceEndpoints
         var sources = new DataSourceController(sql);
         var context = ApiUser.Context(http);
         var list = await sources.ListAsync(context, cancellationToken);
-        var counts = await sources.CountDatasetsAsync(context, cancellationToken);
+        var datasets = await sources.ListDatasetNamesAsync(context, cancellationToken);
         return Results.Ok(list.Select(source => new DataSourceSummaryDto(
-            source.Id, source.Type, source.Schema, counts.GetValueOrDefault(source.Id))));
+            source.Id,
+            source.Type,
+            source.Schema,
+            source.ConnectionId,
+            source.Database,
+            datasets[source.Id].Count(),
+            datasets[source.Id]
+                .Select(dataset => new DatasetNameDto(dataset.Id, RelationNameDto.From(dataset.BackingRelation)))
+                .ToArray())));
     }
 
     private static async Task<IResult> CreateAsync(
-        CreateDataSourceRequest request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+        CreateDataSourceRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
     {
-        var source = new DataSource { Id = request.Id ?? "" };
-        await new DataSourceController(sql).CreateAsync(source, ApiUser.Context(http), cancellationToken);
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        var source = new DataSource
+        {
+            Id = request.Id ?? "",
+            ConnectionId = string.IsNullOrEmpty(request.ConnectionId) ? null : request.ConnectionId,
+            Database = string.IsNullOrEmpty(request.Database) ? null : request.Database,
+        };
+
+        if (preview == true)
+        {
+            var plan = await sources.PlanCreateAsync(source, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await sources.CreateAsync(source, context, cancellationToken);
         return Results.Created($"{AbcDwApi.BasePath}/data-sources/{source.Id}", DataSourceDto.From(source, []));
+    }
+
+    private static async Task<IResult> GetStateAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        if (await sources.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchSource(id);
+        }
+
+        return Results.Ok(DataSourceStateDto.From(await sources.GetStateAsync(id, context, cancellationToken)));
     }
 
     private static async Task<IResult> GetAsync(
@@ -99,12 +146,12 @@ internal static class DataSourceEndpoints
     {
         var sources = new DataSourceController(sql);
         var context = ApiUser.Context(http);
-        if (await sources.GetAsync(id, context, cancellationToken) is null)
+        if (await sources.GetAsync(id, context, cancellationToken) is not { } source)
         {
             return NoSuchSource(id);
         }
 
-        var relations = await sources.GetRegistrableRelationsAsync(context, cancellationToken);
+        var relations = await sources.GetRegistrableRelationsAsync(source, context, cancellationToken);
         return Results.Ok(relations.Select(RelationDto.From));
     }
 
@@ -113,18 +160,69 @@ internal static class DataSourceEndpoints
     {
         var sources = new DataSourceController(sql);
         var context = ApiUser.Context(http);
-        if (await sources.GetAsync(id, context, cancellationToken) is null)
+        if (await sources.GetAsync(id, context, cancellationToken) is not { } source)
         {
             return NoSuchSource(id);
         }
 
-        var columns = await sources.GetRelationColumnsAsync(new SqlObjectName(schema, name), context, cancellationToken);
+        var columns = await sources.GetRelationColumnsAsync(
+            source, new SqlObjectName(schema, name), context, cancellationToken);
         return columns is null
             ? ApiErrors.NotFound($"There is no table or view {schema}.{name}.")
             : Results.Ok(columns.Select(RelationColumnDto.From));
     }
 
+    private static async Task<IResult> GetRelationRowsAsync(
+        string id,
+        string schema,
+        string name,
+        string? sort,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        if (await sources.GetAsync(id, context, cancellationToken) is not { } source)
+        {
+            return NoSuchSource(id);
+        }
+
+        var (limit, offset) = RowRequests.ReadPage(http.Request);
+        var rows = await sources.GetRelationRowsAsync(
+            source, new SqlObjectName(schema, name), limit, offset, RowRequests.ReadSorts(sort), context, cancellationToken);
+        return rows is null
+            ? ApiErrors.NotFound($"There is no table or view {schema}.{name}.")
+            : Results.Ok(RowSetDto.From(rows));
+    }
+
     // Datasets
+
+    private static async Task<IResult> RegisterManyAsync(
+        string id,
+        RegisterDatasetsRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        if (await sources.GetAsync(id, context, cancellationToken) is not { } source)
+        {
+            return NoSuchSource(id);
+        }
+
+        var relations = (request.Relations ?? []).Select(relation => relation.ToName()).ToArray();
+        if (preview == true)
+        {
+            var plan = await sources.PlanRegisterManyAsync(id, relations, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await sources.RegisterManyAsync(id, relations, context, cancellationToken);
+        return Results.Ok(DataSourceDto.From(source, await sources.ListDatasetsAsync(id, context, cancellationToken)));
+    }
 
     private static async Task<IResult> RegisterAsync(
         string id,
@@ -173,6 +271,22 @@ internal static class DataSourceEndpoints
         }
 
         return Results.Ok(DatasetDto.From(dataset, await sources.GetProblemsAsync(dataset, context, cancellationToken)));
+    }
+
+    private static async Task<IResult> GetRowsAsync(
+        string id, string datasetId, string? sort, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        if (await sources.GetDatasetAsync(id, datasetId, context, cancellationToken) is not { } dataset)
+        {
+            return NoSuchDataset(id, datasetId);
+        }
+
+        var (limit, offset) = RowRequests.ReadPage(http.Request);
+        var rows = await sources.GetRowsAsync(
+            dataset, limit, offset, RowRequests.ReadSorts(sort), context, cancellationToken);
+        return Results.Ok(RowSetDto.From(rows));
     }
 
     private static async Task<IResult> RemoveAsync(

@@ -58,7 +58,7 @@ public abstract partial class SqlDbController
     /// <param name="column">The quoted column name.</param>
     protected virtual string ExactTextSql(string column) => column;
 
-    private async Task<SqlRowSet> GetRowsAsync(GetRowsQuery query, CancellationToken cancellationToken)
+    protected async Task<SqlRowSet> GetRowsAsync(GetRowsQuery query, CancellationToken cancellationToken)
     {
         var sourceLabel = Label(query.Source);
         var catalogColumns = await GetReadableColumnsAsync(query.Source, cancellationToken);

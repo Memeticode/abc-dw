@@ -1,0 +1,206 @@
+import { useQuery } from '@tanstack/react-query'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { ApiError } from '../../api/client'
+import { kindAndSize } from '../../api/dataKinds'
+import {
+  dataSourceKeys,
+  getDataSource,
+  getRelationColumns,
+  getRelationRows,
+  relationText,
+  type DataSource,
+  type RelationName,
+} from '../../api/dataSources'
+import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
+import { ChevronLeftIcon, PlusIcon } from '../../components/icons'
+import { PagedRows } from './PagedRows'
+
+const tabs = [
+  { id: 'rows', label: 'Rows' },
+  { id: 'columns', label: 'Columns' },
+] as const
+
+/**
+ * A table or view that a source could read and that is not registered: what is in it, as it
+ * is now, and a way to register it. Opening another one starts this view afresh.
+ */
+export function RelationPreview() {
+  const { sourceId = '', schema = '', name = '' } = useParams()
+  return <Preview key={`${sourceId}/${schema}/${name}`} sourceId={sourceId} relation={{ schema, name }} />
+}
+
+function Preview({ sourceId, relation }: { sourceId: string; relation: RelationName }) {
+  const source = useQuery({ queryKey: dataSourceKeys.definition(sourceId), queryFn: () => getDataSource(sourceId) })
+
+  if (source.isPending) {
+    return <Loading label="Loading the source…" />
+  }
+
+  if (source.isError) {
+    return source.error instanceof ApiError && source.error.status === 404 ? (
+      <EmptyState title="There is no such source">
+        Nothing is called <strong className="mono">{sourceId}</strong>. It may have been deleted.
+      </EmptyState>
+    ) : (
+      <div className="pad">
+        <ErrorNote error={source.error} onRetry={() => source.refetch()} />
+      </div>
+    )
+  }
+
+  return <Loaded source={source.data} relation={relation} />
+}
+
+function Loaded({ source, relation }: { source: DataSource; relation: RelationName }) {
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'rows'
+  const sourcePath = `/data-sources/sources/${encodeURIComponent(source.id)}`
+  const text = relationText(relation)
+
+  // The same table or view can be registered more than once, under different IDs.
+  const reading = source.datasets.filter((dataset) => relationText(dataset.backingRelation) === text)
+
+  return (
+    <div className="detail">
+      <header className="detail-header">
+        <div>
+          <Link className="back-link" to={sourcePath}>
+            <ChevronLeftIcon />
+            {source.id}
+          </Link>
+          <div className="detail-title">
+            <h2 className="mono">{text}</h2>
+            {reading.length === 0 ? <span className="badge">Not registered</span> : <span className="badge ok">Registered</span>}
+          </div>
+          <p className="muted">
+            {source.connectionId === null ? (
+              'a table or view of this database'
+            ) : (
+              <>
+                a table or view of the database <span className="mono">{source.database}</span>, through connection{' '}
+                <Link className="mono" to={`/data-sources/connections/${encodeURIComponent(source.connectionId)}`}>
+                  {source.connectionId}
+                </Link>
+              </>
+            )}{' '}
+            · shown as it is now, and nothing is kept
+            {reading.length > 0 && (
+              <>
+                {' '}
+                · read by{' '}
+                {reading.map((dataset, index) => (
+                  <span key={dataset.id}>
+                    {index > 0 && ', '}
+                    <Link className="mono" to={`${sourcePath}/datasets/${encodeURIComponent(dataset.id)}`}>
+                      {dataset.id}
+                    </Link>
+                  </span>
+                ))}
+              </>
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="button primary"
+          onClick={() => navigate(sourcePath, { state: { register: relation } })}
+        >
+          <PlusIcon />
+          Register as dataset
+        </button>
+      </header>
+
+      <nav className="tabs" aria-label="Views of the table or view">
+        {tabs.map((candidate) => (
+          <Link
+            key={candidate.id}
+            to={{ search: candidate.id === 'rows' ? '' : `?tab=${candidate.id}` }}
+            className={candidate.id === tab ? 'active' : undefined}
+            aria-current={candidate.id === tab ? 'page' : undefined}
+          >
+            {candidate.label}
+          </Link>
+        ))}
+      </nav>
+
+      {tab === 'rows' && (
+        <PagedRows
+          keyOf={(request) => dataSourceKeys.relationRows(source.id, relation, request)}
+          read={(request) => getRelationRows(source.id, relation, request)}
+          empty={
+            <EmptyState title="It has no rows">
+              <span className="mono">{text}</span> holds none at the moment.
+            </EmptyState>
+          }
+        />
+      )}
+      {tab === 'columns' && <Columns source={source} relation={relation} />}
+    </div>
+  )
+}
+
+/** The columns the table or view has now, each with the kind of value it would have in a dataset. */
+function Columns({ source, relation }: { source: DataSource; relation: RelationName }) {
+  const columns = useQuery({
+    queryKey: dataSourceKeys.relationColumns(source.id, relation),
+    queryFn: () => getRelationColumns(source.id, relation),
+    staleTime: 0,
+  })
+
+  return (
+    <div className="detail-body">
+      {columns.isPending ? (
+        <Loading label="Reading its columns…" />
+      ) : columns.isError ? (
+        <ErrorNote error={columns.error} onRetry={() => columns.refetch()} />
+      ) : (
+        <>
+          <div className="panel">
+            <table className="grid plain">
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <span className="th-label">Column</span>
+                  </th>
+                  <th scope="col">
+                    <span className="th-label">Type there</span>
+                  </th>
+                  <th scope="col">
+                    <span className="th-label">Kind of value</span>
+                  </th>
+                  <th scope="col">
+                    <span className="th-label">Allows null</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {columns.data.map((column) => (
+                  <tr key={column.name}>
+                    <td className="mono">{column.name}</td>
+                    <td className="mono muted">{column.typeName}</td>
+                    {column.dataKind === null ? (
+                      <td colSpan={2} className="muted">
+                        Cannot be part of a dataset. {column.unusable}
+                      </td>
+                    ) : (
+                      <>
+                        <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
+                        <td>{column.isNullable ? 'Yes' : 'No'}</td>
+                      </>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted detail-note">
+            A column that cannot be part of a dataset is not among the rows shown here either. Registering
+            fixes the columns a dataset has and the kind of value of each, whatever happens to this table or
+            view later.
+          </p>
+        </>
+      )}
+    </div>
+  )
+}

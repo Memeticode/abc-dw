@@ -32,9 +32,6 @@ namespace AbcDw.Server;
 /// </remarks>
 internal static class ReferenceEndpoints
 {
-    /// <summary>How many rows a page has when the request does not say.</summary>
-    public const int DefaultLimit = 50;
-
     public static void MapReferenceEndpoints(this IEndpointRouteBuilder api)
     {
         var references = api.MapGroup("/references");
@@ -171,11 +168,11 @@ internal static class ReferenceEndpoints
             return NoSuchReference(id);
         }
 
-        var (limit, offset) = ReadPage(http.Request);
+        var (limit, offset) = RowRequests.ReadPage(http.Request);
         var query = new GetRowsQuery(reference.Table, limit, offset)
         {
             Filters = (filter ?? []).Select(text => ReadFilter(reference, text)).ToArray(),
-            Sorts = ReadSorts(sort),
+            Sorts = RowRequests.ReadSorts(sort),
         };
         return Results.Ok(RowSetDto.From(await sql.QueryAsync(query, context, cancellationToken)));
     }
@@ -267,7 +264,7 @@ internal static class ReferenceEndpoints
             return NoSuchReference(id);
         }
 
-        var (limit, offset) = ReadPage(http.Request);
+        var (limit, offset) = RowRequests.ReadPage(http.Request);
         var values = (key ?? []).Select(text =>
         {
             var (column, value) = SplitOnce(text, "key", "column:value");
@@ -288,7 +285,7 @@ internal static class ReferenceEndpoints
             return NoSuchReference(id);
         }
 
-        var (limit, offset) = ReadPage(http.Request);
+        var (limit, offset) = RowRequests.ReadPage(http.Request);
         var changes = await references.GetChangesAsync(id, limit, offset, newestFirst: true, context, cancellationToken);
         return Results.Ok(RowSetDto.From(changes));
     }
@@ -300,30 +297,6 @@ internal static class ReferenceEndpoints
     private static SqlColumn ColumnOf(ReferenceData reference, string name) =>
         reference.Columns.FirstOrDefault(column => column.Name.Name == name)
         ?? throw new ArgumentException($"Reference '{reference.Id}' has no column named '{name}'.");
-
-    private static (int Limit, int Offset) ReadPage(HttpRequest request) =>
-        (ReadWholeNumber(request, "limit", DefaultLimit), ReadWholeNumber(request, "offset", 0));
-
-    private static int ReadWholeNumber(HttpRequest request, string name, int whenMissing)
-    {
-        var text = request.Query[name].ToString();
-        if (text.Length == 0)
-        {
-            return whenMissing;
-        }
-
-        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
-            ? number
-            : throw new ArgumentException($"'{name}' must be a whole number, but it is '{text}'.");
-    }
-
-    /// <summary>Reads a sort such as <c>label,-rank</c>.</summary>
-    private static SqlSort[] ReadSorts(string? sort) => (sort ?? "")
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Select(part => part.StartsWith('-')
-            ? new SqlSort(new SqlColumnName(part[1..]), Descending: true)
-            : new SqlSort(new SqlColumnName(part)))
-        .ToArray();
 
     /// <summary>Reads a filter such as <c>label:Contains:nor</c> or <c>rank:IsNull</c>.</summary>
     private static SqlFilter ReadFilter(ReferenceData reference, string text)

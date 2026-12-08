@@ -7,18 +7,30 @@ namespace AbcDw;
 /// under it is a view in the source's own schema, which is what a transformation names.
 /// </summary>
 /// <remarks>
+/// <para>
+/// A source reads either this database, or one database on another server through a
+/// <see cref="DataConnection"/>. A source of the second kind is a linked source. It has a
+/// link of its own to its database, which gets its login from the connection's link, and a
+/// second schema that holds one linked table for each of its datasets.
+/// </para>
+/// <para>
 /// <see cref="DataSourceController"/> creates and drops data sources, and registers and
 /// removes their datasets. What a source and its datasets are is recorded in the
 /// <c>data_source_registry</c> schema.
+/// </para>
 /// </remarks>
 public sealed class DataSource
 {
     /// <summary>What the name of every data source's schema starts with.</summary>
     public const string SchemaPrefix = "source_";
 
+    /// <summary>What the name of the schema that holds a linked source's linked tables starts with.</summary>
+    public const string LinkedSchemaPrefix = "remote_";
+
     /// <summary>
     /// The longest data source ID allowed. PostgreSQL limits names to 63 characters, and the
-    /// name of the source's schema adds the 7 of <see cref="SchemaPrefix"/>.
+    /// names of the source's schemas add the 7 of <see cref="SchemaPrefix"/> or of
+    /// <see cref="LinkedSchemaPrefix"/>.
     /// </summary>
     public const int MaxIdLength = 56;
 
@@ -35,17 +47,45 @@ public sealed class DataSource
     /// </summary>
     public required string Id { get; init; }
 
+    /// <summary>
+    /// The ID of the connection the source is read through, or null when it reads this database.
+    /// </summary>
+    public string? ConnectionId { get; init; }
+
+    /// <summary>
+    /// The database on the connection's server that the source reads, or null when it reads
+    /// this database.
+    /// </summary>
+    public string? Database { get; init; }
+
     /// <summary>How the data of the source is reached.</summary>
-    public DataSourceType Type { get; init; } = DataSourceType.ExistingRelations;
+    public DataSourceType Type => ConnectionId is null ? DataSourceType.ExistingRelations : DataSourceType.LinkedDatabase;
 
     /// <summary>The schema that holds the view of each of the source's datasets.</summary>
     public string Schema => SchemaOf(Id);
 
+    /// <summary>
+    /// The schema that holds the linked table of each dataset of a linked source. The views in
+    /// <see cref="Schema"/> read those tables.
+    /// </summary>
+    public string LinkedSchema => LinkedSchemaPrefix + Id;
+
+    /// <summary>The name of the link a linked source reads its database through.</summary>
+    public string Link => LinkOf(Id);
+
     /// <summary>The schema of the data source with the given ID.</summary>
     public static string SchemaOf(string id) => SchemaPrefix + id;
 
+    /// <summary>The name of the link of the linked source with the given ID.</summary>
+    public static string LinkOf(string id) => SchemaPrefix + id;
+
+    /// <summary>The linked table through which a dataset of this source is read.</summary>
+    public SqlObjectName LinkedTableOf(string datasetId) => new(LinkedSchema, datasetId);
+
     /// <summary>Whether a schema is one that belongs to a data source, going by its name.</summary>
-    public static bool IsSourceSchema(string schema) => schema.StartsWith(SchemaPrefix, StringComparison.OrdinalIgnoreCase);
+    public static bool IsSourceSchema(string schema) =>
+        schema.StartsWith(SchemaPrefix, StringComparison.OrdinalIgnoreCase)
+        || schema.StartsWith(LinkedSchemaPrefix, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Checks that an ID can name a data source.</summary>
     /// <exception cref="ArgumentException">The ID breaks a rule listed on <see cref="Id"/>.</exception>
@@ -58,6 +98,47 @@ public sealed class DataSource
                 "or underscore, and contain only lower-case ASCII letters, digits, and underscores.");
         }
     }
+
+    /// <summary>Checks that the data source can be created.</summary>
+    /// <exception cref="ArgumentException">
+    /// An ID is not valid, or a database is named without a connection, or a connection without a database.
+    /// </exception>
+    public void Check()
+    {
+        CheckId(Id);
+        if (ConnectionId is null)
+        {
+            if (Database is not null)
+            {
+                throw new ArgumentException(
+                    $"Data source '{Id}' names the database '{Database}' and no connection to reach it through.");
+            }
+
+            return;
+        }
+
+        DataConnection.CheckId(ConnectionId);
+        if (string.IsNullOrEmpty(Database))
+        {
+            throw new ArgumentException(
+                $"Data source '{Id}' does not say which database on connection '{ConnectionId}' it reads.");
+        }
+    }
+}
+
+/// <summary>What a data source looks like at the moment it was asked.</summary>
+/// <param name="Error">
+/// Why the database of a linked source was not reached, or null when it was, and for a source
+/// that reads this database.
+/// </param>
+/// <param name="Problems">
+/// What no longer agrees between a linked source as it was recorded and its link in the
+/// database, in words. Empty when they agree.
+/// </param>
+public sealed record DataSourceState(string? Error, IReadOnlyList<string> Problems)
+{
+    /// <summary>True when the source's database answered.</summary>
+    public bool Reached => Error is null;
 }
 
 /// <summary>The ways the data of a data source is reached.</summary>
@@ -69,4 +150,10 @@ public enum DataSourceType
     /// got there, or where they are fetched from, stays with whoever set that up.
     /// </summary>
     ExistingRelations,
+
+    /// <summary>
+    /// The tables and views of one database on another server, read where they are through a
+    /// connection. Registering one creates a linked table and a view over it, and copies nothing.
+    /// </summary>
+    LinkedDatabase,
 }

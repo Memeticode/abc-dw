@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Outlet } from 'react-router'
 import { isNotSetUp } from '../../api/client'
 import { listReferences, queryKeys } from '../../api/references'
+import { Split } from '../../components/Split'
 import { DatabaseNotSetUp } from '../../shell/DatabaseNotSetUp'
 import { FeatureHeader } from '../../shell/FeatureHeader'
 import { ReferenceList } from './ReferenceList'
@@ -23,12 +24,9 @@ export function ReferenceDataPage() {
       {isNotSetUp(references.error) ? (
         <DatabaseNotSetUp error={references.error} />
       ) : (
-        <div className="split">
-          <ReferenceList />
-          <section className="split-main">
-            <Outlet />
-          </section>
-        </div>
+        <Split list={<ReferenceList />}>
+          <Outlet />
+        </Split>
       )}
     </div>
   )

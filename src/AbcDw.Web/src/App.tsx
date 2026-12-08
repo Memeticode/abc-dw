@@ -5,14 +5,9 @@ import { EmptyState } from './components/Feedback'
 import { AdministrationPage } from './features/administration/AdministrationPage'
 import { ConnectionDetail, ThisDatabaseConnection } from './features/dataSources/ConnectionDetail'
 import { DataSourceDetail } from './features/dataSources/DataSourceDetail'
-import {
-  ConnectionsHome,
-  ConnectionsTab,
-  DataSourcesPage,
-  SourcesHome,
-  SourcesTab,
-} from './features/dataSources/DataSourcesPage'
+import { DataSourcesHome, DataSourcesPage } from './features/dataSources/DataSourcesPage'
 import { DatasetDetail } from './features/dataSources/DatasetDetail'
+import { RelationPreview } from './features/dataSources/RelationPreview'
 import { DataTransformationPage } from './features/dataTransformation/DataTransformationPage'
 import { OntologyPage } from './features/ontology/OntologyPage'
 import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
@@ -47,17 +42,15 @@ export function App() {
               <Route path="administration" element={<AdministrationPage />} />
               <Route path="ontology" element={<OntologyPage />} />
               <Route path="data-sources" element={<DataSourcesPage />}>
-                <Route index element={<Navigate to="connections" replace />} />
-                <Route path="sources" element={<SourcesTab />}>
-                  <Route index element={<SourcesHome />} />
-                  <Route path=":sourceId" element={<DataSourceDetail />} />
-                  <Route path=":sourceId/datasets/:datasetId" element={<DatasetDetail />} />
-                </Route>
-                <Route path="connections" element={<ConnectionsTab />}>
-                  <Route index element={<ConnectionsHome />} />
-                  <Route path="this-database" element={<ThisDatabaseConnection />} />
-                  <Route path=":connectionId" element={<ConnectionDetail />} />
-                </Route>
+                <Route index element={<DataSourcesHome />} />
+                {/* The two lists these addresses once opened are now one tree. */}
+                <Route path="sources" element={<Navigate to="/data-sources" replace />} />
+                <Route path="connections" element={<Navigate to="/data-sources" replace />} />
+                <Route path="sources/:sourceId" element={<DataSourceDetail />} />
+                <Route path="sources/:sourceId/datasets/:datasetId" element={<DatasetDetail />} />
+                <Route path="sources/:sourceId/relations/:schema/:name" element={<RelationPreview />} />
+                <Route path="connections/this-database" element={<ThisDatabaseConnection />} />
+                <Route path="connections/:connectionId" element={<ConnectionDetail />} />
               </Route>
               <Route path="data-transformation" element={<DataTransformationPage />} />
               <Route path="reference-data" element={<ReferenceDataPage />}>

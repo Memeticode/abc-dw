@@ -370,19 +370,26 @@ a {
   font-size: 13px;
 }
 
-/* Names in columns, such as the databases a connection can see. */
-.name-list {
-  margin: 0;
+/* The databases of a connection's server: the name, the sources that read it, and a way to add one. */
+.database-list {
+  margin: 0 0 12px;
   padding: 0;
-  columns: 220px;
-  column-gap: 24px;
   font-size: 13px;
   list-style: none;
 }
 
-.name-list li {
-  padding: 2px 0;
+.database-list li {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 2fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
+}
+
+.database-list li:last-child {
+  border-bottom: none;
 }
 
 /* The kinds of connection: the last cell holds the state and, beside it, what can be done about it. */
@@ -464,11 +471,54 @@ a {
 
 /* A feature with a list on the left and the chosen item beside it. */
 
+/*
+ * The list takes the width the user dragged it to, or its usual width when they have not. It
+ * is held to six tenths of the whole, so a width chosen on a wide window still leaves room.
+ */
+
 .split {
+  --list-width: 260px;
+  --list-shown: min(var(--list-width), 60%);
+  position: relative;
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: var(--list-shown) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
+}
+
+/* The edge between the list and what is open: wider than it looks, so it is easy to catch. */
+.split-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--list-shown);
+  z-index: 1;
+  width: 9px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.split-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 3px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.split-handle:hover::after,
+.split-handle:focus-visible::after,
+.split-handle.dragging::after {
+  opacity: 1;
+}
+
+.split-handle:focus-visible {
+  outline: none;
 }
 
 .split-main {
@@ -560,6 +610,171 @@ a {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+
+/*
+ * The tree of connections, sources, and datasets. A row is a control that opens its branch,
+ * an icon, the link to what the row stands for, and what can be added under it. What is not
+ * registered yet is grey and is registered with the control at its end.
+ */
+.tree {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px 8px;
+  overflow: auto;
+  list-style: none;
+}
+
+.tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: calc(var(--level, 0) * 16px);
+  border-radius: var(--radius);
+}
+
+.tree-row:hover {
+  background: var(--surface-raised);
+}
+
+.tree-row:has(.tree-link.active) {
+  background: var(--accent-soft);
+}
+
+.tree-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+}
+
+button.tree-toggle {
+  cursor: pointer;
+}
+
+button.tree-toggle:hover {
+  color: var(--text);
+}
+
+.tree-toggle .icon {
+  transition: transform 0.12s ease;
+}
+
+.tree-toggle.open .icon {
+  transform: rotate(90deg);
+}
+
+.tree-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.tree-link {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 6px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.tree-link.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tree-row:has(.tree-link.active) .tree-icon {
+  color: var(--accent);
+}
+
+.tree-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-name.plain {
+  font-family: var(--font);
+}
+
+.tree-meta {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.tree-meta.danger {
+  color: var(--danger);
+}
+
+/* What is on a server and not registered: grey, with a fainter icon. */
+.tree-link.unregistered {
+  color: var(--muted);
+}
+
+.tree-row:has(.unregistered) .tree-icon {
+  opacity: 0.55;
+}
+
+/* The control that adds under a row is shown when the row is pointed at or the control has
+   the keyboard. On a row that is not registered it is always shown, because it is the point. */
+.tree-add {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+}
+
+.tree-row:hover .tree-add,
+.tree-add:focus-visible,
+.tree-row:has(.unregistered) .tree-add {
+  opacity: 1;
+}
+
+.tree-note {
+  padding: 4px 6px 4px calc(var(--level, 0) * 16px + 26px);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.tree-legend {
+  flex: none;
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tree-legend .icon {
+  vertical-align: -3px;
 }
 
 /* An item that is words and not an ID, and a remark among the items. */
@@ -742,6 +957,12 @@ a {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+}
+
+/* A note above a tab's content, such as a warning about what the tab shows. */
+.tab-note {
+  flex: none;
+  margin: 12px 20px 0;
 }
 
 /* While a tab has nothing to show yet, its message fills the space, so what is below stays put. */
@@ -1379,6 +1600,16 @@ textarea:disabled {
   width: 100%;
 }
 
+/* A row that names a group of the rows under it, such as the schema of the tables. */
+.column-choices tr.group th {
+  width: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 /* The engine's name for a type is one word, which reads badly when it is broken. */
 .column-choices td:nth-child(3) {
   overflow-wrap: normal;
@@ -1688,6 +1919,6 @@ textarea:disabled {
 
 @media (max-width: 900px) {
   .split {
-    grid-template-columns: 200px minmax(0, 1fr);
+    --list-width: 200px;
   }
 }

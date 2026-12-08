@@ -15,6 +15,11 @@ namespace AbcDw;
 /// how the rows got there, or where they are fetched from, stays with whoever set that up.
 /// </para>
 /// <para>
+/// A linked source reads a database on another server. It has a link of its own, made from
+/// its connection's link, and each of its datasets has a linked table that the dataset's view
+/// reads. All of that is made and removed in the same batches.
+/// </para>
+/// <para>
 /// The registry's own tables are not created here. They are created when the database is set
 /// up, and every method fails with <see cref="DatabaseNotSetUpException"/> until then.
 /// </para>
@@ -33,7 +38,10 @@ public sealed class DataSourceController(ISqlDbController sql)
     {
         await RequireRegistryAsync(context, cancellationToken);
         var rows = await ReadAllAsync(DataSourceRegistry.Sources, [], [], context, cancellationToken);
-        return rows.Select(DataSourceRegistry.ToSource).OrderBy(source => source.Id, StringComparer.Ordinal).ToArray();
+        var databases = await ReadAllAsync(DataSourceRegistry.SourceDatabases, [], [], context, cancellationToken);
+        return DataSourceRegistry.ToSources(rows, databases)
+            .OrderBy(source => source.Id, StringComparer.Ordinal)
+            .ToArray();
     }
 
     /// <summary>Reads a data source, or null when there is none of that ID.</summary>
@@ -44,13 +52,24 @@ public sealed class DataSourceController(ISqlDbController sql)
         await RequireRegistryAsync(context, cancellationToken);
         var rows = await ReadAllAsync(
             DataSourceRegistry.Sources, DataSourceRegistry.SourceIs(id), [], context, cancellationToken);
-        return rows.Count == 0 ? null : DataSourceRegistry.ToSource(rows[0]);
+        var databases = await ReadAllAsync(
+            DataSourceRegistry.SourceDatabases, DataSourceRegistry.OfSource(id), [], context, cancellationToken);
+        return DataSourceRegistry.ToSources(rows, databases).FirstOrDefault();
     }
 
-    /// <summary>Records a data source. Its schema is created with its first dataset.</summary>
-    /// <exception cref="ArgumentException">The ID breaks a rule listed on <see cref="DataSource.Id"/>.</exception>
+    /// <summary>
+    /// Records a data source. Its schema is created with its first dataset. A linked source
+    /// also gets its link, to its database on the server of its connection, with the login
+    /// and password the connection has. The server is not asked anything, so a source whose
+    /// database does not answer is made all the same.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The ID breaks a rule listed on <see cref="DataSource.Id"/>, or what the source says of
+    /// its connection and database breaks a rule.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// There is a data source of that ID already, or a schema of the name its schema would have.
+    /// There is a data source of that ID already, or a schema or link of a name that would be
+    /// its own, or its connection does not exist.
     /// </exception>
     public async Task CreateAsync(
         DataSource source, SqlContext? context = null, CancellationToken cancellationToken = default) =>
@@ -60,6 +79,7 @@ public sealed class DataSourceController(ISqlDbController sql)
     public async Task<BatchCommand> PlanCreateAsync(
         DataSource source, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        source.Check();
         if (await GetAsync(source.Id, context, cancellationToken) is not null)
         {
             throw new InvalidOperationException($"Data source '{source.Id}' already exists.");
@@ -67,17 +87,45 @@ public sealed class DataSourceController(ISqlDbController sql)
 
         // A schema that is there already is someone else's. What it holds would get mixed up
         // with the datasets, and would be in the way when the source is dropped.
-        if (await sql.QueryAsync(new SchemaExistsQuery(source.Schema), context, cancellationToken))
+        string[] schemas = source.ConnectionId is null ? [source.Schema] : [source.Schema, source.LinkedSchema];
+        foreach (var schema in schemas)
         {
-            throw new InvalidOperationException(
-                $"Data source '{source.Id}' cannot be created because schema {source.Schema}, which would be " +
-                "its own, already exists.");
+            if (await sql.QueryAsync(new SchemaExistsQuery(schema), context, cancellationToken))
+            {
+                throw new InvalidOperationException(
+                    $"Data source '{source.Id}' cannot be created because schema {schema}, which would be " +
+                    "its own, already exists.");
+            }
         }
 
-        return new BatchCommand([DataSourceRegistry.Insert(source, context)]);
+        if (source.ConnectionId is null)
+        {
+            return new BatchCommand([.. DataSourceRegistry.Insert(source, context)]);
+        }
+
+        var connection = await GetConnectionAsync(source.ConnectionId, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Connection '{source.ConnectionId}' does not exist.");
+        SqlLinkRules.Check(LinkOf(source, connection));
+
+        // A link that is there already is someone else's, and is not taken over.
+        if (await sql.QueryAsync(new GetLinkQuery(source.Link), context, cancellationToken) is not null)
+        {
+            throw new InvalidOperationException(
+                $"Data source '{source.Id}' cannot be created because the database already has a link named " +
+                $"{source.Link}.");
+        }
+
+        return new BatchCommand(
+        [
+            .. DataSourceRegistry.Insert(source, context),
+            new CopyLinkCommand(connection.Link, source.Link, source.Database!),
+        ]);
     }
 
-    /// <summary>Drops a data source and its schema. Its datasets are removed first, one by one.</summary>
+    /// <summary>
+    /// Drops a data source and its schema, and the link of a linked source. Its datasets are
+    /// removed first, one by one.
+    /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The data source does not exist, it still has datasets, or its schema holds something
     /// that is not one of its datasets.
@@ -100,32 +148,92 @@ public sealed class DataSourceController(ISqlDbController sql)
                 "Remove them first.");
         }
 
-        return new BatchCommand([new DropSchemaCommand(source.Schema), DataSourceRegistry.DeleteSource(id)]);
+        ISqlCommand[] linked = source.ConnectionId is null
+            ? []
+            : [new DropSchemaCommand(source.LinkedSchema), new DropLinkCommand(source.Link)];
+        return new BatchCommand(
+            [new DropSchemaCommand(source.Schema), .. linked, .. DataSourceRegistry.DeleteSource(id)]);
+    }
+
+    /// <summary>
+    /// Reaches the database of a linked source and reports whether it answered, and compares
+    /// the source's link with where its connection goes. Nothing is changed. A source that
+    /// reads this database has nothing to reach and nothing to compare.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The data source does not exist.</exception>
+    public async Task<DataSourceState> GetStateAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var source = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Data source '{id}' does not exist.");
+        if (source.ConnectionId is null)
+        {
+            return new DataSourceState(null, []);
+        }
+
+        var link = await sql.QueryAsync(new GetLinkQuery(source.Link), context, cancellationToken);
+        if (link is null)
+        {
+            return new DataSourceState(
+                "The database could not be tried, because the source's link is missing.",
+                [$"Its link, {source.Link}, is missing from the database."]);
+        }
+
+        var problems = new List<string>();
+        if (await GetConnectionAsync(source.ConnectionId, context, cancellationToken) is { } connection
+            && LinkOf(source, connection) is var expected
+            && link != expected)
+        {
+            problems.Add(
+                $"Its link goes to {DataConnection.Describe(link)}. Its connection, '{connection.Id}', says " +
+                $"{DataConnection.Describe(expected)}.");
+        }
+
+        var test = await sql.QueryAsync(new TestLinkQuery(source.Link), context, cancellationToken);
+        return new DataSourceState(test.Error, problems);
     }
 
     // What can be registered
 
     /// <summary>
-    /// The relations in the database that can be registered as a dataset: everything rows can
-    /// be read from, apart from what is in a schema AbcDw keeps for itself.
+    /// The relations that can be registered as a dataset of a source: everything rows can be
+    /// read from. For a source that reads this database, that is what the database holds
+    /// apart from the schemas AbcDw keeps for itself. For a linked source, it is what its
+    /// database on the other server holds.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The database of a linked source could not be read.</exception>
     public async Task<IReadOnlyList<SqlRelation>> GetRegistrableRelationsAsync(
-        SqlContext? context = null, CancellationToken cancellationToken = default)
+        DataSource source, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        if (source.ConnectionId is not null)
+        {
+            return await sql.QueryAsync(new GetLinkRelationsQuery(source.Link), context, cancellationToken);
+        }
+
         var relations = await sql.QueryAsync(new GetRelationsQuery(), context, cancellationToken);
         return relations.Where(relation => !IsKeptByAbcDw(relation.Name.Schema)).ToArray();
     }
 
     /// <summary>
-    /// Reads the columns of a relation that can be registered, with the data kind each would
-    /// have in a dataset, or why it cannot be part of one. The answer is null when there is no
-    /// such relation.
+    /// Reads the columns of a relation that can be registered under a source, with the data
+    /// kind each would have in a dataset, or why it cannot be part of one. The answer is null
+    /// when there is no such relation.
     /// </summary>
-    /// <exception cref="ArgumentException">The relation is in a schema AbcDw keeps for itself.</exception>
-    /// <exception cref="InvalidOperationException">The relation is there and cannot be read.</exception>
+    /// <exception cref="ArgumentException">
+    /// The source reads this database, and the relation is in a schema AbcDw keeps for itself.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The relation is there and cannot be read, or the database of a linked source could not be read.
+    /// </exception>
     public async Task<IReadOnlyList<SqlRelationColumn>?> GetRelationColumnsAsync(
-        SqlObjectName relation, SqlContext? context = null, CancellationToken cancellationToken = default)
+        DataSource source, SqlObjectName relation, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        if (source.ConnectionId is not null)
+        {
+            return await sql.QueryAsync(
+                new GetLinkRelationColumnsQuery(source.Link, relation), context, cancellationToken);
+        }
+
         if (IsKeptByAbcDw(relation.Schema))
         {
             throw new ArgumentException(
@@ -133,6 +241,86 @@ public sealed class DataSourceController(ISqlDbController sql)
         }
 
         return await sql.QueryAsync(new GetRelationColumnsQuery(relation), context, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads one page of the rows of a relation that can be registered under a source, as it
+    /// is now, without registering it. The answer has the columns that could be part of a
+    /// dataset, and is null when there is no such relation. Nothing is kept: for a linked
+    /// source the rows are fetched from the other server and no linked table is left.
+    /// </summary>
+    /// <param name="source">The source the relation would be registered under.</param>
+    /// <param name="relation">The relation.</param>
+    /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
+    /// <param name="offset">How many rows to skip before the first one returned.</param>
+    /// <param name="sorts">The order of the rows. When none is given, the first column that can be sorted by.</param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="ArgumentException">
+    /// The source reads this database and the relation is in a schema AbcDw keeps for itself,
+    /// or a column to sort by is not one that can be read.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The relation has no column that can be used, or its rows could not be read, with the reason.
+    /// </exception>
+    public async Task<SqlRowSet?> GetRelationRowsAsync(
+        DataSource source,
+        SqlObjectName relation,
+        int limit,
+        int offset = 0,
+        IReadOnlyList<SqlSort>? sorts = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (source.ConnectionId is not null)
+        {
+            return await sql.QueryAsync(
+                new GetLinkRowsQuery(source.Link, relation, limit, offset) { Sorts = sorts ?? [] },
+                context,
+                cancellationToken);
+        }
+
+        var available = await GetRelationColumnsAsync(source, relation, context, cancellationToken);
+        if (available is null)
+        {
+            return null;
+        }
+
+        var usable = available.Where(column => column.Column is not null).Select(column => column.Column!).ToArray();
+        if (usable.Length == 0)
+        {
+            throw new InvalidOperationException($"{Label(relation)} has no column that can be read here.");
+        }
+
+        foreach (var sort in sorts ?? [])
+        {
+            if (usable.All(column => column.Name != sort.Column))
+            {
+                throw new ArgumentException(
+                    $"{Label(relation)} has no column named '{sort.Column.Name}' that can be read here.");
+            }
+        }
+
+        var query = new GetRowsQuery(relation, limit, offset)
+        {
+            Columns = usable.Select(column => column.Name).ToArray(),
+            Sorts = sorts is { Count: > 0 }
+                ? sorts
+                : usable
+                    .Where(column => column.DataKind is not (SqlDataKind.JSON or SqlDataKind.Binary))
+                    .Take(1)
+                    .Select(column => new SqlSort(column.Name))
+                    .ToArray(),
+        };
+
+        try
+        {
+            return await sql.QueryAsync(query, context, cancellationToken);
+        }
+        catch (System.Data.Common.DbException refused)
+        {
+            throw new InvalidOperationException($"The rows of {Label(relation)} could not be read. {refused.Message}");
+        }
     }
 
     // Datasets
@@ -158,15 +346,20 @@ public sealed class DataSourceController(ISqlDbController sql)
             .ToArray();
     }
 
-    /// <summary>How many datasets each data source has. A data source with none is not in the answer.</summary>
-    public async Task<IReadOnlyDictionary<string, int>> CountDatasetsAsync(
+    /// <summary>
+    /// Every dataset there is, by the data source it belongs to, without its columns: its ID
+    /// and the relation it reads. The datasets of each source are in order of their IDs. A data
+    /// source with none has none in the answer.
+    /// </summary>
+    public async Task<ILookup<string, SourceDatasetName>> ListDatasetNamesAsync(
         SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         await RequireRegistryAsync(context, cancellationToken);
         var datasets = await ReadAllAsync(DataSourceRegistry.Datasets, [], [], context, cancellationToken);
         return datasets
-            .GroupBy(row => DataSourceRegistry.KeyOf(row).SourceId)
-            .ToDictionary(group => group.Key, group => group.Count());
+            .Select(DataSourceRegistry.ToDatasetName)
+            .OrderBy(dataset => dataset.Id, StringComparer.Ordinal)
+            .ToLookup(dataset => dataset.SourceId);
     }
 
     /// <summary>Reads a dataset as it was registered, or null when there is none of that ID.</summary>
@@ -193,8 +386,11 @@ public sealed class DataSourceController(ISqlDbController sql)
     }
 
     /// <summary>
-    /// Registers a relation that is already in the database as a dataset: records it, and
-    /// creates the view that transformations read. No rows are copied.
+    /// Registers a relation as a dataset: records it, and creates the view that
+    /// transformations read. No rows are copied. Under a source that reads this database the
+    /// relation is one that is already in it, and the view reads it as it is. Under a linked
+    /// source the relation is in the source's database on the other server: a linked table
+    /// is created for it, with the types the columns have there, and the view reads that.
     /// </summary>
     /// <param name="sourceId">The ID of the data source the dataset is to belong to.</param>
     /// <param name="id">The ID of the dataset, which is also the name of its view.</param>
@@ -211,7 +407,11 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The data source does not exist, the dataset is registered already, there is no such
-    /// relation, or something else has the name the view would have.
+    /// relation, something else has the name the view or the linked table would have, or the
+    /// database of a linked source could not be read.
+    /// </exception>
+    /// <exception cref="SqlBatchException">
+    /// The login of a linked source's connection may not read the relation.
     /// </exception>
     public async Task RegisterAsync(
         string sourceId,
@@ -242,14 +442,17 @@ public sealed class DataSourceController(ISqlDbController sql)
             throw new InvalidOperationException($"Dataset '{id}' of data source '{sourceId}' is already registered.");
         }
 
-        var available = await GetRelationColumnsAsync(backingRelation, context, cancellationToken)
-            ?? throw new InvalidOperationException($"There is no table or view {Label(backingRelation)} to register.");
+        var available = await GetRelationColumnsAsync(source, backingRelation, context, cancellationToken)
+            ?? throw new InvalidOperationException(
+                $"There is no table or view {Backing(source, backingRelation)} to register.");
         var dataset = new SourceDataset
         {
             SourceId = sourceId,
             Id = id,
             BackingRelation = backingRelation,
-            Columns = columns.Select(choice => Registered(choice, backingRelation, available)).ToArray(),
+            Columns = columns
+                .Select(choice => Registered(choice, Backing(source, backingRelation), available))
+                .ToArray(),
         };
         dataset.Check();
 
@@ -264,17 +467,137 @@ public sealed class DataSourceController(ISqlDbController sql)
             }
         }
 
+        if (source.ConnectionId is null)
+        {
+            return new BatchCommand(
+            [
+                .. DataSourceRegistry.Insert(dataset, context),
+                new CreateSchemaCommand(source.Schema),
+                new CreateOrReplaceViewCommand(
+                    new SqlView { Name = dataset.Relation, Definition = ViewDefinition(dataset, backingRelation) }),
+            ]);
+        }
+
+        var linkedTable = source.LinkedTableOf(id);
+        if (await sql.QueryAsync(new GetRelationColumnsQuery(linkedTable), context, cancellationToken) is not null)
+        {
+            throw new InvalidOperationException(
+                $"Dataset '{id}' of data source '{sourceId}' cannot be registered because " +
+                $"{Label(linkedTable)} already exists and is not a dataset's linked table.");
+        }
+
         return new BatchCommand(
         [
             .. DataSourceRegistry.Insert(dataset, context),
             new CreateSchemaCommand(source.Schema),
-            new CreateOrReplaceViewCommand(new SqlView { Name = dataset.Relation, Definition = ViewDefinition(dataset) }),
+            new CreateSchemaCommand(source.LinkedSchema),
+            new CreateLinkedTableCommand(
+                linkedTable,
+                source.Link,
+                backingRelation,
+                dataset.Columns.Select(column => column.BackingColumn).Distinct().ToArray()),
+            new CreateOrReplaceViewCommand(
+                new SqlView { Name = dataset.Relation, Definition = ViewDefinition(dataset, linkedTable) }),
         ]);
     }
 
     /// <summary>
-    /// Removes a dataset: drops its view and the record of it. The relation it reads, and
-    /// every row in it, is left as it is.
+    /// The ID a dataset gets when its relation is registered without one being chosen: the
+    /// relation's name in lower case.
+    /// </summary>
+    /// <exception cref="ArgumentException">The name in lower case cannot be the ID of a dataset.</exception>
+    public static string DefaultDatasetId(SqlObjectName relation)
+    {
+        var id = relation.Name.ToLowerInvariant();
+        try
+        {
+            SourceDataset.CheckId(id);
+        }
+        catch (ArgumentException)
+        {
+            throw new ArgumentException(
+                $"{Label(relation)} cannot be registered with an ID made from its name. Register it on its own, " +
+                "with an ID you choose.");
+        }
+
+        return id;
+    }
+
+    /// <summary>
+    /// Registers several relations of one source at once, each as <see cref="RegisterAsync"/>
+    /// does, with the ID <see cref="DefaultDatasetId"/> gives it and every column of it that
+    /// can be part of a dataset, under the column's own name. All of them are registered, or none.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// No relation is given, one is given twice, two would get the same ID, or one has no ID
+    /// of its own or no column that can be used.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The data source does not exist, or one of the relations cannot be registered, for a
+    /// reason <see cref="RegisterAsync"/> lists.
+    /// </exception>
+    public async Task RegisterManyAsync(
+        string sourceId,
+        IReadOnlyList<SqlObjectName> relations,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanRegisterManyAsync(sourceId, relations, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that register the relations, each as it is now.</summary>
+    public async Task<BatchCommand> PlanRegisterManyAsync(
+        string sourceId,
+        IReadOnlyList<SqlObjectName> relations,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        var source = await GetAsync(sourceId, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Data source '{sourceId}' does not exist.");
+        if (relations.Count == 0)
+        {
+            throw new ArgumentException("No table or view was given to register.");
+        }
+
+        var ids = new Dictionary<string, SqlObjectName>();
+        foreach (var relation in relations)
+        {
+            var id = DefaultDatasetId(relation);
+            if (ids.TryGetValue(id, out var other))
+            {
+                throw new ArgumentException(other == relation
+                    ? $"{Label(relation)} is given more than once."
+                    : $"{Label(other)} and {Label(relation)} would both get the ID '{id}'. Register one of them " +
+                      "on its own, with an ID you choose.");
+            }
+
+            ids.Add(id, relation);
+        }
+
+        var commands = new List<ISqlCommand>();
+        foreach (var (id, relation) in ids)
+        {
+            var available = await GetRelationColumnsAsync(source, relation, context, cancellationToken)
+                ?? throw new InvalidOperationException(
+                    $"There is no table or view {Backing(source, relation)} to register.");
+            var columns = available
+                .Where(column => column.Column is not null)
+                .Select(column => new SourceDatasetColumnChoice(column.Column!.Name, column.Column.Name))
+                .ToArray();
+            if (columns.Length == 0)
+            {
+                throw new ArgumentException($"{Backing(source, relation)} has no column that can be part of a dataset.");
+            }
+
+            commands.AddRange(
+                (await PlanRegisterAsync(sourceId, id, relation, columns, context, cancellationToken)).Commands);
+        }
+
+        return new BatchCommand(commands);
+    }
+
+    /// <summary>
+    /// Removes a dataset: drops its view, its linked table when it has one, and the record of
+    /// it. The relation it reads, and every row in it, is left as it is.
     /// </summary>
     /// <exception cref="InvalidOperationException">The dataset is not registered, or a view still reads it.</exception>
     public async Task RemoveAsync(
@@ -299,11 +622,75 @@ public sealed class DataSourceController(ISqlDbController sql)
                 $"{(readers.Count == 1 ? "reads" : "read")} it.");
         }
 
+        var source = await GetAsync(sourceId, context, cancellationToken);
+        ISqlCommand[] linked = source?.ConnectionId is null ? [] : [new DropLinkedTableCommand(source.LinkedTableOf(id))];
         return new BatchCommand(
         [
             new DropObjectCommand(dataset.Relation, SqlObjectKind.View),
+            .. linked,
             .. DataSourceRegistry.DeleteDataset(sourceId, id),
         ]);
+    }
+
+    /// <summary>
+    /// Reads one page of a dataset's rows through its view, with the columns that were
+    /// registered. The rows of a dataset of a linked source are fetched from the other server
+    /// as they are read.
+    /// </summary>
+    /// <param name="dataset">The dataset.</param>
+    /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
+    /// <param name="offset">How many rows to skip before the first one returned.</param>
+    /// <param name="sorts">
+    /// The order of the rows. A view has no order of its own, so when none is given the rows
+    /// are ordered by the first of the dataset's columns that can be sorted by, which is
+    /// usually what identifies a row. Rows that are equal in what they are sorted by can
+    /// change places between one page and the next.
+    /// </param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="ArgumentException">A column to sort by is not in the dataset, or cannot be sorted by.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The dataset's view is gone or no longer has the registered columns, or the rows could
+    /// not be read, with the reason the database gave.
+    /// </exception>
+    public async Task<SqlRowSet> GetRowsAsync(
+        SourceDataset dataset,
+        int limit,
+        int offset = 0,
+        IReadOnlyList<SqlSort>? sorts = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        var label = $"dataset '{dataset.Id}' of data source '{dataset.SourceId}'";
+        var columns = dataset.Columns.Select(column => column.Column).ToArray();
+        foreach (var sort in sorts ?? [])
+        {
+            SqlRowRules.CheckSort(
+                columns.FirstOrDefault(column => column.Name == sort.Column)
+                ?? throw new ArgumentException($"D{label[1..]} has no column named '{sort.Column.Name}'."));
+        }
+
+        var query = new GetRowsQuery(dataset.Relation, limit, offset)
+        {
+            Columns = columns.Select(column => column.Name).ToArray(),
+            Sorts = sorts is { Count: > 0 }
+                ? sorts
+                : columns
+                    .Where(column => column.DataKind is not (SqlDataKind.JSON or SqlDataKind.Binary))
+                    .Take(1)
+                    .Select(column => new SqlSort(column.Name))
+                    .ToArray(),
+        };
+
+        try
+        {
+            return await sql.QueryAsync(query, context, cancellationToken);
+        }
+        catch (Exception unreadable) when (unreadable is ArgumentException or System.Data.Common.DbException)
+        {
+            // The view is not as it was registered, or what it reads from refused.
+            throw new InvalidOperationException($"The rows of {label} could not be read. {unreadable.Message}");
+        }
     }
 
     /// <summary>
@@ -313,18 +700,29 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// <remarks>
     /// What is looked at: that the dataset's view is there and has the registered columns,
     /// that the relation it reads is there, and that each column it reads is still in that
-    /// relation and holds the kind of value that was registered.
+    /// relation and holds the kind of value that was registered. For a dataset of a linked
+    /// source the relation is looked at on the other server, and the dataset's linked table
+    /// is looked at as well. When the other server cannot be read, that is the one thing said.
     /// </remarks>
     public async Task<IReadOnlyList<string>> GetProblemsAsync(
         SourceDataset dataset, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         var problems = new List<string>();
-        var backing = Label(dataset.BackingRelation);
+        var source = await GetAsync(dataset.SourceId, context, cancellationToken);
+        if (source is null)
+        {
+            return [$"Its data source, '{dataset.SourceId}', no longer exists."];
+        }
+
+        var backing = Backing(source, dataset.BackingRelation);
 
         IReadOnlyList<SqlRelationColumn>? available;
         try
         {
-            available = await sql.QueryAsync(new GetRelationColumnsQuery(dataset.BackingRelation), context, cancellationToken);
+            available = source.ConnectionId is null
+                ? await sql.QueryAsync(new GetRelationColumnsQuery(dataset.BackingRelation), context, cancellationToken)
+                : await sql.QueryAsync(
+                    new GetLinkRelationColumnsQuery(source.Link, dataset.BackingRelation), context, cancellationToken);
         }
         catch (InvalidOperationException unreadable)
         {
@@ -355,6 +753,20 @@ public sealed class DataSourceController(ISqlDbController sql)
             }
         }
 
+        if (source.ConnectionId is not null)
+        {
+            var linkedTable = source.LinkedTableOf(dataset.Id);
+            var linked = await sql.QueryAsync(new GetRelationColumnsQuery(linkedTable), context, cancellationToken);
+            if (linked is null)
+            {
+                problems.Add($"Its linked table, {Label(linkedTable)}, is missing.");
+            }
+            else if (dataset.Columns.Any(column => linked.All(each => each.Name != column.BackingColumn.Name)))
+            {
+                problems.Add($"Its linked table, {Label(linkedTable)}, no longer has the columns that were registered.");
+            }
+        }
+
         var view = await sql.QueryAsync(new GetRelationColumnsQuery(dataset.Relation), context, cancellationToken);
         if (view is null)
         {
@@ -372,14 +784,14 @@ public sealed class DataSourceController(ISqlDbController sql)
 
     /// <summary>The column of a dataset that a choice asks for, with the data kind the relation gives it.</summary>
     private static SourceDatasetColumn Registered(
-        SourceDatasetColumnChoice choice, SqlObjectName relation, IReadOnlyList<SqlRelationColumn> available)
+        SourceDatasetColumnChoice choice, string relation, IReadOnlyList<SqlRelationColumn> available)
     {
         var backing = available.FirstOrDefault(column => column.Name == choice.BackingColumn.Name)
-            ?? throw new ArgumentException($"{Label(relation)} has no column named '{choice.BackingColumn.Name}'.");
+            ?? throw new ArgumentException($"{relation} has no column named '{choice.BackingColumn.Name}'.");
         if (backing.Column is null)
         {
             throw new ArgumentException(
-                $"Column '{backing.Name}' of {Label(relation)} cannot be part of a dataset. {backing.Unusable}");
+                $"Column '{backing.Name}' of {relation} cannot be part of a dataset. {backing.Unusable}");
         }
 
         return new SourceDatasetColumn(
@@ -396,15 +808,37 @@ public sealed class DataSourceController(ISqlDbController sql)
     }
 
     /// <summary>
-    /// The SELECT statement of a dataset's view: each column of the relation it reads, under
-    /// the name it has in the dataset. Every engine understands it as it is written.
+    /// The SELECT statement of a dataset's view: each column of the relation it reads from,
+    /// under the name it has in the dataset. Every engine understands it as it is written.
     /// </summary>
-    private string ViewDefinition(SourceDataset dataset)
+    /// <param name="dataset">The dataset.</param>
+    /// <param name="from">
+    /// The relation in this database that the view reads: the backing relation itself, or the
+    /// linked table that stands for it.
+    /// </param>
+    private string ViewDefinition(SourceDataset dataset, SqlObjectName from)
     {
         var dialect = sql.Dialect;
         var columns = dataset.Columns.Select(column =>
             $"{dialect.Quote(column.BackingColumn)} AS {dialect.Quote(column.Column.Name)}");
-        return $"SELECT {string.Join(", ", columns)} FROM {dialect.Quote(dataset.BackingRelation)}";
+        return $"SELECT {string.Join(", ", columns)} FROM {dialect.Quote(from)}";
+    }
+
+    /// <summary>The link a linked source is to have: its connection's, to the source's own database.</summary>
+    private static SqlLink LinkOf(DataSource source, DataConnection connection) =>
+        connection.ToLink() with { Name = source.Link, Database = source.Database! };
+
+    /// <summary>A relation that a dataset of the source reads, as it is written in messages.</summary>
+    private static string Backing(DataSource source, SqlObjectName relation) => source.ConnectionId is null
+        ? Label(relation)
+        : $"{Label(relation)} in database {source.Database}";
+
+    private async Task<DataConnection?> GetConnectionAsync(
+        string id, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var rows = await ReadAllAsync(
+            DataSourceRegistry.Connections, DataSourceRegistry.ConnectionIs(id), [], context, cancellationToken);
+        return rows.Count == 0 ? null : DataSourceRegistry.ToConnection(rows[0]);
     }
 
     /// <summary>Whether a schema is one of AbcDw's own, or the schema of a data source.</summary>

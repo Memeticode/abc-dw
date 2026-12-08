@@ -44,12 +44,12 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(names.Length, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
     }
 
-    // Each data source gets a schema named source_<id>, so none of AbcDw's own may look like one.
+    // Each data source gets a schema named source_<id>, and a linked one a second schema named
+    // remote_<id>, so none of AbcDw's own may look like either.
     [Fact]
     public void NoSchemaCouldBeTakenForTheSchemaOfADataSource()
     {
-        Assert.DoesNotContain(
-            AbcDwDatabase.OwnSchemas, schema => schema.Name.StartsWith("source_", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(AbcDwDatabase.OwnSchemas, schema => DataSource.IsSourceSchema(schema.Name));
     }
 
     [Fact]
@@ -72,6 +72,7 @@ public sealed class AbcDwDatabaseTests
             [
                 "data_source_registry.connection",
                 "data_source_registry.data_source",
+                "data_source_registry.data_source_database",
                 "data_source_registry.dataset",
                 "data_source_registry.dataset_column",
             ],

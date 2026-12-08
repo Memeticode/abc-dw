@@ -39,6 +39,13 @@ public static class SqlCommandDescriptions
             $"Change link {c.Link.Name} to go to {Target(c.Link)}, " +
             (c.Password is null ? "keeping its password" : "with a new password"),
         DropLinkCommand c => $"Drop link {c.Name} if it exists",
+        CopyLinkCommand c =>
+            $"Make link {c.Name} go to database {c.Database} on the server of link {c.From}, with the same login " +
+            "and password",
+        CreateLinkedTableCommand c =>
+            $"Create linked table {Name(c.Name)}, which reads {Name(c.Relation)} through link {c.Link}, with columns " +
+            string.Join(", ", c.Columns.Select(column => column.Name)),
+        DropLinkedTableCommand c => $"Drop linked table {Name(c.Name)} if it exists",
         BatchCommand c => $"Run {c.Flatten().Count} commands as one unit",
         null => throw new ArgumentNullException(nameof(command)),
         _ => command.GetType().Name,

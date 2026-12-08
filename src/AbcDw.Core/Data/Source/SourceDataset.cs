@@ -84,6 +84,12 @@ public sealed class SourceDataset
     }
 }
 
+/// <summary>A dataset as it is listed: what it is called and what it reads, without its columns.</summary>
+/// <param name="SourceId">The ID of the data source the dataset belongs to.</param>
+/// <param name="Id">The dataset's ID.</param>
+/// <param name="BackingRelation">The relation that supplies the rows.</param>
+public sealed record SourceDatasetName(string SourceId, string Id, SqlObjectName BackingRelation);
+
 /// <summary>A column of a dataset.</summary>
 /// <param name="Column">The column as the dataset's view has it: its name, and the kind of value that was registered for it.</param>
 /// <param name="BackingColumn">The column of the backing relation it reads.</param>

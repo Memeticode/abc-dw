@@ -8,19 +8,67 @@ namespace AbcDw.Server;
 /// <param name="Id">The data source's ID.</param>
 /// <param name="Type">How the data of the source is reached.</param>
 /// <param name="Schema">The schema that holds the view of each of its datasets.</param>
+/// <param name="ConnectionId">The connection it is read through, or null when it reads this database.</param>
+/// <param name="Database">The database on the connection's server that it reads, or null when it reads this database.</param>
 /// <param name="DatasetCount">How many datasets are registered under it.</param>
-public sealed record DataSourceSummaryDto(string Id, DataSourceType Type, string Schema, int DatasetCount);
+/// <param name="Datasets">Those datasets, in order of their IDs, each with the relation it reads.</param>
+public sealed record DataSourceSummaryDto(
+    string Id,
+    DataSourceType Type,
+    string Schema,
+    string? ConnectionId,
+    string? Database,
+    int DatasetCount,
+    IReadOnlyList<DatasetNameDto> Datasets);
+
+/// <summary>A dataset as it is listed with every data source: its ID and the relation that supplies its rows.</summary>
+public sealed record DatasetNameDto(string Id, RelationNameDto BackingRelation);
 
 /// <summary>A data source with its datasets, in order of their IDs.</summary>
-public sealed record DataSourceDto(string Id, DataSourceType Type, string Schema, IReadOnlyList<DatasetSummaryDto> Datasets)
+/// <param name="Id">The data source's ID.</param>
+/// <param name="Type">How the data of the source is reached.</param>
+/// <param name="Schema">The schema that holds the view of each of its datasets.</param>
+/// <param name="ConnectionId">The connection it is read through, or null when it reads this database.</param>
+/// <param name="Database">The database on the connection's server that it reads, or null when it reads this database.</param>
+/// <param name="Datasets">Its datasets.</param>
+public sealed record DataSourceDto(
+    string Id,
+    DataSourceType Type,
+    string Schema,
+    string? ConnectionId,
+    string? Database,
+    IReadOnlyList<DatasetSummaryDto> Datasets)
 {
     public static DataSourceDto From(DataSource source, IReadOnlyList<SourceDataset> datasets) => new(
-        source.Id, source.Type, source.Schema, datasets.Select(DatasetSummaryDto.From).ToArray());
+        source.Id,
+        source.Type,
+        source.Schema,
+        source.ConnectionId,
+        source.Database,
+        datasets.Select(DatasetSummaryDto.From).ToArray());
 }
 
 /// <summary>The request to create a data source.</summary>
 /// <param name="Id">The ID the data source is to have.</param>
-public sealed record CreateDataSourceRequest(string? Id);
+/// <param name="ConnectionId">The connection it is to be read through, or null for a source that reads this database.</param>
+/// <param name="Database">The database on the connection's server that it is to read, when a connection is given.</param>
+public sealed record CreateDataSourceRequest(string? Id, string? ConnectionId = null, string? Database = null);
+
+/// <summary>The request to register several relations of a data source at once.</summary>
+/// <param name="Relations">
+/// The relations. Each becomes a dataset with its name in lower case as its ID and every
+/// column of it that can be part of one.
+/// </param>
+public sealed record RegisterDatasetsRequest(IReadOnlyList<RelationNameDto>? Relations);
+
+/// <summary>What a data source looks like at the moment it was asked.</summary>
+/// <param name="Reached">Whether its database answered. Always true for a source that reads this database.</param>
+/// <param name="Error">Why its database was not reached, or null when it was.</param>
+/// <param name="Problems">What no longer agrees between the source as it was recorded and its link, in words.</param>
+public sealed record DataSourceStateDto(bool Reached, string? Error, IReadOnlyList<string> Problems)
+{
+    public static DataSourceStateDto From(DataSourceState state) => new(state.Reached, state.Error, state.Problems);
+}
 
 /// <summary>The schema and name of a relation.</summary>
 public sealed record RelationNameDto([property: JsonRequired] string Schema, [property: JsonRequired] string Name)

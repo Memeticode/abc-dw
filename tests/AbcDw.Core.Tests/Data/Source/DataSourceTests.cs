@@ -15,6 +15,47 @@ public sealed class DataSourceTests
         Assert.Equal(DataSourceType.ExistingRelations, erp.Type);
     }
 
+    [Fact]
+    public void ALinkedSourceHasALinkAndASecondSchemaMadeFromItsId()
+    {
+        var erp = new DataSource { Id = "erp", ConnectionId = "pg01", Database = "erp_prod" };
+
+        Assert.Equal(DataSourceType.LinkedDatabase, erp.Type);
+        Assert.Equal("source_erp", erp.Schema);
+        Assert.Equal("remote_erp", erp.LinkedSchema);
+        Assert.Equal("source_erp", erp.Link);
+        Assert.Equal(erp.Link, DataSource.LinkOf("erp"));
+        Assert.Equal(new SqlObjectName("remote_erp", "orders"), erp.LinkedTableOf("orders"));
+        erp.Check();
+    }
+
+    // PostgreSQL keeps 63 characters of a name, and a link's name may be no longer either.
+    [Fact]
+    public void TheLongestIdGivesASecondSchemaAndALinkOfTheLongestLengthKept()
+    {
+        var longest = new DataSource { Id = new string('a', DataSource.MaxIdLength) };
+
+        Assert.Equal(63, longest.LinkedSchema.Length);
+        Assert.Equal(SqlLinkRules.MaxNameLength, longest.Link.Length);
+        SqlLinkRules.CheckName(longest.Link);
+    }
+
+    [Fact]
+    public void ASourceNamesBothItsConnectionAndItsDatabaseOrNeither()
+    {
+        new DataSource { Id = "erp" }.Check();
+
+        var noDatabase = Assert.Throws<ArgumentException>(() => new DataSource { Id = "erp", ConnectionId = "pg01" }.Check());
+        var empty = Assert.Throws<ArgumentException>(
+            () => new DataSource { Id = "erp", ConnectionId = "pg01", Database = "" }.Check());
+        var noConnection = Assert.Throws<ArgumentException>(() => new DataSource { Id = "erp", Database = "erp_prod" }.Check());
+
+        Assert.Equal("Data source 'erp' does not say which database on connection 'pg01' it reads.", noDatabase.Message);
+        Assert.Equal(noDatabase.Message, empty.Message);
+        Assert.Equal(
+            "Data source 'erp' names the database 'erp_prod' and no connection to reach it through.", noConnection.Message);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("ERP")]
@@ -59,6 +100,9 @@ public sealed class DataSourceTests
     [InlineData("source_erp", true)]
     [InlineData("SOURCE_erp", true)]
     [InlineData("source_", true)]
+    [InlineData("remote_erp", true)]
+    [InlineData("Remote_erp", true)]
+    [InlineData("remote", false)]
     [InlineData("source", false)]
     [InlineData("sources", false)]
     [InlineData("reference", false)]

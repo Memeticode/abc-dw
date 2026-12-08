@@ -78,6 +78,7 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
         var listed = (await GetAsync("/api/data-sources")).AsArray();
         var entry = listed.Single(each => each!["id"]!.GetValue<string>() == id)!;
         Assert.Equal(0, entry["datasetCount"]!.GetValue<int>());
+        Assert.Empty(entry["datasets"]!.AsArray());
         Assert.Equal($"source_{id}", entry["schema"]!.GetValue<string>());
         Assert.Equal(Texts(listed, "id").Order(StringComparer.Ordinal), Texts(listed, "id"));
     }
@@ -241,6 +242,9 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("orders", listed[0]!["backingRelation"]!["name"]!.GetValue<string>());
         var summary = (await GetAsync("/api/data-sources")).AsArray().Single(each => each!["id"]!.GetValue<string>() == source)!;
         Assert.Equal(1, summary["datasetCount"]!.GetValue<int>());
+        var named = Assert.Single(summary["datasets"]!.AsArray())!;
+        Assert.Equal("sales_orders", named["id"]!.GetValue<string>());
+        Assert.Equal(created["backingRelation"]!.ToJsonString(), named["backingRelation"]!.ToJsonString());
 
         // The dataset is a view over the rows where they are.
         var rows = await Api.Sql.QueryAsync(new GetRowsQuery(new($"source_{source}", "sales_orders"), 10));

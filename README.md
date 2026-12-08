@@ -6,7 +6,7 @@ Its goal is to make enterprise data accessible and understandable to engineers, 
 
 AbcDw is designed around relational databases and native SQL rather than a proprietary transformation language. It targets PostgreSQL and SQL Server 2025 or later.
 
-> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. Of the data source abstraction, direct registration and connections to PostgreSQL servers are implemented. Sources read through a connection, ingestion, the full transformation lifecycle, the semantic query workflow, and refresh orchestration remain roadmap items unless otherwise noted.
+> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. Of the data source abstraction, direct registration and federation of PostgreSQL databases are implemented: a table or view of another PostgreSQL server is registered through a connection and read where it is. SQL Server and file sources, ingestion, the full transformation lifecycle, the semantic query workflow, and refresh orchestration remain roadmap items unless otherwise noted.
 
 ## Architecture
 
@@ -57,13 +57,13 @@ The `ontology` schema defines business populations, relations, and rules. Popula
 
 The `mapping` schema binds these definitions to warehouse data, using transformation identifiers, member keys, relation endpoint keys, and rule-validation views. The catalog describes what the data means; the warehouse stores the data that represents those meanings.
 
-The `data_source_registry` schema records the connections, the sources, their datasets, and the columns of each dataset. A connection's password is not recorded there: the database keeps it with the connection's link.
+The `data_source_registry` schema records the connections, the sources, the database each linked source reads, their datasets, and the columns of each dataset. A connection's password is not recorded there: the database keeps it with the connection's link.
 
 ## Data source abstraction
 
 **Normalize access to data before normalizing the data itself.**
 
-AbcDw exposes heterogeneous source datasets through a consistent relational interface in the AbcDw database. A transformation should be able to name a registered source view without knowing whether its backing data is local, federated, or ingested. Direct registration of relations that are already in the database is implemented; the other mechanisms described here are planned.
+AbcDw exposes heterogeneous source datasets through a consistent relational interface in the AbcDw database. A transformation should be able to name a registered source view without knowing whether its backing data is local, federated, or ingested. Direct registration of relations that are already in the database, and federation of the tables and views of another PostgreSQL server, are implemented; the other mechanisms described here are planned.
 
 The abstraction is engine-neutral. PostgreSQL foreign tables and SQL Server linked-server objects are possible backing mechanisms, not the public contract.
 
@@ -77,7 +77,8 @@ Data sources have three levels: a connection, the sources on it, and the dataset
 | Source | One collection of data that a connection reaches, such as a database on a server. It owns the schema that holds its datasets. |
 | Source dataset | One table, view, or file of a source, registered with a stable ID and explicitly defined columns using AbcDw data kinds. |
 | Source relation | An AbcDw-managed SQL view that implements the registered dataset's contract. It is what a transformation reads. |
-| Backing relation | The underlying table, view, foreign table, synonym, or other queryable object supplying the data. |
+| Backing relation | The underlying table or view supplying the data: one in this database, or one in the source's database on another server. |
+| Linked table | For a dataset of another server, the object in this database through which the backing relation is read. On PostgreSQL it is a foreign table. The source relation reads it. |
 
 What each level is depends on the kind of connection:
 
@@ -88,7 +89,18 @@ What each level is depends on the kind of connection:
 | SQL Server | An instance and a login. | A database on that instance. | A table or view in that database. |
 | Files | A folder, share, or bucket, and how to get in. | A folder in it. | A file, loaded into a table. |
 
-Today a source reads this database, and connections to PostgreSQL servers can be made, tried, changed, and dropped. Reading a source through a connection, and the SQL Server and file kinds, are planned.
+Today a source reads this database or one database of a PostgreSQL server. The SQL Server and file kinds are planned.
+
+A source on a connection is a linked source. What it is made of on PostgreSQL, for a source `erp` on a connection `erp_system`:
+
+| Object | Name | What it is |
+| --- | --- | --- |
+| The connection's link | `connection_erp_system` | A foreign server to the database the connection goes to, with the login and its password. |
+| The source's link | `source_erp` | A foreign server to the source's own database. A link goes to one database, so each source has its own. Its login and password are copied from the connection's link inside the database, so they are typed once, and changing the connection changes every source's link in the same transaction. |
+| The linked tables | `remote_erp.<dataset_id>` | One foreign table for each dataset, with the columns the dataset reads, each declared with the type it has on the other server when the dataset is registered. |
+| The source relations | `source_erp.<dataset_id>` | One view for each dataset, over its linked table, with the dataset's column names. |
+
+A schema whose name starts with `source_` or `remote_` belongs to a data source, so tables in such a schema are not offered for direct registration.
 
 The naming convention is `source_<source_id>.<dataset_id>`. A dataset ID is assigned at registration and remains independent of the original object's name or location. A connection's ID is no part of the name, so a source can move to another connection without a transformation changing.
 
@@ -115,7 +127,9 @@ Each registered dataset exposes one managed view with explicit column names and 
 
 A dataset has one active backing mechanism at a time. The mechanism can be replaced without changing downstream transformations when the source view's contract remains compatible. The view must remain the stable dependency target; replacing a foreign table by name alone is not sufficient to preserve PostgreSQL view dependencies.
 
-Schema drift is to be detected and reported, not silently applied. Today a dataset reports when its view or its backing relation is gone, when a column it reads is gone, and when such a column no longer holds the registered data kind. Proposed changes should identify affected transformations and require explicit approval. Compatibility checks must cover both the exposed SQL types and the meaning of the data, including precision and time-zone semantics where applicable.
+For a dataset of another server the contract is enforced where the rows arrive. Its linked table declares each column with the type that was registered, so a value that no longer fits that type makes the read fail instead of passing through. Registering reads through the new linked table once, so a table that the connection's login may not read is refused then and not at first use.
+
+Schema drift is to be detected and reported, not silently applied. Today a dataset reports when its view, its linked table, or its backing relation is gone, when a column it reads is gone, and when such a column no longer holds the registered data kind. For a dataset of another server the backing relation is looked at on that server each time the dataset is opened, and a server that does not answer is reported as that. Proposed changes should identify affected transformations and require explicit approval. Compatibility checks must cover both the exposed SQL types and the meaning of the data, including precision and time-zone semantics where applicable.
 
 ### Access mechanisms
 
@@ -125,7 +139,7 @@ Schema drift is to be detected and reported, not silently applied. Today a datas
 | Federation | A managed view over a remote-access object such as a foreign table or synonym. | No |
 | Physical ingestion | A managed view over a locally stored copy populated by a connector. | Yes |
 
-Direct registration is the first implementation. It works with both warehouse engines and allows organizations to use their own data acquisition and connectivity infrastructure.
+Direct registration is the first implementation. It works with both warehouse engines and allows organizations to use their own data acquisition and connectivity infrastructure. Federation is implemented from a PostgreSQL warehouse to PostgreSQL servers, through `postgres_fdw`.
 
 For example, if `erp.customers` already exists and is accessible from the AbcDw database, registration provisions a view equivalent to:
 
@@ -146,7 +160,7 @@ The proposed minimum connector contract covers connection testing, dataset and c
 
 Each connector declares its supported warehouse engines, access modes, and required database-side dependencies. Non-secret configuration belongs in the catalog. Federated credentials are provisioned to the database engine rather than duplicated in AbcDw's catalog; host-managed ingestion uses named secrets in deployment configuration. Removing a registration must not delete externally owned source data.
 
-A connection's password is typed when the connection is made or changed. AbcDw passes it to the database and keeps no copy: it is in no table of AbcDw's own, no statement's text, no preview, no answer of the API, and no log of the host. On PostgreSQL the database keeps it in the user mapping of a foreign server. Its administrators can read it there, and a dump of the database includes it, so a dump is to be guarded as the passwords are. A server that is set to log the values sent with statements would log the password too. AbcDw turns that off for the statement that carries it when its login may, and refuses to make the connection when it may not.
+A connection's password is typed when the connection is made or changed. AbcDw passes it to the database and keeps no copy: it is in no table of AbcDw's own, no statement's text, no preview, no answer of the API, and no log of the host. On PostgreSQL the database keeps it in the user mapping of a foreign server. Its administrators can read it there, and a dump of the database includes it, so a dump is to be guarded as the passwords are. A link closes its connection to the other server when the transaction that used it ends, so a changed password or a withdrawn login is felt at once, and the database's pooled sessions do not each hold a connection open there. A server that is set to log the values sent with statements would log the password too. AbcDw turns that off for the statement that carries it when its login may, and refuses to make the connection when it may not.
 
 The initial connector sequence is:
 
@@ -250,13 +264,13 @@ The integration tests use Docker-hosted database instances.
 
 ## Current status and roadmap
 
-The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift. Connections to other PostgreSQL servers can be made, tried, changed, and dropped on the same page, with the password kept by the database; sources are not yet read through them.
+The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift. Connections to other PostgreSQL servers can be made, tried, changed, and dropped on the same page, with the password kept by the database. A source can be made for a database on such a connection, its tables and views discovered, and each registered as a dataset whose view reads the other server through a foreign table. The rows of any dataset can be looked at on its page, a page at a time and sorted, as its view returns them. The page shows connections, sources, and datasets as one tree, as a database client does. Beside what is registered it shows, in grey, the databases of a connection's server that are no source yet and the tables and views of a source that are no dataset yet, and each can be registered from there. A table or view that is not registered can be looked at first: its columns and its rows, a page at a time, with nothing kept in the database. Several can be registered at once, each under its name in lower case with every column that can be used, and either all of them are registered or none is.
 
 The following is the current architectural direction, not a completed-feature checklist or a release schedule:
 
 1. **Administration:** engine selection, database configuration, and visibility into available source connector capabilities.
 2. **Data sources:** direct registration, managed source views, typed dataset contracts, and source schema drift reporting.
-3. **Federation:** PostgreSQL connectivity followed by SQL Server connectivity, including packaging required optional extensions.
+3. **Federation:** PostgreSQL connectivity (implemented) followed by SQL Server connectivity, including packaging required optional extensions.
 4. **Transformation lifecycle:** transformation management, dependency-aware execution, failure isolation, and freshness reporting.
 5. **Semantic access:** ontology and mapping workflows that resolve business concepts to published warehouse data.
 6. **Physical ingestion:** file support followed by additional connectors as use cases require them.

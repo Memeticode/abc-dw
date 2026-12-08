@@ -1,22 +1,25 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import {
   dataSourceKeys,
   dropDataSource,
   getDataSource,
+  getDataSourceState,
   previewDropDataSource,
   previewRegisterDataset,
   registerDataset,
   relationText,
   type DataSource,
   type RegisterDatasetRequest,
+  type RelationName,
 } from '../../api/dataSources'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PlusIcon, TrashIcon } from '../../components/icons'
 import { RegisterDatasetDialog } from './RegisterDatasetDialog'
+import { RegisterManyDialog } from './RegisterManyDialog'
 
 /** The source the address names. Opening another source starts this view afresh. */
 export function DataSourceDetail() {
@@ -55,25 +58,70 @@ function Loaded({ source }: { source: DataSource }) {
   // The form for registering a dataset stays open under the confirmation, so that a dataset
   // that cannot be registered can be put right without choosing its columns again.
   const [registering, setRegistering] = useState(false)
+  const [registeringMany, setRegisteringMany] = useState(false)
   const [request, setRequest] = useState<RegisterDatasetRequest | null>(null)
+
+  // A table or view that was picked in the tree on the left comes with the address, apart
+  // from its text, and opens the form with it. Closing the form lets go of it.
+  const location = useLocation()
+  const picked = (location.state as { register?: RelationName } | null)?.register
+  const closeRegistering = () => {
+    setRegistering(false)
+    if (picked) {
+      navigate(location.pathname, { replace: true, state: null })
+    }
+  }
 
   const hasDatasets = source.datasets.length > 0
   const path = `/data-sources/sources/${encodeURIComponent(source.id)}`
+  const linked = source.connectionId !== null
+
+  // Whether the database of a linked source answers is asked afresh each time the source is
+  // opened, apart from what was recorded, so the page does not wait for a server that is slow.
+  const state = useQuery({
+    queryKey: dataSourceKeys.state(source.id),
+    queryFn: () => getDataSourceState(source.id),
+    staleTime: 0,
+    enabled: linked,
+  })
 
   return (
     <div className="detail">
       <header className="detail-header">
         <div>
-          <h2 className="mono">{source.id}</h2>
+          <div className="detail-title">
+            <h2 className="mono">{source.id}</h2>
+            {linked &&
+              (state.isPending ? (
+                <span className="badge">Checking…</span>
+              ) : state.data?.reached ? (
+                <span className="badge ok">Reachable</span>
+              ) : (
+                <span className="badge danger">Not reachable</span>
+              ))}
+          </div>
           <p className="muted">
             {source.datasets.length} {source.datasets.length === 1 ? 'dataset' : 'datasets'} · schema{' '}
-            <span className="mono">{source.schema}</span> · from tables and views in this database
+            <span className="mono">{source.schema}</span> ·{' '}
+            {linked ? (
+              <>
+                from database <span className="mono">{source.database}</span>, through connection{' '}
+                <Link className="mono" to={`/data-sources/connections/${encodeURIComponent(source.connectionId ?? '')}`}>
+                  {source.connectionId}
+                </Link>
+              </>
+            ) : (
+              'from tables and views in this database'
+            )}
           </p>
         </div>
         <div className="detail-actions">
           <button type="button" className="button primary" onClick={() => setRegistering(true)}>
             <PlusIcon />
             Register dataset
+          </button>
+          <button type="button" className="button" onClick={() => setRegisteringMany(true)}>
+            Register several
           </button>
           <button
             type="button"
@@ -89,6 +137,31 @@ function Loaded({ source }: { source: DataSource }) {
       </header>
 
       <div className="detail-body">
+        {state.isError && <ErrorNote error={state.error} onRetry={() => state.refetch()} />}
+        {state.data && !state.data.reached && (
+          <div className="note error" role="alert">
+            <p>
+              The database <span className="mono">{source.database}</span> was not reached. {state.data.error}
+            </p>
+            <button type="button" className="button small" onClick={() => state.refetch()}>
+              Try again
+            </button>
+          </div>
+        )}
+        {state.data && state.data.problems.length > 0 && (
+          <div className="note warning" role="alert">
+            <p>
+              <strong>The database no longer agrees with what was recorded.</strong>
+            </p>
+            <ul>
+              {state.data.problems.map((problem) => (
+                <li key={problem}>{problem}</li>
+              ))}
+            </ul>
+            <p>Nothing was changed to make up for it. Changing the connection sets the source's link again.</p>
+          </div>
+        )}
+
         {hasDatasets ? (
           <div className="panel">
             <table className="grid plain">
@@ -124,14 +197,38 @@ function Loaded({ source }: { source: DataSource }) {
           </div>
         ) : (
           <EmptyState title="No datasets yet">
-            Register a table or view that is already in this database. Transformations then read it from the
-            schema <span className="mono">{source.schema}</span>, under the ID you give it. No rows are copied.
+            {linked ? (
+              <>
+                Register a table or view of the database <span className="mono">{source.database}</span>.
+              </>
+            ) : (
+              'Register a table or view that is already in this database.'
+            )}{' '}
+            Transformations then read it from the schema <span className="mono">{source.schema}</span>, under
+            the ID you give it. No rows are copied.
           </EmptyState>
         )}
       </div>
 
-      {registering && (
-        <RegisterDatasetDialog source={source} onClose={() => setRegistering(false)} onReview={setRequest} />
+      {(registering || picked) && (
+        <RegisterDatasetDialog
+          key={picked ? relationText(picked) : ''}
+          source={source}
+          relation={picked}
+          onClose={closeRegistering}
+          onReview={setRequest}
+        />
+      )}
+
+      {registeringMany && (
+        <RegisterManyDialog
+          source={{
+            ...source,
+            datasetCount: source.datasets.length,
+            datasets: source.datasets.map((dataset) => ({ id: dataset.id, backingRelation: dataset.backingRelation })),
+          }}
+          onClose={() => setRegisteringMany(false)}
+        />
       )}
 
       {request && (
@@ -143,21 +240,34 @@ function Loaded({ source }: { source: DataSource }) {
           onClose={() => setRequest(null)}
           onDone={() => {
             setRequest(null)
-            setRegistering(false)
+            closeRegistering()
             // A dataset of this ID that was read before it was removed is not this one.
             void queryClient.resetQueries({ queryKey: dataSourceKeys.dataset(source.id, request.id) })
             void queryClient.invalidateQueries({ queryKey: dataSourceKeys.source(source.id) })
             void queryClient.invalidateQueries({ queryKey: dataSourceKeys.all, exact: true })
           }}
         >
-          <p>
-            The dataset is recorded, and a view named{' '}
-            <span className="mono">
-              {source.schema}.{request.id}
-            </span>{' '}
-            is created over <span className="mono">{relationText(request.backingRelation)}</span>. No rows are
-            copied, and <span className="mono">{relationText(request.backingRelation)}</span> is left as it is.
-          </p>
+          {linked ? (
+            <p>
+              The dataset is recorded. A linked table is created that reads{' '}
+              <span className="mono">{relationText(request.backingRelation)}</span> in the database{' '}
+              <span className="mono">{source.database}</span> whenever it is read, and a view named{' '}
+              <span className="mono">
+                {source.schema}.{request.id}
+              </span>{' '}
+              is created over it. No rows are copied, and nothing is changed on the other server.
+            </p>
+          ) : (
+            <p>
+              The dataset is recorded, and a view named{' '}
+              <span className="mono">
+                {source.schema}.{request.id}
+              </span>{' '}
+              is created over <span className="mono">{relationText(request.backingRelation)}</span>. No rows
+              are copied, and <span className="mono">{relationText(request.backingRelation)}</span> is left as
+              it is.
+            </p>
+          )}
         </ConfirmChangeDialog>
       )}
 
@@ -170,13 +280,14 @@ function Loaded({ source }: { source: DataSource }) {
           apply={() => dropDataSource(source.id)}
           onClose={() => setDropping(false)}
           onDone={() => {
-            navigate('/data-sources/sources')
+            navigate('/data-sources')
             void queryClient.invalidateQueries({ queryKey: dataSourceKeys.all, exact: true })
           }}
         >
           <p>
             This removes the record of the source and its schema,{' '}
-            <span className="mono">{source.schema}</span>. It has no datasets, so nothing reads from it.
+            <span className="mono">{source.schema}</span>
+            {linked && ', and its link to the other database'}. It has no datasets, so nothing reads from it.
           </p>
         </ConfirmChangeDialog>
       )}

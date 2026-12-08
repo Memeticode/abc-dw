@@ -32,6 +32,28 @@ public sealed partial class SqlServerSqlDbController
     protected override Task<SqlLinkTest> ReachThroughLinkAsync(SqlLink link, CancellationToken cancellationToken) =>
         throw NoLinks(link.Kind);
 
+    protected override Task DuplicateLinkAsync(string from, SqlLink link, bool exists, CancellationToken cancellationToken) =>
+        throw NoLinks(link.Kind);
+
+    protected override Task<List<SqlRelation>> GetAllLinkRelationsAsync(SqlLink link, CancellationToken cancellationToken) =>
+        throw NoLinks(link.Kind);
+
+    protected override Task<List<SqlCatalogColumn>> GetLinkColumnsAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
+        throw NoLinks(link.Kind);
+
+    protected override Task<SqlRowSet?> ReadLinkRowsAsync(
+        SqlLink link, GetLinkRowsQuery query, CancellationToken cancellationToken) =>
+        throw NoLinks(link.Kind);
+
+    protected override Task AddLinkedTableAsync(
+        SqlLink link, CreateLinkedTableCommand command, CancellationToken cancellationToken) =>
+        throw NoLinks(link.Kind);
+
+    // A linked table reads through a link, so there is none to drop.
+    protected override Task RemoveLinkedTableAsync(SqlObjectName name, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
     private static NotSupportedException NoLinks(SqlLinkKind kind) =>
         new($"A database on SQL Server cannot make a link to {SqlLinkRules.Describe(kind)}.");
 }

@@ -187,7 +187,9 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
         Assert.Equal(
             ["transform", "warehouse", "reference", "ontology", "mapping", "data_source_registry"],
             Names(before.MissingSchemas));
-        Assert.Equal(["connection", "data_source", "dataset", "dataset_column"], Names(before.MissingTables));
+        Assert.Equal(
+            ["connection", "data_source", "data_source_database", "dataset", "dataset_column"],
+            Names(before.MissingTables));
         Assert.True(after.IsSetUp);
         Assert.Empty((await database.PlanSetUpAsync()).Commands);
 

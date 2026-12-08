@@ -13,13 +13,15 @@ public abstract partial class SqlDbController
 
     private async Task<IReadOnlyList<SqlRelation>> GetRelationsAsync(CancellationToken cancellationToken)
     {
-        var relations = await GetAllRelationsAsync(cancellationToken);
-        return relations
-            .Where(relation => CanBeNamed(relation.Name.Schema) && CanBeNamed(relation.Name.Name))
-            .OrderBy(relation => relation.Name.Schema, StringComparer.Ordinal)
-            .ThenBy(relation => relation.Name.Name, StringComparer.Ordinal)
-            .ToArray();
+        return InOrder(await GetAllRelationsAsync(cancellationToken));
     }
+
+    /// <summary>The relations a command or query could name, in order of schema, then name.</summary>
+    private static IReadOnlyList<SqlRelation> InOrder(List<SqlRelation> relations) => relations
+        .Where(relation => CanBeNamed(relation.Name.Schema) && CanBeNamed(relation.Name.Name))
+        .OrderBy(relation => relation.Name.Schema, StringComparer.Ordinal)
+        .ThenBy(relation => relation.Name.Name, StringComparer.Ordinal)
+        .ToArray();
 
     private async Task<IReadOnlyList<SqlRelationColumn>?> GetRelationColumnsAsync(
         SqlObjectName relation, CancellationToken cancellationToken)
@@ -48,6 +50,6 @@ public abstract partial class SqlDbController
     }
 
     /// <summary>Whether a name found in the database is one a command or query could name.</summary>
-    private static bool CanBeNamed(string name) =>
+    protected static bool CanBeNamed(string name) =>
         name.Length <= SqlIdentifier.MaxLength && Regex.IsMatch(name, SqlIdentifier.Pattern);
 }

@@ -12,7 +12,8 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         ["transform", "warehouse", "reference", "ontology", "mapping", "data_source_registry"];
 
     /// <summary>The tables of its own that AbcDw keeps, all of them in the registry of data sources.</summary>
-    private static readonly string[] Tables = ["connection", "data_source", "dataset", "dataset_column"];
+    private static readonly string[] Tables =
+        ["connection", "data_source", "data_source_database", "dataset", "dataset_column"];
 
     private static async Task<JsonNode> GetAsync(HttpClient client, string path) =>
         await ReadAsync(await client.GetAsync(path), HttpStatusCode.OK);

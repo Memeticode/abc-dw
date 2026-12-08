@@ -12,7 +12,10 @@ namespace AbcDw.Engine.Postgres.Tests;
 /// <summary>Runs the contract tests against PostgreSQL in a throwaway container.</summary>
 public sealed class PostgresFixture : SqlEngineFixture
 {
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17").Build();
+    // The one server is both ends of every link the tests make, and the test classes run side
+    // by side, so it takes more connections at once than a server allows as it comes.
+    private readonly PostgreSqlContainer _container =
+        new PostgreSqlBuilder("postgres:17").WithCommand("-c", "max_connections=300").Build();
     private PostgresSqlDbController? _controller;
 
     public override ISqlDbController Controller =>

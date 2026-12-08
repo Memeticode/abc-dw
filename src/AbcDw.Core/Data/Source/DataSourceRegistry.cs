@@ -1,8 +1,9 @@
 namespace AbcDw;
 
 /// <summary>
-/// The tables that record the connections, the data sources, their datasets, and the columns
-/// of each dataset, in the <see cref="Schema"/> schema, and how a row of each is written and read.
+/// The tables that record the connections, the data sources, the database each linked source
+/// reads, their datasets, and the columns of each dataset, in the <see cref="Schema"/> schema,
+/// and how a row of each is written and read.
 /// </summary>
 /// <remarks>
 /// The tables are AbcDw's own. They are created when the database is set up, as
@@ -14,6 +15,7 @@ internal static class DataSourceRegistry
 
     public static readonly SqlObjectName Connections = new(Schema, "connection");
     public static readonly SqlObjectName Sources = new(Schema, "data_source");
+    public static readonly SqlObjectName SourceDatabases = new(Schema, "data_source_database");
     public static readonly SqlObjectName Datasets = new(Schema, "dataset");
     public static readonly SqlObjectName DatasetColumns = new(Schema, "dataset_column");
 
@@ -38,6 +40,7 @@ internal static class DataSourceRegistry
     private static readonly SqlColumnName Port = new("port");
     private static readonly SqlColumnName DatabaseName = new("database_name");
     private static readonly SqlColumnName Login = new("login");
+    private static readonly SqlColumnName ConnectionId = new("connection_id");
 
     /// <summary>The tables, each after the ones its foreign keys refer to.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
@@ -70,6 +73,37 @@ internal static class DataSourceRegistry
                 Text(CreatedBy, SqlContext.MaxUserLength, isNullable: true),
             ],
             KeyColumns = [Id],
+        },
+
+        // Which database a source reads, and through which connection. A source that reads
+        // this database has no row here.
+        new SqlTable
+        {
+            Name = SourceDatabases,
+            Columns =
+            [
+                Text(SourceId, DataSource.MaxIdLength),
+                Text(ConnectionId, DataConnection.MaxIdLength),
+                Text(DatabaseName, SqlLinkRules.MaxNameOnServerLength),
+            ],
+            KeyColumns = [SourceId],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_data_source_database_data_source",
+                    Columns = [SourceId],
+                    ReferencedTable = Sources,
+                    ReferencedColumns = [Id],
+                },
+                new SqlForeignKey
+                {
+                    Name = "fk_data_source_database_connection",
+                    Columns = [ConnectionId],
+                    ReferencedTable = Connections,
+                    ReferencedColumns = [Id],
+                },
+            ],
         },
         new SqlTable
         {
@@ -166,11 +200,21 @@ internal static class DataSourceRegistry
         ExpectedRowCount = 1,
     };
 
-    /// <summary>The command that records a data source.</summary>
-    public static InsertRowsCommand Insert(DataSource source, SqlContext? context) => new(
-        Sources,
-        [Id, Type, CreatedAt, CreatedBy],
-        [[source.Id, source.Type.ToString(), DateTimeOffset.UtcNow, context?.User]]);
+    /// <summary>The commands that record a data source, and the database it reads when it is a linked one.</summary>
+    public static IEnumerable<ISqlCommand> Insert(DataSource source, SqlContext? context)
+    {
+        yield return new InsertRowsCommand(
+            Sources,
+            [Id, Type, CreatedAt, CreatedBy],
+            [[source.Id, source.Type.ToString(), DateTimeOffset.UtcNow, context?.User]]);
+        if (source.ConnectionId is not null)
+        {
+            yield return new InsertRowsCommand(
+                SourceDatabases,
+                [SourceId, ConnectionId, DatabaseName],
+                [[source.Id, source.ConnectionId, source.Database]]);
+        }
+    }
 
     /// <summary>The commands that record a dataset and its columns, the dataset first.</summary>
     public static IEnumerable<ISqlCommand> Insert(SourceDataset dataset, SqlContext? context)
@@ -213,12 +257,16 @@ internal static class DataSourceRegistry
         }
     }
 
-    /// <summary>The command that removes the record of a data source.</summary>
-    public static DeleteRowsCommand DeleteSource(string id) => new(Sources)
+    /// <summary>The commands that remove the record of a data source, the database it reads first.</summary>
+    public static IEnumerable<ISqlCommand> DeleteSource(string id)
     {
-        Filters = [Is(Id, id)],
-        ExpectedRowCount = 1,
-    };
+        yield return new DeleteRowsCommand(SourceDatabases) { Filters = [Is(SourceId, id)] };
+        yield return new DeleteRowsCommand(Sources)
+        {
+            Filters = [Is(Id, id)],
+            ExpectedRowCount = 1,
+        };
+    }
 
     /// <summary>The commands that remove the record of a dataset, its columns first.</summary>
     public static IEnumerable<ISqlCommand> DeleteDataset(string sourceId, string id)
@@ -293,11 +341,31 @@ internal static class DataSourceRegistry
     /// <summary>The order the columns of a dataset are read in: dataset by dataset, in the order they were registered.</summary>
     public static SqlSort[] ColumnOrder { get; } = [new(SourceId), new(DatasetId), new(Position)];
 
-    public static DataSource ToSource(Row row) => new()
+    /// <summary>The filter that finds the rows that say which database the sources on one connection read.</summary>
+    public static SqlFilter[] OnConnection(string connectionId) => [Is(ConnectionId, connectionId)];
+
+    /// <summary>
+    /// The data sources that rows of the data source table record, each with the connection
+    /// and database that a row of the source database table gives it, when there is one.
+    /// </summary>
+    public static IEnumerable<DataSource> ToSources(IEnumerable<Row> sources, IEnumerable<Row> databases)
     {
-        Id = row.Text(Id),
-        Type = Enum.Parse<DataSourceType>(row.Text(Type)),
-    };
+        var databaseOf = databases.ToDictionary(row => row.Text(SourceId));
+        return sources.Select(row =>
+        {
+            var database = databaseOf.GetValueOrDefault(row.Text(Id));
+            return new DataSource
+            {
+                Id = row.Text(Id),
+                ConnectionId = database?.Text(ConnectionId),
+                Database = database?.Text(DatabaseName),
+            };
+        });
+    }
+
+    /// <summary>The source a row of the source database table belongs to, and the database it reads.</summary>
+    public static (string SourceId, string Database) ToSourceDatabase(Row row) =>
+        (row.Text(SourceId), row.Text(DatabaseName));
 
     /// <summary>The dataset a row of the dataset table records, with the columns that belong to it.</summary>
     public static SourceDataset ToDataset(Row row, IEnumerable<Row> columns) => new()
@@ -307,6 +375,10 @@ internal static class DataSourceRegistry
         BackingRelation = new SqlObjectName(row.Text(BackingSchema), row.Text(BackingName)),
         Columns = columns.Select(ToColumn).ToArray(),
     };
+
+    /// <summary>The dataset a row of the dataset table records, without its columns.</summary>
+    public static SourceDatasetName ToDatasetName(Row row) => new(
+        row.Text(SourceId), row.Text(Id), new SqlObjectName(row.Text(BackingSchema), row.Text(BackingName)));
 
     /// <summary>The source and dataset a row of the dataset table records.</summary>
     public static (string SourceId, string DatasetId) KeyOf(Row dataset) => (dataset.Text(SourceId), dataset.Text(Id));

@@ -60,6 +60,14 @@ export const TableIcon = () => (
   </Icon>
 )
 
+export const ServerIcon = () => (
+  <Icon>
+    <rect x="2" y="2.5" width="12" height="4.5" rx="1.25" />
+    <rect x="2" y="9" width="12" height="4.5" rx="1.25" />
+    <path d="M4.75 4.75h.01M4.75 11.25h.01M7.5 4.75h4M7.5 11.25h4" />
+  </Icon>
+)
+
 export const DatabaseIcon = () => (
   <Icon>
     <ellipse cx="8" cy="4" rx="5" ry="2" />

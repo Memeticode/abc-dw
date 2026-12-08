@@ -11,6 +11,7 @@ import {
   type Relation,
   type RelationColumn,
   type RelationKind,
+  type RelationName,
 } from '../../api/dataSources'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
@@ -35,7 +36,7 @@ interface ColumnChoice {
  * The ID to offer for a dataset made from a relation: its name in lower case, when that can
  * be an ID. The server decides what an ID can be; this only saves typing the usual one.
  */
-function suggestId(relation: Relation): string {
+function suggestId(relation: RelationName): string {
   const id = relation.name.toLowerCase()
   return /^[a-z_][a-z0-9_]*$/.test(id) && id.length <= 63 ? id : ''
 }
@@ -52,6 +53,8 @@ function bySchema(relations: Relation[]): [string, Relation[]][] {
 
 interface RegisterDatasetDialogProps {
   source: DataSource
+  /** The table or view the dialog starts with, when one was picked before it opened. */
+  relation?: RelationName
   onClose: () => void
   /** Called with the dataset that was asked for, which is then shown as it would be made and confirmed. */
   onReview: (request: RegisterDatasetRequest) => void
@@ -62,10 +65,10 @@ interface RegisterDatasetDialogProps {
  * relation's columns it has, under which names. Nothing is registered here: the choice goes
  * on to be shown as the change it would make.
  */
-export function RegisterDatasetDialog({ source, onClose, onReview }: RegisterDatasetDialogProps) {
+export function RegisterDatasetDialog({ source, relation: picked, onClose, onReview }: RegisterDatasetDialogProps) {
   const formId = useId()
-  const [relation, setRelation] = useState<Relation | null>(null)
-  const [id, setId] = useState('')
+  const [relation, setRelation] = useState<RelationName | null>(picked ?? null)
+  const [id, setId] = useState(picked ? suggestId(picked) : '')
   const [choices, setChoices] = useState<Record<string, ColumnChoice>>({})
 
   // What is in the database can change without AbcDw knowing, so both are asked for each time.
@@ -126,10 +129,17 @@ export function RegisterDatasetDialog({ source, onClose, onReview }: RegisterDat
           {relations.isError && <ErrorNote error={relations.error} onRetry={() => relations.refetch()} />}
           {relations.data?.length === 0 && (
             <div className="note">
-              <p>
-                There is nothing to register yet. A dataset is made from a table or view that is already in
-                this database, outside the schemas AbcDw keeps for itself.
-              </p>
+              {source.connectionId === null ? (
+                <p>
+                  There is nothing to register yet. A dataset is made from a table or view that is already in
+                  this database, outside the schemas AbcDw keeps for itself.
+                </p>
+              ) : (
+                <p>
+                  There is nothing to register yet. The database <span className="mono">{source.database}</span>{' '}
+                  has no table or view outside its system schemas.
+                </p>
+              )}
             </div>
           )}
 

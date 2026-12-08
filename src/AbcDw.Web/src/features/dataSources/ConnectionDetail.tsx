@@ -12,10 +12,12 @@ import {
   productNames,
   type Connection,
 } from '../../api/connections'
+import { dataSourceKeys, listDataSources } from '../../api/dataSources'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
-import { PencilIcon, TrashIcon } from '../../components/icons'
+import { PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import { ChangeConnectionDialog } from './ChangeConnectionDialog'
+import { NewDataSourceDialog } from './NewDataSourceDialog'
 
 /** The connection the address names. Opening another connection starts this view afresh. */
 export function ConnectionDetail() {
@@ -52,6 +54,13 @@ function Loaded({ connection }: { connection: Connection }) {
   const [changing, setChanging] = useState(false)
   const [dropping, setDropping] = useState(false)
 
+  // The database a new source is being made for, or null when none is.
+  const [addingSource, setAddingSource] = useState<string | null>(null)
+
+  // The sources that are read through this connection.
+  const allSources = useQuery({ queryKey: dataSourceKeys.all, queryFn: listDataSources })
+  const sources = (allSources.data ?? []).filter((source) => source.connectionId === connection.id)
+
   // Whether the server answers is asked afresh each time the connection is opened, apart
   // from what was recorded, so the page is not empty while a server that is slow is waited for.
   const state = useQuery({
@@ -78,7 +87,13 @@ function Loaded({ connection }: { connection: Connection }) {
             <PencilIcon />
             Change connection
           </button>
-          <button type="button" className="button danger" onClick={() => setDropping(true)}>
+          <button
+            type="button"
+            className="button danger"
+            disabled={sources.length > 0}
+            title={sources.length > 0 ? 'A connection can be deleted once its sources are deleted' : undefined}
+            onClick={() => setDropping(true)}
+          >
             <TrashIcon />
             Delete connection
           </button>
@@ -164,12 +179,33 @@ function Loaded({ connection }: { connection: Connection }) {
             <h3>Databases on the server</h3>
           </header>
           {state.data?.reached ? (
-            <ul className="name-list">
-              {state.data.databases.map((database) => (
-                <li key={database} className="mono">
-                  {database}
-                </li>
-              ))}
+            <ul className="database-list">
+              {state.data.databases.map((database) => {
+                const reading = sources.filter((source) => source.database === database)
+                return (
+                  <li key={database}>
+                    <span className="mono">{database}</span>
+                    <span className="muted">
+                      {allSources.isPending
+                        ? 'Looking for its sources…'
+                        : reading.length === 0
+                          ? 'No source yet'
+                        : reading.map((source, index) => (
+                            <span key={source.id}>
+                              {index > 0 && ', '}
+                              <Link className="mono" to={`/data-sources/sources/${encodeURIComponent(source.id)}`}>
+                                {source.id}
+                              </Link>
+                            </span>
+                          ))}
+                    </span>
+                    <button type="button" className="button small" onClick={() => setAddingSource(database)}>
+                      <PlusIcon />
+                      Add as source
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
           ) : (
             <p className="muted">
@@ -177,10 +213,37 @@ function Loaded({ connection }: { connection: Connection }) {
             </p>
           )}
           <p className="muted">
-            Each of these can become a source that is read through this connection. That is not built yet.
+            Each of these can become a source that is read through this connection. Its tables and views are
+            then registered as datasets of that source.
           </p>
+          {sources.some((source) => !(state.data?.reached && state.data.databases.includes(source.database ?? ''))) && (
+            <p className="muted">
+              Sources on this connection:{' '}
+              {sources.map((source, index) => (
+                <span key={source.id}>
+                  {index > 0 && ', '}
+                  <Link className="mono" to={`/data-sources/sources/${encodeURIComponent(source.id)}`}>
+                    {source.id}
+                  </Link>{' '}
+                  (<span className="mono">{source.database}</span>)
+                </span>
+              ))}
+            </p>
+          )}
         </div>
       </div>
+
+      {addingSource !== null && (
+        <NewDataSourceDialog
+          connectionId={connection.id}
+          database={addingSource}
+          onClose={() => setAddingSource(null)}
+          onCreated={(id) => {
+            setAddingSource(null)
+            navigate(`/data-sources/sources/${encodeURIComponent(id)}`)
+          }}
+        />
+      )}
 
       {changing && <ChangeConnectionDialog connection={connection} onClose={() => setChanging(false)} />}
 
@@ -193,13 +256,13 @@ function Loaded({ connection }: { connection: Connection }) {
           apply={() => dropConnection(connection.id)}
           onClose={() => setDropping(false)}
           onDone={() => {
-            navigate('/data-sources/connections')
+            navigate('/data-sources')
             void queryClient.invalidateQueries({ queryKey: connectionKeys.all, exact: true })
           }}
         >
           <p>
             This drops the connection's link from the database, with the password the database kept for it,
-            and the record of the connection. The server itself is not touched.
+            and the record of the connection. No source is read through it. The server itself is not touched.
           </p>
         </ConfirmChangeDialog>
       )}
@@ -221,10 +284,11 @@ export function ThisDatabaseConnection() {
         <div className="panel connection-card">
           <p>
             The tables and views that are already in this database are read where they are, so there is
-            nothing to connect and no login to keep. Every source there is so far reads from here.
+            nothing to connect and no login to keep. A source reads from here unless it was given a
+            connection.
           </p>
           <p>
-            <Link to="/data-sources/sources">See the sources.</Link> Where this database is, and whether it can
+            The sources that read it are under it on the left. Where this database is, and whether it can
             be reached, is shown on the <Link to="/administration">Administration page</Link>.
           </p>
         </div>

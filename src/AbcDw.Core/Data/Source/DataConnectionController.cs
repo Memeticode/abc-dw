@@ -138,16 +138,22 @@ public sealed class DataConnectionController(ISqlDbController sql)
             throw new InvalidOperationException($"Connection '{connection.Id}' does not exist.");
         }
 
+        // Each source on the connection has a link of its own, to its own database. It
+        // follows the connection's link, and takes the password from it inside the database.
+        var sources = await GetSourceDatabasesAsync(connection.Id, context, cancellationToken);
         return new BatchCommand(
         [
             DataSourceRegistry.Update(connection),
             new AlterLinkCommand(connection.ToLink(), password),
+            .. sources.Select(source =>
+                new CopyLinkCommand(connection.Link, DataSource.LinkOf(source.SourceId), source.Database)),
         ]);
     }
 
     /// <summary>Drops a connection: its link, with the password the database kept, and its record.</summary>
     /// <exception cref="InvalidOperationException">
-    /// The connection does not exist, or something in the database still reads through its link.
+    /// The connection does not exist, a data source is still read through it, or something
+    /// else in the database still reads through its link.
     /// </exception>
     public async Task DropAsync(string id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(await PlanDropAsync(id, context, cancellationToken), context, cancellationToken);
@@ -158,6 +164,15 @@ public sealed class DataConnectionController(ISqlDbController sql)
     {
         var connection = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Connection '{id}' does not exist.");
+        var sources = await GetSourceDatabasesAsync(id, context, cancellationToken);
+        if (sources.Count > 0)
+        {
+            var names = string.Join(", ", sources.Select(source => $"'{source.SourceId}'"));
+            throw new InvalidOperationException(
+                $"Connection '{id}' is still used by data {(sources.Count == 1 ? "source" : "sources")} {names}. " +
+                $"Drop {(sources.Count == 1 ? "it" : "them")} first.");
+        }
+
         return new BatchCommand(
         [
             new DropLinkCommand(connection.Link),
@@ -188,7 +203,8 @@ public sealed class DataConnectionController(ISqlDbController sql)
         var recorded = connection.ToLink();
         string[] problems = link == recorded
             ? []
-            : [$"Its link goes to {Target(link)}. The connection was recorded as going to {Target(recorded)}."];
+            : [$"Its link goes to {DataConnection.Describe(link)}. The connection was recorded as going to " +
+               $"{DataConnection.Describe(recorded)}."];
         var test = await sql.QueryAsync(new TestLinkQuery(connection.Link), context, cancellationToken);
         return new DataConnectionState(test.Version, test.Databases, test.Error, problems);
     }
@@ -216,6 +232,20 @@ public sealed class DataConnectionController(ISqlDbController sql)
         return await batch.QueryAsync(new TestLinkQuery(link.Name), cancellationToken);
     }
 
-    private static string Target(SqlLink link) =>
-        $"{link.Server}:{link.Port}, database {link.Database}, as {link.User}";
+    /// <summary>The sources that are read through a connection, with the database each reads, in order of their IDs.</summary>
+    private async Task<IReadOnlyList<(string SourceId, string Database)>> GetSourceDatabasesAsync(
+        string connectionId, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var rows = await DataSourceRegistry.ReadAllAsync(
+            sql,
+            DataSourceRegistry.SourceDatabases,
+            DataSourceRegistry.OnConnection(connectionId),
+            [],
+            context,
+            cancellationToken);
+        return rows
+            .Select(DataSourceRegistry.ToSourceDatabase)
+            .OrderBy(source => source.SourceId, StringComparer.Ordinal)
+            .ToArray();
+    }
 }
