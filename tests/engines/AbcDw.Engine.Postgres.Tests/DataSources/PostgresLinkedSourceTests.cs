@@ -533,7 +533,6 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         await RemoteAsync("ALTER TABLE public.items ADD COLUMN place point");
         var source = await CreateSourceAsync();
-        var foreignTables = await postgres.ScalarAsync("SELECT count(*) FROM pg_foreign_table");
 
         var rows = await Sources.GetRelationRowsAsync(source, Items, 10);
 
@@ -547,7 +546,11 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         Assert.Equal("2:two", $"{Assert.Single(page!.Rows)[0]}:{page.Rows[0][1]}");
         Assert.Equal(2, page.TotalRowCount);
 
-        Assert.Equal(foreignTables, await postgres.ScalarAsync("SELECT count(*) FROM pg_foreign_table"));
+        // Other tests make linked tables in this database meanwhile, so the ones counted are
+        // those of this source's own link.
+        Assert.Equal("0", await postgres.ScalarAsync(
+            "SELECT count(*) FROM pg_foreign_table t JOIN pg_foreign_server s ON s.oid = t.ftserver " +
+            $"WHERE s.srvname = '{source.Link}'"));
         Assert.Empty(await Sources.ListDatasetsAsync(source.Id));
         Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(source.LinkedSchema)));
     }

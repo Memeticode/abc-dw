@@ -70,3 +70,5 @@ public sealed class SqlServerLinkContractTests(SqlServerFixture sqlServer) : Lin
 public sealed class SqlServerDataConnectionContractTests(SqlServerFixture sqlServer) : DataConnectionContractTests(sqlServer);
 
 public sealed class SqlServerDataTransformationTests(SqlServerFixture sqlServer) : DataTransformationContractTests(sqlServer);
+
+public sealed class SqlServerDataRefreshTests(SqlServerFixture sqlServer) : DataRefreshContractTests(sqlServer);

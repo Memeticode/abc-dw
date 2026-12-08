@@ -20,7 +20,10 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of transformations.</summary>
     private static readonly string[] TransformationTables =
-        ["transformation", "transformation_revision", "transformation_column", "transformation_dependency"];
+    [
+        "transformation", "transformation_revision", "transformation_column", "transformation_dependency",
+        "refresh_run", "refresh_execution", "transformation_publication",
+    ];
 
     /// <summary>Every table of its own that AbcDw keeps, as <c>schema.name</c>, in the order they are created.</summary>
     private static readonly string[] Tables =

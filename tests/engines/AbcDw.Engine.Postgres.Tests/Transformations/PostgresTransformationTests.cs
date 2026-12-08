@@ -6,8 +6,8 @@ namespace AbcDw.Engine.Postgres.Tests;
 
 /// <summary>
 /// What is particular to PostgreSQL about transformations: an input that reads a dataset of
-/// another server, what PostgreSQL records a view as reading, and how it says that SQL holds
-/// more than one statement.
+/// another server, what PostgreSQL records a view as reading, how it says that SQL holds more
+/// than one statement, and refreshing a transformation whose input is slow or cannot be read.
 /// </summary>
 /// <remarks>
 /// The "other server" is the container's own server, reached at its address in the
@@ -22,6 +22,8 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
     private ISqlDbController Controller => postgres.Controller;
 
     private DataTransformationController Transformations => new(Controller);
+
+    private DataRefreshController Refreshes => new(Controller);
 
     /// <summary>
     /// A linked source whose dataset <c>items</c> is the table <c>public.items</c>, of two
@@ -140,6 +142,104 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
             $"transformation. An input can read nothing else. A table in a schema like {_source.LinkedSchema} is what " +
             $"stands behind a dataset: read the dataset itself, in {_source.Schema}.",
             refusal.Message);
+    }
+
+    // Refreshing
+
+    /// <summary>
+    /// A transformation over the items whose input takes a few seconds to answer. PostgreSQL
+    /// waits where it is told to, which a view can tell it.
+    /// </summary>
+    private async Task<DataTransformation> RegisterSlowItemsAsync(int seconds)
+    {
+        var slow = Items($"SELECT i.item_id, i.label FROM {_source.Schema}.items i, pg_sleep({seconds})");
+        await Transformations.RegisterAsync(slow);
+        return slow;
+    }
+
+    [Fact]
+    public async Task ARefreshOverADatasetOfAnotherServerPublishesWhatIsThereAndFailsWhenItCannotBeRead()
+    {
+        var items = Items();
+        await Transformations.RegisterAsync(items);
+        var first = await Refreshes.RefreshAsync(items.Id);
+        var published = await Refreshes.GetStateAsync(items.Id);
+        await RemoteAsync($"INSERT INTO public.items VALUES (4, 'four'); REVOKE SELECT ON public.items FROM \"{_reader.Name}\"");
+
+        DataRefreshRun failed;
+        DataTransformationState whileUnreadable;
+        object?[][] rowsWhileUnreadable;
+        try
+        {
+            failed = await Refreshes.RefreshAsync(items.Id);
+            whileUnreadable = await Refreshes.GetStateAsync(items.Id);
+            rowsWhileUnreadable = await LoadedAsync(items.Id);
+        }
+        finally
+        {
+            await RemoteAsync($"GRANT SELECT ON public.items TO \"{_reader.Name}\"");
+        }
+
+        var recovered = await Refreshes.RefreshAsync(items.Id);
+
+        Assert.Equal(DataRefreshStatus.Succeeded, first.Status);
+        Assert.Equal((2L, 2L, 0L), (first.Executions[0].RowsRead, first.Executions[0].RowsAdded, first.Executions[0].RowsChanged));
+
+        // What was published stayed while the other server could not be read.
+        Assert.Equal(DataRefreshStatus.Failed, failed.Status);
+        Assert.Contains("permission denied", failed.Executions[0].Reason);
+        Assert.Equal(published.Publication, whileUnreadable.Publication);
+        Assert.Equal(failed.Executions[0], whileUnreadable.LatestExecution);
+        Assert.Equal(new object?[][] { [1, "one"], [2, "two"] }, rowsWhileUnreadable);
+
+        Assert.Equal(DataRefreshStatus.Succeeded, recovered.Status);
+        Assert.Equal((3L, 1L, 0L), (recovered.Executions[0].RowsRead, recovered.Executions[0].RowsAdded, recovered.Executions[0].RowsChanged));
+        Assert.Equal(new object?[][] { [1, "one"], [2, "two"], [4, "four"] }, await LoadedAsync(items.Id));
+        var state = await Refreshes.GetStateAsync(items.Id);
+        Assert.Equal((recovered.Executions[0].Id, 3L), (state.Publication!.ExecutionId, state.Publication.RowCount));
+    }
+
+    [Fact]
+    public async Task ARefreshWhoseLoadTakesLongerThanItIsGivenFailsAndLeavesTheTable()
+    {
+        var slow = await RegisterSlowItemsAsync(3);
+        var first = await Refreshes.RefreshAsync(slow.Id);
+        var published = await Refreshes.GetStateAsync(slow.Id);
+        await RemoteAsync("INSERT INTO public.items VALUES (3, 'three')");
+
+        var late = await Refreshes.RefreshAsync(slow.Id, statementTimeout: TimeSpan.FromSeconds(1));
+
+        // Given the time a refresh is given when nothing is said, the same load succeeds.
+        Assert.Equal(DataRefreshStatus.Succeeded, first.Status);
+        Assert.Equal(DataRefreshStatus.Failed, late.Status);
+        Assert.Equal("A statement ran longer than the 1 second it was given.", late.Executions[0].Reason);
+        Assert.Equal(2, (await LoadedAsync(slow.Id)).Length);
+        var state = await Refreshes.GetStateAsync(slow.Id);
+        Assert.Equal(published.Publication, state.Publication);
+        Assert.Equal(late.Executions[0], state.LatestExecution);
+    }
+
+    [Fact]
+    public async Task ARefreshThatIsCancelledWhileItLoadsIsRecordedAsCancelledAndLeavesTheTable()
+    {
+        var slow = await RegisterSlowItemsAsync(20);
+        using var cancel = new CancellationTokenSource();
+
+        var started = DateTime.UtcNow;
+        var refresh = Refreshes.RefreshAsync(slow.Id, cancellationToken: cancel.Token);
+        cancel.CancelAfter(TimeSpan.FromSeconds(2));
+        var run = await refresh;
+
+        Assert.InRange(DateTime.UtcNow - started, TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(15));
+        Assert.Equal(DataRefreshStatus.Cancelled, run.Status);
+        Assert.NotNull(run.CompletedAt);
+        var execution = Assert.Single(run.Executions);
+        Assert.Equal(DataRefreshStatus.Cancelled, execution.Status);
+        Assert.Equal("It was cancelled before its rows were published.", execution.Reason);
+        Assert.Empty(await LoadedAsync(slow.Id));
+        var state = await Refreshes.GetStateAsync(slow.Id);
+        Assert.Null(state.Publication);
+        Assert.Equal(execution, state.LatestExecution);
     }
 
     // What PostgreSQL records a view as reading

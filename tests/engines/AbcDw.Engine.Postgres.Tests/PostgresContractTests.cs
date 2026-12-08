@@ -70,3 +70,5 @@ public sealed class PostgresLinkContractTests(PostgresFixture postgres) : LinkCo
 public sealed class PostgresDataConnectionContractTests(PostgresFixture postgres) : DataConnectionContractTests(postgres);
 
 public sealed class PostgresDataTransformationTests(PostgresFixture postgres) : DataTransformationContractTests(postgres);
+
+public sealed class PostgresDataRefreshTests(PostgresFixture postgres) : DataRefreshContractTests(postgres);

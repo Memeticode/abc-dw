@@ -44,6 +44,8 @@ public sealed class SqlServerFixture : SqlEngineFixture
 
     public override string ParameterReference(string parameterName) => $"@{parameterName}";
 
+    public override string WaitSql(int seconds) => $"WAITFOR DELAY '00:00:{seconds:00}';";
+
     public override Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table) => ExecuteAsync(
         $"""
         CREATE TABLE [{table.Schema}].[{table.Name}] (id bigint, outline xml);

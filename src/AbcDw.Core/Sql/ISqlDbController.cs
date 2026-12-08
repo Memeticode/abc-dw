@@ -43,6 +43,14 @@ public interface ISqlDbController
     /// is kept until the batch is committed. The caller disposes it.
     /// </summary>
     /// <param name="context">Who is running the batch and why, for every command in it, or null when that is not known.</param>
+    /// <param name="statementTimeout">
+    /// How long the database is given for one statement of the batch, or null for the usual
+    /// half a minute. A statement that takes longer fails with <see cref="System.TimeoutException"/>
+    /// and the batch is undone. Give a batch that does work of unknown length, such as loading
+    /// a table, the time that work may take.
+    /// </param>
     /// <param name="cancellationToken">Cancels starting the batch.</param>
-    Task<ISqlBatch> BeginBatchAsync(SqlContext? context = null, CancellationToken cancellationToken = default);
+    /// <exception cref="System.ArgumentOutOfRangeException">The time given for a statement is not more than nothing.</exception>
+    Task<ISqlBatch> BeginBatchAsync(
+        SqlContext? context = null, TimeSpan? statementTimeout = null, CancellationToken cancellationToken = default);
 }

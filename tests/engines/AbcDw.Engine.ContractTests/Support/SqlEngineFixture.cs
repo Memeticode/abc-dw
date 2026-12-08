@@ -59,6 +59,9 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     /// <summary>How a routine body refers to one of its parameters, for example <c>@name</c>.</summary>
     public abstract string ParameterReference(string parameterName);
 
+    /// <summary>The statement, for the body of a procedure, that does nothing for a number of seconds.</summary>
+    public abstract string WaitSql(int seconds);
+
     /// <summary>Returns a lowercase name that no other test uses, so tests can share one database.</summary>
     public static string Unique(string prefix) => $"{prefix}_{Guid.NewGuid():N}";
 }

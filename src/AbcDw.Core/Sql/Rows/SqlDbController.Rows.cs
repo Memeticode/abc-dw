@@ -8,7 +8,7 @@ public abstract partial class SqlDbController
     // Reading
 
     /// <summary>What an engine needs to read one page of rows.</summary>
-    /// <param name="Source">The table or view to read.</param>
+    /// <param name="Source">The table or view to read, or the function to call when <see cref="SqlRowsRead.IsFunction"/> says so.</param>
     /// <param name="Columns">The columns to return, in order.</param>
     /// <param name="Where">The WHERE clause with a leading space, or nothing when every row matches.</param>
     /// <param name="Orderings">The ORDER BY terms, most significant first. Empty when no order was asked for and the source has no key.</param>
@@ -22,7 +22,14 @@ public abstract partial class SqlDbController
         IReadOnlyList<string> Orderings,
         IReadOnlyList<SqlParameterValue> Values,
         int Limit,
-        int Offset);
+        int Offset)
+    {
+        /// <summary>
+        /// True when the source is a function that takes no parameters, which is read by
+        /// calling it.
+        /// </summary>
+        public bool IsFunction { get; init; }
+    }
 
     /// <summary>
     /// The columns of a table or view as the system catalog describes them, in order. Empty

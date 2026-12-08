@@ -227,7 +227,7 @@ public sealed class DataConnectionController(ISqlDbController sql)
         // A name no connection's link can have, so that trying never meets one that exists.
         // Making the link checks where it goes and the password.
         var link = connection.ToLink() with { Name = $"abcdw_trial_{Guid.NewGuid():N}" };
-        await using var batch = await sql.BeginBatchAsync(context, cancellationToken);
+        await using var batch = await sql.BeginBatchAsync(context, cancellationToken: cancellationToken);
         await batch.ExecuteAsync(new CreateLinkCommand(link, password), cancellationToken);
         return await batch.QueryAsync(new TestLinkQuery(link.Name), cancellationToken);
     }

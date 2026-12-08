@@ -80,6 +80,9 @@ public sealed class AbcDwDatabaseTests
                 "transformation_registry.transformation_revision",
                 "transformation_registry.transformation_column",
                 "transformation_registry.transformation_dependency",
+                "transformation_registry.refresh_run",
+                "transformation_registry.refresh_execution",
+                "transformation_registry.transformation_publication",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -140,6 +143,37 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation_dependency", "transformation_id"));
         Assert.Equal(SqlIdentifier.MaxLength, MaxLength("transformation_dependency", "relation_schema"));
         Assert.Equal(SqlIdentifier.MaxLength, MaxLength("transformation_dependency", "relation_name"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("refresh_run", "requested_by"));
+        Assert.Equal(SqlContext.MaxCommentLength, MaxLength("refresh_run", "comment"));
+        Assert.Equal(DataTransformation.MaxIdLength, MaxLength("refresh_execution", "transformation_id"));
+        Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation_publication", "transformation_id"));
+    }
+
+    // Why a refresh failed is told in the words of whatever failed, however many they are.
+    [Fact]
+    public void TheReasonOfAnExecutionHasNoMaxLength()
+    {
+        var reason = AbcDwDatabase.OwnTables
+            .Single(table => table.Name.Name == "refresh_execution")
+            .Columns.Single(column => column.Name.Name == "reason");
+
+        Assert.Equal(SqlDataKind.String, reason.DataKind);
+        Assert.Null(reason.MaxLength);
+        Assert.True(reason.IsNullable);
+    }
+
+    // What a transformation did stays when the transformation is removed, so no foreign key
+    // ties an execution to a transformation. What its table holds goes with it.
+    [Fact]
+    public void AnExecutionIsNotTiedToItsTransformationAndAPublicationIs()
+    {
+        SqlTable Table(string name) => AbcDwDatabase.OwnTables.Single(table => table.Name.Name == name);
+
+        Assert.Equal(
+            ["refresh_run"], Table("refresh_execution").ForeignKeys.Select(key => key.ReferencedTable.Name));
+        Assert.Equal(
+            ["transformation", "refresh_execution"],
+            Table("transformation_publication").ForeignKeys.Select(key => key.ReferencedTable.Name));
     }
 
     // The SQL of a transformation can be as long as it needs to be.
@@ -173,6 +207,15 @@ public sealed class AbcDwDatabaseTests
         Assert.All(
             Enum.GetNames<DataTransformationDependencyKind>(),
             name => Assert.InRange(name.Length, 1, MaxLength("transformation_dependency", "kind")));
+        Assert.All(
+            Enum.GetNames<DataRefreshStatus>(),
+            name =>
+            {
+                Assert.InRange(name.Length, 1, MaxLength("refresh_run", "status"));
+                Assert.InRange(name.Length, 1, MaxLength("refresh_execution", "status"));
+            });
+        Assert.All(
+            Enum.GetNames<DataRefreshScope>(), name => Assert.InRange(name.Length, 1, MaxLength("refresh_run", "scope")));
     }
 
     // The database keeps a connection's password with its link. AbcDw's own tables have no place for one.

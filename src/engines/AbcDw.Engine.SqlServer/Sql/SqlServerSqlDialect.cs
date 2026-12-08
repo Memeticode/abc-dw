@@ -108,6 +108,12 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
     /// <summary>The table the statements of <see cref="LoadSql"/> read the rows into, which is gone when the procedure ends.</summary>
     private const string LoadStage = "#abcdw_load";
 
+    // The values of the session's context in which the statements of LoadSql say how many rows
+    // they read, added, and changed.
+    internal const string LoadReadKey = "abcdw_load_rows_read";
+    internal const string LoadAddedKey = "abcdw_load_rows_added";
+    internal const string LoadChangedKey = "abcdw_load_rows_changed";
+
     // SQL Server changes the rows that are there in one statement and adds the new ones in
     // another, so the two are made one unit here. A transaction of the procedure's own inside
     // the caller's only counts along: the caller's is the one that is kept or undone.
@@ -133,10 +139,11 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         {
             "SET NOCOUNT ON;",
             "SET XACT_ABORT ON;",
-            "DECLARE @refused nvarchar(2048);",
+            "DECLARE @refused nvarchar(2048), @read bigint, @added bigint, @changed bigint = 0;",
             "-- Read the input once, so that the rows that are checked are the rows that are loaded.",
             $"CREATE TABLE {LoadStage} ({string.Join(", ", into.Columns.Select(StageColumnSql))});",
             $"INSERT INTO {LoadStage} ({columnList}) SELECT {columnList} FROM {Quote(from)};",
+            "SET @read = ROWCOUNT_BIG();",
         };
 
         lines.Add("-- Refuse rows that have no value in a column that needs one.");
@@ -150,7 +157,9 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
             lines.Add(refuse);
         }
 
-        // The first few keys that are repeated, in the order of the key, as an example.
+        // The first few keys that are repeated, in the order of the key, as an example. The
+        // name the statement makes up for it ends in a dollar sign, which no column's name
+        // can have, so that it is never the name of one of the key's columns as well.
         var example = string.Join(
             ", N', ', ",
             into.KeyColumns.Select(key => $"N'{key.Name} = ', {TextOf(into, key)}"));
@@ -158,9 +167,9 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         lines.Add(
             $"SELECT @refused = CONCAT(N'{source} returns more than one row for the same " +
             $"{string.Join(", ", into.KeyColumns.Select(key => key.Name))}, for example ', " +
-            $"STRING_AGG(example, N'; ') WITHIN GROUP (ORDER BY {keyList}), N'.') " +
+            $"STRING_AGG(example$, N'; ') WITHIN GROUP (ORDER BY {keyList}), N'.') " +
             $"FROM (SELECT TOP (3) {keyList}, " +
-            $"CAST(CONCAT({example}, N' (', COUNT_BIG(*), N' rows)') AS nvarchar(max)) AS example " +
+            $"CAST(CONCAT({example}, N' (', COUNT_BIG(*), N' rows)') AS nvarchar(max)) AS example$ " +
             $"FROM {LoadStage} GROUP BY {keyList} HAVING COUNT_BIG(*) > 1 ORDER BY {keyList}) AS repeated " +
             "HAVING COUNT_BIG(*) > 0;");
         lines.Add(refuse);
@@ -175,13 +184,19 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
                 $"FROM {table} AS t JOIN {LoadStage} AS s ON {sameKey} " +
                 $"WHERE EXISTS (SELECT {string.Join(", ", others.Select(column => Comparable("s", column)))} " +
                 $"EXCEPT SELECT {string.Join(", ", others.Select(column => Comparable("t", column)))});");
+            lines.Add("SET @changed = ROWCOUNT_BIG();");
         }
 
         lines.Add("-- Add the rows whose key is not in the table yet.");
         lines.Add(
             $"INSERT INTO {table} ({columnList}) SELECT {string.Join(", ", columns.Select(column => $"s.{column}"))} " +
             $"FROM {LoadStage} AS s WHERE NOT EXISTS (SELECT 1 FROM {table} AS t WHERE {sameKey});");
+        lines.Add("SET @added = ROWCOUNT_BIG();");
         lines.Add("COMMIT TRANSACTION;");
+        lines.Add("-- Tell the session the procedure is run in how many rows it read, added, and changed.");
+        lines.Add($"EXEC sys.sp_set_session_context @key = N'{LoadReadKey}', @value = @read;");
+        lines.Add($"EXEC sys.sp_set_session_context @key = N'{LoadAddedKey}', @value = @added;");
+        lines.Add($"EXEC sys.sp_set_session_context @key = N'{LoadChangedKey}', @value = @changed;");
         return string.Join("\n", lines);
     }
 
@@ -247,7 +262,10 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
     internal const string ContextUserKey = "abcdw_context_user";
     internal const string ContextCommentKey = "abcdw_context_comment";
 
-    public string CurrentTimestamp => "(SYSUTCDATETIME() AT TIME ZONE 'UTC')";
+    // Not written with AT TIME ZONE. SQL Server answers that with the .NET runtime it carries,
+    // which it starts the first time it is needed, and whoever asked first waits meanwhile:
+    // seconds on an idle server, and longer than a statement is given on a busy one.
+    public string CurrentTimestamp => "TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')";
 
     public string ContextUser =>
         $"CAST(SESSION_CONTEXT(N'{ContextUserKey}') AS nvarchar({SqlContext.MaxUserLength}))";

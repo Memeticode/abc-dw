@@ -109,8 +109,18 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
     /// <summary>The table the statements of <see cref="LoadSql"/> read the rows into, which only their own session sees.</summary>
     private const string LoadStage = "pg_temp.abcdw_load";
 
-    // PostgreSQL adds and changes rows in one statement, and leaves a row alone when the
-    // statement says so. The procedure runs as one statement, so it is one unit by itself.
+    // The settings in which the statements of LoadSql say how many rows they read, added, and
+    // changed. Each is set for the transaction the procedure is run in, and gone with it.
+    internal const string LoadReadSetting = "abcdw.load_rows_read";
+    internal const string LoadAddedSetting = "abcdw.load_rows_added";
+    internal const string LoadChangedSetting = "abcdw.load_rows_changed";
+
+    // PostgreSQL adds and changes rows in one statement, which leaves a row alone when it is
+    // told to and says of each row it wrote whether it added or changed it. That is how the
+    // rows are counted, so the counts are what the statement did, also when another load of
+    // the table runs beside it. A statement can say so from PostgreSQL 17 on.
+    //
+    // The procedure runs as one statement, so it is one unit by itself.
     public string LoadSql(SqlObjectName from, SqlTable into)
     {
         var source = $"{from.Schema}.{from.Name}";
@@ -124,27 +134,35 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
         // Every column of the stage allows null, so that a missing value is counted and
         // reported by these statements and not refused by the database in its own words. The
         // comments are for whoever reads the procedure in the database.
+        //
+        // Each name the statements make up for themselves ends in a dollar sign, which no
+        // column's name can have. PostgreSQL would otherwise not know a column from a variable
+        // of the same name, and refuse the statement that names it.
         var lines = new List<string>
         {
             "DECLARE",
-            "  refused text;",
+            "  refused$ text;",
+            "  read$ bigint;",
+            "  added$ bigint;",
+            "  changed$ bigint;",
             "BEGIN",
             "  -- Read the input once, so that the rows that are checked are the rows that are loaded.",
             $"  CREATE TEMPORARY TABLE {LoadStage} (" +
             string.Join(", ", into.Columns.Select(column => $"{Quote(column.Name)} {ColumnTypeName(column)}")) +
             ") ON COMMIT DROP;",
             $"  INSERT INTO {LoadStage} ({columnList}) SELECT {columnList} FROM {Quote(from)};",
+            "  GET DIAGNOSTICS read$ = ROW_COUNT;",
         };
 
         const string refuse =
-            $"  IF refused IS NOT NULL THEN RAISE EXCEPTION '%', refused USING ERRCODE = '{LoadRefusedState}'; END IF;";
+            $"  IF refused$ IS NOT NULL THEN RAISE EXCEPTION '%', refused$ USING ERRCODE = '{LoadRefusedState}'; END IF;";
         lines.Add("  -- Refuse rows that have no value in a column that needs one.");
         foreach (var column in into.Columns.Where(column => !column.IsNullable || into.KeyColumns.Contains(column.Name)))
         {
             lines.Add(
                 $"  SELECT CASE WHEN count(*) = 1 THEN '1 row of {source} has' " +
                 $"ELSE count(*) || ' rows of {source} have' END || " +
-                $"' no value in ''{column.Name.Name}'', which {target} requires.' INTO refused " +
+                $"' no value in ''{column.Name.Name}'', which {target} requires.' INTO refused$ " +
                 $"FROM {LoadStage} WHERE {Quote(column.Name)} IS NULL HAVING count(*) > 0;");
             lines.Add(refuse);
         }
@@ -157,25 +175,37 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
         lines.Add(
             $"  SELECT '{source} returns more than one row for the same " +
             $"{string.Join(", ", into.KeyColumns.Select(key => key.Name))}, for example ' || " +
-            $"string_agg(example, '; ' ORDER BY {keyList}) || '.' INTO refused " +
-            $"FROM (SELECT {keyList}, {example} || ' (' || count(*) || ' rows)' AS example " +
-            $"FROM {LoadStage} GROUP BY {keyList} HAVING count(*) > 1 ORDER BY {keyList} LIMIT 3) AS repeated " +
+            $"string_agg(example$, '; ' ORDER BY {keyList}) || '.' INTO refused$ " +
+            $"FROM (SELECT {keyList}, {example} || ' (' || count(*) || ' rows)' AS example$ " +
+            $"FROM {LoadStage} GROUP BY {keyList} HAVING count(*) > 1 ORDER BY {keyList} LIMIT 3) AS repeated$ " +
             "HAVING count(*) > 0;");
         lines.Add(refuse);
 
-        // EXCLUDED is the row that could not be added because its key is already there.
-        var onConflict = others.Count == 0
-            ? "DO NOTHING"
-            : $"DO UPDATE SET {string.Join(", ", others.Select(column => $"{column} = EXCLUDED.{column}"))} " +
-              $"WHERE ({string.Join(", ", others.Select(column => $"t.{column}"))}) IS DISTINCT FROM " +
-              $"({string.Join(", ", others.Select(column => $"EXCLUDED.{column}"))})";
+        // A row whose key is in the table is changed when it differs and left alone when it
+        // does not, and a row whose key is not there is added.
+        var whenMatched = others.Count == 0
+            ? ""
+            : $"WHEN MATCHED AND ({string.Join(", ", others.Select(column => $"t$.{column}"))}) IS DISTINCT FROM " +
+              $"({string.Join(", ", others.Select(column => $"s$.{column}"))}) " +
+              $"THEN UPDATE SET {string.Join(", ", others.Select(column => $"{column} = s$.{column}"))} ";
         lines.Add(others.Count == 0
             ? "  -- Add the rows whose key is not in the table yet."
             : "  -- Add the rows whose key is not in the table yet, and change the ones that are there and differ.");
         lines.Add(
-            $"  INSERT INTO {Quote(into.Name)} AS t ({columnList}) SELECT {columnList} FROM {LoadStage} " +
-            $"ON CONFLICT ({keyList}) {onConflict};");
+            $"  WITH applied$ AS (MERGE INTO {Quote(into.Name)} AS t$ USING {LoadStage} AS s$ " +
+            $"ON {string.Join(" AND ", keys.Select(key => $"t$.{key} = s$.{key}"))} " +
+            whenMatched +
+            $"WHEN NOT MATCHED THEN INSERT ({columnList}) " +
+            $"VALUES ({string.Join(", ", columns.Select(column => $"s$.{column}"))}) " +
+            "RETURNING merge_action() AS action$) " +
+            "SELECT count(*) FILTER (WHERE action$ = 'INSERT'), count(*) FILTER (WHERE action$ = 'UPDATE') " +
+            "INTO added$, changed$ FROM applied$;");
         lines.Add($"  DROP TABLE {LoadStage};");
+        lines.Add("  -- Tell the transaction the procedure is run in how many rows it read, added, and changed.");
+        lines.Add(
+            $"  PERFORM set_config('{LoadReadSetting}', read$::text, true), " +
+            $"set_config('{LoadAddedSetting}', added$::text, true), " +
+            $"set_config('{LoadChangedSetting}', changed$::text, true);");
         lines.Add("END;");
         return string.Join("\n", lines);
     }

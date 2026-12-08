@@ -267,6 +267,9 @@ internal static class DataTransformationRegistry
         Revision = (int)row[Revision]!,
     };
 
+    /// <summary>When the transformation that a row of the transformation table records was registered.</summary>
+    public static DateTimeOffset RegisteredAt(RegistryRow row) => (DateTimeOffset)row[CreatedAt]!;
+
     /// <summary>The transformation a row of the dependency table belongs to.</summary>
     public static string TransformationOf(RegistryRow dependency) => dependency.Text(TransformationId);
 

@@ -82,6 +82,10 @@ public sealed partial class PostgresSqlDbController : SqlDbController, IAsyncDis
 
     protected override bool IsDeadlock(Exception exception) => IsError(exception, PostgresErrorCodes.DeadlockDetected);
 
+    // The driver stops waiting for the answer, and says what it was doing when it did.
+    protected override bool IsTimeout(Exception exception) =>
+        exception is NpgsqlException { InnerException: TimeoutException };
+
     /// <summary>Whether an exception is PostgreSQL reporting the error with the given code.</summary>
     private static bool IsError(Exception exception, string sqlState) =>
         exception is PostgresException error && error.SqlState == sqlState;

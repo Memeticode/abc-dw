@@ -66,6 +66,30 @@ public sealed partial class PostgresSqlDbController
     protected override string? LoadRefusalOf(Exception exception) =>
         exception is Npgsql.PostgresException { SqlState: LoadRefusedState } refusal ? refusal.MessageText : null;
 
+    // What was said is said for the transaction, so there is something to read only in the
+    // batch the procedure was run in. It is emptied as it is read.
+    protected override async Task<SqlLoadCounts?> TakeLoadCountsAsync(CancellationToken cancellationToken)
+    {
+        var said = await ReadAsync(
+            $"""
+            WITH said AS MATERIALIZED (
+                SELECT NULLIF(current_setting('{LoadReadSetting}', true), '') AS rows_read,
+                       NULLIF(current_setting('{LoadAddedSetting}', true), '') AS rows_added,
+                       NULLIF(current_setting('{LoadChangedSetting}', true), '') AS rows_changed
+            )
+            SELECT rows_read::bigint, rows_added::bigint, rows_changed::bigint,
+                   set_config('{LoadReadSetting}', '', true),
+                   set_config('{LoadAddedSetting}', '', true),
+                   set_config('{LoadChangedSetting}', '', true)
+            FROM said
+            """,
+            reader => reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2)
+                ? null
+                : new SqlLoadCounts(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2)),
+            cancellationToken);
+        return said[0];
+    }
+
     protected override async Task<SqlProcedure?> GetProcedureAsync(SqlObjectName name, CancellationToken cancellationToken)
     {
         var routine = await GetRoutineAsync(name, "p", cancellationToken);

@@ -59,7 +59,7 @@ public sealed partial class PostgresSqlDbController
 
     protected override async Task<SqlRowSet> ReadRowsAsync(SqlRowsRead read, CancellationToken cancellationToken)
     {
-        var from = Quote(read.Source);
+        var from = Quote(read.Source) + (read.IsFunction ? "()" : "");
         var orderBy = read.Orderings.Count > 0 ? $" ORDER BY {string.Join(", ", read.Orderings)}" : "";
         var countSql = $"SELECT count(*) FROM {from}{read.Where}";
         var rowsSql =

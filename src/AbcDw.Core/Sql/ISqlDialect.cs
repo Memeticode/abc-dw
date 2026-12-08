@@ -81,6 +81,10 @@ public interface ISqlDialect
     /// texts for equal when it compares them. The procedure changes the table as one unit,
     /// also when it is run outside a transaction, and it leaves a transaction it is run in open.
     /// </para>
+    /// <para>
+    /// The procedure says how many rows it read, added, and changed, to the batch it is run
+    /// in. <see cref="GetLoadCountsQuery"/> reads that.
+    /// </para>
     /// </remarks>
     string LoadSql(SqlObjectName from, SqlTable into);
 

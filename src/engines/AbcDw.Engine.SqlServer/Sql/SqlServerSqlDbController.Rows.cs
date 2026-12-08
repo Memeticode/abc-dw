@@ -120,7 +120,7 @@ public sealed partial class SqlServerSqlDbController
         var sql =
             $"""
             WITH filtered AS (
-                SELECT * FROM {Quote(read.Source)}{read.Where}
+                SELECT * FROM {Quote(read.Source)}{(read.IsFunction ? "()" : "")}{read.Where}
             ),
             numbered AS (
                 SELECT *, ROW_NUMBER() OVER (ORDER BY {orderBy}) AS {RowNumber} FROM filtered

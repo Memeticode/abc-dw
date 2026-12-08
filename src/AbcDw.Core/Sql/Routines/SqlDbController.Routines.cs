@@ -22,6 +22,12 @@ public abstract partial class SqlDbController
     /// </summary>
     protected abstract string? LoadRefusalOf(Exception exception);
 
+    /// <summary>
+    /// Reads what the procedure that loaded a table last on the current connection said it
+    /// did, and forgets it. Null when no procedure has said anything there.
+    /// </summary>
+    protected abstract Task<SqlLoadCounts?> TakeLoadCountsAsync(CancellationToken cancellationToken);
+
     /// <summary>Reads a procedure, or null when it does not exist.</summary>
     protected abstract Task<SqlProcedure?> GetProcedureAsync(SqlObjectName name, CancellationToken cancellationToken);
 
@@ -36,6 +42,27 @@ public abstract partial class SqlDbController
         }
 
         return CreateOrReplaceFunctionCoreAsync(function, cancellationToken);
+    }
+
+    private async Task<SqlRowSet> GetFunctionRowsAsync(GetFunctionRowsQuery query, CancellationToken cancellationToken)
+    {
+        var label = Label(query.Function);
+        var function = await GetFunctionAsync(query.Function, cancellationToken)
+            ?? throw new InvalidOperationException($"Cannot read rows because function {label} does not exist.");
+        if (function.Parameters.Count > 0)
+        {
+            throw new ArgumentException($"Function {label} takes parameters, so its rows cannot be read without them.");
+        }
+
+        if (function.ReturnColumns.Count == 0)
+        {
+            throw new ArgumentException($"Function {label} returns a single value, not rows.");
+        }
+
+        // What a function returns has no key and was asked for in no order.
+        return await ReadRowsAsync(
+            new SqlRowsRead(query.Function, function.ReturnColumns, "", [], [], query.Limit, 0) { IsFunction = true },
+            cancellationToken);
     }
 
     private async Task ExecuteProcedureAsync(SqlObjectName procedure, CancellationToken cancellationToken)

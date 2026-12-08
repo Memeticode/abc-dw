@@ -25,6 +25,13 @@ public sealed partial class SqlServerSqlDbController
     // SQL Server keeps what a view names, and the object each name stands for when it can
     // tell. It cannot for a name outside the database, for a name that was written without
     // its schema, and for something that has been dropped since, which it allows.
+    //
+    // It keeps all of that in one place for every view, so read the ordinary way this waits
+    // for whatever another connection is in the middle of creating. A batch that has just
+    // created the view it asks about would then wait for another such batch while that one
+    // waits for it, and one of the two would be stopped. So what the view names is read
+    // without waiting. Only the rows of this one view are taken, and those are either
+    // settled or the batch's own.
     protected override async Task<List<SqlObjectName>> GetViewDependenciesAsync(
         SqlObjectName view, CancellationToken cancellationToken)
     {
@@ -36,11 +43,11 @@ public sealed partial class SqlServerSqlDbController
                                     d.referenced_schema_name, N'.', d.referenced_entity_name) END,
                    COALESCE(rs.name, d.referenced_schema_name),
                    COALESCE(ro.name, d.referenced_entity_name)
-            FROM sys.sql_expression_dependencies d
-            JOIN sys.objects v ON v.object_id = d.referencing_id
-            JOIN sys.schemas vs ON vs.schema_id = v.schema_id
-            LEFT JOIN sys.objects ro ON ro.object_id = d.referenced_id
-            LEFT JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
+            FROM sys.sql_expression_dependencies d WITH (NOLOCK)
+            JOIN sys.objects v WITH (NOLOCK) ON v.object_id = d.referencing_id
+            JOIN sys.schemas vs WITH (NOLOCK) ON vs.schema_id = v.schema_id
+            LEFT JOIN sys.objects ro WITH (NOLOCK) ON ro.object_id = d.referenced_id
+            LEFT JOIN sys.schemas rs WITH (NOLOCK) ON rs.schema_id = ro.schema_id
             WHERE vs.name = @schema AND v.name = @name AND v.type = 'V' AND d.referenced_class = 1
             ORDER BY 2, 3
             """,

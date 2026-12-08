@@ -106,6 +106,29 @@ public sealed class DataTransformationController(ISqlDbController sql)
             .ToArray();
     }
 
+    /// <summary>
+    /// The registered transformations with what the input of each reads, as it was found when
+    /// its current revision was registered, as a graph: what a transformation is built on,
+    /// what is built on something, and the order to refresh in.
+    /// </summary>
+    /// <remarks>
+    /// The transformations are read first and what they read second. So a transformation that
+    /// is being removed at that moment can be in the graph as one that reads nothing, and one
+    /// that is being registered is not in it at all.
+    /// </remarks>
+    /// <exception cref="DatabaseNotSetUpException">The tables that record the transformations do not exist.</exception>
+    public async Task<DataTransformationGraph> GetGraphAsync(
+        SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await RequireRegistryAsync(context, cancellationToken);
+        var transformations = await ReadAllAsync(DataTransformationRegistry.Transformations, [], [], context, cancellationToken);
+        var reads = (await ReadAllAsync(DataTransformationRegistry.Dependencies, [], [], context, cancellationToken))
+            .ToLookup(DataTransformationRegistry.TransformationOf, DataTransformationRegistry.ToDependency);
+        return new DataTransformationGraph(transformations
+            .Select(row => DataTransformationRegistry.ToSummary(row).Id)
+            .ToDictionary(id => id, id => (IReadOnlyList<DataTransformationDependency>)reads[id].ToArray()));
+    }
+
     // Looking at a SELECT statement before it is registered
 
     /// <summary>
@@ -193,8 +216,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A transformation of that ID is registered already, something else has a name one of
-    /// its objects would have, or its SQL cannot be the input of a transformation, as
-    /// <see cref="InspectAsync"/> tells.
+    /// its objects would have, its SQL cannot be the input of a transformation, as
+    /// <see cref="InspectAsync"/> tells, or transformations would read each other in a circle
+    /// with it.
     /// </exception>
     /// <exception cref="NotSupportedException">A column of the SQL has a type no data kind represents.</exception>
     /// <exception cref="SqlBatchException">The database refused a step.</exception>
@@ -204,6 +228,12 @@ public sealed class DataTransformationController(ISqlDbController sql)
             await PlanRegisterAsync(transformation, context, cancellationToken), context, cancellationToken);
 
     /// <summary>The commands that register the transformation, with what its input reads as it is now.</summary>
+    /// <remarks>
+    /// Every check that registering makes is made here, and nothing is created. So this is
+    /// also how a definition is checked before it is registered: it throws what
+    /// <see cref="RegisterAsync"/> would throw, and what it returns can be given to
+    /// <see cref="PreviewBatchQuery"/> to see what the database makes of each step.
+    /// </remarks>
     public async Task<BatchCommand> PlanRegisterAsync(
         DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
@@ -234,6 +264,17 @@ public sealed class DataTransformationController(ISqlDbController sql)
         var inspection = await InspectAsync(registered.InputSql, context, cancellationToken);
         CheckColumns(registered, inspection.Columns);
 
+        // An input can only read the table of a transformation that is registered already, so
+        // this cannot happen while the record of what each one reads is right. It is checked
+        // all the same, against the record as it is.
+        var graph = (await GetGraphAsync(context, cancellationToken)).With(id, inspection.Dependencies);
+        if (graph.GetCycle(id) is { Count: > 0 } circle)
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' cannot be registered because transformations would then read each other " +
+                $"in a circle: {DataTransformationGraph.DescribeCycle(circle)}.");
+        }
+
         // The table is created before its validation function, which reads it.
         return new BatchCommand(
         [
@@ -249,8 +290,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
     /// <summary>
     /// Removes a transformation: drops its validation function, its table with every row in
-    /// it, its three procedures, and its input view, and removes the record of it. What its
-    /// input reads is left as it is.
+    /// it, its three procedures, and its input view, and removes the record of it and of what
+    /// its table held. What its input reads is left as it is, and so are the runs that
+    /// refreshed it, which keep saying what they did.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The transformation is not registered, or another transformation, a view, or a foreign
@@ -305,6 +347,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             new DropObjectCommand(DataTransformationInternalDefinition.LoadProcedureOf(id), SqlObjectKind.Procedure),
             new DropObjectCommand(deleteProcedure, SqlObjectKind.Procedure),
             new DropObjectCommand(DataTransformationInternalDefinition.InputViewOf(id), SqlObjectKind.View),
+            DataRefreshRegistry.DeletePublication(id),
             .. DataTransformationRegistry.Delete(id),
         ]);
     }
@@ -544,7 +587,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         string inputSql, SqlContext? context, CancellationToken cancellationToken)
     {
         var scratch = new SqlObjectName(DataTransformationInternalDefinition.InputSchema, $"v_inspect_{Guid.NewGuid():N}");
-        await using var batch = await sql.BeginBatchAsync(context, cancellationToken);
+        await using var batch = await sql.BeginBatchAsync(context, cancellationToken: cancellationToken);
         try
         {
             await batch.ExecuteAsync(
@@ -706,13 +749,15 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
     /// <summary>
     /// Checks that the database has what transformations need of it: the tables that record
-    /// them, the table that records the datasets an input can read, and the two schemas that
-    /// hold their objects. Setting the database up creates all of it.
+    /// them and what refreshing them did, the table that records the datasets an input can
+    /// read, and the two schemas that hold their objects. Setting the database up creates all
+    /// of it.
     /// </summary>
     /// <exception cref="DatabaseNotSetUpException">One of them is missing.</exception>
     private async Task RequireRegistryAsync(SqlContext? context, CancellationToken cancellationToken)
     {
         await DataTransformationRegistry.RequireAsync(sql, context, cancellationToken);
+        await DataRefreshRegistry.RequireAsync(sql, context, cancellationToken);
         await AbcDwDatabase.RequireTablesAsync(sql, [DataSourceRegistry.Datasets], context, cancellationToken);
         await AbcDwDatabase.RequireSchemaAsync(
             sql, DataTransformationInternalDefinition.InputSchema, context, cancellationToken);

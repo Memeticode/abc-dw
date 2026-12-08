@@ -52,6 +52,8 @@ public sealed class PostgresFixture : SqlEngineFixture
 
     public override string ParameterReference(string parameterName) => parameterName;
 
+    public override string WaitSql(int seconds) => $"PERFORM pg_sleep({seconds});";
+
     public override Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table) => ExecuteAsync(
         $"""
         CREATE TABLE "{table.Schema}"."{table.Name}" (id bigint, outline point);

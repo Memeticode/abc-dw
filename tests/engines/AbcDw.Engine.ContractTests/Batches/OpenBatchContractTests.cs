@@ -243,4 +243,75 @@ public abstract class OpenBatchContractTests(SqlEngineFixture engine) : SqlContr
         await batch.CommitAsync();
         Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(mine, SqlObjectKind.Table)));
     }
+
+    // The time a batch gives a statement
+
+    /// <summary>A procedure that does nothing for a number of seconds.</summary>
+    private async Task<SqlObjectName> CreateWaitAsync(int seconds)
+    {
+        var procedure = new SqlObjectName("transform", Unique("up_wait"));
+        await Controller.ExecuteAsync(new CreateOrReplaceProcedureCommand(
+            new SqlProcedure { Name = procedure, Definition = Engine.WaitSql(seconds) }));
+        return procedure;
+    }
+
+    [Fact]
+    public async Task AStatementThatTakesLongerThanTheBatchGivesItFailsAndTheBatchIsUndone()
+    {
+        var orders = await CreateOrdersAsync();
+        var wait = await CreateWaitAsync(20);
+
+        await using var batch = await Controller.BeginBatchAsync(statementTimeout: TimeSpan.FromSeconds(1));
+        await batch.ExecuteAsync(Insert(orders, [1L, "Ada"]));
+        var started = DateTime.UtcNow;
+        var late = await Assert.ThrowsAsync<TimeoutException>(() => batch.ExecuteAsync(new ExecuteProcedureCommand(wait)));
+
+        Assert.Equal("A statement ran longer than the 1 second it was given.", late.Message);
+        Assert.IsAssignableFrom<DbException>(late.InnerException);
+        Assert.InRange(DateTime.UtcNow - started, TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(15));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => batch.ExecuteAsync(Insert(orders, [2L, "Grace"])));
+        Assert.Empty(await RowsAsync(orders, "order_id"));
+    }
+
+    [Fact]
+    public async Task ABatchThatGivesAStatementEnoughTimeRunsIt()
+    {
+        var orders = await CreateOrdersAsync();
+        var wait = await CreateWaitAsync(2);
+
+        await using (var batch = await Controller.BeginBatchAsync(statementTimeout: TimeSpan.FromSeconds(20)))
+        {
+            await batch.ExecuteAsync(new ExecuteProcedureCommand(wait));
+            await batch.ExecuteAsync(Insert(orders, [1L, "Ada"]));
+            await batch.CommitAsync();
+        }
+
+        Assert.Single(await RowsAsync(orders, "order_id"));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public async Task ABatchCannotGiveAStatementNoTime(int seconds)
+    {
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => Controller.BeginBatchAsync(statementTimeout: TimeSpan.FromSeconds(seconds)));
+    }
+
+    [Fact]
+    public async Task AStatementThatIsCancelledStopsAndTheBatchIsUndone()
+    {
+        var orders = await CreateOrdersAsync();
+        var wait = await CreateWaitAsync(20);
+        using var cancel = new CancellationTokenSource();
+
+        await using var batch = await Controller.BeginBatchAsync(statementTimeout: TimeSpan.FromSeconds(30));
+        await batch.ExecuteAsync(Insert(orders, [1L, "Ada"]));
+        var started = DateTime.UtcNow;
+        cancel.CancelAfter(TimeSpan.FromMilliseconds(500));
+        await Assert.ThrowsAnyAsync<Exception>(() => batch.ExecuteAsync(new ExecuteProcedureCommand(wait), cancel.Token));
+
+        Assert.InRange(DateTime.UtcNow - started, TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(15));
+        Assert.Empty(await RowsAsync(orders, "order_id"));
+    }
 }

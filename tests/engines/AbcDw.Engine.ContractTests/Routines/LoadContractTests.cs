@@ -502,6 +502,120 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
         Assert.Empty(await LoadedAsync(load));
     }
 
+    // What a load says it did
+
+    /// <summary>Runs the load in a batch of its own, keeps what it did, and returns what it said it did.</summary>
+    private async Task<SqlLoadCounts?> RunAndCountAsync(Load load)
+    {
+        await using var batch = await Controller.BeginBatchAsync();
+        await batch.ExecuteAsync(new ExecuteProcedureCommand(load.Procedure));
+        var counts = await batch.QueryAsync(new GetLoadCountsQuery());
+        await batch.CommitAsync();
+        return counts;
+    }
+
+    [Fact]
+    public async Task ALoadSaysHowManyRowsItReadAddedAndChanged()
+    {
+        var load = await CreateOrdersLoadAsync();
+        await InputAsync(load, [1L, "Ada", 10m], [2L, "Grace", 20m], [3L, "Ada", 30m]);
+
+        var first = await RunAndCountAsync(load);
+        var again = await RunAndCountAsync(load);
+
+        // Order 1 changes, order 2 leaves the input, order 3 stays as it is, and orders 4 and 5 are new.
+        await Controller.ExecuteAsync(
+            new UpdateRowsCommand(load.From, [Set("amount", 11m)]) { Filters = [Is("order_id", 1L)] });
+        await Controller.ExecuteAsync(new DeleteRowsCommand(load.From) { Filters = [Is("order_id", 2L)] });
+        await InputAsync(load, [4L, "Edsger", 40m], [5L, "Barbara", 50m]);
+        var later = await RunAndCountAsync(load);
+
+        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 3, Changed: 0), first);
+        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 0, Changed: 0), again);
+        Assert.Equal(new SqlLoadCounts(Read: 4, Added: 2, Changed: 1), later);
+        Assert.Equal(5, (await LoadedAsync(load)).Length);
+    }
+
+    [Fact]
+    public async Task ALoadOfATableThatIsNothingButItsKeySaysWhatItAdded()
+    {
+        var load = await CreateLoadAsync([Column("code", SqlDataKind.String, isNullable: false, maxLength: 3)], ["code"]);
+        await InputAsync(load, ["EUR"], ["USD"]);
+        var first = await RunAndCountAsync(load);
+        await InputAsync(load, ["GBP"]);
+
+        var later = await RunAndCountAsync(load);
+
+        Assert.Equal(new SqlLoadCounts(Read: 2, Added: 2, Changed: 0), first);
+        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 1, Changed: 0), later);
+    }
+
+    [Fact]
+    public async Task WhatALoadSaidIsHeardOnceAndOnlyInTheBatchItRanIn()
+    {
+        var first = await CreateOrdersLoadAsync();
+        var second = await CreateOrdersLoadAsync();
+        await InputAsync(first, [1L, "Ada", 10m]);
+        await InputAsync(second, [2L, "Grace", 20m], [3L, "Edsger", 30m]);
+
+        await using (var batch = await Controller.BeginBatchAsync())
+        {
+            Assert.Null(await batch.QueryAsync(new GetLoadCountsQuery()));
+
+            await batch.ExecuteAsync(new ExecuteProcedureCommand(first.Procedure));
+            Assert.Equal(new SqlLoadCounts(1, 1, 0), await batch.QueryAsync(new GetLoadCountsQuery()));
+            Assert.Null(await batch.QueryAsync(new GetLoadCountsQuery()));
+
+            // The load that ran last is the one that is heard.
+            await batch.ExecuteAsync(new ExecuteProcedureCommand(first.Procedure));
+            await batch.ExecuteAsync(new ExecuteProcedureCommand(second.Procedure));
+            Assert.Equal(new SqlLoadCounts(2, 2, 0), await batch.QueryAsync(new GetLoadCountsQuery()));
+            await batch.CommitAsync();
+        }
+
+        // Outside the batch there is nothing to hear, also straight after a load.
+        Assert.Null(await Controller.QueryAsync(new GetLoadCountsQuery()));
+        await RunAsync(first);
+        Assert.Null(await Controller.QueryAsync(new GetLoadCountsQuery()));
+    }
+
+    // A column can have a name that the statements of a load use for something of their own.
+    [Fact]
+    public async Task ColumnsNamedLikeTheWordsALoadUsesForItselfAreLoadedAndRefusedLikeAnyOther()
+    {
+        string[] names =
+            ["example", "refused", "read", "there", "written", "added", "changed", "t", "s", "repeated", "excluded", "said"];
+        var load = await CreateLoadAsync(
+            [
+                Column("example", SqlDataKind.Int64, isNullable: false),
+                .. names.Skip(1).Select(name => Column(name, SqlDataKind.Int32, isNullable: name == "refused")),
+            ],
+            ["example", "t"]);
+        object?[] Row(long key, int value) => [key, .. names.Skip(1).Select(_ => (object?)value)];
+
+        await InputAsync(load, Row(1, 1), Row(2, 2));
+        var first = await RunAndCountAsync(load);
+        await Controller.ExecuteAsync(new UpdateRowsCommand(load.From, [Set("refused", 7)]) { Filters = [Is("example", 2L)] });
+        await InputAsync(load, Row(3, 3));
+        var later = await RunAndCountAsync(load);
+
+        Assert.Equal(new SqlLoadCounts(2, 2, 0), first);
+        Assert.Equal(new SqlLoadCounts(3, 1, 1), later);
+        Assert.Equal(new long[] { 1, 2, 3 }, (await LoadedAsync(load)).Select(row => (long)row[0]!));
+
+        // A value that is missing and a key that is repeated are told with the columns' own names.
+        await Controller.ExecuteAsync(new UpdateRowsCommand(load.From, [Set("read", null)]) { Filters = [Is("example", 1L)] });
+        var missing = await AssertRefusesAsync(load);
+        await Controller.ExecuteAsync(new UpdateRowsCommand(load.From, [Set("read", 1)]) { Filters = [Is("example", 1L)] });
+        await InputAsync(load, Row(3, 3));
+        var repeated = await AssertRefusesAsync(load);
+
+        Assert.Equal($"1 row of {load.Source} has no value in 'read', which {load.Target} requires.", missing.Message);
+        Assert.Equal(
+            $"{load.Source} returns more than one row for the same example, t, for example example = 3, t = 3 (2 rows).",
+            repeated.Message);
+    }
+
     // The body
 
     [Fact]

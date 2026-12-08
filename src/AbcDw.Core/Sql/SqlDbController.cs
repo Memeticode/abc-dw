@@ -95,6 +95,8 @@ public abstract partial class SqlDbController : ISqlDbController
             GetViewQuery q => await GetViewAsync(q.Name, cancellationToken),
             GetProcedureQuery q => await GetProcedureAsync(q.Name, cancellationToken),
             GetFunctionQuery q => await GetFunctionAsync(q.Name, cancellationToken),
+            GetFunctionRowsQuery q => await GetFunctionRowsAsync(q, cancellationToken),
+            GetLoadCountsQuery => await TakeLoadCountsAsync(cancellationToken),
             GetTriggerQuery q => await GetTriggerAsync(q.Name, cancellationToken),
             GetViewDependenciesQuery q => (await GetViewDependenciesAsync(q.View, cancellationToken))
                 .OrderBy(name => name.Schema, StringComparer.Ordinal)
@@ -196,14 +198,28 @@ public abstract partial class SqlDbController : ISqlDbController
         }
     }
 
-    /// <summary>Creates a command on a connection. The caller disposes it.</summary>
-    protected static DbCommand CreateCommand(DbConnection connection, DbTransaction? transaction, string sql)
+    /// <summary>
+    /// Creates a command on a connection. The caller disposes it. A command on the connection
+    /// of the batch the current call is part of is given the time that batch gives a statement.
+    /// </summary>
+    protected DbCommand CreateCommand(DbConnection connection, DbTransaction? transaction, string sql)
     {
         var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Transaction = transaction;
+        if (_session.Value is { StatementSeconds: { } seconds } session && ReferenceEquals(session.Connection, connection))
+        {
+            command.CommandTimeout = seconds;
+        }
+
         return command;
     }
+
+    /// <summary>
+    /// Whether an exception is the database driver giving up on a statement because it took
+    /// longer than the command was given.
+    /// </summary>
+    protected abstract bool IsTimeout(Exception exception);
 
     /// <summary>Runs one statement, as part of the current batch when there is one.</summary>
     protected Task RunAsync(string sql, CancellationToken cancellationToken) => RunAsync(sql, [], cancellationToken);

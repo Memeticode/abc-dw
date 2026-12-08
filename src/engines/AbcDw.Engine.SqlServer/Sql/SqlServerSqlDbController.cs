@@ -115,6 +115,9 @@ public sealed partial class SqlServerSqlDbController : SqlDbController
     // Error 1205: the statement was chosen as the victim of a deadlock.
     protected override bool IsDeadlock(Exception exception) => exception is SqlException { Number: 1205 };
 
+    // Error -2: the driver stopped waiting for the statement.
+    protected override bool IsTimeout(Exception exception) => exception is SqlException { Number: -2 };
+
     /// <summary>The SQL for a list of object type codes. The codes are constants in this class, never input.</summary>
     private static string InTypes(string[] types) => string.Join(", ", types.Select(type => $"'{type}'"));
 

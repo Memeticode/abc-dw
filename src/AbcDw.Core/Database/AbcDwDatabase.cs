@@ -35,7 +35,8 @@ public sealed class AbcDwDatabase
         new(DataSourceRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "The connections to other servers, and the data sources with their datasets and the columns of each."),
         new(DataTransformationRegistry.Schema, AbcDwSchemaGroup.Catalog,
-            "The transformations: the SQL of each revision, the columns of each one's table, and what each one reads."),
+            "The transformations: the SQL of each revision, the columns of each one's table, what each one reads, " +
+            "and what refreshing them did."),
     ];
 
     /// <summary>
@@ -43,7 +44,7 @@ public sealed class AbcDwDatabase
     /// foreign keys refer to. A table that users define, such as a reference, is not one of them.
     /// </summary>
     public static IReadOnlyList<SqlTable> OwnTables { get; } =
-        [.. DataSourceRegistry.Tables, .. DataTransformationRegistry.Tables];
+        [.. DataSourceRegistry.Tables, .. DataTransformationRegistry.Tables, .. DataRefreshRegistry.Tables];
 
     private readonly ISqlDbController _sql;
 

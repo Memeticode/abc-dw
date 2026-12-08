@@ -59,6 +59,27 @@ public sealed partial class SqlServerSqlDbController
     protected override string? LoadRefusalOf(Exception exception) =>
         exception is SqlException { Number: LoadRefusedNumber } refusal ? refusal.Errors[0].Message : null;
 
+    // The context of a session lasts as long as the session, so what was said is taken out
+    // of it as it is read.
+    protected override async Task<SqlLoadCounts?> TakeLoadCountsAsync(CancellationToken cancellationToken)
+    {
+        var said = await ReadAsync(
+            $"""
+            DECLARE @read bigint = CAST(SESSION_CONTEXT(N'{LoadReadKey}') AS bigint),
+                    @added bigint = CAST(SESSION_CONTEXT(N'{LoadAddedKey}') AS bigint),
+                    @changed bigint = CAST(SESSION_CONTEXT(N'{LoadChangedKey}') AS bigint);
+            EXEC sys.sp_set_session_context @key = N'{LoadReadKey}', @value = NULL;
+            EXEC sys.sp_set_session_context @key = N'{LoadAddedKey}', @value = NULL;
+            EXEC sys.sp_set_session_context @key = N'{LoadChangedKey}', @value = NULL;
+            SELECT @read, @added, @changed;
+            """,
+            reader => reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2)
+                ? null
+                : new SqlLoadCounts(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2)),
+            cancellationToken);
+        return said[0];
+    }
+
     protected override async Task<SqlProcedure?> GetProcedureAsync(SqlObjectName name, CancellationToken cancellationToken)
     {
         var definition = await GetDefinitionAsync(name, ProcedureTypes, cancellationToken);

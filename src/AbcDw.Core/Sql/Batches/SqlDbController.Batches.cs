@@ -8,13 +8,15 @@ public abstract partial class SqlDbController
     private const string AttemptSavepoint = "abcdw_attempt";
 
     /// <summary>
-    /// The connection and transaction a batch runs on, and the SQL statements it has run so far.
+    /// The connection and transaction a batch runs on, the SQL statements it has run so far,
+    /// and how many seconds it gives one statement, when that is not the usual time.
     /// </summary>
-    private sealed class Session(DbConnection connection, DbTransaction transaction)
+    private sealed class Session(DbConnection connection, DbTransaction transaction, int? statementSeconds = null)
     {
         public DbConnection Connection { get; } = connection;
         public DbTransaction Transaction { get; } = transaction;
         public List<string> Statements { get; } = [];
+        public int? StatementSeconds { get; } = statementSeconds;
     }
 
     /// <summary>
@@ -31,13 +33,21 @@ public abstract partial class SqlDbController
     protected DbTransaction? BatchTransaction => _session.Value?.Transaction;
 
     public async Task<ISqlBatch> BeginBatchAsync(
-        SqlContext? context = null, CancellationToken cancellationToken = default)
+        SqlContext? context = null, TimeSpan? statementTimeout = null, CancellationToken cancellationToken = default)
     {
+        // A command counts its time in whole seconds.
+        if (statementTimeout is { } given && (given <= TimeSpan.Zero || given.TotalSeconds > int.MaxValue))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(statementTimeout), given, "The time a batch gives a statement must be more than nothing.");
+        }
+
+        int? seconds = statementTimeout is { } time ? (int)Math.Ceiling(time.TotalSeconds) : null;
         var connection = await OpenChangeConnectionAsync(context, cancellationToken);
         try
         {
             var transaction = await connection.BeginTransactionAsync(cancellationToken);
-            return new OpenBatch(this, new Session(connection, transaction));
+            return new OpenBatch(this, new Session(connection, transaction, seconds));
         }
         catch
         {
@@ -106,12 +116,22 @@ public abstract partial class SqlDbController
             {
                 await operation();
             }
-            catch
+            catch (Exception error)
             {
                 // Engines disagree on whether a transaction can go on after an error, so it
                 // never does.
                 _ended = "one of its operations failed and it was undone";
                 await RollBackAsync();
+
+                // The batch was told how long a statement may take, so it says so when one
+                // took longer, in the same words whichever engine gave up on it.
+                if (session.StatementSeconds is { } seconds && controller.IsTimeout(error))
+                {
+                    throw new TimeoutException(
+                        $"A statement ran longer than the {(seconds == 1 ? "1 second" : $"{seconds} seconds")} it was given.",
+                        error);
+                }
+
                 throw;
             }
             finally
@@ -134,9 +154,10 @@ public abstract partial class SqlDbController
             {
                 await session.Transaction.RollbackAsync(CancellationToken.None);
             }
-            catch (InvalidOperationException)
+            catch (Exception gone) when (gone is InvalidOperationException or DbException or IOException)
             {
-                // Some engines roll the transaction back themselves after a severe error.
+                // Some engines roll the transaction back themselves after a severe error, and
+                // a connection that was lost took its transaction with it.
             }
         }
     }

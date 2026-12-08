@@ -7,89 +7,8 @@ namespace AbcDw.Engine.ContractTests;
 /// transformation, which is a record and six SQL objects, removing it, and telling when the
 /// database no longer agrees with what was registered.
 /// </summary>
-public abstract class DataTransformationContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
+public abstract class DataTransformationContractTests(SqlEngineFixture engine) : TransformationContractTests(engine)
 {
-    private DataTransformationController Transformations => new(Controller);
-
-    private DataSourceController Sources => new(Controller);
-
-    private ISqlDialect Dialect => Controller.Dialect;
-
-    private static string Label(SqlObjectName name) => $"{name.Schema}.{name.Name}";
-
-    private static SqlColumn Column(
-        string name, SqlDataKind kind, bool isNullable = true, int? maxLength = null, int? precision = null, int? scale = null) =>
-        new() { Name = new(name), DataKind = kind, IsNullable = isNullable, MaxLength = maxLength, Precision = precision, Scale = scale };
-
-    /// <summary>The orders an outside system holds, and the dataset they are registered as.</summary>
-    /// <param name="Table">The table of the outside system, which no input may read.</param>
-    /// <param name="Dataset">The view of the dataset, which an input reads.</param>
-    private sealed record Orders(DataSource Source, SqlObjectName Table, SqlObjectName Dataset);
-
-    /// <summary>
-    /// A data source with one dataset, <c>orders</c>, over a table of three orders in a schema
-    /// of its own that stands for an outside system.
-    /// </summary>
-    private async Task<Orders> CreateOrdersAsync()
-    {
-        var source = new DataSource { Id = Unique("erp") };
-        await Sources.CreateAsync(source);
-        var schema = Unique("landed");
-        var table = new SqlObjectName(schema, "orders");
-        await Controller.ExecuteAsync(new CreateSchemaCommand(schema));
-        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
-        {
-            Name = table,
-            Columns =
-            [
-                Column("order_id", SqlDataKind.Int64, isNullable: false),
-                Column("customer", SqlDataKind.String, isNullable: false, maxLength: 40),
-                Column("amount", SqlDataKind.Decimal, precision: 12, scale: 2),
-                Column("ordered_on", SqlDataKind.Date),
-            ],
-            KeyColumns = [new("order_id")],
-        }));
-        await Engine.InsertRowsAsync(
-            table,
-            ["order_id", "customer", "amount", "ordered_on"],
-            [1L, "acme", 10.5m, new DateOnly(2026, 1, 2)],
-            [2L, "globex", 20m, new DateOnly(2026, 1, 3)],
-            [3L, "acme", null, new DateOnly(2026, 1, 4)]);
-        await Sources.RegisterAsync(
-            source.Id,
-            "orders",
-            table,
-            new[] { "order_id", "customer", "amount", "ordered_on" }
-                .Select(column => new SourceDatasetColumnChoice(new SqlColumnName(column), new SqlColumnName(column)))
-                .ToArray());
-        return new Orders(source, table, SourceDataset.RelationOf(source.Id, "orders"));
-    }
-
-    /// <summary>The SQL of a transformation that keeps three columns of the orders.</summary>
-    private string SalesSql(Orders orders) => $"SELECT order_id, customer, amount FROM {Dialect.Quote(orders.Dataset)}";
-
-    /// <summary>The definition of a transformation that keeps three columns of the orders, one row for each order.</summary>
-    private DataTransformation Sales(Orders orders, string? id = null) => new()
-    {
-        Id = id ?? Unique("sales"),
-        InputSql = SalesSql(orders),
-        Columns =
-        [
-            Column("order_id", SqlDataKind.Int64),
-            Column("customer", SqlDataKind.String, isNullable: false, maxLength: 40),
-            Column("amount", SqlDataKind.Decimal, precision: 12, scale: 2),
-        ],
-        IdColumns = [new("order_id")],
-    };
-
-    private async Task<(Orders Orders, DataTransformation Sales)> RegisterSalesAsync()
-    {
-        var orders = await CreateOrdersAsync();
-        var sales = Sales(orders);
-        await Transformations.RegisterAsync(sales);
-        return (orders, sales);
-    }
-
     /// <summary>The six objects of a transformation, each with its kind, in the order they are named in the README.</summary>
     private static (SqlObjectName Name, SqlObjectKind Kind)[] ObjectsOf(string id) =>
     [
@@ -142,6 +61,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.ListAsync()),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.GetAsync("sales")),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.GetDependenciesAsync("sales")),
+            await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.GetGraphAsync()),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.InspectAsync(sales.InputSql)),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.RegisterAsync(sales)),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.RemoveAsync("sales")),
@@ -182,6 +102,29 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Equal(DataTransformationDependencyKind.SourceDataset, read.Kind);
         Assert.Equal(orders.Dataset, read.Relation);
         Assert.Equal((orders.Source.Id, "orders"), (read.SourceId, read.Id));
+    }
+
+    // Each of these makes a view in a transaction of its own and asks the database about it.
+    // On an engine that keeps what every view reads in one place, they must not end up
+    // waiting for each other.
+    [Fact]
+    public async Task SeveralInputsCanBeLookedAtRegisteredAndComparedAtTheSameTime()
+    {
+        var orders = await CreateOrdersAsync();
+        var sql = SalesSql(orders);
+
+        var inspections = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Transformations.InspectAsync(sql)));
+        var registered = Enumerable.Range(0, 4).Select(_ => Sales(orders)).ToArray();
+        await Task.WhenAll(registered.Select(sales => Transformations.RegisterAsync(sales)));
+        var problems = await Task.WhenAll(
+            registered.Concat(registered).Select(sales => Transformations.GetProblemsAsync(sales.Id)));
+
+        Assert.All(inspections, inspection => Assert.Equal(orders.Dataset, Assert.Single(inspection.Dependencies).Relation));
+        Assert.All(problems, Assert.Empty);
+        foreach (var sales in registered)
+        {
+            Assert.Equal(AllSix, await ExistAsync(sales.Id));
+        }
     }
 
     [Fact]
@@ -739,23 +682,6 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
     // Transformations that read transformations
 
-    /// <summary>A transformation that counts the orders of each customer in the table of another.</summary>
-    private async Task<DataTransformation> RegisterActivityAsync(DataTransformation sales)
-    {
-        var published = Dialect.Quote(DataTransformationInternalDefinition.OutputTableOf(sales.Id));
-        var sql = $"SELECT customer, SUM(amount) AS total FROM {published} GROUP BY customer";
-        var returned = (await Transformations.InspectAsync(sql)).Columns;
-        var activity = new DataTransformation
-        {
-            Id = Unique("activity"),
-            InputSql = sql,
-            Columns = returned,
-            IdColumns = [new("customer")],
-        };
-        await Transformations.RegisterAsync(activity);
-        return activity;
-    }
-
     [Fact]
     public async Task ATransformationCanReadTheTableOfAnotherAndIsRecordedAsReadingIt()
     {
@@ -798,6 +724,84 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Equal(NoneOfTheSix, await ExistAsync(activity.Id));
     }
 
+    // The graph of what is registered
+
+    [Fact]
+    public async Task TheGraphHoldsWhatEachTransformationWasRegisteredAsReading()
+    {
+        var (orders, sales) = await RegisterSalesAsync();
+        var activity = await RegisterActivityAsync(sales);
+        var regions = new ReferenceData
+        {
+            Id = Unique("region"),
+            Columns = [Column("customer", SqlDataKind.String, isNullable: false, maxLength: 40), Column("region", SqlDataKind.String, maxLength: 20)],
+            KeyColumns = [new("customer")],
+        };
+        await new ReferenceDataController(Controller).CreateAsync(regions);
+        var byRegion = new DataTransformation
+        {
+            Id = Unique("by_region"),
+            InputSql =
+                $"SELECT o.order_id, r.region FROM {Dialect.Quote(orders.Dataset)} o " +
+                $"LEFT JOIN {Dialect.Quote(regions.Table)} r ON r.customer = o.customer",
+            Columns = [Column("order_id", SqlDataKind.Int64), Column("region", SqlDataKind.String, maxLength: 20)],
+            IdColumns = [new("order_id")],
+        };
+        await Transformations.RegisterAsync(byRegion);
+        var dataset = new DataTransformationDependency(DataTransformationDependencyKind.SourceDataset, orders.Dataset);
+        var reference = new DataTransformationDependency(DataTransformationDependencyKind.Reference, regions.Table);
+        var published = new DataTransformationDependency(
+            DataTransformationDependencyKind.Transformation, DataTransformationInternalDefinition.OutputTableOf(sales.Id));
+
+        var graph = await Transformations.GetGraphAsync();
+
+        Assert.Equal([dataset], graph.GetUpstream(sales.Id));
+        Assert.Equal([reference, dataset], graph.GetUpstream(byRegion.Id));
+        Assert.Equal([published, dataset], graph.GetUpstream(activity.Id, transitive: true));
+        Assert.Equal([activity.Id], graph.GetDownstream(sales.Id));
+        Assert.Equal([byRegion.Id], graph.GetDownstream(regions.Table, transitive: true));
+        Assert.Equal([byRegion.Id, sales.Id, activity.Id], graph.GetDownstream(orders.Dataset, transitive: true));
+
+        // Other tests register transformations in this database meanwhile, so of the order
+        // only the places of these are looked at. Their IDs alone would put the activity first.
+        var order = graph.GetOrder().ToList();
+        Assert.True(string.CompareOrdinal(activity.Id, sales.Id) < 0);
+        Assert.True(order.IndexOf(sales.Id) < order.IndexOf(activity.Id));
+        Assert.Contains(byRegion.Id, order);
+
+        // A transformation that is removed is gone from the graph that is read next.
+        await Transformations.RemoveAsync(activity.Id);
+        var after = await Transformations.GetGraphAsync();
+        Assert.True(graph.Contains(activity.Id));
+        Assert.False(after.Contains(activity.Id));
+        Assert.Empty(after.GetDownstream(sales.Id));
+    }
+
+    // A circle cannot come about by registering alone, because an input can only read the
+    // table of a transformation that is registered already. So the record of what one reads
+    // is changed by hand here, to the table of a transformation that is yet to be registered.
+    [Fact]
+    public async Task ADefinitionThatWouldCloseACircleIsRefusedBeforeAnythingIsCreated()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        var activity = await ActivityAsync(sales);
+        await Engine.InsertRowsAsync(
+            new SqlObjectName("transformation_registry", "transformation_dependency"),
+            ["transformation_id", "relation_schema", "relation_name", "kind"],
+            [sales.Id, DataTransformationInternalDefinition.OutputSchema, activity.Id, "Transformation"]);
+
+        var planned = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.PlanRegisterAsync(activity));
+        var registered = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.RegisterAsync(activity));
+
+        Assert.Equal(
+            $"Transformation '{activity.Id}' cannot be registered because transformations would then read each other " +
+            $"in a circle: '{activity.Id}' reads '{sales.Id}', which reads '{activity.Id}'.",
+            planned.Message);
+        Assert.Equal(planned.Message, registered.Message);
+        Assert.Equal(NoneOfTheSix, await ExistAsync(activity.Id));
+        Assert.Null(await Transformations.GetAsync(activity.Id));
+    }
+
     // Removing
 
     [Fact]
@@ -838,6 +842,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"Drop procedure transform.up_load_{sales.Id} if it exists",
                 $"Drop procedure transform.up_delete_{sales.Id} if it exists",
                 $"Drop view transform.v_input_{sales.Id} if it exists",
+                "Delete the rows filtered on transformation_id of table transformation_registry.transformation_publication",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_dependency",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_column",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_revision",
