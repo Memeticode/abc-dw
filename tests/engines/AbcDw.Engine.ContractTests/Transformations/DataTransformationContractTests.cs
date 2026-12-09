@@ -457,6 +457,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 "Insert 1 row into table transformation_registry.transformation",
                 "Insert 1 row into table transformation_registry.transformation_revision",
                 "Insert 3 rows into table transformation_registry.transformation_column",
+                "Insert 3 rows into table transformation_registry.transformation_revision_column",
                 "Insert 1 row into table transformation_registry.transformation_dependency",
                 $"Create or replace procedure transform.up_create_{sales.Id}",
                 $"Create or replace procedure transform.up_load_{sales.Id}",
@@ -865,6 +866,56 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
     }
 
     [Fact]
+    public async Task TheRevisionsOfATransformationAreKeptWithTheirSqlAndColumns()
+    {
+        var orders = await CreateOrdersAsync();
+        var sales = Sales(orders);
+        var withDate = $"SELECT order_id, customer, amount, ordered_on FROM {Dialect.Quote(orders.Dataset)}";
+        await Transformations.RegisterAsync(sales, new SqlContext { User = "ada", Comment = "first" });
+
+        // A new name makes no revision. Other SQL makes one, and so does a column more.
+        await Transformations.ChangeAsync(
+            new DataTransformation
+            {
+                Id = sales.Id, Name = "Sales", InputSql = sales.InputSql, Columns = sales.Columns, IdColumns = sales.IdColumns,
+            },
+            new SqlContext { User = "bob", Comment = "a name" });
+        await Transformations.ChangeAsync(
+            Changed(sales, sql: sales.InputSql + " WHERE order_id <> 2"), new SqlContext { User = "bob", Comment = "without the second" });
+        await Transformations.ChangeAsync(
+            Changed(sales, sql: withDate, columns: [.. sales.Columns, Column("ordered_on", SqlDataKind.Date)]),
+            new SqlContext { User = "cy" });
+
+        var revisions = await Transformations.GetRevisionsAsync(sales.Id);
+
+        // The newest first, each as it was made.
+        Assert.Equal([3, 2, 1], revisions.Select(revision => revision.Revision));
+        Assert.Equal(
+            [("cy", null), ("bob", "without the second"), ("ada", "first")],
+            revisions.Select(revision => (revision.CreatedBy!, revision.Comment)));
+        Assert.Equal(withDate, revisions[0].InputSql);
+        Assert.EndsWith(" WHERE order_id <> 2", revisions[1].InputSql);
+        Assert.Equal(sales.InputSql, revisions[2].InputSql);
+        Assert.True(revisions[0].CreatedAt >= revisions[1].CreatedAt && revisions[1].CreatedAt >= revisions[2].CreatedAt);
+
+        // The columns of each are its own, though the table has those of the last by now.
+        Assert.Equal(["order_id", "customer", "amount", "ordered_on"], ColumnNames(revisions[0].Columns!));
+        Assert.Equal(["order_id", "customer", "amount"], ColumnNames(revisions[2].Columns!));
+        Assert.Equal(["order_id", "customer", "amount"], ColumnNames(revisions[1].Columns!));
+        Assert.Equal((SqlDataKind.String, 40), (revisions[1].Columns![1].DataKind, revisions[1].Columns![1].MaxLength));
+        Assert.All(revisions, revision => Assert.Equal(sales.IdColumns, revision.IdColumns));
+
+        // None of it is left of a transformation that is removed, and there is none of one that never was.
+        await Transformations.RemoveAsync(sales.Id);
+        Assert.Empty(await Transformations.GetRevisionsAsync(sales.Id));
+        Assert.Equal(0, (await Controller.QueryAsync(
+            new GetRowsQuery(new SqlObjectName("transformation_registry", "transformation_revision_column"), 1)
+            {
+                Filters = [new SqlFilter(new("transformation_id"), SqlFilterOperator.Equal, sales.Id)],
+            })).TotalRowCount);
+    }
+
+    [Fact]
     public async Task WhatAnInputMayReadIsListedWithItsColumns()
     {
         var (orders, sales) = await RegisterSalesAsync();
@@ -1141,6 +1192,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_publication",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_dependency",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_column",
+                "Delete the rows filtered on transformation_id of table transformation_registry.transformation_revision_column",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_revision",
                 "Delete the rows filtered on id of table transformation_registry.transformation",
             ],

@@ -9,6 +9,7 @@ import { DataSourcesHome, DataSourcesPage } from './features/dataSources/DataSou
 import { DatasetDetail } from './features/dataSources/DatasetDetail'
 import { RelationPreview } from './features/dataSources/RelationPreview'
 import { DataTransformationPage } from './features/dataTransformation/DataTransformationPage'
+import { TransformationGraphView } from './features/dataTransformation/TransformationGraphView'
 import { RefreshRuns } from './features/dataTransformation/RefreshRuns'
 import { RunDetail } from './features/dataTransformation/RunDetail'
 import { TransformationDetail } from './features/dataTransformation/TransformationDetail'
@@ -58,6 +59,7 @@ export function App() {
               </Route>
               <Route path="data-transformation" element={<DataTransformationPage />}>
                 <Route index element={<RefreshRuns />} />
+                <Route path="graph" element={<TransformationGraphView />} />
                 <Route path="new" element={<NewTransformation />} />
                 <Route path="runs/:runId" element={<RunDetail />} />
                 <Route path="transformations/:id" element={<TransformationDetail />} />

@@ -237,6 +237,30 @@ public enum DataTransformationLoadStrategy
 public sealed record DataTransformationInspection(
     IReadOnlyList<SqlColumn> Columns, IReadOnlyList<DataTransformationDependency> Dependencies);
 
+/// <summary>One revision of a transformation: what produced its rows from when it was made until the next.</summary>
+/// <param name="Revision">Its number. The first is 1, and each change to the SQL or the columns makes the next.</param>
+/// <param name="InputSql">The SELECT statement of the revision.</param>
+/// <param name="CreatedAt">When it was made: when the transformation was registered, or changed to it.</param>
+/// <param name="CreatedBy">Who made it, when that was known.</param>
+/// <param name="Comment">Why, in the words of whoever made it, when any were given.</param>
+/// <param name="Columns">
+/// The columns the revision gave the table, in order, or null for a revision that was recorded
+/// before the columns of each revision were kept.
+/// </param>
+/// <param name="IdColumns">The columns that tell one row from another, in order. Empty when <paramref name="Columns"/> is null.</param>
+/// <remarks>
+/// A change to the name or the description of a transformation makes no revision, and is not
+/// kept anywhere once it is changed again.
+/// </remarks>
+public sealed record DataTransformationRevision(
+    int Revision,
+    string InputSql,
+    DateTimeOffset CreatedAt,
+    string? CreatedBy,
+    string? Comment,
+    IReadOnlyList<SqlColumn>? Columns,
+    IReadOnlyList<SqlColumnName> IdColumns);
+
 /// <summary>Something the input of a transformation may read, with the columns it has.</summary>
 /// <param name="Dependency">What it is and the relation an input names to read it.</param>
 /// <param name="Columns">Its columns, in order.</param>

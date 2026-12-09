@@ -25,11 +25,13 @@ import { RefreshControls } from './RefreshControls'
 import { StatusBadge } from './StatusBadge'
 import { took, when } from './runText'
 import { TransformationDependencies } from './TransformationDependencies'
+import { TransformationHistory } from './TransformationHistory'
 
 const tabs = [
   { id: 'definition', label: 'Definition' },
   { id: 'dependencies', label: 'Dependencies' },
   { id: 'refreshes', label: 'Refreshes' },
+  { id: 'history', label: 'History' },
 ] as const
 
 /** The transformation the address names. Opening another one starts this view afresh. */
@@ -237,6 +239,8 @@ function Loaded({ transformation }: { transformation: Transformation }) {
       {tab === 'dependencies' && <TransformationDependencies transformation={transformation} />}
 
       {tab === 'refreshes' && <Refreshes id={id} />}
+
+      {tab === 'history' && <TransformationHistory transformation={transformation} />}
 
       {removing && (
         <ConfirmChangeDialog

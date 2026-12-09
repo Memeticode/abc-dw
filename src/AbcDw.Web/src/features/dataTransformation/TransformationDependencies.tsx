@@ -38,7 +38,11 @@ export function TransformationDependencies({ transformation }: { transformation:
             <p className="field-hint">
               An arrow points from what is read to what reads it. A box leads to what it stands for.
             </p>
-            <DependencyGraph graph={graph.data} transformationId={id} />
+            <DependencyGraph
+              graph={graph.data}
+              transformationId={id}
+              label={`What ${id} is built on and what is built on it`}
+            />
           </>
         )}
       </details>

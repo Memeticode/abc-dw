@@ -27,13 +27,47 @@ public sealed record TransformationReadDto(
 }
 
 /// <summary>
-/// A transformation with the chains it is part of: everything it is built on, however many
-/// transformations lie between, and every transformation that is built on it.
+/// Transformations and what they read, as a graph: either all of them, or one with the chains
+/// it is part of, which is everything it is built on, however many transformations lie
+/// between, and every transformation that is built on it.
 /// </summary>
-/// <param name="Nodes">The transformation itself first, then what it is built on, the nearest first, then what is built on it.</param>
-/// <param name="Edges">Which of them reads which. What a transformation built on this one reads besides is left out.</param>
+/// <param name="Nodes">
+/// Of one transformation: itself first, then what it is built on, the nearest first, then what
+/// is built on it. Of all: the transformations, then the datasets and references they read.
+/// </param>
+/// <param name="Edges">
+/// Which of them reads which. Of one transformation, what a transformation built on it reads
+/// besides is left out.
+/// </param>
 public sealed record TransformationGraphDto(IReadOnlyList<TransformationReadDto> Nodes, IReadOnlyList<TransformationGraphEdgeDto> Edges)
 {
+    /// <summary>
+    /// Every transformation with everything any of them reads: the transformations first, in
+    /// order of their IDs, then the datasets and references, in name order.
+    /// </summary>
+    public static TransformationGraphDto Of(DataTransformationGraph graph)
+    {
+        var ids = graph.TransformationIds.Order(StringComparer.Ordinal).ToArray();
+        var reads = ids.SelectMany(id => graph.GetUpstream(id).Select(read => (Reader: id, Read: read))).ToArray();
+        var outside = reads
+            .Select(each => each.Read)
+            .Where(read => read.Kind is not DataTransformationDependencyKind.Transformation)
+            .DistinctBy(read => read.Relation)
+            .OrderBy(read => read.Relation.Schema, StringComparer.Ordinal)
+            .ThenBy(read => read.Relation.Name, StringComparer.Ordinal);
+        return new(
+            ids.Select(id => new DataTransformationDependency(
+                    DataTransformationDependencyKind.Transformation, DataTransformationInternalDefinition.OutputTableOf(id)))
+                .Concat(outside)
+                .Select(TransformationReadDto.From)
+                .ToArray(),
+            reads
+                .Select(each => TransformationGraphEdgeDto.From(
+                    each.Read.Relation, DataTransformationInternalDefinition.OutputTableOf(each.Reader)))
+                .ToArray());
+    }
+
+    /// <summary>One transformation with the chains it is part of.</summary>
     public static TransformationGraphDto From(DataTransformationGraph graph, string id)
     {
         static SqlObjectName TableOf(string transformation) => DataTransformationInternalDefinition.OutputTableOf(transformation);
@@ -75,6 +109,29 @@ public sealed record TransformationGraphEdgeDto(RelationNameDto Read, RelationNa
 {
     public static TransformationGraphEdgeDto From(SqlObjectName read, SqlObjectName reader) =>
         new(RelationNameDto.From(read), RelationNameDto.From(reader));
+}
+
+/// <summary>
+/// One revision of a transformation. <c>Columns</c> is null for a revision that was recorded
+/// before the columns of each revision were kept.
+/// </summary>
+public sealed record TransformationRevisionDto(
+    int Revision,
+    string Sql,
+    DateTimeOffset CreatedAt,
+    string? CreatedBy,
+    string? Comment,
+    IReadOnlyList<ColumnDto>? Columns,
+    IReadOnlyList<string> IdColumns)
+{
+    public static TransformationRevisionDto From(DataTransformationRevision revision) => new(
+        revision.Revision,
+        revision.InputSql,
+        revision.CreatedAt,
+        revision.CreatedBy,
+        revision.Comment,
+        revision.Columns?.Select(ColumnDto.From).ToArray(),
+        revision.IdColumns.Select(column => column.Name).ToArray());
 }
 
 /// <summary>Something an input may read, with the columns it has: what is offered while SQL is written.</summary>

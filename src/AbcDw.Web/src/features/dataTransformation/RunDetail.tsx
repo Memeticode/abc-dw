@@ -57,7 +57,7 @@ export function RunDetail() {
         <div>
           <Link className="back-link" to="/data-transformation">
             <ChevronLeftIcon />
-            Refresh runs
+            Refresh history
           </Link>
           <div className="detail-title">
             <h2>Run of {when(data.startedAt)}</h2>

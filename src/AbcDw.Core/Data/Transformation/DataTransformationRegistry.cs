@@ -21,6 +21,7 @@ internal static class DataTransformationRegistry
 
     public static readonly SqlObjectName Transformations = new(Schema, "transformation");
     public static readonly SqlObjectName Revisions = new(Schema, "transformation_revision");
+    public static readonly SqlObjectName RevisionColumns = new(Schema, "transformation_revision_column");
     public static readonly SqlObjectName Columns = new(Schema, "transformation_column");
     public static readonly SqlObjectName Dependencies = new(Schema, "transformation_dependency");
 
@@ -81,6 +82,29 @@ internal static class DataTransformationRegistry
             ],
             KeyColumns = [TransformationId, Revision],
             ForeignKeys = [ToTransformation("fk_transformation_revision_transformation")],
+        },
+
+        // The columns each revision gave the transformation's table, kept so that an earlier
+        // revision can be read again whole. A revision recorded before this table was kept
+        // has no rows in it.
+        new SqlTable
+        {
+            Name = RevisionColumns,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Name, SqlIdentifier.MaxLength),
+                new SqlColumn { Name = Position, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(DataKind, 40),
+                new SqlColumn { Name = IsNullable, DataKind = SqlDataKind.Boolean, IsNullable = false },
+                new SqlColumn { Name = MaxLength, DataKind = SqlDataKind.Int32 },
+                new SqlColumn { Name = Precision, DataKind = SqlDataKind.Int32 },
+                new SqlColumn { Name = Scale, DataKind = SqlDataKind.Int32 },
+                new SqlColumn { Name = IdPosition, DataKind = SqlDataKind.Int32 },
+            ],
+            KeyColumns = [TransformationId, Revision, Name],
+            ForeignKeys = [ToTransformation("fk_transformation_revision_column_transformation")],
         },
 
         // The columns of the transformation's table as the current revision has them. A column
@@ -240,6 +264,15 @@ internal static class DataTransformationRegistry
                 chunk);
         }
 
+        // The same columns again as those of this revision, which stay when a later revision replaces the ones above.
+        foreach (var chunk in columns.Chunk(InsertRowsCommand.MaxRows))
+        {
+            yield return new InsertRowsCommand(
+                RevisionColumns,
+                [TransformationId, Revision, Name, Position, DataKind, IsNullable, MaxLength, Precision, Scale, IdPosition],
+                chunk.Select(row => (IReadOnlyList<object?>)[row[0], transformation.Revision, .. row.Skip(1)]).ToArray());
+        }
+
         var reads = dependencies
             .Select(dependency => (IReadOnlyList<object?>)
             [
@@ -263,6 +296,7 @@ internal static class DataTransformationRegistry
     {
         yield return new DeleteRowsCommand(Dependencies) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Columns) { Filters = OfTransformation(id) };
+        yield return new DeleteRowsCommand(RevisionColumns) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Revisions) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Transformations)
         {
@@ -318,6 +352,26 @@ internal static class DataTransformationRegistry
         LoadStrategy = Enum.Parse<DataTransformationLoadStrategy>(row.Text(LoadStrategy)),
         Revision = (int)row[Revision]!,
     };
+
+    /// <summary>
+    /// The revision a row of the revision table records, with the rows of the revision column
+    /// table that belong to it. Without such rows its columns are not known.
+    /// </summary>
+    public static DataTransformationRevision ToRevision(RegistryRow row, IReadOnlyList<RegistryRow> columns) => new(
+        (int)row[Revision]!,
+        row.Text(InputSql),
+        (DateTimeOffset)row[CreatedAt]!,
+        (string?)row[CreatedBy],
+        (string?)row[Comment],
+        columns.Count == 0 ? null : columns.OrderBy(column => (int)column[Position]!).Select(ToColumn).ToArray(),
+        columns
+            .Where(column => column[IdPosition] is not null)
+            .OrderBy(column => (int)column[IdPosition]!)
+            .Select(column => new SqlColumnName(column.Text(Name)))
+            .ToArray());
+
+    /// <summary>The revision a row of the revision table or of the revision column table belongs to.</summary>
+    public static int RevisionOf(RegistryRow row) => (int)row[Revision]!;
 
     /// <summary>When the transformation that a row of the transformation table records was registered.</summary>
     public static DateTimeOffset RegisteredAt(RegistryRow row) => (DateTimeOffset)row[CreatedAt]!;

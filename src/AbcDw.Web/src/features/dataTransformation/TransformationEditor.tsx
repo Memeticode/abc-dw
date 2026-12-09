@@ -196,7 +196,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
         <div>
           <Link className="back-link" to={back}>
             <ChevronLeftIcon />
-            {existing ? existing.id : 'Refresh runs'}
+            {existing ? existing.id : 'Refresh history'}
           </Link>
           <div className="detail-title">
             <h2>{existing ? `Change ${existing.id}` : 'New transformation'}</h2>

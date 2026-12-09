@@ -88,6 +88,35 @@ public sealed class DataTransformationController(ISqlDbController sql)
     }
 
     /// <summary>
+    /// The revisions of a registered transformation, the newest first: the SQL of each, who
+    /// made it, when and why, and the columns it gave the table. Empty when there is no such
+    /// transformation.
+    /// </summary>
+    /// <remarks>
+    /// The first is the current one. The table holds what the revision it was last refreshed
+    /// at produced, which is the current one only once it has been refreshed since.
+    /// </remarks>
+    public async Task<IReadOnlyList<DataTransformationRevision>> GetRevisionsAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataTransformation.CheckId(id);
+        await RequireRegistryAsync(context, cancellationToken);
+        var revisions = await ReadAllAsync(
+            DataTransformationRegistry.Revisions, DataTransformationRegistry.OfTransformation(id), [], context, cancellationToken);
+        var columns = (await ReadAllAsync(
+                DataTransformationRegistry.RevisionColumns,
+                DataTransformationRegistry.OfTransformation(id),
+                [],
+                context,
+                cancellationToken))
+            .ToLookup(DataTransformationRegistry.RevisionOf);
+        return revisions
+            .OrderByDescending(DataTransformationRegistry.RevisionOf)
+            .Select(row => DataTransformationRegistry.ToRevision(row, columns[DataTransformationRegistry.RevisionOf(row)].ToArray()))
+            .ToArray();
+    }
+
+    /// <summary>
     /// What the input of a registered transformation reads, in name order, as it was found
     /// when its current revision was registered. Empty when there is no such transformation.
     /// </summary>

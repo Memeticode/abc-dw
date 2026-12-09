@@ -147,6 +147,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         var graph = await ReadAsync(await Client.GetAsync($"/api/transformations/{middle}/graph"), HttpStatusCode.OK);
         var ofSales = await ReadAsync(await Client.GetAsync($"/api/transformations/{sales}/graph"), HttpStatusCode.OK);
         var unknown = await Client.GetAsync($"/api/transformations/{Unique("missing")}/graph");
+        var whole = await ReadAsync(await Client.GetAsync("/api/transformation-graph"), HttpStatusCode.OK);
 
         static string Name(JsonNode relation) => $"{relation["schema"]!.GetValue<string>()}.{relation["name"]!.GetValue<string>()}";
         static string[] Nodes(JsonNode graph) => graph["nodes"]!.AsArray().Select(node => Name(node!["relation"]!)).ToArray();
@@ -162,6 +163,14 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
                 .Order(StringComparer.Ordinal),
             Edges(graph));
         Assert.Equal("SourceDataset", graph["nodes"]![2]!["kind"]!.GetValue<string>());
+
+        // The whole graph has all of them, aside too, and whatever other tests registered.
+        Assert.Superset(
+            new[] { $"warehouse.{sales}", $"warehouse.{middle}", $"warehouse.{top}", $"warehouse.{aside}", dataset }.ToHashSet(),
+            Nodes(whole).ToHashSet());
+        Assert.Contains($"warehouse.{sales} > warehouse.{aside}", Edges(whole));
+        Assert.Contains($"{dataset} > warehouse.{sales}", Edges(whole));
+        Assert.Equal(Nodes(whole).Length, Nodes(whole).Distinct().Count());
 
         // Of sales, everything is on a chain.
         Assert.Equal(5, Nodes(ofSales).Length);
@@ -287,6 +296,8 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
             await Client.PutAsJsonAsync($"/api/transformations/{id}", Sales(id, dataset, where: " WHERE order_id <> 2")),
             HttpStatusCode.OK);
         var unknown = await Client.PutAsJsonAsync($"/api/transformations/{Unique("missing")}", Sales("x", dataset));
+        var revisions = await ReadAsync(await Client.GetAsync($"/api/transformations/{id}/revisions"), HttpStatusCode.OK);
+        var noRevisions = await Client.GetAsync($"/api/transformations/{Unique("missing")}/revisions");
         var removal = await ReadAsync(await Client.DeleteAsync($"/api/transformations/{id}?preview=true"), HttpStatusCode.OK);
         var removed = await Client.DeleteAsync($"/api/transformations/{id}");
         var gone = await Client.DeleteAsync($"/api/transformations/{id}");
@@ -297,6 +308,17 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.EndsWith("WHERE order_id <> 2", changed["sql"]!.GetValue<string>());
         Assert.Empty(changed["problems"]!.AsArray());
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        // The history: the revision the change made, then the one it was registered with. The new name made none.
+        Assert.Equal([2, 1], revisions.AsArray().Select(revision => revision!["revision"]!.GetValue<int>()));
+        Assert.EndsWith("WHERE order_id <> 2", revisions[0]!["sql"]!.GetValue<string>());
+        Assert.DoesNotContain("WHERE", revisions[1]!["sql"]!.GetValue<string>());
+        Assert.Equal(NoUser, revisions[0]!["createdBy"]!.GetValue<string>());
+        Assert.Equal(
+            ["order_id", "customer", "amount"],
+            revisions[1]!["columns"]!.AsArray().Select(column => column!["name"]!.GetValue<string>()));
+        Assert.Equal(["order_id"], revisions[1]!["idColumns"]!.AsArray().Select(column => column!.GetValue<string>()));
+        Assert.Equal(HttpStatusCode.NotFound, noRevisions.StatusCode);
         Assert.True(removal["wouldSucceed"]!.GetValue<bool>());
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);

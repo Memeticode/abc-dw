@@ -31,12 +31,26 @@ export interface TransformationReadable extends TransformationRead {
 }
 
 /**
- * A transformation with the chains it is part of: itself first, then everything it is built
- * on, then every transformation built on it, and which of them reads which.
+ * Transformations and what they read, as a graph. Of one transformation it is the chains it
+ * is part of: itself first, then everything it is built on, then every transformation built
+ * on it. Of all of them it is every transformation, then the datasets and references they read.
  */
 export interface TransformationGraph {
   nodes: TransformationRead[]
   edges: { read: RelationName; reader: RelationName }[]
+}
+
+/** One revision of a transformation: what produced its rows from when it was made until the next. */
+export interface TransformationRevision {
+  revision: number
+  sql: string
+  createdAt: string
+  createdBy: string | null
+  /** Why it was made, in the words of whoever made it. */
+  comment: string | null
+  /** The columns it gave the table, or null for a revision made before the columns of each were kept. */
+  columns: TransformationColumn[] | null
+  idColumns: string[]
 }
 
 /** What the database says a SELECT statement returns and reads. */
@@ -145,9 +159,16 @@ export const getReadable = () => api.get<TransformationReadable[]>('/transformat
 export const previewSqlRows = (sql: string, limit: number) =>
   api.post<RowSet>(`/transformations/inspect/rows?limit=${limit}`, { sql })
 
+/** Every transformation with everything any of them reads, to draw as a graph. */
+export const getWholeGraph = () => api.get<TransformationGraph>('/transformation-graph')
+
 /** The chains a transformation is part of, to draw as a graph. */
 export const getTransformationGraph = (id: string) =>
   api.get<TransformationGraph>(`/transformations/${encodeURIComponent(id)}/graph`)
+
+/** The revisions of a transformation, the newest first. */
+export const listRevisions = (id: string) =>
+  api.get<TransformationRevision[]>(`/transformations/${encodeURIComponent(id)}/revisions`)
 
 /** A page of the rows the table of a transformation holds. */
 export function getTransformationRows(id: string, request: RowsPageRequest) {
@@ -188,6 +209,12 @@ export const transformationKeys = {
   one: (id: string) => ['transformations', id] as const,
   readable: ['transformations', 'inspect', 'readable'] as const,
   graph: (id: string) => ['transformations', id, 'graph'] as const,
+  /**
+   * The whole graph, as it is for the transformations there are. What is registered is part of
+   * the key, so the graph is read again when a transformation is added, changed or removed.
+   */
+  wholeGraph: (registered: string) => ['transformation-graph', registered] as const,
+  revisions: (id: string, revision: number) => ['transformations', id, 'revisions', revision] as const,
   rows: (id: string, request: RowsPageRequest) => ['transformations', id, 'rows', request] as const,
   executions: (id: string, limit: number, offset: number) => ['transformations', id, 'executions', limit, offset] as const,
   runs: ['refreshes'] as const,

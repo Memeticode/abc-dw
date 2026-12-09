@@ -23,7 +23,7 @@ function outcome(run: RefreshRun): string {
   return said.length === 0 ? 'Nothing to refresh' : said.join(', ')
 }
 
-/** The refresh runs, the newest first, with a way to refresh everything. This is what the feature opens on. */
+/** The refresh history: the runs, the newest first, with a way to refresh everything. This is what the feature opens on. */
 export function RefreshRuns() {
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(25)
@@ -39,7 +39,7 @@ export function RefreshRuns() {
       <header className="detail-header">
         <div>
           <div className="detail-title">
-            <h2>Refresh runs</h2>
+            <h2>Refresh history</h2>
           </div>
           <p className="muted">
             A refresh brings the tables of transformations up to date with what their inputs return now, each

@@ -16,8 +16,10 @@ namespace AbcDw.Server;
 /// <item><term>PUT /transformations/{id}</term><description>Changes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /transformations/{id}/graph</term><description>Reads the chains a transformation is part of: everything it is built on, every transformation built on it, and which reads which.</description></item>
+/// <item><term>GET /transformations/{id}/revisions</term><description>Lists its revisions, the newest first: the SQL of each, who made it, when and why, and its columns where they were kept.</description></item>
 /// <item><term>GET /transformations/{id}/rows</term><description>Reads a page of the rows its table holds, with <c>limit</c>, <c>offset</c>, and <c>sort</c> as for a dataset's rows.</description></item>
 /// <item><term>GET /transformations/{id}/executions</term><description>Reads a page of its executions, the newest first, with <c>limit</c> (50 unless given) and <c>offset</c>.</description></item>
+/// <item><term>GET /transformation-graph</term><description>Reads every transformation with everything any of them reads, and which reads which.</description></item>
 /// <item><term>GET /refreshes</term><description>Reads a page of the refresh runs, the newest first, with <c>limit</c> and <c>offset</c>.</description></item>
 /// <item><term>POST /refreshes</term><description>Starts a refresh run and answers 202 with the run as it was recorded. The run goes on in the host.</description></item>
 /// <item><term>GET /refreshes/{id}</term><description>Reads a run as it stands.</description></item>
@@ -45,8 +47,12 @@ internal static class TransformationEndpoints
         transformations.MapPut("/{id}", ChangeAsync);
         transformations.MapDelete("/{id}", RemoveAsync);
         transformations.MapGet("/{id}/graph", GetGraphAsync);
+        transformations.MapGet("/{id}/revisions", ListRevisionsAsync);
         transformations.MapGet("/{id}/rows", GetRowsAsync);
         transformations.MapGet("/{id}/executions", ListExecutionsAsync);
+
+        // Not under /transformations, where the word after it is the ID of one.
+        api.MapGet("/transformation-graph", GetWholeGraphAsync);
 
         var refreshes = api.MapGroup("/refreshes");
         refreshes.MapGet("/", ListRunsAsync);
@@ -138,11 +144,24 @@ internal static class TransformationEndpoints
             ? Results.Ok(transformation)
             : NoSuchTransformation(id);
 
+    private static async Task<IResult> GetWholeGraphAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
+        Results.Ok(TransformationGraphDto.Of(
+            await new DataTransformationController(sql).GetGraphAsync(ApiUser.Context(http), cancellationToken)));
+
     private static async Task<IResult> GetGraphAsync(
         string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
         var graph = await new DataTransformationController(sql).GetGraphAsync(ApiUser.Context(http), cancellationToken);
         return graph.Contains(id) ? Results.Ok(TransformationGraphDto.From(graph, id)) : NoSuchTransformation(id);
+    }
+
+    private static async Task<IResult> ListRevisionsAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var revisions = await new DataTransformationController(sql).GetRevisionsAsync(id, ApiUser.Context(http), cancellationToken);
+        return revisions.Count > 0
+            ? Results.Ok(revisions.Select(TransformationRevisionDto.From).ToArray())
+            : NoSuchTransformation(id);
     }
 
     private static async Task<IResult> ChangeAsync(

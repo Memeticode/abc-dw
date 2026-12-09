@@ -2046,6 +2046,43 @@ details.section[open] > summary {
   margin-bottom: 10px;
 }
 
+/* A choice of one among a few, as buttons side by side. The one that is chosen is pressed in. */
+.choice {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.choice button {
+  padding: 5px 12px;
+  border: none;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.choice button + button {
+  border-left: 1px solid var(--border);
+}
+
+.choice button:hover {
+  background: var(--surface-raised);
+}
+
+.choice button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.choice button:focus-visible {
+  outline-offset: -2px;
+}
+
 /* The chains a transformation is part of, drawn. Wider than the view, it scrolls. */
 .dependency-graph {
   padding: 8px;
@@ -2111,10 +2148,103 @@ a.dependency-box:focus-visible {
   font-size: 10.5px;
 }
 
+/* How a transformation's last refresh went: a dot in the colour its badge has, beside the word. */
+.dependency-status {
+  fill: var(--muted);
+}
+
+.dependency-status.succeeded {
+  fill: var(--ok);
+}
+
+.dependency-status.failed,
+.dependency-status.interrupted {
+  fill: var(--danger);
+}
+
+.dependency-status.skipped,
+.dependency-status.cancelled {
+  fill: var(--warn);
+}
+
+.dependency-status.running {
+  fill: var(--accent);
+}
+
+.dependency-status.never {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.25;
+}
+
 .dependency-label {
   fill: var(--text);
   font-family: var(--mono);
   font-size: 12px;
+}
+
+/* A revision in a transformation's history: a line that says which and when, and what it had under it. */
+.revision > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.revision-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.revision-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 14px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.revision-body > h3,
+.revision-heading {
+  margin-top: 8px;
+}
+
+.revision-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  font-size: 13px;
+}
+
+.revision-comment {
+  margin-top: 10px;
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+}
+
+.revision-added {
+  margin-left: 8px;
+}
+
+/* SQL set against the SQL before it. What went and what came are told apart by more than colour. */
+.sql-diff del,
+del.sql-diff-key {
+  background: var(--danger-soft);
+  color: var(--danger);
+  text-decoration: line-through;
+}
+
+.sql-diff ins,
+ins.sql-diff-key {
+  background: var(--ok-soft);
+  color: var(--ok);
+  text-decoration: underline;
 }
 
 /* Why an execution did not succeed: long text that wraps inside its cell. */
@@ -2123,19 +2253,81 @@ td.reason {
   white-space: normal;
 }
 
-/* The way to the refresh runs, above the transformations in their list. */
-.list-pane .runs-link {
-  display: block;
-  margin: 0 8px 4px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  color: inherit;
-  text-decoration: none;
+/*
+ * A list pane under headings. A heading either opens and closes what is under it or leads to
+ * a view. What is under a heading is as tall as what it holds and no taller, so the next
+ * heading follows straight after it, and when there is more than fits, it scrolls by itself
+ * and the headings after it stay in sight.
+ */
+.list-pane-section {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
 }
 
-.list-pane .runs-link:hover,
-.list-pane .runs-link.active {
-  background: var(--accent-soft, rgba(59, 91, 219, 0.1));
+h2.list-pane-section {
+  flex: none;
+  padding: 6px 14px;
+  font-size: 15px;
+}
+
+.list-pane-section + .list-pane-section {
+  border-top: 1px solid var(--border);
+}
+
+.list-pane-section-body {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.list-pane-section-body[hidden] {
+  display: none;
+}
+
+.list-pane-section .pane-list {
+  flex: 0 1 auto;
+  padding-bottom: 8px;
+}
+
+/* A heading of the pane that can be pressed: as wide as its row, with its mark before its words. */
+.list-pane-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin-left: -6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.list-pane-heading:hover {
+  background: var(--surface-raised);
+}
+
+a.list-pane-heading.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+a.list-pane-heading.active .tree-toggle {
+  color: inherit;
+}
+
+.list-pane-header h2 {
+  flex: 1;
+  min-width: 0;
 }
 
 /* The columns of a transformation as they are decided on: a size to type and two boxes to tick. */
@@ -2159,4 +2351,11 @@ td.reason {
 .preview-rows {
   max-height: 320px;
   overflow: auto;
+}
+
+.revision-compare {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
 }
