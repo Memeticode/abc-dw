@@ -17,7 +17,10 @@ public static class AbcDwApi
     /// <summary>The path every endpoint of the API starts with.</summary>
     public const string BasePath = "/api";
 
-    /// <summary>Registers what the API needs to read requests and write answers.</summary>
+    /// <summary>
+    /// Registers what the API needs to read requests and write answers, and what the host
+    /// does as it starts: it records the refresh runs that a host left unfinished as interrupted.
+    /// </summary>
     public static IServiceCollection AddAbcDwApi(this IServiceCollection services)
     {
         services.ConfigureHttpJsonOptions(options =>
@@ -39,6 +42,9 @@ public static class AbcDwApi
                     : unreadable.Message;
             }
         });
+
+        // What the host does by itself as it starts, beside answering requests.
+        services.AddHostedService<InterruptedRefreshRuns>();
         return services;
     }
 

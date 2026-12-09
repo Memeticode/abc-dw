@@ -18,6 +18,14 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
         string name, SqlDataKind kind, bool isNullable = true, int? maxLength = null, int? precision = null, int? scale = null) =>
         new() { Name = new(name), DataKind = kind, IsNullable = isNullable, MaxLength = maxLength, Precision = precision, Scale = scale };
 
+    /// <summary>
+    /// Adds rows to a table of the database these tests use, which for some classes is not
+    /// the one the fixture's own helpers reach.
+    /// </summary>
+    protected Task InsertRowsAsync(SqlObjectName table, IReadOnlyList<string> columns, params object?[][] rows) =>
+        Controller.ExecuteAsync(
+            new InsertRowsCommand(table, columns.Select(column => new SqlColumnName(column)).ToArray(), rows));
+
     /// <summary>The orders an outside system holds, and the dataset they are registered as.</summary>
     /// <param name="Table">The table of the outside system, which no input may read.</param>
     /// <param name="Dataset">The view of the dataset, which an input reads.</param>
@@ -46,7 +54,7 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
             ],
             KeyColumns = [new("order_id")],
         }));
-        await Engine.InsertRowsAsync(
+        await InsertRowsAsync(
             table,
             ["order_id", "customer", "amount", "ordered_on"],
             [1L, "acme", 10.5m, new DateOnly(2026, 1, 2)],
@@ -110,4 +118,29 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
         await Transformations.RegisterAsync(activity);
         return activity;
     }
+
+    /// <summary>
+    /// Registers a transformation whose input is the given SQL, which reads the tables of
+    /// transformations that are registered already, with the columns the database says the
+    /// SQL returns.
+    /// </summary>
+    /// <param name="prefix">What the ID starts with. The rest makes it one no other test uses.</param>
+    /// <param name="sql">The SELECT statement.</param>
+    /// <param name="idColumn">The column that tells one row from another.</param>
+    protected async Task<DataTransformation> RegisterOverAsync(string prefix, string sql, string idColumn)
+    {
+        var transformation = new DataTransformation
+        {
+            Id = Unique(prefix),
+            InputSql = sql,
+            Columns = (await Transformations.InspectAsync(sql)).Columns,
+            IdColumns = [new(idColumn)],
+        };
+        await Transformations.RegisterAsync(transformation);
+        return transformation;
+    }
+
+    /// <summary>The table a transformation publishes, as its name is written in SQL.</summary>
+    protected string Published(DataTransformation transformation) =>
+        Dialect.Quote(DataTransformationInternalDefinition.OutputTableOf(transformation.Id));
 }

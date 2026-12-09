@@ -24,7 +24,7 @@ namespace AbcDw;
 /// would close one can be told before it is registered or changed: <see cref="With"/> gives
 /// the graph as it would be, and <see cref="GetCycle(string)"/> says whether the
 /// transformation would then read its own table through others. Only
-/// <see cref="GetOrder"/> cannot answer for a graph that holds a circle.
+/// <see cref="GetOrder()"/> cannot answer for a graph that holds a circle.
 /// </para>
 /// </remarks>
 public sealed class DataTransformationGraph
@@ -161,13 +161,33 @@ public sealed class DataTransformationGraph
     /// Transformations read each other in a circle, so none of them can come first. The
     /// message names them.
     /// </exception>
+    public IReadOnlyList<string> GetOrder() => GetOrder(_reads.Keys);
+
+    /// <summary>
+    /// The order to refresh some of the transformations in: each after every one of them that
+    /// it reads, and the one whose ID comes first where that leaves a choice.
+    /// </summary>
+    /// <param name="transformationIds">The transformations to put in order.</param>
+    /// <returns>The IDs that were given, each once.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The graph has no transformation of one of the IDs, or some of those that were given
+    /// read each other in a circle. The message names them.
+    /// </exception>
     /// <remarks>
-    /// To refresh some of the transformations, keep their places in this order: each still
-    /// comes after the ones it reads.
+    /// Only what the given transformations read of each other counts. So a circle among
+    /// transformations that were not given does not stand in the way, and neither does what
+    /// one of them reads through a transformation that was not given.
     /// </remarks>
-    public IReadOnlyList<string> GetOrder()
+    public IReadOnlyList<string> GetOrder(IEnumerable<string> transformationIds)
     {
-        var (ordered, left) = Sort();
+        ArgumentNullException.ThrowIfNull(transformationIds);
+        var among = new SortedSet<string>(transformationIds, StringComparer.Ordinal);
+        foreach (var id in among)
+        {
+            Require(id);
+        }
+
+        var (ordered, left) = Sort(among);
         if (left.Count == 0)
         {
             return ordered;
@@ -186,7 +206,7 @@ public sealed class DataTransformationGraph
     /// When there is more than one circle, this is one of them, and the same one every time.
     /// To tell whether one transformation is part of a circle, ask <see cref="GetCycle(string)"/>.
     /// </remarks>
-    public IReadOnlyList<string> GetCycle() => CircleAmong(Sort().Left);
+    public IReadOnlyList<string> GetCycle() => CircleAmong(Sort(_reads.Keys).Left);
 
     /// <summary>
     /// The circle a transformation is part of, when it reads its own table through others or
@@ -266,12 +286,14 @@ public sealed class DataTransformationGraph
     }
 
     /// <summary>
-    /// Places the transformations in order, each after the ones it reads, and says which
-    /// could not be placed because they read each other in a circle, or read one that does.
+    /// Places some of the transformations in order, each after the ones of them it reads, and
+    /// says which could not be placed because they read each other in a circle, or read one
+    /// that does.
     /// </summary>
-    private (List<string> Ordered, SortedSet<string> Left) Sort()
+    private (List<string> Ordered, SortedSet<string> Left) Sort(IEnumerable<string> transformationIds)
     {
-        var waitingFor = _reads.Keys.ToDictionary(id => id, id => UpstreamOf(id).Count(), StringComparer.Ordinal);
+        var among = transformationIds.ToHashSet(StringComparer.Ordinal);
+        var waitingFor = among.ToDictionary(id => id, id => UpstreamOf(id).Count(among.Contains), StringComparer.Ordinal);
         var ready = new SortedSet<string>(
             waitingFor.Where(pair => pair.Value == 0).Select(pair => pair.Key), StringComparer.Ordinal);
         var ordered = new List<string>();
@@ -279,7 +301,7 @@ public sealed class DataTransformationGraph
         {
             ready.Remove(next);
             ordered.Add(next);
-            foreach (var reader in ReadersOf(DataTransformationInternalDefinition.OutputTableOf(next)))
+            foreach (var reader in ReadersOf(DataTransformationInternalDefinition.OutputTableOf(next)).Where(among.Contains))
             {
                 if (--waitingFor[reader] == 0)
                 {
@@ -288,7 +310,7 @@ public sealed class DataTransformationGraph
             }
         }
 
-        var left = new SortedSet<string>(_reads.Keys, StringComparer.Ordinal);
+        var left = new SortedSet<string>(among, StringComparer.Ordinal);
         left.ExceptWith(ordered);
         return (ordered, left);
     }

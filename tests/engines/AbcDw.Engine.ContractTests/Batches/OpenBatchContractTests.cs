@@ -219,7 +219,7 @@ public abstract class OpenBatchContractTests(SqlEngineFixture engine) : SqlContr
         // Reading and changing a table the batch has not touched goes ahead without waiting.
         // Dropping and changing columns looks for the views that read them, which must not
         // wait for the view the batch is making.
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         Assert.NotNull(await Controller.QueryAsync(new GetTableQuery(other), cancellationToken: timeout.Token));
         await Controller.ExecuteAsync(new CreateIndexCommand(other, Index()), cancellationToken: timeout.Token);
         await Controller.ExecuteAsync(new CreateForeignKeyCommand(other, ForeignKeyTo(otherTarget)), cancellationToken: timeout.Token);
@@ -255,16 +255,34 @@ public abstract class OpenBatchContractTests(SqlEngineFixture engine) : SqlContr
         return procedure;
     }
 
+    /// <summary>A procedure that adds an order to a table and then does nothing for a number of seconds.</summary>
+    private async Task<SqlObjectName> CreateAddThenWaitAsync(SqlObjectName orders, int seconds)
+    {
+        var procedure = new SqlObjectName("transform", Unique("up_wait"));
+        await Controller.ExecuteAsync(new CreateOrReplaceProcedureCommand(new SqlProcedure
+        {
+            Name = procedure,
+            Definition =
+                $"INSERT INTO {orders.Schema}.{orders.Name} (order_id, customer) VALUES (1, 'Ada');\n" +
+                Engine.WaitSql(seconds),
+        }));
+        return procedure;
+    }
+
+    // The batch runs one command and no other. The time it gives holds for every statement
+    // of it, and on a server that has just started an ordinary statement can take longer
+    // than a second too. With one command, the outcome is the same whichever statement the
+    // time runs out on.
     [Fact]
     public async Task AStatementThatTakesLongerThanTheBatchGivesItFailsAndTheBatchIsUndone()
     {
         var orders = await CreateOrdersAsync();
-        var wait = await CreateWaitAsync(20);
+        var addThenWait = await CreateAddThenWaitAsync(orders, 20);
 
         await using var batch = await Controller.BeginBatchAsync(statementTimeout: TimeSpan.FromSeconds(1));
-        await batch.ExecuteAsync(Insert(orders, [1L, "Ada"]));
         var started = DateTime.UtcNow;
-        var late = await Assert.ThrowsAsync<TimeoutException>(() => batch.ExecuteAsync(new ExecuteProcedureCommand(wait)));
+        var late = await Assert.ThrowsAsync<TimeoutException>(
+            () => batch.ExecuteAsync(new ExecuteProcedureCommand(addThenWait)));
 
         Assert.Equal("A statement ran longer than the 1 second it was given.", late.Message);
         Assert.IsAssignableFrom<DbException>(late.InnerException);

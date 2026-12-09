@@ -158,6 +158,58 @@ internal static class DataTransformationRegistry
                 context?.User,
             ]]);
 
+        foreach (var command in InsertRevision(transformation, dependencies, now, context))
+        {
+            yield return command;
+        }
+    }
+
+    /// <summary>
+    /// The commands that record a change to a transformation that is registered: its name and
+    /// description, and, when what produces its rows changed, the SQL of the new revision,
+    /// its columns, and what its input reads, in place of what was recorded of those.
+    /// </summary>
+    /// <param name="transformation">The definition as it is to be, with the revision it is then at.</param>
+    /// <param name="dependencies">What its input reads. Not used when the revision stays.</param>
+    /// <param name="isNewRevision">Whether the revision is one that was not recorded before.</param>
+    /// <param name="context">Who is changing it and why.</param>
+    public static IEnumerable<ISqlCommand> Change(
+        DataTransformation transformation,
+        IReadOnlyList<DataTransformationDependency> dependencies,
+        bool isNewRevision,
+        SqlContext? context)
+    {
+        yield return new UpdateRowsCommand(
+            Transformations,
+            [
+                new SqlColumnValue(Name, transformation.Name),
+                new SqlColumnValue(Description, transformation.Description),
+                new SqlColumnValue(Revision, transformation.Revision),
+            ])
+        {
+            Filters = TransformationIs(transformation.Id),
+            ExpectedRowCount = 1,
+        };
+        if (!isNewRevision)
+        {
+            yield break;
+        }
+
+        yield return new DeleteRowsCommand(Dependencies) { Filters = OfTransformation(transformation.Id) };
+        yield return new DeleteRowsCommand(Columns) { Filters = OfTransformation(transformation.Id) };
+        foreach (var command in InsertRevision(transformation, dependencies, DateTimeOffset.UtcNow, context))
+        {
+            yield return command;
+        }
+    }
+
+    /// <summary>The commands that record the SQL of a revision, the columns, and what the input reads.</summary>
+    private static IEnumerable<ISqlCommand> InsertRevision(
+        DataTransformation transformation,
+        IReadOnlyList<DataTransformationDependency> dependencies,
+        DateTimeOffset now,
+        SqlContext? context)
+    {
         yield return new InsertRowsCommand(
             Revisions,
             [TransformationId, Revision, InputSql, CreatedAt, CreatedBy, Comment],

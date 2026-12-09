@@ -415,8 +415,11 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         var steps = await DescribeAsync(await Transformations.PlanRegisterAsync(sales));
 
+        // The first step keeps a refresh from starting until the transformation is registered,
+        // and fails while one runs.
         Assert.Equal(
             [
+                "Share lock abcdw_refresh until the batch ends",
                 $"Create or replace view transform.v_input_{sales.Id}",
                 "Insert 1 row into table transformation_registry.transformation",
                 "Insert 1 row into table transformation_registry.transformation_revision",
@@ -836,6 +839,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         Assert.Equal(
             [
+                "Share lock abcdw_refresh until the batch ends",
                 $"Drop function warehouse.fn_validate_{sales.Id} if it exists",
                 $"Run procedure transform.up_delete_{sales.Id}",
                 $"Drop procedure transform.up_create_{sales.Id} if it exists",

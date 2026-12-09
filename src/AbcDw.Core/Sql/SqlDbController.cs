@@ -63,6 +63,7 @@ public abstract partial class SqlDbController : ISqlDbController
         CreateOrReplaceTriggerCommand c => CreateOrReplaceTriggerAsync(c.Trigger, cancellationToken),
         DropObjectCommand c => DropObjectAsync(c.Name, c.Kind, cancellationToken),
         ExecuteProcedureCommand c => ExecuteProcedureAsync(c.Procedure, cancellationToken),
+        ShareLockCommand c => ShareLockAsync(c, cancellationToken),
         EnableLinkKindCommand c => EnableLinkKindAsync(c.Kind, cancellationToken),
         CreateLinkCommand c => CreateLinkAsync(c, cancellationToken),
         AlterLinkCommand c => AlterLinkAsync(c, cancellationToken),

@@ -7,7 +7,11 @@ public abstract class SqlContractTests(SqlEngineFixture engine)
 {
     protected SqlEngineFixture Engine { get; } = engine;
 
-    protected ISqlDbController Controller => Engine.Controller;
+    /// <summary>
+    /// The controller under test. It reaches the database every test class shares, unless a
+    /// class needs one of its own and says so here.
+    /// </summary>
+    protected virtual ISqlDbController Controller => Engine.Controller;
 
     protected static string Unique(string prefix) => SqlEngineFixture.Unique(prefix);
 

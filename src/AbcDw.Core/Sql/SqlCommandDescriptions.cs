@@ -33,6 +33,7 @@ public static class SqlCommandDescriptions
             $"{Events(c.Trigger.Events)} on table {Name(c.Trigger.Table)}",
         DropObjectCommand c => $"Drop {c.Kind.ToString().ToLowerInvariant()} {Name(c.Name)} if it exists",
         ExecuteProcedureCommand c => $"Run procedure {Name(c.Procedure)}",
+        ShareLockCommand c => $"Share lock {c.Name} until the batch ends",
         EnableLinkKindCommand c => $"Install what a link to {SqlLinkRules.Describe(c.Kind)} needs",
         CreateLinkCommand c => $"Create link {c.Link.Name} to {Target(c.Link)}",
         AlterLinkCommand c =>

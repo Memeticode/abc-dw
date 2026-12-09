@@ -15,10 +15,17 @@ namespace AbcDw;
 /// <param name="Status">How the run stands.</param>
 /// <param name="StartedAt">When the run started.</param>
 /// <param name="CompletedAt">When the run ended. Null while it runs.</param>
-/// <param name="Executions">The execution of each transformation the run covered, in the order they ran.</param>
+/// <param name="Executions">The execution of each transformation the run covers, in the order they run in.</param>
 /// <remarks>
+/// <para>
 /// A run is not one transaction. Each transformation is published in a transaction of its
 /// own, so that one that fails leaves the others, and what it had published before, as they are.
+/// </para>
+/// <para>
+/// The transformations of a run are refreshed one after another, each after the ones it
+/// reads. One that reads a transformation of the run that did not succeed is skipped, and
+/// the ones that have nothing to do with it are refreshed all the same.
+/// </para>
 /// </remarks>
 public sealed record DataRefreshRun(
     Guid Id,
@@ -34,17 +41,24 @@ public sealed record DataRefreshRun(
 /// <summary>What one transformation did in a refresh run.</summary>
 /// <param name="Id">The execution's ID, which the host gives it.</param>
 /// <param name="RunId">The run the execution is part of.</param>
+/// <param name="RunStartedAt">
+/// When that run started. The executions of a transformation are listed by it, so that one
+/// that never started has its place among them.
+/// </param>
 /// <param name="TransformationId">The transformation. It is kept after the transformation is removed.</param>
 /// <param name="Position">The execution's place in its run, from 0.</param>
 /// <param name="Requested">
-/// True when the transformation is one the run was asked to refresh, and false when it was
-/// refreshed because one that was asked for reads it.
+/// True when the transformation is one the run was asked to refresh, and false when it is
+/// part of the run because one that was asked for reads it.
 /// </param>
-/// <param name="Revision">The revision of the transformation's definition that was executed.</param>
+/// <param name="Revision">The revision of the transformation's definition that the run was planned with.</param>
 /// <param name="Status">How the execution stands.</param>
-/// <param name="StartedAt">When the execution started. Null for one that has not started.</param>
+/// <param name="StartedAt">When the execution started. Null for one that has not started, or never did.</param>
 /// <param name="CompletedAt">When the execution ended. Null for one that has not ended.</param>
-/// <param name="Reason">Why the execution did not succeed, in words. Null for one that succeeded or still runs.</param>
+/// <param name="Reason">
+/// Why the execution did not succeed, in words. Null for one that succeeded, still runs, or
+/// waits its turn.
+/// </param>
 /// <param name="RowsRead">How many rows the input returned. Null when the load did not get that far or did not say.</param>
 /// <param name="RowsAdded">How many rows were added to the table. Null like <paramref name="RowsRead"/>.</param>
 /// <param name="RowsChanged">
@@ -59,6 +73,7 @@ public sealed record DataRefreshRun(
 public sealed record DataRefreshExecution(
     Guid Id,
     Guid RunId,
+    DateTimeOffset RunStartedAt,
     string TransformationId,
     int Position,
     bool Requested,
@@ -72,8 +87,15 @@ public sealed record DataRefreshExecution(
     long? RowsChanged);
 
 /// <summary>How a refresh run, or the execution of one transformation in it, stands.</summary>
+/// <remarks>
+/// A run is running, succeeded, failed, cancelled, or interrupted. It failed when one of its
+/// executions did. Otherwise it was cancelled when one of them was, and succeeded when all did.
+/// </remarks>
 public enum DataRefreshStatus
 {
+    /// <summary>An execution whose turn in its run has not come.</summary>
+    Pending,
+
     /// <summary>It has started and has not ended.</summary>
     Running,
 
@@ -83,15 +105,39 @@ public enum DataRefreshStatus
     /// <summary>It ended without publishing. What was published before is as it was.</summary>
     Failed,
 
-    /// <summary>It was stopped on request before it ended. What was published before is as it was.</summary>
+    /// <summary>
+    /// An execution that was not started because a transformation it reads did not succeed in
+    /// the same run. What was published before is as it was.
+    /// </summary>
+    Skipped,
+
+    /// <summary>
+    /// It was stopped on request before it ended, or, for an execution, before it started.
+    /// What was published before is as it was.
+    /// </summary>
     Cancelled,
+
+    /// <summary>
+    /// The host that ran it stopped before it ended. An execution that was running then
+    /// published nothing, and one that was waiting never started.
+    /// </summary>
+    Interrupted,
 }
 
 /// <summary>What a refresh run was asked to refresh.</summary>
 public enum DataRefreshScope
 {
-    /// <summary>One transformation, from what the tables it reads hold at that moment.</summary>
-    One,
+    /// <summary>The transformations that were asked for and no others, from what the tables they read hold at that moment.</summary>
+    Selected,
+
+    /// <summary>
+    /// The transformations that were asked for and, before them, every transformation they
+    /// read, directly or through others.
+    /// </summary>
+    SelectedWithUpstream,
+
+    /// <summary>Every registered transformation.</summary>
+    All,
 }
 
 /// <summary>

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Xunit;
 
 namespace AbcDw.Engine.ContractTests;
@@ -49,6 +50,42 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     /// returns a controller that reaches it. The caller disposes the controller.
     /// </summary>
     public abstract Task<ISqlDbController> CreateEmptyDatabaseAsync();
+
+    /// <summary>
+    /// A database of its own on the same server for the tests of one class, set up as
+    /// <see cref="AbcDwDatabase"/> sets one up. It is made the first time it is asked for and
+    /// is the same one each time after that.
+    /// </summary>
+    /// <param name="owner">What tells the class from the others, such as its name.</param>
+    /// <remarks>
+    /// For tests of what a database allows one of at a time, such as a refresh run. In the
+    /// database that every class shares, such a test and the tests of other classes would
+    /// stand in each other's way.
+    /// </remarks>
+    public Task<ISqlDbController> GetOwnDatabaseAsync(string owner) =>
+        _ownDatabases.GetOrAdd(owner, _ => new Lazy<Task<ISqlDbController>>(CreateSetUpDatabaseAsync)).Value;
+
+    private readonly ConcurrentDictionary<string, Lazy<Task<ISqlDbController>>> _ownDatabases = new();
+
+    /// <summary>Disposes the controllers of the databases that <see cref="GetOwnDatabaseAsync"/> made, for an engine to call as it is disposed.</summary>
+    protected async ValueTask DisposeOwnDatabasesAsync()
+    {
+        foreach (var made in _ownDatabases.Values.Where(made => made.IsValueCreated && made.Value.IsCompletedSuccessfully))
+        {
+            if (await made.Value is IAsyncDisposable disposable)
+            {
+                await disposable.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>Creates a database of its own on the same server and sets it up. The caller disposes the controller.</summary>
+    public async Task<ISqlDbController> CreateSetUpDatabaseAsync()
+    {
+        var database = await CreateEmptyDatabaseAsync();
+        await new AbcDwDatabase(database).SetUpAsync();
+        return database;
+    }
 
     /// <summary>
     /// Creates a controller of this engine whose settings name a server that is not there, and

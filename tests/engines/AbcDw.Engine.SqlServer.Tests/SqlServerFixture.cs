@@ -27,7 +27,11 @@ public sealed class SqlServerFixture : SqlEngineFixture
         await new AbcDwDatabase(_controller).SetUpAsync();
     }
 
-    public override async ValueTask DisposeAsync() => await _container.DisposeAsync();
+    public override async ValueTask DisposeAsync()
+    {
+        await DisposeOwnDatabasesAsync();
+        await _container.DisposeAsync();
+    }
 
     public override async Task<ISqlDbController> CreateEmptyDatabaseAsync()
     {

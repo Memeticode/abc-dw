@@ -53,4 +53,22 @@ public interface ISqlDbController
     /// <exception cref="System.ArgumentOutOfRangeException">The time given for a statement is not more than nothing.</exception>
     Task<ISqlBatch> BeginBatchAsync(
         SqlContext? context = null, TimeSpan? statementTimeout = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Takes the lock on a name for the caller alone, for work that only one may do at a time
+    /// in this database, and returns it. The caller disposes it to let it go.
+    /// </summary>
+    /// <param name="name">The lock's name: letters, digits, and underscores, as in an identifier.</param>
+    /// <param name="cancellationToken">Cancels asking for the lock.</param>
+    /// <returns>
+    /// The lock, or null when it cannot be had at this moment because someone holds it, alone
+    /// or shared with a <see cref="ShareLockCommand"/>. Nothing waits for it.
+    /// </returns>
+    /// <exception cref="System.ArgumentException">The name is not written like an identifier.</exception>
+    /// <remarks>
+    /// The lock is the database's own and is held on a connection of its own. So it holds
+    /// against every host that uses the database, and the database lets it go when the
+    /// connection is lost, as when the host that took it stops.
+    /// </remarks>
+    Task<ISqlLock?> TryLockAsync(string name, CancellationToken cancellationToken = default);
 }

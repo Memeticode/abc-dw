@@ -126,6 +126,43 @@ public sealed class DataTransformationGraphTests
     }
 
     [Fact]
+    public void SomeOfTheTransformationsArePutInOrderByWhatTheyReadOfEachOther()
+    {
+        var graph = Graph(Sales);
+
+        Assert.Equal(["sales_orders", "daily_sales"], graph.GetOrder(["daily_sales", "sales_orders", "daily_sales"]));
+        Assert.Equal(["customers", "stock_levels"], graph.GetOrder(["stock_levels", "customers"]));
+
+        // The daily sales read the customers only through the sales orders, which were not
+        // given, so nothing but their IDs puts the two in order.
+        Assert.Equal(["customers", "daily_sales"], graph.GetOrder(["daily_sales", "customers"]));
+        Assert.Empty(graph.GetOrder([]));
+        Assert.Equal(
+            "Transformation 'invoices' is not registered.",
+            Assert.Throws<InvalidOperationException>(() => graph.GetOrder(["customers", "invoices"])).Message);
+    }
+
+    [Fact]
+    public void ACircleAmongOthersDoesNotKeepTheRestFromBeingPutInOrder()
+    {
+        var graph = Graph(
+            ("beta", [TableOf("alpha")]),
+            ("alpha", [TableOf("beta")]),
+            ("orders", [Dataset("erp", "orders")]),
+            ("totals", [TableOf("orders")]),
+            ("audit", [TableOf("alpha"), TableOf("totals")]));
+
+        // The audit reads one of the circle. While that one is not among those given, only the totals hold it up.
+        Assert.Equal(["orders", "totals"], graph.GetOrder(["totals", "orders"]));
+        Assert.Equal(["orders", "totals", "audit"], graph.GetOrder(["audit", "orders", "totals"]));
+
+        Assert.Throws<InvalidOperationException>(() => graph.GetOrder());
+        Assert.Equal(
+            "The transformations cannot be put in order, because transformation 'alpha' reads 'beta', which reads 'alpha'.",
+            Assert.Throws<InvalidOperationException>(() => graph.GetOrder(["audit", "alpha", "beta"])).Message);
+    }
+
+    [Fact]
     public void ATransformationReachedByTwoRoutesIsPlacedAndListedOnce()
     {
         var graph = Graph(

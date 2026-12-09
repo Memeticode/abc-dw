@@ -30,6 +30,7 @@ public sealed class PostgresFixture : SqlEngineFixture
 
     public override async ValueTask DisposeAsync()
     {
+        await DisposeOwnDatabasesAsync();
         if (_controller is not null)
         {
             await _controller.DisposeAsync();

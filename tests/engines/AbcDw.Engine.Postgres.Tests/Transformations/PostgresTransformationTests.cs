@@ -10,16 +10,24 @@ namespace AbcDw.Engine.Postgres.Tests;
 /// than one statement, and refreshing a transformation whose input is slow or cannot be read.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The "other server" is the container's own server, reached at its address in the
 /// container's network, where a connection is asked for a password.
+/// </para>
+/// <para>
+/// One refresh runs at a time in a database, and nothing is registered while it runs. So
+/// these tests have a database of their own, where they stand in the way of no other class.
+/// </para>
 /// </remarks>
 public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsyncLifetime
 {
     private (string Name, string Password) _reader;
     private string _remote = "";
     private DataSource _source = null!;
+    private ISqlDbController? _database;
 
-    private ISqlDbController Controller => postgres.Controller;
+    private ISqlDbController Controller =>
+        _database ?? throw new InvalidOperationException("The test has not been initialized.");
 
     private DataTransformationController Transformations => new(Controller);
 
@@ -31,6 +39,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
     /// </summary>
     public async ValueTask InitializeAsync()
     {
+        _database = await postgres.GetOwnDatabaseAsync(nameof(PostgresTransformationTests));
         _reader = await postgres.CreateLoginAsync();
         _remote = await postgres.CreateDatabaseWithItemsAsync(_reader.Name);
         await Controller.ExecuteAsync(new EnableLinkKindCommand(SqlLinkKind.Postgres));
@@ -57,6 +66,9 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private Task RemoteAsync(string sql) => postgres.ExecuteAsync(sql, _remote);
+
+    /// <summary>Runs SQL directly in the database these tests have for themselves.</summary>
+    private Task ExecuteAsync(string sql) => postgres.ExecuteAsync(sql, Controller.Connection.Database);
 
     private DataTransformation Items(string? sql = null) => new()
     {
@@ -248,7 +260,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
     public async Task AnInputThatCallsAFunctionOfSomeonesOwnIsRefused()
     {
         var schema = SqlEngineFixture.Unique("util");
-        await postgres.ExecuteAsync(
+        await ExecuteAsync(
             $"""
             CREATE SCHEMA "{schema}";
             CREATE FUNCTION "{schema}".shout(value text) RETURNS text LANGUAGE sql AS 'SELECT upper(value)';
@@ -283,7 +295,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
     public async Task AViewDefinitionOfMoreThanOneStatementIsRefusedInSoManyWords()
     {
         var victim = new SqlObjectName("warehouse", SqlEngineFixture.Unique("victim"));
-        await postgres.ExecuteAsync($"CREATE TABLE warehouse.\"{victim.Name}\" (id int)");
+        await ExecuteAsync($"CREATE TABLE warehouse.\"{victim.Name}\" (id int)");
         var view = new SqlView
         {
             Name = new SqlObjectName("transform", SqlEngineFixture.Unique("v_two")),

@@ -27,6 +27,8 @@ public sealed class SqlServerRoutineTests(SqlServerFixture sqlServer) : RoutineC
 
 public sealed class SqlServerLoadTests(SqlServerFixture sqlServer) : LoadContractTests(sqlServer);
 
+public sealed class SqlServerLockTests(SqlServerFixture sqlServer) : LockContractTests(sqlServer);
+
 public sealed class SqlServerRowsTests(SqlServerFixture sqlServer) : RowsContractTests(sqlServer);
 
 public sealed class SqlServerRowCommandTests(SqlServerFixture sqlServer) : RowCommandContractTests(sqlServer);
@@ -72,3 +74,5 @@ public sealed class SqlServerDataConnectionContractTests(SqlServerFixture sqlSer
 public sealed class SqlServerDataTransformationTests(SqlServerFixture sqlServer) : DataTransformationContractTests(sqlServer);
 
 public sealed class SqlServerDataRefreshTests(SqlServerFixture sqlServer) : DataRefreshContractTests(sqlServer);
+
+public sealed class SqlServerDataRefreshRunTests(SqlServerFixture sqlServer) : DataRefreshRunContractTests(sqlServer);

@@ -26,6 +26,13 @@ internal static class DataRefreshRegistry
     public static readonly SqlObjectName Executions = new(DataTransformationRegistry.Schema, "refresh_execution");
     public static readonly SqlObjectName Publications = new(DataTransformationRegistry.Schema, "transformation_publication");
 
+    /// <summary>
+    /// The name of the lock that a refresh run holds for itself while it runs, and that
+    /// registering or removing a transformation shares. So one run runs at a time, on
+    /// whichever host, and nothing that is registered changes under it.
+    /// </summary>
+    public const string Lock = "abcdw_refresh";
+
     private static readonly SqlColumnName Id = new("id");
     private static readonly SqlColumnName Scope = new("scope");
     private static readonly SqlColumnName Reload = new("reload");
@@ -35,6 +42,7 @@ internal static class DataRefreshRegistry
     private static readonly SqlColumnName StartedAt = new("started_at");
     private static readonly SqlColumnName CompletedAt = new("completed_at");
     private static readonly SqlColumnName RunId = new("run_id");
+    private static readonly SqlColumnName RunStartedAt = new("run_started_at");
     private static readonly SqlColumnName TransformationId = new("transformation_id");
     private static readonly SqlColumnName Position = new("position");
     private static readonly SqlColumnName Requested = new("requested");
@@ -78,6 +86,9 @@ internal static class DataRefreshRegistry
             [
                 new SqlColumn { Name = Id, DataKind = SqlDataKind.Uuid, IsNullable = false },
                 new SqlColumn { Name = RunId, DataKind = SqlDataKind.Uuid, IsNullable = false },
+
+                // When its run started, which every execution has, also one that never starts.
+                new SqlColumn { Name = RunStartedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
                 Text(TransformationId, DataTransformation.MaxIdLength),
                 new SqlColumn { Name = Position, DataKind = SqlDataKind.Int32, IsNullable = false },
                 new SqlColumn { Name = Requested, DataKind = SqlDataKind.Boolean, IsNullable = false },
@@ -104,7 +115,7 @@ internal static class DataRefreshRegistry
                 new SqlIndex
                 {
                     Name = "ix_refresh_execution_transformation",
-                    KeyColumns = [new SqlSort(TransformationId), new SqlSort(StartedAt)],
+                    KeyColumns = [new SqlSort(TransformationId), new SqlSort(RunStartedAt)],
                 },
             ],
             ForeignKeys =
@@ -158,6 +169,14 @@ internal static class DataRefreshRegistry
 
     // Writing rows
 
+    /// <summary>
+    /// The command that shares the lock of refresh runs for the rest of the batch it is in:
+    /// the first command of a batch that registers or removes a transformation. It fails,
+    /// and the batch with it, while a run holds the lock.
+    /// </summary>
+    public static ShareLockCommand ShareLock() => new(
+        Lock, "A refresh is running. No transformation can be registered or removed until it has ended.");
+
     /// <summary>The commands that record a run that starts, and its executions, the run first.</summary>
     public static IEnumerable<ISqlCommand> Start(DataRefreshRun run)
     {
@@ -174,6 +193,7 @@ internal static class DataRefreshRegistry
             [
                 execution.Id,
                 execution.RunId,
+                execution.RunStartedAt,
                 execution.TransformationId,
                 execution.Position,
                 execution.Requested,
@@ -192,39 +212,123 @@ internal static class DataRefreshRegistry
             yield return new InsertRowsCommand(
                 Executions,
                 [
-                    Id, RunId, TransformationId, Position, Requested, Revision, Status, StartedAt, CompletedAt, Reason,
-                    RowsRead, RowsAdded, RowsChanged,
+                    Id, RunId, RunStartedAt, TransformationId, Position, Requested, Revision, Status, StartedAt,
+                    CompletedAt, Reason, RowsRead, RowsAdded, RowsChanged,
                 ],
                 chunk);
         }
     }
 
     /// <summary>
-    /// The command that records how an execution ended. It changes an execution that is still
-    /// recorded as running and no other, so that one that was recorded as published stays so.
+    /// The command that records that the turn of an execution has come. It fails when the
+    /// execution is no longer waiting, which it is not once its run has been taken for
+    /// interrupted.
     /// </summary>
-    public static UpdateRowsCommand Finish(
-        Guid executionId, DataRefreshStatus status, DateTimeOffset completedAt, string? reason, SqlLoadCounts? counts) => new(
+    public static UpdateRowsCommand StartExecution(Guid executionId, DateTimeOffset startedAt) => new(
+        Executions,
+        [new SqlColumnValue(Status, nameof(DataRefreshStatus.Running)), new SqlColumnValue(StartedAt, startedAt)])
+    {
+        Filters = [Is(Id, executionId), StatusIs(DataRefreshStatus.Pending)],
+        ExpectedRowCount = 1,
+    };
+
+    /// <summary>
+    /// The command that records that an execution published its rows, for the batch that
+    /// publishes them. It fails, and the batch with it, when the execution is no longer
+    /// recorded as running, so that rows are never published for an execution that says
+    /// something else.
+    /// </summary>
+    public static UpdateRowsCommand Succeed(Guid executionId, DateTimeOffset completedAt, SqlLoadCounts? counts) => new(
         Executions,
         [
-            new SqlColumnValue(Status, status.ToString()),
+            new SqlColumnValue(Status, nameof(DataRefreshStatus.Succeeded)),
             new SqlColumnValue(CompletedAt, completedAt),
-            new SqlColumnValue(Reason, reason),
             new SqlColumnValue(RowsRead, counts?.Read),
             new SqlColumnValue(RowsAdded, counts?.Added),
             new SqlColumnValue(RowsChanged, counts?.Changed),
         ])
     {
-        Filters = [Is(Id, executionId), new SqlFilter(Status, SqlFilterOperator.Equal, nameof(DataRefreshStatus.Running))],
+        Filters = [Is(Id, executionId), StatusIs(DataRefreshStatus.Running)],
+        ExpectedRowCount = 1,
     };
 
-    /// <summary>The command that records how a run ended.</summary>
+    /// <summary>
+    /// The command that records how an execution that did not publish ended. It changes an
+    /// execution that is still recorded as running and no other, so that one that was
+    /// recorded as published stays so.
+    /// </summary>
+    public static UpdateRowsCommand Finish(
+        Guid executionId, DataRefreshStatus status, DateTimeOffset completedAt, string? reason) => new(
+        Executions,
+        [
+            new SqlColumnValue(Status, status.ToString()),
+            new SqlColumnValue(CompletedAt, completedAt),
+            new SqlColumnValue(Reason, reason),
+        ])
+    {
+        Filters = [Is(Id, executionId), StatusIs(DataRefreshStatus.Running)],
+    };
+
+    /// <summary>
+    /// The command that records that an execution will not start, as skipped or as
+    /// cancelled, with the reason. It changes an execution that is still waiting and no other.
+    /// </summary>
+    public static UpdateRowsCommand PassOver(
+        Guid executionId, DataRefreshStatus status, DateTimeOffset completedAt, string reason) => new(
+        Executions,
+        [
+            new SqlColumnValue(Status, status.ToString()),
+            new SqlColumnValue(CompletedAt, completedAt),
+            new SqlColumnValue(Reason, reason),
+        ])
+    {
+        Filters = [Is(Id, executionId), StatusIs(DataRefreshStatus.Pending)],
+    };
+
+    /// <summary>
+    /// The command that records how a run ended. It changes a run that is still recorded as
+    /// running and no other, so that one that was taken for interrupted stays so.
+    /// </summary>
     public static UpdateRowsCommand FinishRun(Guid runId, DataRefreshStatus status, DateTimeOffset completedAt) => new(
         Runs, [new SqlColumnValue(Status, status.ToString()), new SqlColumnValue(CompletedAt, completedAt)])
     {
-        Filters = [Is(Id, runId)],
-        ExpectedRowCount = 1,
+        Filters = [Is(Id, runId), StatusIs(DataRefreshStatus.Running)],
     };
+
+    /// <summary>
+    /// The commands that record every run that is recorded as running as interrupted, with
+    /// its executions that had not ended. They are for one who holds <see cref="Lock"/>, and
+    /// so knows that no run is running.
+    /// </summary>
+    public static IEnumerable<ISqlCommand> Interrupt(DateTimeOffset at)
+    {
+        yield return new UpdateRowsCommand(
+            Executions,
+            [
+                new SqlColumnValue(Status, nameof(DataRefreshStatus.Interrupted)),
+                new SqlColumnValue(CompletedAt, at),
+                new SqlColumnValue(Reason, "The host that ran it stopped before it ended, so it published nothing."),
+            ])
+        {
+            Filters = [StatusIs(DataRefreshStatus.Running)],
+        };
+        yield return new UpdateRowsCommand(
+            Executions,
+            [
+                new SqlColumnValue(Status, nameof(DataRefreshStatus.Interrupted)),
+                new SqlColumnValue(CompletedAt, at),
+                new SqlColumnValue(Reason, "The host that ran its run stopped before its turn came."),
+            ])
+        {
+            Filters = [StatusIs(DataRefreshStatus.Pending)],
+        };
+        yield return new UpdateRowsCommand(
+            Runs,
+            [new SqlColumnValue(Status, nameof(DataRefreshStatus.Interrupted)), new SqlColumnValue(CompletedAt, at)])
+        {
+            Filters = [StatusIs(DataRefreshStatus.Running)],
+        };
+    }
 
     /// <summary>The command that records what the table of a transformation holds now, in place of what it held before.</summary>
     public static UpsertRowsCommand Publish(DataTransformationPublication publication) => new(
@@ -260,18 +364,24 @@ internal static class DataRefreshRegistry
         [new SqlFilter(TransformationId, SqlFilterOperator.Equal, transformationId)];
 
     /// <summary>
-    /// The filter that finds the executions of one transformation that started no earlier
-    /// than a moment: the one it was registered at, so that what a transformation of the same
-    /// ID did before it was removed is not taken for its own.
+    /// The filter that finds the executions of one transformation in runs that started no
+    /// earlier than a moment: the one it was registered at, so that what a transformation of
+    /// the same ID did before it was removed is not taken for its own.
     /// </summary>
     public static SqlFilter[] OfTransformationSince(string transformationId, DateTimeOffset since) =>
     [
         new SqlFilter(TransformationId, SqlFilterOperator.Equal, transformationId),
-        new SqlFilter(StartedAt, SqlFilterOperator.GreaterThanOrEqual, since),
+        new SqlFilter(RunStartedAt, SqlFilterOperator.GreaterThanOrEqual, since),
     ];
 
-    /// <summary>The order runs and executions are listed in: the newest first.</summary>
-    public static SqlSort[] NewestFirst { get; } = [new(StartedAt, Descending: true)];
+    /// <summary>The filter that finds the runs that are recorded as running.</summary>
+    public static SqlFilter[] StillRunning { get; } = [StatusIs(DataRefreshStatus.Running)];
+
+    /// <summary>The order runs are listed in: the newest first.</summary>
+    public static SqlSort[] NewestRunFirst { get; } = [new(StartedAt, Descending: true)];
+
+    /// <summary>The order the executions of a transformation are listed in: the one of the newest run first.</summary>
+    public static SqlSort[] NewestExecutionFirst { get; } = [new(RunStartedAt, Descending: true)];
 
     /// <summary>The order the executions of a run are read in: the order they ran in.</summary>
     public static SqlSort[] RunOrder { get; } = [new(Position)];
@@ -295,6 +405,7 @@ internal static class DataRefreshRegistry
     public static DataRefreshExecution ToExecution(RegistryRow row) => new(
         (Guid)row[Id]!,
         (Guid)row[RunId]!,
+        (DateTimeOffset)row[RunStartedAt]!,
         row.Text(TransformationId),
         (int)row[Position]!,
         (bool)row[Requested]!,
@@ -316,4 +427,6 @@ internal static class DataRefreshRegistry
         (long)row[RowCount]!);
 
     private static SqlFilter Is(SqlColumnName column, Guid value) => new(column, SqlFilterOperator.Equal, value);
+
+    private static SqlFilter StatusIs(DataRefreshStatus status) => new(Status, SqlFilterOperator.Equal, status.ToString());
 }

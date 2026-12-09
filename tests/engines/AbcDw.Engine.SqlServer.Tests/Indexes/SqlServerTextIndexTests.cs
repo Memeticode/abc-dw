@@ -21,7 +21,8 @@ public sealed class SqlServerTextIndexTests(SqlServerFixture sqlServer)
             Columns = [new SqlColumn { Name = new("note"), DataKind = SqlDataKind.String }],
         }));
         await sqlServer.InsertRowsAsync(name, ["note"], [new string('x', 451)]);
-        var index = new SqlIndex { Name = "ix_note", KeyColumns = [new SqlSort(new("note"))] };
+        // An index's name is its schema's alone, so each test gives its index a name of its own.
+        var index = new SqlIndex { Name = SqlEngineFixture.Unique("ix_note"), KeyColumns = [new SqlSort(new("note"))] };
 
         await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(
             () => sqlServer.Controller.ExecuteAsync(new CreateIndexCommand(name, index)));
@@ -47,10 +48,24 @@ public sealed class SqlServerTextIndexTests(SqlServerFixture sqlServer)
         await sqlServer.InsertRowsAsync(name, ["note", "other"], [new string('x', 450), new string('z', 5000)]);
 
         await sqlServer.Controller.ExecuteAsync(new CreateIndexCommand(
-            name, new SqlIndex { Name = "ix_note", KeyColumns = [new SqlSort(new("note"))], IncludedColumns = [new("other")] }));
+            name,
+            new SqlIndex
+            {
+                Name = SqlEngineFixture.Unique("ix_note"),
+                KeyColumns = [new SqlSort(new("note"))],
+                IncludedColumns = [new("other")],
+            }));
         // A second index on the same column has nothing left to resize.
         var preview = await sqlServer.Controller.QueryAsync(new PreviewBatchQuery(
-            [new CreateIndexCommand(name, new SqlIndex { Name = "ix_note_again", KeyColumns = [new SqlSort(new("note"), Descending: true)] })]));
+            [
+                new CreateIndexCommand(
+                    name,
+                    new SqlIndex
+                    {
+                        Name = SqlEngineFixture.Unique("ix_note_again"),
+                        KeyColumns = [new SqlSort(new("note"), Descending: true)],
+                    }),
+            ]));
 
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
         Assert.Single(Assert.Single(preview.Steps).Statements);

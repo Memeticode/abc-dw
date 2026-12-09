@@ -14,6 +14,11 @@ namespace AbcDw;
 /// <see cref="PreviewBatchQuery"/> or as part of a larger batch.
 /// </para>
 /// <para>
+/// The first command of each such batch shares the lock that a refresh run holds for itself,
+/// as <see cref="DataRefreshController"/> describes. So a transformation cannot be registered
+/// or removed while a run is going on, however the batch is run, and a preview says so.
+/// </para>
+/// <para>
 /// Registering records the definition and creates its six SQL objects, as
 /// <see cref="DataTransformationInternalDefinition"/> describes them. It copies no rows: the
 /// transformation's table is empty until the transformation is refreshed.
@@ -221,7 +226,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// with it.
     /// </exception>
     /// <exception cref="NotSupportedException">A column of the SQL has a type no data kind represents.</exception>
-    /// <exception cref="SqlBatchException">The database refused a step.</exception>
+    /// <exception cref="SqlBatchException">The database refused a step, or a refresh is running.</exception>
     public async Task RegisterAsync(
         DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(
@@ -275,9 +280,11 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 $"in a circle: {DataTransformationGraph.DescribeCycle(circle)}.");
         }
 
-        // The table is created before its validation function, which reads it.
+        // Nothing is registered while a refresh runs. The table is created before its
+        // validation function, which reads it.
         return new BatchCommand(
         [
+            DataRefreshRegistry.ShareLock(),
             new CreateOrReplaceViewCommand(objects.InputView),
             .. DataTransformationRegistry.Insert(registered, inspection.Dependencies, context),
             new CreateOrReplaceProcedureCommand(objects.CreateProcedure),
@@ -298,6 +305,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// The transformation is not registered, or another transformation, a view, or a foreign
     /// key still reads its table.
     /// </exception>
+    /// <exception cref="SqlBatchException">The database refused a step, or a refresh is running.</exception>
     public async Task RemoveAsync(string id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(await PlanRemoveAsync(id, context, cancellationToken), context, cancellationToken);
 
@@ -339,8 +347,10 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 ? new ExecuteProcedureCommand(deleteProcedure)
                 : new DropObjectCommand(table, SqlObjectKind.Table);
 
+        // Nothing is removed while a refresh runs.
         return new BatchCommand(
         [
+            DataRefreshRegistry.ShareLock(),
             new DropObjectCommand(DataTransformationInternalDefinition.ValidateFunctionOf(id), SqlObjectKind.Function),
             deleteTable,
             new DropObjectCommand(DataTransformationInternalDefinition.CreateProcedureOf(id), SqlObjectKind.Procedure),

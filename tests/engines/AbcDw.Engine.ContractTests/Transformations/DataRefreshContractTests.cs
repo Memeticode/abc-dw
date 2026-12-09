@@ -3,46 +3,11 @@ using Xunit;
 namespace AbcDw.Engine.ContractTests;
 
 /// <summary>
-/// Refreshing a transformation: what is published, what is recorded, and that a refresh that
-/// does not succeed leaves the table and the record of what it holds as they were.
+/// Refreshing one transformation: what is published, what is recorded, and that a refresh
+/// that does not succeed leaves the table and the record of what it holds as they were.
 /// </summary>
-public abstract class DataRefreshContractTests(SqlEngineFixture engine) : TransformationContractTests(engine)
+public abstract class DataRefreshContractTests(SqlEngineFixture engine) : RefreshContractTests(engine)
 {
-    private DataRefreshController Refreshes => new(Controller);
-
-    private static SqlObjectName TableOf(DataTransformation transformation) =>
-        DataTransformationInternalDefinition.OutputTableOf(transformation.Id);
-
-    /// <summary>The rows the table of a sales transformation holds, in the order of their IDs.</summary>
-    private async Task<object?[][]> PublishedAsync(DataTransformation sales)
-    {
-        var rows = await Controller.QueryAsync(new GetRowsQuery(TableOf(sales), GetRowsQuery.MaxLimit)
-        {
-            Columns = [new("order_id"), new("customer"), new("amount")],
-            Sorts = [new SqlSort(new("order_id"))],
-        });
-        return rows.Rows.Select(row => row.ToArray()).ToArray();
-    }
-
-    private static SqlFilter[] Order(long id) => [new SqlFilter(new("order_id"), SqlFilterOperator.Equal, id)];
-
-    // What the outside system does to its orders between one refresh and the next.
-
-    private Task SetAmountAsync(Orders orders, long id, decimal? amount) => Controller.ExecuteAsync(
-        new UpdateRowsCommand(orders.Table, [new SqlColumnValue(new("amount"), amount)]) { Filters = Order(id) });
-
-    private Task AddOrderAsync(Orders orders, long id, string customer, decimal? amount) => Engine.InsertRowsAsync(
-        orders.Table, ["order_id", "customer", "amount"], [id, customer, amount]);
-
-    private Task RemoveOrderAsync(Orders orders, long id) =>
-        Controller.ExecuteAsync(new DeleteRowsCommand(orders.Table) { Filters = Order(id) });
-
-    /// <summary>The execution of the one transformation a run of one refreshed.</summary>
-    private static DataRefreshExecution ExecutionOf(DataRefreshRun run) => Assert.Single(run.Executions);
-
-    private static (long?, long?, long?) Counts(DataRefreshRun run) =>
-        (ExecutionOf(run).RowsRead, ExecutionOf(run).RowsAdded, ExecutionOf(run).RowsChanged);
-
     // What a refresh publishes and records
 
     [Fact]
@@ -59,7 +24,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Transf
         Assert.Null(unpublished.LatestExecution);
 
         Assert.Equal(DataRefreshStatus.Succeeded, run.Status);
-        Assert.Equal(DataRefreshScope.One, run.Scope);
+        Assert.Equal(DataRefreshScope.Selected, run.Scope);
         Assert.False(run.Reload);
         Assert.Equal(("ada", "First load"), (run.RequestedBy, run.Comment));
         Assert.InRange(run.StartedAt, before, DateTimeOffset.UtcNow);
@@ -71,8 +36,9 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Transf
             (execution.RunId, execution.TransformationId, execution.Position, execution.Requested, execution.Revision));
         Assert.Equal(DataRefreshStatus.Succeeded, execution.Status);
         Assert.Null(execution.Reason);
-        Assert.Equal(run.StartedAt, execution.StartedAt);
-        Assert.InRange(execution.CompletedAt!.Value, run.StartedAt, run.CompletedAt.Value);
+        Assert.Equal(run.StartedAt, execution.RunStartedAt);
+        Assert.InRange(execution.StartedAt!.Value, run.StartedAt, run.CompletedAt.Value);
+        Assert.InRange(execution.CompletedAt!.Value, execution.StartedAt.Value, run.CompletedAt.Value);
         Assert.Equal((3L, 3L, 0L), Counts(run));
 
         Assert.Equal(
@@ -177,78 +143,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Transf
         Assert.Empty(await Transformations.GetProblemsAsync(activity.Id));
     }
 
-    // Refreshes that run at the same time
-
-    [Fact]
-    public async Task SeveralTransformationsCanBeRefreshedAtTheSameTime()
-    {
-        var orders = await CreateOrdersAsync();
-        var all = Enumerable.Range(0, 4).Select(_ => Sales(orders)).ToArray();
-        foreach (var sales in all)
-        {
-            await Transformations.RegisterAsync(sales);
-        }
-
-        var runs = await Task.WhenAll(all.Select(sales => Refreshes.RefreshAsync(sales.Id)));
-
-        Assert.All(runs, run => Assert.Equal((DataRefreshStatus.Succeeded, (3L, 3L, 0L)), (run.Status, Counts(run))));
-        foreach (var sales in all)
-        {
-            Assert.Equal(3, (await PublishedAsync(sales)).Length);
-            Assert.Equal(3, (await Refreshes.GetStateAsync(sales.Id)).Publication!.RowCount);
-        }
-    }
-
-    // Nothing keeps two refreshes of one transformation from overlapping yet. Each of them is
-    // one transaction, so whichever way they fall the table holds each row once, and what is
-    // recorded of it is what one of them published.
-    [Fact]
-    public async Task RefreshesOfOneTransformationThatOverlapLeaveTheTableWhole()
-    {
-        var (_, sales) = await RegisterSalesAsync();
-
-        var runs = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Refreshes.RefreshAsync(sales.Id)));
-
-        var succeeded = runs.Where(run => run.Status is DataRefreshStatus.Succeeded).ToArray();
-        Assert.NotEmpty(succeeded);
-        Assert.All(runs, run => Assert.Contains(run.Status, new[] { DataRefreshStatus.Succeeded, DataRefreshStatus.Failed }));
-        Assert.All(runs, run => Assert.NotNull(run.CompletedAt));
-        Assert.All(succeeded, run =>
-        {
-            var (read, added, changed) = Counts(run);
-            Assert.Equal(3, read);
-            Assert.InRange(added!.Value, 0, 3);
-            Assert.Equal(0, changed);
-        });
-        Assert.Equal(3, succeeded.Sum(run => ExecutionOf(run).RowsAdded));
-
-        Assert.Equal(
-            new object?[][] { [1L, "acme", 10.5m], [2L, "globex", 20m], [3L, "acme", null] },
-            await PublishedAsync(sales));
-        var state = await Refreshes.GetStateAsync(sales.Id);
-        Assert.Equal(3, state.Publication!.RowCount);
-        Assert.Contains(state.Publication.ExecutionId, succeeded.Select(run => ExecutionOf(run).Id));
-        Assert.Equal(4, (await Refreshes.ListExecutionsAsync(sales.Id, 10)).TotalCount);
-    }
-
     // A refresh that does not succeed
-
-    /// <summary>A sales transformation whose every row must have an amount, which the orders have to begin with.</summary>
-    private async Task<(Orders Orders, DataTransformation Sales)> RegisterSalesThatNeedAnAmountAsync()
-    {
-        var orders = await CreateOrdersAsync();
-        await SetAmountAsync(orders, 3, 30m);
-        var plain = Sales(orders);
-        var sales = new DataTransformation
-        {
-            Id = plain.Id,
-            InputSql = plain.InputSql,
-            Columns = [plain.Columns[0], plain.Columns[1], Column("amount", SqlDataKind.Decimal, isNullable: false, precision: 12, scale: 2)],
-            IdColumns = plain.IdColumns,
-        };
-        await Transformations.RegisterAsync(sales);
-        return (orders, sales);
-    }
 
     [Fact]
     public async Task AnInputTheLoadRefusesFailsTheRefreshAndLeavesTheTableAndWhatIsRecordedOfIt()
@@ -381,12 +276,6 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Transf
 
     // What stops a refresh from being recorded at all
 
-    private async Task<long> RecordedExecutionsOfAsync(string transformationId) => (await Controller.QueryAsync(
-        new GetRowsQuery(new SqlObjectName("transformation_registry", "refresh_execution"), 1)
-        {
-            Filters = [new SqlFilter(new("transformation_id"), SqlFilterOperator.Equal, transformationId)],
-        })).TotalRowCount;
-
     [Fact]
     public async Task ATransformationThatIsNotRegisteredCannotBeRefreshedOrAskedAfter()
     {
@@ -423,6 +312,8 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Transf
         var refreshes = new DataRefreshController(empty);
 
         await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => refreshes.RefreshAsync("sales"));
+        await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => refreshes.RefreshAllAsync());
+        await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => refreshes.EndInterruptedRunsAsync());
         await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => refreshes.GetStateAsync("sales"));
         await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => refreshes.ListExecutionsAsync("sales", 10));
         await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => refreshes.ListRunsAsync(10));
@@ -453,7 +344,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Transf
         Assert.Equal(first.Executions, read.Executions);
         Assert.Null(await Refreshes.GetRunAsync(Guid.NewGuid()));
 
-        // Other tests refresh at the same time, so only the order of these two is known.
+        // The other tests of the class have refreshed in this database too, so only the order of these two is known.
         var ids = listed.Items.Select(run => run.Id).ToList();
         Assert.True(ids.IndexOf(second.Id) >= 0 && ids.IndexOf(second.Id) < ids.IndexOf(first.Id));
         Assert.Equal(listed.Items.Select(run => run.StartedAt).OrderDescending(), listed.Items.Select(run => run.StartedAt));

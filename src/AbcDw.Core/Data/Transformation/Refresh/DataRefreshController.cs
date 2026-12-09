@@ -1,11 +1,17 @@
 namespace AbcDw;
 
 /// <summary>
-/// Refreshes transformations: loads the table of a transformation from its input, publishes
-/// the rows, and records what happened. And reads what was recorded: the runs, the executions
-/// of a transformation, and how a transformation stands.
+/// Refreshes transformations: loads the table of each from its input, publishes the rows, and
+/// records what happened. And reads what was recorded: the runs, the executions of a
+/// transformation, and how a transformation stands.
 /// </summary>
 /// <remarks>
+/// <para>
+/// A run refreshes one transformation, one with every transformation it reads, or all of
+/// them, one after another in the order of <see cref="DataTransformationGraph.GetOrder()"/>.
+/// A transformation that reads one that did not succeed in the run is skipped, and those
+/// that have nothing to do with it are refreshed all the same.
+/// </para>
 /// <para>
 /// A transformation is published in one transaction: its load procedure runs, its validation
 /// function is asked whether the table breaks a rule, and what the table holds now is
@@ -15,8 +21,15 @@ namespace AbcDw;
 /// </para>
 /// <para>
 /// A refresh that does not succeed is an outcome that is recorded and returned, not an
-/// exception. What is thrown is what stops a refresh from being recorded at all, such as a
-/// transformation that is not registered.
+/// exception. What is thrown is what stops a run from being recorded at all, such as a
+/// transformation that is not registered or another run that is going on.
+/// </para>
+/// <para>
+/// One run runs at a time in a database, whichever host asks for it. A run holds a lock of
+/// the database's for as long as it lasts, and registering or removing a transformation
+/// shares that lock, so nothing that is registered changes under a run. The database lets
+/// the lock go when the host that holds it stops, and the run that was cut short is recorded
+/// as interrupted by whoever takes the lock next.
 /// </para>
 /// <para>
 /// What a refresh establishes is that the table agrees with what its input returned while it
@@ -40,14 +53,18 @@ public sealed class DataRefreshController(ISqlDbController sql)
     // Refreshing
 
     /// <summary>
-    /// Refreshes one transformation from what the tables it reads hold now, and returns the
-    /// run as it was recorded, which tells whether the rows were published.
+    /// Refreshes one transformation, and returns the run as it was recorded, which tells for
+    /// each transformation of it whether its rows were published.
     /// </summary>
     /// <param name="transformationId">The transformation to refresh.</param>
     /// <param name="reload">
-    /// True to empty the table before it is loaded, in the same transaction, so that it holds
-    /// exactly what the input returns and no row that an earlier load left. When the refresh
-    /// fails, the rows that were there are there again.
+    /// True to empty each table of the run before it is loaded, in the same transaction, so
+    /// that it holds exactly what its input returns and no row that an earlier load left.
+    /// When a transformation fails, the rows that were in its table are there again.
+    /// </param>
+    /// <param name="withUpstream">
+    /// False to refresh the transformation alone, from what the tables it reads hold now.
+    /// True to refresh, before it, every transformation it reads, directly or through others.
     /// </param>
     /// <param name="statementTimeout">
     /// How long the database is given for one statement of the refresh, or null for
@@ -55,10 +72,15 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// </param>
     /// <param name="context">Who asked for the refresh and why, which the run records, or null when that is not known.</param>
     /// <param name="cancellationToken">
-    /// Stops the refresh. One that was recorded as started is recorded as cancelled, and its
-    /// run is returned all the same.
+    /// Stops the run. A run that was recorded as started is returned all the same: the
+    /// transformation that was being loaded is recorded as cancelled, with its table as it
+    /// was, and so are the ones whose turn had not come.
     /// </param>
-    /// <exception cref="InvalidOperationException">The transformation is not registered.</exception>
+    /// <exception cref="ArgumentException">The ID breaks the rules for the ID of a transformation.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The transformation is not registered, another run is going on, or a transformation is
+    /// being registered or removed at that moment. Nothing is recorded then.
+    /// </exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that record transformations and their runs do not exist.</exception>
     /// <remarks>
     /// <para>
@@ -67,71 +89,270 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// execution fails and says what was found.
     /// </para>
     /// <para>
-    /// The rows are not published, and the table is left as it was, when the load refuses
-    /// them, when the database refuses a value, when the validation function returns a rule
-    /// that is broken, when a statement takes longer than it is given, and when the refresh
-    /// is cancelled.
+    /// The rows of a transformation are not published, and its table is left as it was, when
+    /// the load refuses them, when the database refuses a value, when the validation function
+    /// returns a rule that is broken, when a statement takes longer than it is given, and
+    /// when the run is cancelled.
     /// </para>
     /// </remarks>
     public async Task<DataRefreshRun> RefreshAsync(
         string transformationId,
         bool reload = false,
+        bool withUpstream = false,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
-        var transformation = await Transformations.GetAsync(transformationId, context, cancellationToken)
-            ?? throw new InvalidOperationException($"Transformation '{transformationId}' is not registered.");
+        DataTransformation.CheckId(transformationId);
+        return await RunAsync(
+            withUpstream ? DataRefreshScope.SelectedWithUpstream : DataRefreshScope.Selected,
+            [transformationId],
+            reload,
+            statementTimeout ?? DefaultStatementTimeout,
+            context,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Refreshes every registered transformation, each after the ones it reads, and returns
+    /// the run as it was recorded. With nothing registered the run has no executions and
+    /// succeeds.
+    /// </summary>
+    /// <param name="reload">True to empty each table before it is loaded, as for <see cref="RefreshAsync"/>.</param>
+    /// <param name="statementTimeout">How long the database is given for one statement, or null for <see cref="DefaultStatementTimeout"/>.</param>
+    /// <param name="context">Who asked for the refresh and why, which the run records, or null when that is not known.</param>
+    /// <param name="cancellationToken">Stops the run, as for <see cref="RefreshAsync"/>.</param>
+    /// <exception cref="InvalidOperationException">
+    /// Another run is going on, a transformation is being registered or removed at that
+    /// moment, or transformations read each other in a circle. Nothing is recorded then.
+    /// </exception>
+    /// <exception cref="DatabaseNotSetUpException">The tables that record transformations and their runs do not exist.</exception>
+    public Task<DataRefreshRun> RefreshAllAsync(
+        bool reload = false,
+        TimeSpan? statementTimeout = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default) =>
+        RunAsync(DataRefreshScope.All, [], reload, statementTimeout ?? DefaultStatementTimeout, context, cancellationToken);
+
+    /// <summary>
+    /// Records as interrupted every run that is recorded as running although nothing runs it,
+    /// which is what a host that stops in the middle of a run leaves. Its executions that had
+    /// not ended are recorded as interrupted with it.
+    /// </summary>
+    /// <returns>
+    /// How many runs were recorded as interrupted. None while a run is going on: that one is
+    /// not interrupted, and the next run that starts looks again.
+    /// </returns>
+    /// <exception cref="DatabaseNotSetUpException">The tables that record runs do not exist.</exception>
+    /// <remarks>A run does this itself as it starts. A host does it as it starts, so that what it left is not shown as running until then.</remarks>
+    public async Task<int> EndInterruptedRunsAsync(SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await DataRefreshRegistry.RequireAsync(sql, context, cancellationToken);
+        await using var held = await sql.TryLockAsync(DataRefreshRegistry.Lock, cancellationToken);
+        return held is null ? 0 : await EndInterruptedRunsAsLockHolderAsync(context, cancellationToken);
+    }
+
+    /// <summary>For the holder of the lock of refresh runs, who knows that no run is running.</summary>
+    private async Task<int> EndInterruptedRunsAsLockHolderAsync(SqlContext? context, CancellationToken cancellationToken)
+    {
+        var cutShort = await ReadAllAsync(
+            DataRefreshRegistry.Runs, DataRefreshRegistry.StillRunning, [], context, cancellationToken);
+        if (cutShort.Count > 0)
+        {
+            await sql.ExecuteAsync(
+                new BatchCommand([.. DataRefreshRegistry.Interrupt(DateTimeOffset.UtcNow)]), context, cancellationToken);
+        }
+
+        return cutShort.Count;
+    }
+
+    /// <summary>Runs a refresh of the transformations a scope covers, and returns the run as it was recorded.</summary>
+    /// <param name="scope">What is refreshed beside what was asked for.</param>
+    /// <param name="requested">The transformations that were asked for. None when all are refreshed.</param>
+    /// <param name="reload">Whether each table is emptied before it is loaded.</param>
+    /// <param name="statementTimeout">How long the database is given for one statement.</param>
+    /// <param name="context">Who asked for the refresh and why.</param>
+    /// <param name="cancellationToken">Stops the run.</param>
+    private async Task<DataRefreshRun> RunAsync(
+        DataRefreshScope scope,
+        IReadOnlyList<string> requested,
+        bool reload,
+        TimeSpan statementTimeout,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        await DataTransformationRegistry.RequireAsync(sql, context, cancellationToken);
+        await DataRefreshRegistry.RequireAsync(sql, context, cancellationToken);
+
+        // Held until the run has been recorded as ended, or until this host stops.
+        await using var held = await sql.TryLockAsync(DataRefreshRegistry.Lock, cancellationToken)
+            ?? throw await RefusalAsync(context, cancellationToken);
+        await EndInterruptedRunsAsLockHolderAsync(context, cancellationToken);
+
+        // Nothing is registered or removed while the lock is held, so what is read here holds for the whole run.
+        var graph = await Transformations.GetGraphAsync(context, cancellationToken);
+        if (requested.FirstOrDefault(id => !graph.Contains(id)) is { } unregistered)
+        {
+            throw new InvalidOperationException($"Transformation '{unregistered}' is not registered.");
+        }
+
+        var covered = scope switch
+        {
+            DataRefreshScope.All => graph.TransformationIds.ToHashSet(StringComparer.Ordinal),
+            DataRefreshScope.SelectedWithUpstream => requested
+                .Concat(requested.SelectMany(id => graph.GetUpstream(id, transitive: true))
+                    .Where(read => read.Kind is DataTransformationDependencyKind.Transformation && graph.Contains(read.Id))
+                    .Select(read => read.Id))
+                .ToHashSet(StringComparer.Ordinal),
+            _ => requested.ToHashSet(StringComparer.Ordinal),
+        };
+
+        // What the run covers is put in order by itself, so a circle among others does not stand in its way.
+        var order = graph.GetOrder(covered);
+        var revisions = (await Transformations.ListAsync(context, cancellationToken))
+            .ToDictionary(transformation => transformation.Id, transformation => transformation.Revision, StringComparer.Ordinal);
 
         var startedAt = DateTimeOffset.UtcNow;
         var runId = Guid.CreateVersion7(startedAt);
-        var execution = new DataRefreshExecution(
-            Guid.CreateVersion7(startedAt),
-            runId,
-            transformation.Id,
-            Position: 0,
-            Requested: true,
-            transformation.Revision,
-            DataRefreshStatus.Running,
-            startedAt,
-            CompletedAt: null,
-            Reason: null,
-            RowsRead: null,
-            RowsAdded: null,
-            RowsChanged: null);
+        var executions = order
+            .Select((id, position) => new DataRefreshExecution(
+                Guid.CreateVersion7(startedAt),
+                runId,
+                startedAt,
+                id,
+                position,
+                Requested: scope is DataRefreshScope.All || requested.Contains(id),
+                revisions[id],
+                DataRefreshStatus.Pending,
+                StartedAt: null,
+                CompletedAt: null,
+                Reason: null,
+                RowsRead: null,
+                RowsAdded: null,
+                RowsChanged: null))
+            .ToArray();
         var run = new DataRefreshRun(
             runId,
-            DataRefreshScope.One,
+            scope,
             reload,
             context?.User,
             context?.Comment,
             DataRefreshStatus.Running,
             startedAt,
             CompletedAt: null,
-            [execution]);
+            executions);
         await sql.ExecuteAsync(new BatchCommand([.. DataRefreshRegistry.Start(run)]), context, cancellationToken);
 
         // The run is recorded as started, so it is recorded as ended whatever happens next,
         // also when it was cancelled.
-        var (status, reason) = await PublishAsync(
-            transformation, execution.Id, reload, statementTimeout ?? DefaultStatementTimeout, context, cancellationToken);
+        var outcomes = new Dictionary<string, DataRefreshStatus>(StringComparer.Ordinal);
+        foreach (var execution in executions)
+        {
+            outcomes[execution.TransformationId] = await ExecuteAsync(
+                execution, graph, outcomes, reload, statementTimeout, context, cancellationToken);
+        }
+
+        var status =
+            outcomes.Values.Contains(DataRefreshStatus.Failed) ? DataRefreshStatus.Failed
+            : outcomes.Values.Contains(DataRefreshStatus.Cancelled) ? DataRefreshStatus.Cancelled
+            : DataRefreshStatus.Succeeded;
+        await sql.ExecuteAsync(
+            DataRefreshRegistry.FinishRun(runId, status, DateTimeOffset.UtcNow), context, CancellationToken.None);
+        return (await GetRunAsync(runId, context, CancellationToken.None))!;
+    }
+
+    /// <summary>
+    /// What a refresh that cannot have the lock of refresh runs is refused with: the run that
+    /// is going on, or, when none is recorded, what else holds the lock for a moment.
+    /// </summary>
+    private async Task<InvalidOperationException> RefusalAsync(SqlContext? context, CancellationToken cancellationToken)
+    {
+        var running = await sql.QueryAsync(
+            new GetRowsQuery(DataRefreshRegistry.Runs, 1)
+            {
+                Filters = DataRefreshRegistry.StillRunning,
+                Sorts = DataRefreshRegistry.NewestRunFirst,
+            },
+            context,
+            cancellationToken);
+        if (running.Rows.Count == 0)
+        {
+            return new InvalidOperationException(
+                "A refresh cannot start at this moment, because a transformation is being registered or removed, or " +
+                "another refresh is starting. Try again.");
+        }
+
+        var run = DataRefreshRegistry.ToRun(new RegistryRow(running.Columns, running.Rows[0]), []);
+        return new InvalidOperationException(
+            $"A refresh is already running: run {run.Id}, started at {run.StartedAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC" +
+            (run.RequestedBy is { } user ? $" by {user}" : "") +
+            ". Only one can run at a time.");
+    }
+
+    /// <summary>
+    /// Brings one execution of a run to its end: passes it over when the run was cancelled or
+    /// a transformation it reads did not succeed in the run, and publishes it otherwise.
+    /// </summary>
+    /// <param name="execution">The execution, which is recorded as waiting.</param>
+    /// <param name="graph">What each transformation reads.</param>
+    /// <param name="outcomes">How the executions of the run that came before this one ended, by transformation.</param>
+    /// <param name="reload">Whether the table is emptied before it is loaded.</param>
+    /// <param name="statementTimeout">How long the database is given for one statement.</param>
+    /// <param name="context">Who asked for the refresh and why.</param>
+    /// <param name="cancellationToken">Stops the run.</param>
+    /// <returns>How the execution ended, as it is recorded.</returns>
+    private async Task<DataRefreshStatus> ExecuteAsync(
+        DataRefreshExecution execution,
+        DataTransformationGraph graph,
+        IReadOnlyDictionary<string, DataRefreshStatus> outcomes,
+        bool reload,
+        TimeSpan statementTimeout,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return await PassOverAsync(
+                execution, DataRefreshStatus.Cancelled, "The run was cancelled before its turn came.", context);
+        }
+
+        var unmet = graph.GetUpstream(execution.TransformationId)
+            .Where(read => read.Kind is DataTransformationDependencyKind.Transformation
+                && outcomes.TryGetValue(read.Id, out var outcome)
+                && outcome is not DataRefreshStatus.Succeeded)
+            .Select(read => read.Id)
+            .ToArray();
+        if (unmet.Length > 0)
+        {
+            var reason = unmet.Length == 1
+                ? $"{unmet[0]}, which it reads, {(outcomes[unmet[0]] is DataRefreshStatus.Failed ? "failed" : "was skipped")} in this run."
+                : $"{string.Join(", ", unmet)}, which it reads, did not succeed in this run.";
+            return await PassOverAsync(execution, DataRefreshStatus.Skipped, reason, context);
+        }
+
+        await sql.ExecuteAsync(
+            DataRefreshRegistry.StartExecution(execution.Id, DateTimeOffset.UtcNow), context, CancellationToken.None);
+        var (status, why) = await PublishAsync(
+            execution.TransformationId, execution.Id, reload, statementTimeout, context, cancellationToken);
         if (status is not DataRefreshStatus.Succeeded)
         {
             await sql.ExecuteAsync(
-                DataRefreshRegistry.Finish(execution.Id, status, DateTimeOffset.UtcNow, reason, counts: null),
-                context,
-                CancellationToken.None);
+                DataRefreshRegistry.Finish(execution.Id, status, DateTimeOffset.UtcNow, why), context, CancellationToken.None);
         }
 
-        // The run ends as its execution did, which is read back: when the connection is lost
-        // as the rows are published, they can be published without this having been told.
+        // How it ended is read back: when the connection is lost as the rows are published,
+        // they can be published without this having been told.
         var recorded = await ReadAllAsync(
             DataRefreshRegistry.Executions, DataRefreshRegistry.IdIs(execution.Id), [], context, CancellationToken.None);
+        return DataRefreshRegistry.ToExecution(recorded[0]).Status;
+    }
+
+    private async Task<DataRefreshStatus> PassOverAsync(
+        DataRefreshExecution execution, DataRefreshStatus status, string reason, SqlContext? context)
+    {
         await sql.ExecuteAsync(
-            DataRefreshRegistry.FinishRun(runId, DataRefreshRegistry.ToExecution(recorded[0]).Status, DateTimeOffset.UtcNow),
-            context,
-            CancellationToken.None);
-        return (await GetRunAsync(runId, context, CancellationToken.None))!;
+            DataRefreshRegistry.PassOver(execution.Id, status, DateTimeOffset.UtcNow, reason), context, CancellationToken.None);
+        return status;
     }
 
     /// <summary>
@@ -140,7 +361,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// not has yet to be.
     /// </summary>
     private async Task<(DataRefreshStatus Status, string? Reason)> PublishAsync(
-        DataTransformation transformation,
+        string transformationId,
         Guid executionId,
         bool reload,
         TimeSpan statementTimeout,
@@ -149,6 +370,12 @@ public sealed class DataRefreshController(ISqlDbController sql)
     {
         try
         {
+            var transformation = await Transformations.GetAsync(transformationId, context, cancellationToken);
+            if (transformation is null)
+            {
+                return (DataRefreshStatus.Failed, "It is no longer registered.");
+            }
+
             var problems = await Transformations.GetProblemsAsync(transformation.Id, context, cancellationToken);
             if (problems.Count > 0)
             {
@@ -184,9 +411,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
                 DataRefreshRegistry.Publish(new DataTransformationPublication(
                     transformation.Id, transformation.Revision, executionId, publishedAt, held.TotalRowCount)),
                 cancellationToken);
-            await batch.ExecuteAsync(
-                DataRefreshRegistry.Finish(executionId, DataRefreshStatus.Succeeded, publishedAt, reason: null, counts),
-                cancellationToken);
+            await batch.ExecuteAsync(DataRefreshRegistry.Succeed(executionId, publishedAt, counts), cancellationToken);
             await batch.CommitAsync(cancellationToken);
             return (DataRefreshStatus.Succeeded, null);
         }
@@ -247,7 +472,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
     {
         await DataRefreshRegistry.RequireAsync(sql, context, cancellationToken);
         var page = await sql.QueryAsync(
-            new GetRowsQuery(DataRefreshRegistry.Runs, limit, offset) { Sorts = DataRefreshRegistry.NewestFirst },
+            new GetRowsQuery(DataRefreshRegistry.Runs, limit, offset) { Sorts = DataRefreshRegistry.NewestRunFirst },
             context,
             cancellationToken);
 
@@ -286,7 +511,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
             new GetRowsQuery(DataRefreshRegistry.Executions, limit, offset)
             {
                 Filters = DataRefreshRegistry.OfTransformationSince(transformationId, registeredAt),
-                Sorts = DataRefreshRegistry.NewestFirst,
+                Sorts = DataRefreshRegistry.NewestExecutionFirst,
             },
             context,
             cancellationToken);
