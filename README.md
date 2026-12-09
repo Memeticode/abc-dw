@@ -347,6 +347,8 @@ The current implementation provides shared SQL operations across both database e
 
 Transformations can be registered, changed, and removed through the UI and the API, on both engines: a definition is checked against what the database says its SQL returns and reads, its six objects are generated, and a registered transformation can be compared with the database. What the transformations read is held as a graph, which gives the order to refresh them in and what a change would reach. Transformations can be refreshed one at a time, with what they read, or all together, also by emptying each table first: the rows of each are published in one transaction, one that fails leaves its table and the record of what it holds as they were and is skipped by the ones that read it, only one run runs at a time, and each run is kept with what it did.
 
+Every view of the web application has an address of its own, and the browser's tab says what the address opens: what is open, then the feature it belongs to, then the application, such as `sales · Rows · Data Transformation · AbcDw`. So tabs, the browser's history, and bookmarks tell the views apart.
+
 The following is the current architectural direction, not a completed-feature checklist or a release schedule:
 
 1. **Administration:** engine selection, database configuration, and visibility into available source connector capabilities.

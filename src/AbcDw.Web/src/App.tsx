@@ -17,6 +17,7 @@ import { ChangeTransformation, NewTransformation } from './features/dataTransfor
 import { OntologyPage } from './features/ontology/OntologyPage'
 import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
 import { ReferenceDetail } from './features/referenceData/ReferenceDetail'
+import { DocumentTitle } from './shell/DocumentTitle'
 import { FeatureNav } from './shell/FeatureNav'
 
 const queryClient = new QueryClient({
@@ -33,12 +34,14 @@ const queryClient = new QueryClient({
 
 /**
  * The shell of the application: the features on the left, and the page of the feature the
- * address names on the right. A new feature is an entry in FeatureNav and a route here.
+ * address names on the right. A new feature is an entry in the list of features and a route
+ * here, and a view that the browser's tab is to name is an entry in pageTitle.
  */
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <DocumentTitle />
         <div className="app">
           <FeatureNav />
           <main className="app-main">

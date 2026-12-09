@@ -1,33 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
-import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
 import { getMe, queryKeys } from '../api/references'
-import {
-  DatabaseIcon,
-  FlowIcon,
-  HierarchyIcon,
-  SlidersIcon,
-  TableIcon,
-  UserIcon,
-  WarehouseIcon,
-} from '../components/icons'
-
-interface Feature {
-  /** The address of the feature's page. */
-  to: string
-  label: string
-  icon: ReactNode
-}
-
-/** The features of the application, in the order they are listed. */
-const features: Feature[] = [
-  { to: '/administration', label: 'Administration', icon: <SlidersIcon /> },
-  { to: '/reference-data', label: 'Reference Data', icon: <TableIcon /> },
-  { to: '/data-sources', label: 'Data Sources', icon: <DatabaseIcon /> },
-  { to: '/data-transformation', label: 'Data Transformation', icon: <FlowIcon /> },
-  { to: '/ontology', label: 'Ontology', icon: <HierarchyIcon /> },
-]
+import { UserIcon, WarehouseIcon } from '../components/icons'
+import { features } from './features'
 
 /** Where the choice to collapse or expand the navigation is kept between visits. */
 const collapsedKey = 'abcdw.nav.collapsed'
