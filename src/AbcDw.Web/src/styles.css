@@ -2083,6 +2083,16 @@ details.section[open] > summary {
   outline-offset: -2px;
 }
 
+/* What is said of a graph, with the choice of its layout at the end of the line. */
+.graph-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+
 /* The chains a transformation is part of, drawn. Wider than the view, it scrolls. */
 .dependency-graph {
   padding: 8px;

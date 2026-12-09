@@ -9,7 +9,7 @@ import { StatusBadge } from './StatusBadge'
 /**
  * What the feature holds, under three headings. Transformations opens and closes the list of
  * them, each with how its latest refresh ended, with a way to find one and to define a new
- * one. Graph and Refresh History show nothing here: each opens its view beside the list.
+ * one. Graph and Refresh show nothing here: each opens its view beside the list.
  */
 export function TransformationList() {
   const listId = useId()
@@ -124,7 +124,7 @@ export function TransformationList() {
           <span className="tree-toggle">
             <HistoryIcon />
           </span>
-          Refresh History
+          Refresh
         </Link>
       </h2>
     </aside>

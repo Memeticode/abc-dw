@@ -1,26 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
 import { getWholeGraph, isUnderWay, listTransformations, transformationKeys } from '../../api/transformations'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
-import { DependencyGraph, type GraphLayout } from './DependencyGraph'
+import { DependencyGraph } from './DependencyGraph'
+import { useGraphLayout } from './graphLayout'
+import { GraphLayoutChoice } from './GraphLayoutChoice'
 import { pathOf, readPath } from './paths'
-
-/** Where the browser keeps which way the graph was last laid out, so it is laid out that way the next time. */
-const layoutKey = 'abcdw.transformation-graph.layout'
-
-const layouts: { id: GraphLayout; label: string; title: string }[] = [
-  { id: 'horizontal', label: 'Horizontal', title: 'What something reads stands to its left' },
-  { id: 'vertical', label: 'Vertical', title: 'What something reads stands above it' },
-]
-
-/** The layout the browser remembers, or across when it remembers none or may not be asked. */
-function rememberedLayout(): GraphLayout {
-  try {
-    return window.localStorage.getItem(layoutKey) === 'vertical' ? 'vertical' : 'horizontal'
-  } catch {
-    return 'horizontal'
-  }
-}
 
 /**
  * Every transformation with what it reads, drawn, each saying how its last refresh went. It
@@ -39,15 +23,7 @@ export function TransformationGraphView() {
     queryFn: getWholeGraph,
     enabled: transformations.isSuccess && transformations.data.length > 0,
   })
-  const [layout, setLayout] = useState<GraphLayout>(rememberedLayout)
-  const choose = (chosen: GraphLayout) => {
-    setLayout(chosen)
-    try {
-      window.localStorage.setItem(layoutKey, chosen)
-    } catch {
-      // A browser that keeps nothing still lays the graph out as asked, until the page is left.
-    }
-  }
+  const [layout, chooseLayout] = useGraphLayout()
   const statuses = new Map((transformations.data ?? []).map((each) => [each.id, each.latestExecution?.status ?? null]))
 
   return (
@@ -62,19 +38,7 @@ export function TransformationGraphView() {
             transformation says how its last refresh went, and leads to its page.
           </p>
         </div>
-        <div className="choice" role="group" aria-label="Layout of the graph">
-          {layouts.map((each) => (
-            <button
-              key={each.id}
-              type="button"
-              title={each.title}
-              aria-pressed={layout === each.id}
-              onClick={() => choose(each.id)}
-            >
-              {each.label}
-            </button>
-          ))}
-        </div>
+        <GraphLayoutChoice layout={layout} onChoose={chooseLayout} />
       </header>
 
       {transformations.isError || graph.isError ? (
