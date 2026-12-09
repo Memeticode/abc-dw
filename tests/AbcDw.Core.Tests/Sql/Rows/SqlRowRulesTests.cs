@@ -237,4 +237,60 @@ public sealed class SqlRowRulesTests
         Assert.Equal(12m, SqlRowRules.CheckValue(12, Number(4, 2)));
         Assert.Throws<ArgumentException>(() => SqlRowRules.CheckValue(123, Number(4, 2)));
     }
+
+    // Keys
+
+    /// <summary>A table whose key is a number and a text, in that order.</summary>
+    private static readonly SqlTable Keyed = new()
+    {
+        Name = new SqlObjectName("warehouse", "prices"),
+        Columns =
+        [
+            new SqlColumn { Name = new("year"), DataKind = SqlDataKind.Int16, IsNullable = false },
+            new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, IsNullable = false },
+            new SqlColumn { Name = new("price"), DataKind = SqlDataKind.Decimal },
+        ],
+        KeyColumns = [new("year"), new("code")],
+    };
+
+    [Fact]
+    public void KeysAreConvertedToTheTypesOfTheKeyColumns()
+    {
+        var keys = SqlRowRules.CheckKeys(Keyed, [[2026, "NO"], [2025L, "SE"]]);
+
+        Assert.Equal(new object[][] { [(short)2026, "NO"], [(short)2025, "SE"] }, keys.Select(key => key.ToArray()).ToArray());
+        Assert.All(keys, key => Assert.IsType<short>(key[0]));
+    }
+
+    [Fact]
+    public void KeysAreRefusedWhenThereAreNoneOrTooMany()
+    {
+        var tooMany = Enumerable.Range(0, GetRowsByKeyQuery.MaxKeys + 1).Select(year => new object?[] { 1, $"c{year}" }).ToArray();
+
+        Assert.Contains("0 keys were given", Assert.Throws<ArgumentException>(() => SqlRowRules.CheckKeys(Keyed, [])).Message);
+        Assert.Contains("1001 keys were given", Assert.Throws<ArgumentException>(() => SqlRowRules.CheckKeys(Keyed, tooMany)).Message);
+        Assert.Equal(GetRowsByKeyQuery.MaxKeys, SqlRowRules.CheckKeys(Keyed, tooMany[1..]).Count);
+    }
+
+    [Fact]
+    public void AKeyHasOneValueForEachKeyColumnAndNoneIsMissing()
+    {
+        var short1 = Assert.Throws<ArgumentException>(() => SqlRowRules.CheckKeys(Keyed, [[2026, "NO"], [2026]]));
+        var missing = Assert.Throws<ArgumentException>(() => SqlRowRules.CheckKeys(Keyed, [[2026, null]]));
+        var wrongType = Assert.Throws<ArgumentException>(() => SqlRowRules.CheckKeys(Keyed, [["2026", "NO"]]));
+
+        Assert.Contains("Key 2 for warehouse.prices has 1 values, but the table's key has 2 columns", short1.Message);
+        Assert.Contains("Key 1 for warehouse.prices has no value for key column 'code'", missing.Message);
+        Assert.Contains("'year'", wrongType.Message);
+    }
+
+    [Fact]
+    public void RowsOfATableWithoutAKeyCannotBeFoundByKey()
+    {
+        var noKey = new SqlTable { Name = Keyed.Name, Columns = Keyed.Columns };
+
+        var error = Assert.Throws<ArgumentException>(() => SqlRowRules.CheckKeys(noKey, [[2026, "NO"]]));
+
+        Assert.Contains("the table has no key", error.Message);
+    }
 }

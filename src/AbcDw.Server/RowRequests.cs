@@ -69,7 +69,7 @@ internal static class RowRequests
             filterOperator,
             filterOperator is SqlFilterOperator.Contains or SqlFilterOperator.StartsWith
                 ? value
-                : SqlValueJson.FromText(value, column));
+                : SqlValueText.Read(value, column));
     }
 
     /// <summary>Splits text at its first colon.</summary>

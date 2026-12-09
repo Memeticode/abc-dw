@@ -148,3 +148,155 @@ public sealed record DeleteRowRequest(Dictionary<string, JsonElement>? Key, stri
 
 /// <summary>How many rows a change touched.</summary>
 public sealed record RowsChangedDto(int Rows);
+
+/// <summary>
+/// Rows to bring into a reference in one go, given either as the text of a file or as rows of cells.
+/// </summary>
+/// <param name="Mode">
+/// What to do about the rows the reference already holds: <c>Add</c> to add every row given
+/// and refuse one whose key is there, <c>AddOrChange</c> to change the rows whose key is there
+/// where their values differ, or <c>Replace</c> to do that and remove the rows that are not given.
+/// </param>
+/// <param name="Comment">
+/// Why the import is made. Recorded in the audit table with every row it adds, changes, or removes.
+/// </param>
+/// <param name="Csv">The text of a file and how it is to be read. Given in place of <paramref name="Rows"/>.</param>
+/// <param name="Columns">
+/// The columns the cells are for, in order. Given with <paramref name="Rows"/>, and with
+/// <paramref name="Csv"/> only when its first line does not name them.
+/// </param>
+/// <param name="Rows">
+/// The rows, each as the cells of its columns, in order: text as <see cref="SqlValueText"/>
+/// writes a value, or null for no value. A row whose cells are all null is no row and is passed
+/// over, and the other rows keep their places. Given in place of <paramref name="Csv"/>.
+/// </param>
+public sealed record ImportRowsRequest(
+    [property: JsonRequired] ReferenceDataImportMode Mode,
+    string? Comment,
+    CsvDto? Csv,
+    IReadOnlyList<string>? Columns,
+    IReadOnlyList<IReadOnlyList<string?>>? Rows)
+{
+    /// <summary>Reads the request as an import.</summary>
+    /// <exception cref="ArgumentException">
+    /// The request gives neither text nor rows, or both, does not say which columns the cells
+    /// are for, or says it twice, or a delimiter or quote is not one character.
+    /// </exception>
+    public ReferenceDataImport ToImport()
+    {
+        if (Csv is null && Rows is null)
+        {
+            throw new ArgumentException(
+                "The request gives no rows. It has to give either the text of a file, as csv, or rows.");
+        }
+
+        if (Csv is not null && Rows is not null)
+        {
+            throw new ArgumentException(
+                "The request gives the text of a file, as csv, and rows as well. It has to give one of the two.");
+        }
+
+        if (Csv is null)
+        {
+            return ReferenceDataImport.FromCells(
+                Mode,
+                Columns ?? throw new ArgumentException(
+                    "The request gives rows but does not name the columns their cells are for, as columns."),
+                Rows!);
+        }
+
+        if (Csv.HasHeader == Columns is not null)
+        {
+            throw new ArgumentException(Csv.HasHeader
+                ? "The request names the columns, and says that the first line of the csv names them as well. " +
+                  "It has to be one of the two."
+                : "The request says that the first line of the csv does not name the columns, so it has to name " +
+                  "them itself, as columns.");
+        }
+
+        return ReferenceDataImport.FromText(
+            Mode,
+            Csv.Text ?? throw new ArgumentException("The csv of the request has no text."),
+            OneCharacter(Csv.Delimiter, "delimiter"),
+            Csv.Quote is null ? '"' : OneCharacter(Csv.Quote, "quote"),
+            Columns);
+    }
+
+    /// <summary>The one character of an option, or null when the option is empty or was left out.</summary>
+    private static char? OneCharacter(string? text, string what) => text switch
+    {
+        null or "" => null,
+        { Length: 1 } => text[0],
+        _ => throw new ArgumentException($"The {what} has to be one character, but it is '{text}'."),
+    };
+}
+
+/// <summary>The text of a file of rows, and how it is to be read.</summary>
+/// <param name="Text">The text, as <see cref="DelimitedText"/> describes it.</param>
+/// <param name="Delimiter">
+/// The one character between the cells of a row. Left out, it is found: the one of comma,
+/// semicolon, tab, and bar that the first line holds most of.
+/// </param>
+/// <param name="Quote">
+/// The one character a cell is put in to hold what it otherwise could not. Left out, it is the
+/// double quote. Empty when the text uses none.
+/// </param>
+/// <param name="HasHeader">Whether the first line names the columns. Left out, it does.</param>
+public sealed record CsvDto(string? Text, string? Delimiter = null, string? Quote = null, bool HasHeader = true);
+
+/// <summary>What an import did, or, for a preview, what it would do.</summary>
+/// <param name="Imported">True when the rows were brought in. Always false for a preview.</param>
+/// <param name="Rows">How many rows were given.</param>
+/// <param name="Added">How many of them the reference did not hold.</param>
+/// <param name="Changed">How many of them the reference holds with other values.</param>
+/// <param name="Unchanged">How many of them the reference holds with the same values. They are left alone, and nothing is recorded for them.</param>
+/// <param name="Removed">How many rows of the reference were not given and are removed. Always 0 unless everything is replaced.</param>
+/// <param name="Problems">
+/// What keeps the import from being made, in the order of the rows. Empty when it can be made.
+/// The four counts are 0 when it cannot.
+/// </param>
+/// <param name="HasMoreProblems">True when the list of problems is full, so that there may be more.</param>
+/// <param name="Columns">The columns the cells were read for, as they were named.</param>
+/// <param name="Delimiter">The delimiter the text was read with, or null when rows were given.</param>
+/// <param name="Sample">
+/// The first rows as they were read from the text, at most <see cref="SampleRows"/>, so that
+/// it can be seen whether the text was taken apart as it was meant. Empty when rows were given.
+/// </param>
+public sealed record ImportRowsResultDto(
+    bool Imported,
+    int Rows,
+    int Added,
+    int Changed,
+    int Unchanged,
+    int Removed,
+    IReadOnlyList<ImportProblemDto> Problems,
+    bool HasMoreProblems,
+    IReadOnlyList<string> Columns,
+    string? Delimiter,
+    IReadOnlyList<IReadOnlyList<string?>> Sample)
+{
+    /// <summary>The most rows a sample holds.</summary>
+    public const int SampleRows = 10;
+
+    public static ImportRowsResultDto From(ReferenceDataImport import, ReferenceDataImportResult result) => new(
+        result.Imported,
+        result.Rows,
+        result.Added,
+        result.Changed,
+        result.Unchanged,
+        result.Removed,
+        result.Problems.Select(problem => new ImportProblemDto(problem.Line, problem.Column, problem.Message)).ToArray(),
+        result.HasMoreProblems,
+        import.Columns,
+        import.Delimiter?.ToString(),
+        import.Delimiter is null ? [] : import.Rows.Take(SampleRows).Select(row => row.Cells).ToArray());
+}
+
+/// <summary>Something that keeps an import from being made.</summary>
+/// <param name="Line">
+/// The line of the text the row it is about was read from, or that row's place among the rows
+/// given, counted from 1. Null when it is about no one row.
+/// </param>
+/// <param name="Column">The column it is about, or null when it is about no one column.</param>
+/// <param name="Message">What is wrong, as a sentence.</param>
+public sealed record ImportProblemDto(int? Line, string? Column, string Message);

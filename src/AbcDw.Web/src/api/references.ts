@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, ApiError } from './client'
 import type { DataKind } from './dataKinds'
 import type { Preview } from './preview'
 
@@ -122,6 +122,66 @@ export interface User {
   isSignedIn: boolean
 }
 
+/**
+ * What an import does about the rows a reference already holds: add every row given and
+ * refuse one whose key is there, change the rows whose key is there where their values differ,
+ * or do that and remove the rows that are not given.
+ */
+export type ImportMode = 'Add' | 'AddOrChange' | 'Replace'
+
+/** How the text of a file is to be read. What is left out is left to the server. */
+export interface CsvOptions {
+  /** The one character between the cells of a row. Left out, the server finds it from the first line. */
+  delimiter?: string
+  /** The one character a cell is put in to hold what it otherwise could not, or nothing when the text uses none. */
+  quote?: string
+  /** Whether the first line names the columns. Left out, it does. */
+  hasHeader?: boolean
+}
+
+/**
+ * The rows of an import: the text of a file with how it is to be read, or rows of cells that
+ * were typed. A cell is text as a value is written, or null for no value. The columns are
+ * named with rows of cells, and with the text of a file only when its first line does not name them.
+ */
+export type ImportRows =
+  | { csv: { text: string } & CsvOptions; columns?: string[] }
+  | { columns: string[]; rows: (string | null)[][] }
+
+export type ImportRequest = { mode: ImportMode; comment?: string } & ImportRows
+
+/** Something that keeps an import from being made. */
+export interface ImportProblem {
+  /** The line of the text the row was read from, or the row's place among the rows given, from 1. Null when it is about no one row. */
+  line: number | null
+  column: string | null
+  message: string
+}
+
+/** What an import did, or, for a check, what it would do. */
+export interface ImportResult {
+  /** True when the rows were brought in. Always false for a check. */
+  imported: boolean
+  /** How many rows were given. */
+  rows: number
+  added: number
+  changed: number
+  /** How many rows the reference holds as they were given. They are left alone, and nothing is recorded for them. */
+  unchanged: number
+  /** How many rows of the reference were not given and are removed. Always 0 unless everything is replaced. */
+  removed: number
+  /** What keeps the import from being made. Empty when it can be made. The four counts are 0 when it cannot. */
+  problems: ImportProblem[]
+  /** True when the list of problems is full, so that there may be more. */
+  hasMoreProblems: boolean
+  /** The columns the cells were read for, as they were named. */
+  columns: string[]
+  /** The delimiter the text of a file was read with, or null when rows of cells were given. */
+  delimiter: string | null
+  /** The first rows as they were read from the text of a file. Empty when rows of cells were given. */
+  sample: (string | null)[][]
+}
+
 /** Whether a filter operator compares with a value. */
 export function takesValue(operator: FilterOperator): boolean {
   return operator !== 'IsNull' && operator !== 'IsNotNull'
@@ -208,6 +268,28 @@ export const changeRow = (id: string, key: RowValues, values: RowValues, comment
 
 export const removeRow = (id: string, key: RowValues, comment: string) =>
   api.post<{ rows: number }>(`${pathOf(id)}/rows/delete`, { key, comment: withComment(comment) })
+
+/** Asks what an import would do, or what keeps it from being made. Nothing is changed. */
+export const checkImport = (id: string, request: ImportRequest) =>
+  api.post<ImportResult>(`${pathOf(id)}/rows/import?preview=true`, request)
+
+/**
+ * Makes an import. One that is not made is answered as an error that carries what a check
+ * would have said. That is what is returned for it, so a page shows what is wrong the same
+ * way wherever it was found.
+ */
+export async function importRows(id: string, request: ImportRequest): Promise<ImportResult> {
+  try {
+    return await api.post<ImportResult>(`${pathOf(id)}/rows/import`, request)
+  } catch (error) {
+    const said = error instanceof ApiError ? error.problem?.import : undefined
+    if (typeof said === 'object' && said !== null && Array.isArray((said as ImportResult).problems)) {
+      return said as ImportResult
+    }
+
+    throw error
+  }
+}
 
 /** Reads the changes made to one row, newest first. */
 export function getRowHistory(id: string, key: RowValues, limit: number) {

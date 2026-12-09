@@ -2481,3 +2481,289 @@ a.list-pane-heading.active .tree-toggle {
   gap: 6px;
   cursor: pointer;
 }
+
+/* Bringing in many rows at once: the buttons that start it, the grid rows are typed into, a file and how it is read, and what a check says. */
+
+/*
+  A toolbar with filters and, after them, buttons. Where one line has no room for both, the
+  buttons take the next line, so that the fields of the filters stay side by side.
+*/
+.toolbar.wrapping {
+  flex-wrap: wrap;
+}
+
+.toolbar.wrapping .filter-bar {
+  flex: 1 1 440px;
+}
+
+/* The buttons of a toolbar, side by side at its end, also when they are on a line of their own. */
+.toolbar-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* The buttons of an empty place, side by side. */
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.dialog-body.import h3 {
+  margin: 14px 0 6px;
+}
+
+.import-hint {
+  margin-bottom: 14px;
+}
+
+/* What is said of the grid, with the way to empty it at the end of the line. */
+.import-grid-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+/* The grid: a table of fields. Its headings and the numbers of its rows stay in view as it is moved. */
+.import-grid-wrap {
+  max-height: min(46vh, 420px);
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: auto;
+}
+
+.import-grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+
+.import-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  background: var(--surface-raised);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* The heading of a column of numbers sits over its values, which are aligned to the right. */
+.import-grid th.num .th-label {
+  justify-content: flex-end;
+}
+
+.import-grid td {
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+
+.import-grid td input {
+  display: block;
+  width: 100%;
+  min-width: 120px;
+  padding: 6px 9px;
+  border: none;
+  border-radius: 0;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.import-grid td input.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.import-grid td input:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A cell whose value was found wrong. What is wrong with it is said when it is pointed at. */
+.import-grid td input[aria-invalid='true'] {
+  background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+
+.import-grid .import-row-number {
+  position: sticky;
+  left: 0;
+  width: 1%;
+  min-width: 40px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  border-left: none;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  text-align: right;
+}
+
+.import-grid thead .import-row-number {
+  z-index: 2;
+}
+
+/* A row that was found wrong as a whole, such as one whose key is there twice. */
+.import-grid .import-row-number.invalid {
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.import-grid .import-row-remove {
+  width: 1%;
+  padding: 0 4px;
+  text-align: center;
+}
+
+.import-grid tbody tr:last-child td,
+.import-grid tbody tr:last-child th {
+  border-bottom: none;
+}
+
+/* Where a file is chosen, or dropped. */
+.drop-zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.drop-zone.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.drop-zone p {
+  overflow-wrap: anywhere;
+}
+
+/* How a file is read, as a few choices side by side. */
+.import-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0 20px;
+}
+
+.import-settings .check-field {
+  padding-bottom: 7px;
+}
+
+.import-delimiter {
+  display: flex;
+  gap: 6px;
+}
+
+.import-delimiter input {
+  width: 44px;
+  text-align: center;
+}
+
+/* The first rows of a file as they were read, and the list of what was found wrong. */
+.import-sample,
+.import-problems {
+  max-height: 240px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: auto;
+}
+
+.import-sample .grid tbody tr:last-child td,
+.import-problems .grid tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* What is wrong is said in full, on as many lines as it takes. */
+.import-problems .grid td.import-problem {
+  max-width: none;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* What to do about the rows that are already there: one of a few, each with what it does under it. */
+.import-modes {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  border: none;
+}
+
+.import-modes legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.import-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.import-mode input {
+  margin-top: 3px;
+}
+
+.import-mode > span {
+  display: grid;
+  gap: 1px;
+}
+
+.import-mode:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* What a check says is brought into view when it arrives, with room under it. */
+.import-answer {
+  scroll-margin-bottom: 18px;
+}
+
+/* How many rows an import adds, changes, leaves, and removes: each number under what it counts. */
+.import-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  margin: 8px 0 0;
+}
+
+.import-counts div {
+  display: grid;
+}
+
+.import-counts dt {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.import-counts dd {
+  margin: 0;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}

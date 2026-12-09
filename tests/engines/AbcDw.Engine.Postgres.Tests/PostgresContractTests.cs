@@ -33,6 +33,8 @@ public sealed class PostgresRowsTests(PostgresFixture postgres) : RowsContractTe
 
 public sealed class PostgresRowCommandTests(PostgresFixture postgres) : RowCommandContractTests(postgres);
 
+public sealed class PostgresRowKeyTests(PostgresFixture postgres) : RowKeyContractTests(postgres);
+
 public sealed class PostgresRowConstraintTests(PostgresFixture postgres) : RowConstraintContractTests(postgres);
 
 public sealed class PostgresAlterTableTests(PostgresFixture postgres) : AlterTableContractTests(postgres);
@@ -56,6 +58,8 @@ public sealed class PostgresContextTests(PostgresFixture postgres) : ContextCont
 public sealed class PostgresReferenceDataTests(PostgresFixture postgres) : ReferenceDataContractTests(postgres);
 
 public sealed class PostgresReferenceColumnChangeTests(PostgresFixture postgres) : ReferenceColumnChangeContractTests(postgres);
+
+public sealed class PostgresReferenceDataImportTests(PostgresFixture postgres) : ReferenceDataImportContractTests(postgres);
 
 public sealed class PostgresConnectionTests(PostgresFixture postgres) : ConnectionContractTests(postgres);
 

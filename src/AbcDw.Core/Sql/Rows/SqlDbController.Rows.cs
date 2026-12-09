@@ -114,6 +114,33 @@ public abstract partial class SqlDbController
             cancellationToken);
     }
 
+    protected async Task<SqlRowSet> GetRowsByKeyAsync(GetRowsByKeyQuery query, CancellationToken cancellationToken)
+    {
+        var table = await GetRowTargetAsync(query.Table, "read rows by key", cancellationToken);
+        var keys = SqlRowRules.CheckKeys(table, query.Keys);
+
+        var byName = table.Columns.ToDictionary(column => column.Name);
+        var columns = query.Columns.Count > 0
+            ? query.Columns
+                .Select(name => byName.TryGetValue(name, out var column)
+                    ? column
+                    : throw new ArgumentException($"{Label(query.Table)} has no column named '{name.Name}'."))
+                .ToList()
+            : table.Columns.ToList();
+        var orderings = table.KeyColumns.Select(key => $"{Quote(key)} ASC").ToList();
+
+        // A key finds one row at most, so the rows a statement finds are never more than its keys.
+        var rows = new List<IReadOnlyList<object?>>();
+        foreach (var (where, values, count) in KeyConditions(table, keys))
+        {
+            var found = await ReadRowsAsync(
+                new SqlRowsRead(query.Table, columns, where, orderings, values, count, 0), cancellationToken);
+            rows.AddRange(found.Rows);
+        }
+
+        return new SqlRowSet { Columns = columns, Rows = rows, TotalRowCount = rows.Count };
+    }
+
     /// <summary>Builds the SQL for one filter and records its value as a parameter.</summary>
     private string FilterSql(SqlFilter filter, SqlColumn column, List<SqlParameterValue> values)
     {
@@ -244,6 +271,61 @@ public abstract partial class SqlDbController
         var sql = $"DELETE FROM {Quote(command.Table)}{Where(table, command.Filters, values)}";
         await ChangeRowsAsync(
             [new RowStatement(sql, values)], command.ExpectedRowCount, RowChange.Remove, command.Table, [], cancellationToken);
+    }
+
+    private async Task DeleteRowsByKeyAsync(DeleteRowsByKeyCommand command, CancellationToken cancellationToken)
+    {
+        var table = await GetRowTargetAsync(command.Table, "remove rows", cancellationToken);
+        var keys = SqlRowRules.CheckKeys(table, command.Keys);
+
+        var statements = KeyConditions(table, keys)
+            .Select(condition => new RowStatement($"DELETE FROM {Quote(command.Table)}{condition.Where}", condition.Values))
+            .ToList();
+        await ChangeRowsAsync(statements, null, RowChange.Remove, command.Table, [], cancellationToken);
+    }
+
+    /// <summary>What the list of keys in a statement is called there.</summary>
+    private const string KeyList = "abcdw_keys";
+
+    /// <summary>
+    /// The WHERE clauses, each with a leading space, that a row of the table meets when its key
+    /// is one of the keys: as many as the engine's limits split the keys over, each with the
+    /// values it refers to as parameters and the number of keys it holds.
+    /// </summary>
+    /// <remarks>
+    /// A statement is given its keys as a list of rows of their own, and the table's key
+    /// columns are compared with it. The columns of that list are given names that no column
+    /// of the table has, so that the name of a key column always means the table's.
+    /// </remarks>
+    private IEnumerable<(string Where, List<SqlParameterValue> Values, int Count)> KeyConditions(
+        SqlTable table, IReadOnlyList<IReadOnlyList<object>> keys)
+    {
+        var byName = table.Columns.ToDictionary(column => column.Name);
+        var keyColumns = table.KeyColumns.Select(key => byName[key]).ToList();
+
+        var listColumn = "abcdw_key_";
+        while (table.Columns.Any(column => (column.Name.Name ?? "").StartsWith(listColumn, StringComparison.OrdinalIgnoreCase)))
+        {
+            listColumn += "x";
+        }
+
+        var listColumns = keyColumns.Select((_, index) => Quote($"{listColumn}{index}")).ToList();
+        var match = string.Join(
+            " AND ", keyColumns.Select((column, index) => $"{Quote(column.Name)} = {KeyList}.{listColumns[index]}"));
+        var keysPerStatement = Math.Clamp(MaxParametersPerStatement / keyColumns.Count, 1, MaxRowsPerStatement);
+
+        foreach (var chunk in keys.Chunk(keysPerStatement))
+        {
+            var values = new List<SqlParameterValue>();
+            var lists = chunk
+                .Select(key => $"({string.Join(", ", key.Select((value, index) => $"@{AddValue(values, keyColumns[index], value)}"))})")
+                .ToList();
+            yield return (
+                $" WHERE EXISTS (SELECT 1 FROM (VALUES {string.Join(", ", lists)}) AS {KeyList} " +
+                $"({string.Join(", ", listColumns)}) WHERE {match})",
+                values,
+                chunk.Length);
+        }
     }
 
     /// <summary>The table's columns and key, which is all that changing its rows needs to know.</summary>

@@ -23,7 +23,9 @@ namespace AbcDw.Server;
 /// </list>
 /// <para>
 /// Reading is more forgiving than writing: a number is also accepted as a string of digits,
-/// and an Int64 or Decimal also as a number.
+/// and an Int64 or Decimal also as a number. A string is read as <see cref="SqlValueText"/>
+/// reads text, which is the one way text is read as a value, wherever it comes from: a
+/// request's body, a filter in a query string, or a file of rows.
 /// </para>
 /// </remarks>
 internal static class SqlValueJson
@@ -64,44 +66,15 @@ internal static class SqlValueJson
             case JsonValueKind.Null or JsonValueKind.Undefined:
                 return null;
             case JsonValueKind.String:
-                return FromText(json.GetString()!, column);
+                return SqlValueText.Read(json.GetString()!, column);
             case JsonValueKind.True or JsonValueKind.False when column.DataKind is SqlDataKind.Boolean:
                 return json.GetBoolean();
             case JsonValueKind.Number when IsNumber(column.DataKind):
-                return FromText(json.GetRawText(), column);
+                return SqlValueText.Read(json.GetRawText(), column);
             case JsonValueKind.Object or JsonValueKind.Array when column.DataKind is SqlDataKind.JSON:
                 return json.GetRawText();
             default:
                 throw NotValid(json.GetRawText(), column);
-        }
-    }
-
-    /// <summary>Reads text, such as a filter value in a query string, as a value for a column.</summary>
-    /// <exception cref="ArgumentException">The text is not a value of the column's data kind.</exception>
-    public static object FromText(string text, SqlColumn column)
-    {
-        try
-        {
-            return column.DataKind switch
-            {
-                SqlDataKind.Boolean => bool.Parse(text),
-                SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64 => long.Parse(text, NumberStyles.Integer, Invariant),
-                SqlDataKind.Float32 or SqlDataKind.Float64 => double.Parse(text, NumberStyles.Float, Invariant),
-                SqlDataKind.Decimal => decimal.Parse(text, NumberStyles.Float, Invariant),
-                SqlDataKind.String or SqlDataKind.JSON => text,
-                SqlDataKind.Uuid => Guid.Parse(text),
-                SqlDataKind.Binary => Convert.FromBase64String(text),
-                SqlDataKind.Date => DateOnly.ParseExact(text, "yyyy-MM-dd", Invariant),
-                SqlDataKind.Time => TimeOnly.Parse(text, Invariant),
-                SqlDataKind.DateTime => DateTime.SpecifyKind(
-                    DateTime.Parse(text, Invariant, DateTimeStyles.RoundtripKind), DateTimeKind.Unspecified),
-                SqlDataKind.DateTimeOffset => DateTimeOffset.Parse(text, Invariant, DateTimeStyles.AssumeUniversal),
-                _ => throw NotValid(text, column),
-            };
-        }
-        catch (Exception error) when (error is FormatException or OverflowException)
-        {
-            throw NotValid(text, column);
         }
     }
 

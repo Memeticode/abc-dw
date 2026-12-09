@@ -270,6 +270,62 @@ public static class SqlRowRules
         }
     }
 
+    /// <summary>
+    /// Checks the keys of a <see cref="GetRowsByKeyQuery"/> or a <see cref="DeleteRowsByKeyCommand"/>
+    /// against the table and returns them with every value converted to the .NET type listed
+    /// on <see cref="SqlRowSet"/> for its column's data kind.
+    /// </summary>
+    /// <param name="table">The table whose rows are looked for, with its columns and key as they are in the database.</param>
+    /// <param name="keys">The keys, each with one value for each key column, in key order.</param>
+    /// <exception cref="ArgumentException">
+    /// The table has no key, there are no keys or more than <see cref="GetRowsByKeyQuery.MaxKeys"/>,
+    /// a key does not have one value for each key column, or a value is missing or cannot be
+    /// compared to its column.
+    /// </exception>
+    public static IReadOnlyList<IReadOnlyList<object>> CheckKeys(
+        SqlTable table, IReadOnlyList<IReadOnlyList<object?>> keys)
+    {
+        var label = Label(table);
+        if (table.KeyColumns.Count == 0)
+        {
+            throw new ArgumentException($"Rows of {label} cannot be found by key because the table has no key.");
+        }
+
+        if (keys.Count is 0 or > GetRowsByKeyQuery.MaxKeys)
+        {
+            throw new ArgumentException(
+                $"{keys.Count} keys were given for {label}. One query or command takes from 1 to " +
+                $"{GetRowsByKeyQuery.MaxKeys} keys.");
+        }
+
+        var byName = table.Columns.ToDictionary(column => column.Name);
+        var columns = table.KeyColumns.Select(key => byName[key]).ToList();
+        var converted = new List<IReadOnlyList<object>>(keys.Count);
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var key = keys[i] ?? throw new ArgumentException($"Key {i + 1} for {label} is missing.");
+            if (key.Count != columns.Count)
+            {
+                throw new ArgumentException(
+                    $"Key {i + 1} for {label} has {key.Count} values, but the table's key has {columns.Count} " +
+                    $"{(columns.Count == 1 ? "column" : "columns")}.");
+            }
+
+            var values = new object[columns.Count];
+            for (var c = 0; c < columns.Count; c++)
+            {
+                values[c] = ConvertValue(
+                    key[c] ?? throw new ArgumentException(
+                        $"Key {i + 1} for {label} has no value for key column '{columns[c].Name.Name}'."),
+                    columns[c]);
+            }
+
+            converted.Add(values);
+        }
+
+        return converted;
+    }
+
     private static string Label(SqlTable table) => $"{table.Name.Schema}.{table.Name.Name}";
 
     /// <summary>Finds each named column in the table, refusing an empty list, repeats, and unknown names.</summary>

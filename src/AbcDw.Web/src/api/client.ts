@@ -16,17 +16,25 @@ export class ApiError extends Error {
    */
   readonly place: { position: number; length: number } | null
 
+  /**
+   * The problem document the API answered with, for the few errors that say more than their
+   * words: what else it holds is for the page that asked to read. Null when the server gave none.
+   */
+  readonly problem: Record<string, unknown> | null
+
   constructor(
     status: number,
     message: string,
     code: string | null = null,
     place: { position: number; length: number } | null = null,
+    problem: Record<string, unknown> | null = null,
   ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.place = place
+    this.problem = problem
   }
 }
 
@@ -72,6 +80,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       typeof problem.position === 'number' && typeof problem.length === 'number'
         ? { position: problem.position, length: problem.length }
         : null,
+      typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : null,
     )
   }
 

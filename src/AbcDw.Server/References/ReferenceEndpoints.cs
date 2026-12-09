@@ -19,6 +19,7 @@ namespace AbcDw.Server;
 /// <item><term>PUT /references/{id}/rows</term><description>Adds rows, or changes the rows whose key is already there.</description></item>
 /// <item><term>PATCH /references/{id}/rows</term><description>Changes one row, found by its key.</description></item>
 /// <item><term>POST /references/{id}/rows/delete</term><description>Removes one row, found by its key.</description></item>
+/// <item><term>POST /references/{id}/rows/import</term><description>Brings in many rows in one go, from the text of a file or from rows of cells: all of them or none. <c>?preview=true</c> says what that would do, or what keeps it from being done.</description></item>
 /// <item><term>GET /references/{id}/rows/history</term><description>Reads the changes made to one row, newest first, with <c>key</c>, <c>limit</c>, and <c>offset</c>.</description></item>
 /// <item><term>GET /references/{id}/changes</term><description>Reads the changes made to any row, newest first, with <c>limit</c> and <c>offset</c>.</description></item>
 /// </list>
@@ -45,6 +46,7 @@ internal static class ReferenceEndpoints
         references.MapPut("/{id}/rows", UpsertRowsAsync);
         references.MapPatch("/{id}/rows", UpdateRowAsync);
         references.MapPost("/{id}/rows/delete", DeleteRowAsync);
+        references.MapPost("/{id}/rows/import", ImportRowsAsync);
         references.MapGet("/{id}/rows/history", GetRowHistoryAsync);
         references.MapGet("/{id}/changes", GetChangesAsync);
     }
@@ -253,6 +255,53 @@ internal static class ReferenceEndpoints
         return Results.Ok(new RowsChangedDto(1));
     }
 
+    // Importing
+
+    private static async Task<IResult> ImportRowsAsync(
+        string id,
+        ImportRowsRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http, request.Comment);
+        if (await new ReferenceDataController(sql).GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchReference(id);
+        }
+
+        var import = request.ToImport();
+        var imports = new ReferenceDataImportController(sql);
+        var result = preview == true
+            ? await imports.CheckAsync(id, import, context, cancellationToken)
+            : await imports.ImportAsync(id, import, context, cancellationToken);
+        var answer = ImportRowsResultDto.From(import, result);
+
+        // A preview that finds problems has done what it was asked. An import that finds them has not.
+        return preview == true || result.Imported ? Results.Ok(answer) : NotImported(answer);
+    }
+
+    /// <summary>
+    /// The response for an import that was not made: what is wrong first, in words, and the
+    /// whole answer beside it, as <c>import</c>, with every problem.
+    /// </summary>
+    private static IResult NotImported(ImportRowsResultDto answer)
+    {
+        var first = answer.Problems[0];
+        var others = answer.Problems.Count - 1;
+        var detail =
+            "Nothing was imported. " +
+            (first.Line is { } line ? $"Line {line}: " : "") +
+            first.Message +
+            (others == 0 ? "" : others == 1 ? " There is 1 more problem." : $" There are {others} more problems.");
+        return Results.Problem(
+            statusCode: StatusCodes.Status409Conflict,
+            title: "The rows were not imported",
+            detail: detail,
+            extensions: new Dictionary<string, object?> { ["import"] = answer });
+    }
+
     // Changes
 
     private static async Task<IResult> GetRowHistoryAsync(
@@ -269,7 +318,7 @@ internal static class ReferenceEndpoints
         var values = (key ?? []).Select(text =>
         {
             var (column, value) = RowRequests.SplitOnce(text, "key", "column:value");
-            return new SqlColumnValue(new SqlColumnName(column), SqlValueJson.FromText(value, ColumnOf(reference, column)));
+            return new SqlColumnValue(new SqlColumnName(column), SqlValueText.Read(value, ColumnOf(reference, column)));
         }).ToArray();
         var history = await references.GetRowHistoryAsync(
             id, values, limit, offset, newestFirst: true, context, cancellationToken);

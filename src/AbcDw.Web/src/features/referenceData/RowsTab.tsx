@@ -10,16 +10,30 @@ import {
   type Sort,
 } from '../../api/references'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
-import { ArrowDownIcon, ArrowUpIcon, HistoryIcon, KeyIcon, PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  HistoryIcon,
+  KeyIcon,
+  PencilIcon,
+  PlusIcon,
+  RowsIcon,
+  TrashIcon,
+  UploadIcon,
+} from '../../components/icons'
 import { Pager } from '../../components/Pager'
 import { FilterBar } from './FilterBar'
 import { HistoryDialog } from './HistoryDialog'
+import { ImportDialog } from './ImportDialog'
 import { RemoveRowDialog } from './RemoveRowDialog'
 import { RowDialog } from './RowDialog'
 import { ValueCell } from './ValueField'
 import { describeKey, isNumeric, isSortable, keyOf, rowValues } from './values'
 
-/** The rows of a reference: a page of them at a time, sorted and filtered, with the ways to change them. */
+/**
+ * The rows of a reference: a page of them at a time, sorted and filtered, with the ways to
+ * change them: one row at a time, or many at once, typed or pasted into a grid or read from a file.
+ */
 export function RowsTab({ reference }: { reference: Reference }) {
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(0)
@@ -30,6 +44,9 @@ export function RowsTab({ reference }: { reference: Reference }) {
   const [editing, setEditing] = useState<{ row: RowValues | null } | null>(null)
   const [removing, setRemoving] = useState<RowValues | null>(null)
   const [historyOf, setHistoryOf] = useState<RowValues | null>(null)
+
+  // Where many rows at once are being brought in from, while the dialog for that is open.
+  const [importingFrom, setImportingFrom] = useState<'grid' | 'file' | null>(null)
 
   const request: RowsRequest = { limit: pageSize, offset: page * pageSize, sort, filters }
   const rows = useQuery({
@@ -61,7 +78,7 @@ export function RowsTab({ reference }: { reference: Reference }) {
 
   return (
     <div className="tab-content">
-      <div className="toolbar">
+      <div className="toolbar wrapping">
         <FilterBar
           columns={reference.columns}
           filters={filters}
@@ -70,10 +87,30 @@ export function RowsTab({ reference }: { reference: Reference }) {
             setPage(0)
           }}
         />
-        <button type="button" className="button primary" onClick={() => setEditing({ row: null })}>
-          <PlusIcon />
-          Add row
-        </button>
+        <div className="toolbar-actions">
+          <button
+            type="button"
+            className="button"
+            title="Type several rows into a grid, or paste them from a spreadsheet"
+            onClick={() => setImportingFrom('grid')}
+          >
+            <RowsIcon />
+            Paste rows
+          </button>
+          <button
+            type="button"
+            className="button"
+            title="Bring in the rows of a CSV file"
+            onClick={() => setImportingFrom('file')}
+          >
+            <UploadIcon />
+            Import file
+          </button>
+          <button type="button" className="button primary" onClick={() => setEditing({ row: null })}>
+            <PlusIcon />
+            Add row
+          </button>
+        </div>
       </div>
 
       {rows.isPending ? (
@@ -89,10 +126,20 @@ export function RowsTab({ reference }: { reference: Reference }) {
               Clear the filters
             </button>
           ) : (
-            <button type="button" className="button primary" onClick={() => setEditing({ row: null })}>
-              <PlusIcon />
-              Add the first row
-            </button>
+            <div className="empty-state-actions">
+              <button type="button" className="button primary" onClick={() => setEditing({ row: null })}>
+                <PlusIcon />
+                Add the first row
+              </button>
+              <button type="button" className="button" onClick={() => setImportingFrom('grid')}>
+                <RowsIcon />
+                Paste rows
+              </button>
+              <button type="button" className="button" onClick={() => setImportingFrom('file')}>
+                <UploadIcon />
+                Import file
+              </button>
+            </div>
           )}
         </EmptyState>
       ) : (
@@ -192,6 +239,9 @@ export function RowsTab({ reference }: { reference: Reference }) {
       {editing && <RowDialog reference={reference} row={editing.row} onClose={() => setEditing(null)} />}
       {removing && <RemoveRowDialog reference={reference} row={removing} onClose={() => setRemoving(null)} />}
       {historyOf && <HistoryDialog reference={reference} row={historyOf} onClose={() => setHistoryOf(null)} />}
+      {importingFrom && (
+        <ImportDialog reference={reference} from={importingFrom} onClose={() => setImportingFrom(null)} />
+      )}
     </div>
   )
 }

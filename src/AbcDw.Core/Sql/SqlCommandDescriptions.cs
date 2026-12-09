@@ -25,6 +25,9 @@ public static class SqlCommandDescriptions
             $"Update {string.Join(", ", c.Values.Select(value => value.Column.Name))} in " +
             $"{Target(c.Filters)} of table {Name(c.Table)}",
         DeleteRowsCommand c => $"Delete {Target(c.Filters)} of table {Name(c.Table)}",
+        DeleteRowsByKeyCommand c =>
+            $"Delete the rows of table {Name(c.Table)} whose key is one of the " +
+            $"{(c.Keys.Count == 1 ? "1 key" : $"{c.Keys.Count} keys")} given",
         CreateOrReplaceViewCommand c => $"Create or replace view {Name(c.View.Name)}",
         CreateOrReplaceProcedureCommand c => $"Create or replace procedure {Name(c.Procedure.Name)}",
         CreateOrReplaceFunctionCommand c => $"Create or replace function {Name(c.Function.Name)}",

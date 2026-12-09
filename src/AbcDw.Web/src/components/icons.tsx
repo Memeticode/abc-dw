@@ -88,6 +88,21 @@ export const PlusIcon = () => (
   </Icon>
 )
 
+/** A file going up, for bringing one in. */
+export const UploadIcon = () => (
+  <Icon>
+    <path d="M8 10.5v-8M5 5.5l3-3 3 3M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />
+  </Icon>
+)
+
+/** Rows of cells, for typing or pasting several rows at once. */
+export const RowsIcon = () => (
+  <Icon>
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <path d="M2 6.25h12M2 9.75h12M6 2.5v11M10 2.5v11" />
+  </Icon>
+)
+
 export const SearchIcon = () => (
   <Icon>
     <circle cx="7" cy="7" r="4.25" />

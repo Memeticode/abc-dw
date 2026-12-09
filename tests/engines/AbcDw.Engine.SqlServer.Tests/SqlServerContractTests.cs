@@ -33,6 +33,8 @@ public sealed class SqlServerRowsTests(SqlServerFixture sqlServer) : RowsContrac
 
 public sealed class SqlServerRowCommandTests(SqlServerFixture sqlServer) : RowCommandContractTests(sqlServer);
 
+public sealed class SqlServerRowKeyTests(SqlServerFixture sqlServer) : RowKeyContractTests(sqlServer);
+
 public sealed class SqlServerRowConstraintTests(SqlServerFixture sqlServer) : RowConstraintContractTests(sqlServer);
 
 public sealed class SqlServerAlterTableTests(SqlServerFixture sqlServer) : AlterTableContractTests(sqlServer);
@@ -56,6 +58,8 @@ public sealed class SqlServerContextTests(SqlServerFixture sqlServer) : ContextC
 public sealed class SqlServerReferenceDataTests(SqlServerFixture sqlServer) : ReferenceDataContractTests(sqlServer);
 
 public sealed class SqlServerReferenceColumnChangeTests(SqlServerFixture sqlServer) : ReferenceColumnChangeContractTests(sqlServer);
+
+public sealed class SqlServerReferenceDataImportTests(SqlServerFixture sqlServer) : ReferenceDataImportContractTests(sqlServer);
 
 public sealed class SqlServerConnectionTests(SqlServerFixture sqlServer) : ConnectionContractTests(sqlServer);
 
