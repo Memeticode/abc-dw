@@ -337,7 +337,7 @@ public abstract class BatchContractTests(SqlEngineFixture engine) : SqlContractT
         var table = new SqlObjectName("warehouse", Unique("orders"));
         await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(table)));
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Controller.QueryAsync(
+        var error = await Assert.ThrowsAsync<SqlStatementException>(() => Controller.QueryAsync(
             new GetQueryColumnsQuery($"SELECT no_such_column FROM {table.Schema}.{table.Name}")));
 
         Assert.Contains("no_such_column", error.Message);

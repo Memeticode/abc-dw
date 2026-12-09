@@ -9,11 +9,24 @@ export class ApiError extends Error {
   /** The `code` of the problem, which only the few errors a page tells apart have. Null for the rest. */
   readonly code: string | null
 
-  constructor(status: number, message: string, code: string | null = null) {
+  /**
+   * Where the fault is in SQL that was sent and that the database cannot read: the first
+   * character, counted from zero, and how many there are. Null for every other error, and
+   * when the database could not tell.
+   */
+  readonly place: { position: number; length: number } | null
+
+  constructor(
+    status: number,
+    message: string,
+    code: string | null = null,
+    place: { position: number; length: number } | null = null,
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.place = place
   }
 }
 
@@ -51,11 +64,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
 
   if (!response.ok) {
-    const problem = (json ?? {}) as { title?: string; detail?: string; code?: string }
+    const problem = (json ?? {}) as { title?: string; detail?: string; code?: string; position?: number; length?: number }
     throw new ApiError(
       response.status,
       problem.detail ?? problem.title ?? `The server answered with an error (${response.status}).`,
       typeof problem.code === 'string' ? problem.code : null,
+      typeof problem.position === 'number' && typeof problem.length === 'number'
+        ? { position: problem.position, length: problem.length }
+        : null,
     )
   }
 

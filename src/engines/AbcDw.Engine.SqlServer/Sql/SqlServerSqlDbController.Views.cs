@@ -127,6 +127,7 @@ public sealed partial class SqlServerSqlDbController
     {
         // max_length is in bytes, two for each character of nvarchar and nchar, and -1 for an
         // unbounded column.
+        var statement = sql.Trim().TrimEnd(';');
         var described = await ReadAsync(
             """
             SELECT name, TYPE_NAME(system_type_id), is_nullable, error_message,
@@ -144,15 +145,23 @@ public sealed partial class SqlServerSqlDbController
                 Precision: reader.IsDBNull(5) ? 0 : reader.GetInt32(5),
                 Scale: reader.IsDBNull(6) ? 0 : reader.GetInt32(6)),
             cancellationToken,
-            ("sql", sql.Trim().TrimEnd(';')));
+            ("sql", statement));
 
         var columns = new List<SqlCatalogColumn>();
         foreach (var column in described)
         {
-            if (column.Error is not null || column.Type is null)
+            if (column.Error is not null)
             {
-                throw new InvalidOperationException(
-                    $"The query is not valid: {column.Error ?? "the type of one of its columns cannot be told."}");
+                throw SqlStatementException.Near(
+                    $"The query is not valid: {column.Error}",
+                    sql,
+                    await FaultyLineAsync(sql, statement, cancellationToken),
+                    column.Error);
+            }
+
+            if (column.Type is null)
+            {
+                throw new InvalidOperationException("The query is not valid: the type of one of its columns cannot be told.");
             }
 
             var isDecimal = column.Type is "decimal" or "numeric" or "money" or "smallmoney";
@@ -171,5 +180,42 @@ public sealed partial class SqlServerSqlDbController
         }
 
         return columns;
+    }
+
+    // "The batch could not be analyzed because of compile errors": it follows the error that says what is wrong.
+    private const int CouldNotBeAnalyzedNumber = 11501;
+
+    /// <summary>
+    /// The line of a statement at which SQL Server finds it faulty, counted from one in the
+    /// statement as it was given, or null when SQL Server gives none.
+    /// </summary>
+    /// <remarks>
+    /// The function that describes a statement says what is wrong with it but not where. The
+    /// procedure that does the same raises the errors themselves, and those of the statement
+    /// carry its line: one it cannot read, or a column it does not know. An error about
+    /// something the statement names, such as a table that is not there, is raised from
+    /// inside the procedure and has no line of the statement.
+    /// </remarks>
+    private async Task<int?> FaultyLineAsync(string sql, string statement, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ReadAsync("EXEC sys.sp_describe_first_result_set @sql", _ => 0, cancellationToken, ("sql", statement));
+            return null;
+        }
+        catch (Microsoft.Data.SqlClient.SqlException e)
+        {
+            foreach (Microsoft.Data.SqlClient.SqlError error in e.Errors)
+            {
+                if (string.IsNullOrEmpty(error.Procedure) && error.Number != CouldNotBeAnalyzedNumber && error.LineNumber >= 1)
+                {
+                    // The blanks before the statement were not sent, and may hold lines.
+                    var linesBefore = sql[..(sql.Length - sql.TrimStart().Length)].Count(c => c == '\n');
+                    return error.LineNumber + linesBefore;
+                }
+            }
+
+            return null;
+        }
     }
 }

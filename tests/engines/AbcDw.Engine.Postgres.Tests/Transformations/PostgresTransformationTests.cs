@@ -146,7 +146,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
     {
         var linked = $"{_source.LinkedSchema}.items";
 
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+        var refusal = await Assert.ThrowsAnyAsync<InvalidOperationException>(
             () => Transformations.InspectAsync($"SELECT id, label FROM {linked}"));
 
         Assert.Equal(
@@ -266,7 +266,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
             CREATE FUNCTION "{schema}".shout(value text) RETURNS text LANGUAGE sql AS 'SELECT upper(value)';
             """);
 
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.InspectAsync(
+        var refusal = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Transformations.InspectAsync(
             $"SELECT item_id, \"{schema}\".shout(label) AS label FROM {_source.Schema}.items"));
 
         Assert.StartsWith($"The input reads {schema}.shout, which is not a registered dataset", refusal.Message);
@@ -304,7 +304,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.ExecuteAsync(new CreateOrReplaceViewCommand(view)));
-        var inspection = await Assert.ThrowsAsync<InvalidOperationException>(
+        var inspection = await Assert.ThrowsAsync<SqlStatementException>(
             () => Transformations.InspectAsync(view.Definition));
 
         Assert.Equal(

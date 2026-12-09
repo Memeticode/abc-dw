@@ -148,7 +148,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// The statement is not valid or is more than one statement, a column has no name, a name
     /// the model cannot use, or the name of another column, the statement cannot be made into
     /// a view, or it reads something other than a registered dataset, a reference, or the
-    /// table of a transformation.
+    /// table of a transformation. When the fault has a place in the statement, the exception
+    /// is a <see cref="SqlStatementException"/> that tells it.
     /// </exception>
     /// <exception cref="NotSupportedException">A column's type has no data kind.</exception>
     /// <remarks>
@@ -195,14 +196,18 @@ public sealed class DataTransformationController(ISqlDbController sql)
             var linked = unmanaged
                 .Where(relation => relation.Schema.StartsWith(DataSource.LinkedSchemaPrefix, StringComparison.Ordinal))
                 .ToList();
-            throw new InvalidOperationException(
+            // The place is where the first of them is named, as it is likeliest to have been written.
+            var first = unmanaged[0];
+            throw SqlStatementException.Naming(
                 $"The input reads {string.Join(", ", unmanaged.Select(Label))}, which " +
                 $"{(unmanaged.Count == 1 ? "is" : "are")} not a registered dataset, a reference, or the table of a " +
                 "transformation. An input can read nothing else." +
                 (linked.Count > 0
                     ? $" A table in a schema like {linked[0].Schema} is what stands behind a dataset: read the " +
                       $"dataset itself, in {DataSource.SchemaPrefix}{linked[0].Schema[DataSource.LinkedSchemaPrefix.Length..]}."
-                    : ""));
+                    : ""),
+                inputSql,
+                [Label(first), sql.Dialect.Quote(first), $"{first.Schema}.{sql.Dialect.Quote(first.Name)}", first.Name]);
         }
 
         return new DataTransformationInspection(columns, dependencies);

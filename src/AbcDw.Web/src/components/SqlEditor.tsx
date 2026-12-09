@@ -6,6 +6,7 @@ import {
 } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { MSSQL, PostgreSQL, sql, type SQLNamespace } from '@codemirror/lang-sql'
+import { setDiagnostics } from '@codemirror/lint'
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
 import { Compartment, EditorState } from '@codemirror/state'
 import {
@@ -20,7 +21,8 @@ import {
 import { tags } from '@lezer/highlight'
 import { useEffect, useRef } from 'react'
 
-// A box to write SQL in: numbered lines, coloured SQL, and a list of words and names to choose from while typing.
+// A box to write SQL in: numbered lines, coloured SQL, a list of words and names to choose from while typing,
+// and a mark under the part the database could not read.
 
 /** The colours of the SQL. They are variables of the page, so they follow its light and dark looks. */
 const colours = HighlightStyle.define([
@@ -73,6 +75,15 @@ const look = EditorView.theme({
     color: 'var(--text)',
   },
   '.cm-completionDetail': { color: 'var(--muted)' },
+  '.cm-lintRange-error': {
+    backgroundImage: 'none',
+    textDecoration: 'underline wavy var(--danger)',
+    textDecorationSkipInk: 'none',
+    textUnderlineOffset: '3px',
+    backgroundColor: 'var(--danger-soft)',
+  },
+  '.cm-tooltip-lint': { fontFamily: 'var(--font)', fontSize: '13px', maxWidth: '520px' },
+  '.cm-diagnostic-error': { borderLeft: '3px solid var(--danger)', padding: '6px 10px' },
 })
 
 /** A table or view the SQL can read, to offer by name while typing. */
@@ -82,6 +93,13 @@ export interface SqlEditorTable {
   /** What it is, in a few words, shown beside its name in the list. */
   detail: string
   columns: { name: string; detail: string }[]
+}
+
+/** A part of the SQL that the database could not read. */
+export interface SqlEditorFault {
+  from: number
+  to: number
+  message: string
 }
 
 /** The names to offer, as the SQL language of the editor takes them: schemas, the tables of each, the columns of each. */
@@ -133,6 +151,12 @@ interface SqlEditorProps {
    * a dot. The list has to stay the same one from render to render while nothing in it changes.
    */
   tables?: readonly SqlEditorTable[]
+  /**
+   * The part of the SQL the database could not read, with what it said: it is underlined, shown,
+   * and says why when pointed at. The places count characters of the value from zero. Null when
+   * there is nothing to mark, which is also what it has to become once the SQL is another.
+   */
+  fault?: SqlEditorFault | null
   placeholder?: string
 }
 
@@ -140,7 +164,15 @@ interface SqlEditorProps {
  * A box to write SQL in. Ctrl+Space opens the list of words, which also opens by itself while typing.
  * Tab moves on to the next field, as it does everywhere else on the page.
  */
-export function SqlEditor({ value, onChange, labelledBy, engine, tables = noTables, placeholder }: SqlEditorProps) {
+export function SqlEditor({
+  value,
+  onChange,
+  labelledBy,
+  engine,
+  tables = noTables,
+  fault = null,
+  placeholder,
+}: SqlEditorProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const changed = useRef(onChange)
@@ -196,6 +228,23 @@ export function SqlEditor({ value, onChange, labelledBy, engine, tables = noTabl
     if (current === null || current.state.doc.toString() === value) return
     current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: value } })
   }, [value])
+
+  // After the value, so the places are those of the SQL the box holds.
+  useEffect(() => {
+    const current = view.current
+    if (current === null) return
+    const length = current.state.doc.length
+    const marked = fault !== null && fault.from < length
+    current.dispatch(
+      setDiagnostics(
+        current.state,
+        marked
+          ? [{ from: fault.from, to: Math.min(Math.max(fault.to, fault.from + 1), length), severity: 'error', message: fault.message }]
+          : [],
+      ),
+    )
+    if (marked) current.dispatch({ effects: EditorView.scrollIntoView(fault.from, { y: 'nearest' }) })
+  }, [fault])
 
   return <div ref={host} className="sql-editor" />
 }

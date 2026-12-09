@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useId, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { administrationKeys, getDatabase } from '../../api/administration'
+import { ApiError } from '../../api/client'
 import { relationText } from '../../api/dataSources'
 import {
   changeTransformation,
@@ -137,8 +138,8 @@ function Editor({ existing }: { existing: Transformation | null }) {
   const [confirming, setConfirming] = useState(false)
 
   const look = useMutation({
-    mutationFn: () => inspectSql(sql),
-    onSuccess: (inspection) => {
+    mutationFn: (asked: string) => inspectSql(asked),
+    onSuccess: (inspection, asked) => {
       // What was said of a column before is kept when the SQL still returns it.
       setColumns((before) =>
         inspection.columns.map(
@@ -148,10 +149,18 @@ function Editor({ existing }: { existing: Transformation | null }) {
         ),
       )
       setReads(inspection.reads)
-      setLookedAt(sql)
-      rows.mutate(sql)
+      setLookedAt(asked)
+      rows.mutate(asked)
     },
   })
+
+  // Where the database could not read the SQL, for as long as the SQL is the one it was asked about.
+  const place = look.error instanceof ApiError && look.variables === sql ? look.error.place : null
+  const faultMessage = look.error?.message ?? ''
+  const fault = useMemo(
+    () => (place === null ? null : { from: place.position, to: place.position + place.length, message: faultMessage }),
+    [place, faultMessage],
+  )
 
   // The first rows the SQL returns, which the database runs it for. They are asked for once
   // the SQL has passed, and what goes wrong with them does not stand in the way of the columns.
@@ -251,6 +260,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
               value={sql}
               engine={database.data?.engine}
               tables={tables}
+              fault={fault}
               placeholder="SELECT order_id, customer, amount FROM source_erp.orders"
               onChange={setSql}
             />
@@ -260,7 +270,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
               type="button"
               className="button"
               disabled={sql.trim() === '' || look.isPending || current}
-              onClick={() => look.mutate()}
+              onClick={() => look.mutate(sql)}
             >
               {look.isPending ? 'Asking the database…' : current ? 'Looked at' : 'Look at the SQL'}
             </button>

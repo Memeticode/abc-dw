@@ -194,7 +194,7 @@ A transformation can read registered source views, reference data, and upstream 
 
 ### Definition and registration
 
-Registering a transformation is implemented in the core, on both engines, in the API, and on the Data Transformation page, where the SQL is looked at by the database before its columns are decided on. The SQL is written in a box with numbered lines and coloured SQL, which offers the keywords and functions of the deployment's engine while typing, and the names of what an input may read: the schemas, their datasets, references and transformation tables, and the columns of each.
+Registering a transformation is implemented in the core, on both engines, in the API, and on the Data Transformation page, where the SQL is looked at by the database before its columns are decided on. The SQL is written in a box with numbered lines and coloured SQL, which offers the keywords and functions of the deployment's engine while typing, and the names of what an input may read: the schemas, their datasets, references and transformation tables, and the columns of each. SQL the database cannot read is underlined where the fault is: PostgreSQL says at which character, and SQL Server at which line and over which name.
 
 A definition is the one thing an engineer writes: an ID, an optional name and description, one SELECT statement, the columns of the table, and the ID columns that tell one row from another. The six objects are generated from it and are never written by hand. The ID is in lower case, like the IDs of sources and datasets, so that it names the same objects on both engines.
 

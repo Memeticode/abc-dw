@@ -175,11 +175,37 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
     {
         var orders = await CreateOrdersAsync();
 
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+        var refusal = await Assert.ThrowsAsync<SqlStatementException>(
             () => Transformations.InspectAsync($"SELECT no_such_column FROM {Dialect.Quote(orders.Dataset)}"));
 
         Assert.StartsWith("The query is not valid: ", refusal.Message);
         Assert.Contains("no_such_column", refusal.Message);
+    }
+
+    [Fact]
+    public async Task SqlThatIsNotValidIsRefusedWithThePlaceOfTheFault()
+    {
+        var orders = await CreateOrdersAsync();
+        var dataset = Dialect.Quote(orders.Dataset);
+        var missing = $"warehouse.{Unique("no_such_table")}";
+        string Faulty(SqlStatementException refusal, string sql) => sql.Substring(refusal.Position!.Value, refusal.Length!.Value);
+
+        // A column that is not there, on the third line after blanks that are not sent to the database.
+        var unknownColumn = string.Join('\n', "", "  SELECT order_id,", "  customer, no_such_column,", "  amount", $"FROM {dataset}");
+        // Not SQL from the second line on.
+        var notSql = string.Join('\n', "SELECT order_id", $"FROM {dataset} WHERE WHERE");
+        var unknownTable = string.Join('\n', "SELECT 1 AS one", $"FROM {missing}");
+
+        var column = await Assert.ThrowsAsync<SqlStatementException>(() => Transformations.InspectAsync(unknownColumn));
+        var syntax = await Assert.ThrowsAsync<SqlStatementException>(() => Transformations.InspectAsync(notSql));
+        var table = await Assert.ThrowsAsync<SqlStatementException>(() => Transformations.InspectAsync(unknownTable));
+
+        Assert.Equal("no_such_column", Faulty(column, unknownColumn));
+        Assert.Equal(missing, Faulty(table, unknownTable));
+
+        // The engines do not stumble over the same word, but both do on the second line.
+        Assert.True(syntax.Position >= notSql.IndexOf('\n'), $"The fault is said to be at {syntax.Position}.");
+        Assert.NotEqual("", Faulty(syntax, notSql).Trim());
     }
 
     [Theory]
@@ -199,9 +225,11 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         var other = new SqlObjectName(orders.Table.Schema, "returns");
         await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(other)));
 
-        var one = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Transformations.InspectAsync($"SELECT order_id FROM {Dialect.Quote(orders.Table)}"));
-        var two = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.InspectAsync(
+        var plain = $"SELECT order_id FROM {Label(orders.Table)} WHERE order_id > 0";
+        var quoted = $"SELECT order_id FROM {Dialect.Quote(orders.Table)}";
+        var written = await Assert.ThrowsAsync<SqlStatementException>(() => Transformations.InspectAsync(plain));
+        var one = await Assert.ThrowsAsync<SqlStatementException>(() => Transformations.InspectAsync(quoted));
+        var two = await Assert.ThrowsAsync<SqlStatementException>(() => Transformations.InspectAsync(
             $"""
             SELECT d.order_id
             FROM {Dialect.Quote(orders.Dataset)} d
@@ -217,6 +245,11 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             $"The input reads {Label(orders.Table)}, {Label(other)}, which are not a registered dataset, a " +
             "reference, or the table of a transformation. An input can read nothing else.",
             two.Message);
+
+        // The place is where the first of them is named, however it was written.
+        Assert.Equal(Label(orders.Table), plain.Substring(written.Position!.Value, written.Length!.Value));
+        Assert.Equal(Dialect.Quote(orders.Table), quoted.Substring(one.Position!.Value, one.Length!.Value));
+        Assert.NotNull(two.Position);
     }
 
     // A table of the warehouse that no transformation publishes, a view in the schema of a
@@ -238,7 +271,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         foreach (var relation in new[] { stray, unregistered, registry })
         {
             var column = relation == registry ? "id" : "order_id";
-            var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            var refusal = await Assert.ThrowsAnyAsync<InvalidOperationException>(
                 () => Transformations.InspectAsync($"SELECT {column} FROM {Dialect.Quote(relation)}"));
 
             Assert.StartsWith($"The input reads {Label(relation)}, which is not a registered dataset", refusal.Message);
@@ -253,9 +286,9 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(victim)));
         var sql = $"{SalesSql(orders)}; DROP TABLE {Dialect.Quote(victim)}";
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.InspectAsync(sql));
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Transformations.InspectAsync(sql));
         var transformation = Sales(orders);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.RegisterAsync(new DataTransformation
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Transformations.RegisterAsync(new DataTransformation
         {
             Id = transformation.Id,
             InputSql = sql,
@@ -572,7 +605,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         var orders = await CreateOrdersAsync();
         var sales = Sales(orders);
 
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.RegisterAsync(new DataTransformation
+        var refusal = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Transformations.RegisterAsync(new DataTransformation
         {
             Id = sales.Id,
             InputSql = $"SELECT order_id, customer, amount FROM {Dialect.Quote(orders.Table)}",
@@ -815,7 +848,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         var first = await Transformations.PreviewRowsAsync(sql, 1);
         var all = await Transformations.PreviewRowsAsync(sql, 10);
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+        var refusal = await Assert.ThrowsAnyAsync<InvalidOperationException>(
             () => Transformations.PreviewRowsAsync($"SELECT order_id FROM {Dialect.Quote(orders.Table)}", 10));
 
         // The first rows, and how many there are in all.

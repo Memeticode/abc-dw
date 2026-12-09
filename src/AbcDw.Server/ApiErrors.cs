@@ -47,6 +47,13 @@ internal static class ApiErrors
         // The database lacks something of AbcDw's own, which is created where the database is set up.
         DatabaseNotSetUpException notSetUp => NotSetUp(notSetUp),
 
+        // The database cannot read SQL that was written by hand, and the place of the fault is told with the reason.
+        SqlStatementException { Position: { } position, Length: { } length } statement => Results.Problem(
+            statusCode: StatusCodes.Status409Conflict,
+            title: "The SQL is not valid",
+            detail: statement.Message,
+            extensions: new Dictionary<string, object?> { ["position"] = position, ["length"] = length }),
+
         // A batch was undone. The reason is the failure of one of its commands.
         SqlBatchException batch => Conflict(batch.Failure.Reason),
 

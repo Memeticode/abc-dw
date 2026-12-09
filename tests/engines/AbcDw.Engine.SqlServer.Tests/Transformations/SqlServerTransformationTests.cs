@@ -82,7 +82,7 @@ public sealed class SqlServerTransformationTests(SqlServerFixture sqlServer)
         var name = SqlEngineFixture.Unique("loose");
         await sqlServer.ExecuteAsync($"CREATE TABLE dbo.[{name}] (order_id bigint NOT NULL PRIMARY KEY)");
 
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+        var refusal = await Assert.ThrowsAnyAsync<InvalidOperationException>(
             () => Transformations.InspectAsync($"SELECT order_id FROM {name}"));
 
         Assert.StartsWith($"The input reads dbo.{name}, which is not a registered dataset", refusal.Message);
@@ -99,7 +99,7 @@ public sealed class SqlServerTransformationTests(SqlServerFixture sqlServer)
             CREATE SYNONYM [{schema}].[orders] FOR [{dataset.Schema}].[{dataset.Name}];
             """);
 
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+        var refusal = await Assert.ThrowsAnyAsync<InvalidOperationException>(
             () => Transformations.InspectAsync($"SELECT order_id FROM [{schema}].[orders]"));
 
         Assert.StartsWith($"The input reads {schema}.orders, which is not a registered dataset", refusal.Message);

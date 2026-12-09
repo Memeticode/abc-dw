@@ -99,11 +99,20 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         var preview = await ReadAsync(
             await Client.PostAsJsonAsync("/api/transformations?preview=true", Sales(id, dataset)), HttpStatusCode.OK);
         var missing = await Client.GetAsync($"/api/transformations/{id}");
+        var faultySql = $"SELECT order_id, no_such_column FROM {dataset}";
+        var faulty = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations/inspect", new { sql = faultySql }), HttpStatusCode.Conflict);
         var created = await ReadAsync(
             await Client.PostAsJsonAsync("/api/transformations", Sales(id, dataset, name: "Sales")), HttpStatusCode.Created);
         var read = await ReadAsync(await Client.GetAsync($"/api/transformations/{id}"), HttpStatusCode.OK);
         var list = await ReadAsync(await Client.GetAsync("/api/transformations"), HttpStatusCode.OK);
         var twice = await Client.PostAsJsonAsync("/api/transformations", Sales(id, dataset));
+
+        // SQL the database cannot read is answered with the place of the fault, to mark it where it was written.
+        Assert.Equal(
+            "no_such_column",
+            faultySql.Substring(faulty["position"]!.GetValue<int>(), faulty["length"]!.GetValue<int>()));
+        Assert.StartsWith("The query is not valid: ", faulty["detail"]!.GetValue<string>());
 
         Assert.Equal(["order_id", "amount"], inspection["columns"]!.AsArray().Select(column => column!["name"]!.GetValue<string>()));
         var reads = Assert.Single(inspection["reads"]!.AsArray())!;

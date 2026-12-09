@@ -159,7 +159,8 @@ public sealed partial class PostgresSqlDbController
         // Asking for the result's shape only: the statement is planned but returns no rows. It
         // is sent as it is, so text that holds more than one statement is refused by
         // PostgreSQL and no part of it is run.
-        var probe = $"SELECT * FROM (\n{sql.Trim().TrimEnd(';')}\n) AS abcdw_query LIMIT 0";
+        const string opening = "SELECT * FROM (\n";
+        var probe = $"{opening}{sql.Trim().TrimEnd(';')}\n) AS abcdw_query LIMIT 0";
         await using var connection = BatchConnection is null
             ? await _dataSource.OpenConnectionAsync(cancellationToken)
             : null;
@@ -192,7 +193,23 @@ public sealed partial class PostgresSqlDbController
         }
         catch (PostgresException e)
         {
-            throw new InvalidOperationException($"The query is not valid: {e.MessageText}", e);
+            var message = $"The query is not valid: {e.MessageText}";
+            if (e.Position < 1)
+            {
+                throw SqlStatementException.Near(message, sql, null, e.MessageText, e);
+            }
+
+            // PostgreSQL counts in characters from one, and in what it was sent: the statement
+            // without the blanks before it, after the opening of the probe. A .NET string counts
+            // a character outside the basic plane as two.
+            var inProbe = 0;
+            for (var character = 1; character < e.Position && inProbe < probe.Length; character++)
+            {
+                inProbe += char.IsHighSurrogate(probe[inProbe]) ? 2 : 1;
+            }
+
+            var blanksBefore = sql.Length - sql.TrimStart().Length;
+            throw SqlStatementException.At(message, sql, inProbe - opening.Length + blanksBefore, e);
         }
     }
 }
