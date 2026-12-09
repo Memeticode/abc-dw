@@ -805,6 +805,87 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Null(await Transformations.GetAsync(activity.Id));
     }
 
+    // Rows
+
+    [Fact]
+    public async Task TheRowsOfSqlAreLookedAtWithoutAnythingBeingKept()
+    {
+        var orders = await CreateOrdersAsync();
+        var sql = $"SELECT order_id, UPPER(customer) AS customer FROM {Dialect.Quote(orders.Dataset)} WHERE order_id <> 2";
+
+        var first = await Transformations.PreviewRowsAsync(sql, 1);
+        var all = await Transformations.PreviewRowsAsync(sql, 10);
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Transformations.PreviewRowsAsync($"SELECT order_id FROM {Dialect.Quote(orders.Table)}", 10));
+
+        // The first rows, and how many there are in all.
+        Assert.Single(first.Rows);
+        Assert.Equal(2, first.TotalRowCount);
+        Assert.Equal(["order_id", "customer"], ColumnNames(all.Columns));
+        Assert.Equal(
+            new object?[][] { [1L, "ACME"], [3L, "ACME"] }, all.Rows.Select(row => row.ToArray()).OrderBy(row => (long)row[0]!).ToArray());
+
+        // SQL that cannot be an input is not run.
+        Assert.StartsWith($"The input reads {Label(orders.Table)}, which is not a registered dataset", refusal.Message);
+        var relations = await Controller.QueryAsync(new GetRelationsQuery());
+        Assert.DoesNotContain(relations, relation => relation.Name.Name.StartsWith("v_inspect_", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WhatAnInputMayReadIsListedWithItsColumns()
+    {
+        var (orders, sales) = await RegisterSalesAsync();
+        var regions = new ReferenceData
+        {
+            Id = Unique("region"),
+            Columns = [Column("customer", SqlDataKind.String, isNullable: false, maxLength: 40), Column("region", SqlDataKind.String, maxLength: 20)],
+            KeyColumns = [new("customer")],
+        };
+        await new ReferenceDataController(Controller).CreateAsync(regions);
+
+        var readable = await Transformations.GetReadableAsync();
+
+        // Others share the database, so only what was made here is looked for.
+        IReadOnlyList<string> ColumnsOf(SqlObjectName relation) =>
+            ColumnNames(Assert.Single(readable, each => each.Dependency.Relation == relation).Columns);
+        Assert.Equal(["order_id", "customer", "amount", "ordered_on"], ColumnsOf(orders.Dataset));
+        Assert.Equal(["order_id", "customer", "amount"], ColumnsOf(DataTransformationInternalDefinition.OutputTableOf(sales.Id)));
+        Assert.Equal(["customer", "region"], ColumnsOf(regions.Table));
+        Assert.Contains("region", ColumnsOf(regions.AuditTable));
+        Assert.Equal(
+            DataTransformationDependencyKind.SourceDataset,
+            readable.Single(each => each.Dependency.Relation == orders.Dataset).Dependency.Kind);
+
+        // What stands behind a dataset, and the views and procedures of a transformation, cannot be read.
+        Assert.DoesNotContain(readable, each => each.Dependency.Relation == orders.Table);
+        Assert.DoesNotContain(readable, each => each.Dependency.Relation.Schema == DataTransformationInternalDefinition.InputSchema);
+        Assert.Equal(
+            readable.Select(each => Label(each.Dependency.Relation)).Order(StringComparer.Ordinal),
+            readable.Select(each => Label(each.Dependency.Relation)));
+    }
+
+    [Fact]
+    public async Task TheRowsOfATransformationAreReadAPageAtATimeInTheOrderOfItsId()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        var empty = await Transformations.GetRowsAsync(sales.Id, 10);
+        await LoadAsync(sales);
+
+        var page = await Transformations.GetRowsAsync(sales.Id, 2, 1);
+        var sorted = await Transformations.GetRowsAsync(sales.Id, 10, sorts: [new SqlSort(new("customer"), Descending: true)]);
+        var unknownColumn = await Assert.ThrowsAsync<ArgumentException>(
+            () => Transformations.GetRowsAsync(sales.Id, 10, sorts: [new SqlSort(new("nothing"))]));
+        var unknown = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.GetRowsAsync(Unique("missing"), 10));
+
+        Assert.Equal(0, empty.TotalRowCount);
+        Assert.Equal(["order_id", "customer", "amount"], ColumnNames(page.Columns));
+        Assert.Equal(3, page.TotalRowCount);
+        Assert.Equal(new long[] { 2, 3 }, page.Rows.Select(row => (long)row[0]!));
+        Assert.Equal("globex", sorted.Rows[0][1]);
+        Assert.Equal($"Transformation '{sales.Id}' has no column named 'nothing'.", unknownColumn.Message);
+        Assert.EndsWith("is not registered.", unknown.Message);
+    }
+
     // Changing
 
     private async Task<long> RevisionsOfAsync(string id) => (await Controller.QueryAsync(

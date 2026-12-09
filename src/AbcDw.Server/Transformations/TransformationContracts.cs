@@ -26,6 +26,18 @@ public sealed record TransformationReadDto(
         new(read.Kind, read.Id, read.SourceId, RelationNameDto.From(read.Relation));
 }
 
+/// <summary>Something an input may read, with the columns it has: what is offered while SQL is written.</summary>
+public sealed record TransformationReadableDto(
+    DataTransformationDependencyKind Kind, string Id, string? SourceId, RelationNameDto Relation, IReadOnlyList<ColumnDto> Columns)
+{
+    public static TransformationReadableDto From(DataTransformationReadable readable) => new(
+        readable.Dependency.Kind,
+        readable.Dependency.Id,
+        readable.Dependency.SourceId,
+        RelationNameDto.From(readable.Dependency.Relation),
+        readable.Columns.Select(ColumnDto.From).ToArray());
+}
+
 /// <summary>A definition to register, or what a registered one is to become. The ID of a change is the one in the path.</summary>
 public sealed record TransformationRequest(
     string? Id,

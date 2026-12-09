@@ -237,6 +237,11 @@ public enum DataTransformationLoadStrategy
 public sealed record DataTransformationInspection(
     IReadOnlyList<SqlColumn> Columns, IReadOnlyList<DataTransformationDependency> Dependencies);
 
+/// <summary>Something the input of a transformation may read, with the columns it has.</summary>
+/// <param name="Dependency">What it is and the relation an input names to read it.</param>
+/// <param name="Columns">Its columns, in order.</param>
+public sealed record DataTransformationReadable(DataTransformationDependency Dependency, IReadOnlyList<SqlColumn> Columns);
+
 /// <summary>A registered transformation as it is listed: what it is called, without its SQL and its columns.</summary>
 /// <param name="Id">The transformation's ID.</param>
 /// <param name="Name">What it is called where it is shown to people, when that is not its ID.</param>

@@ -208,6 +208,146 @@ public sealed class DataTransformationController(ISqlDbController sql)
         return new DataTransformationInspection(columns, dependencies);
     }
 
+    /// <summary>
+    /// Everything the input of a transformation may read, with the columns of each, in name
+    /// order: the registered datasets, the references with the tables that record their
+    /// changes, and the tables of the registered transformations.
+    /// </summary>
+    /// <remarks>
+    /// The columns of a dataset and of a transformation are the registered ones, and those of
+    /// a reference are read from its table. So this is what <see cref="InspectAsync"/> lets an
+    /// input read, as far as the registry knows it: a dataset whose view is gone is still
+    /// listed. It is meant for offering names while SQL is written, and decides nothing.
+    /// </remarks>
+    /// <exception cref="DatabaseNotSetUpException">The tables that record the transformations and datasets do not exist.</exception>
+    public async Task<IReadOnlyList<DataTransformationReadable>> GetReadableAsync(
+        SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await RequireRegistryAsync(context, cancellationToken);
+        await AbcDwDatabase.RequireTablesAsync(sql, [DataSourceRegistry.DatasetColumns], context, cancellationToken);
+        var readable = new List<(SqlObjectName Relation, IReadOnlyList<SqlColumn> Columns)>();
+
+        var datasetColumns = (await ReadAllAsync(
+                DataSourceRegistry.DatasetColumns, [], DataSourceRegistry.ColumnOrder, context, cancellationToken))
+            .ToLookup(DataSourceRegistry.DatasetOf);
+        foreach (var row in await ReadAllAsync(DataSourceRegistry.Datasets, [], [], context, cancellationToken))
+        {
+            var dataset = DataSourceRegistry.ToDataset(row, datasetColumns[DataSourceRegistry.KeyOf(row)]);
+            readable.Add((dataset.Relation, dataset.Columns.Select(column => column.Column).ToArray()));
+        }
+
+        // A reference is whatever tables its schema holds, so those are asked of the database.
+        foreach (var name in await sql.QueryAsync(new GetTablesQuery(ReferenceData.Schema), context, cancellationToken))
+        {
+            if (await sql.QueryAsync(new GetTableQuery(name), context, cancellationToken) is { } table)
+            {
+                readable.Add((name, table.Columns));
+            }
+        }
+
+        var columns = (await ReadAllAsync(
+                DataTransformationRegistry.Columns, [], DataTransformationRegistry.ColumnOrder, context, cancellationToken))
+            .ToLookup(DataTransformationRegistry.TransformationOf, DataTransformationRegistry.ToColumn);
+        foreach (var row in await ReadAllAsync(DataTransformationRegistry.Transformations, [], [], context, cancellationToken))
+        {
+            var id = DataTransformationRegistry.ToSummary(row).Id;
+            readable.Add((DataTransformationInternalDefinition.OutputTableOf(id), columns[id].ToArray()));
+        }
+
+        return readable
+            .OrderBy(each => each.Relation.Schema, StringComparer.Ordinal)
+            .ThenBy(each => each.Relation.Name, StringComparer.Ordinal)
+            .Select(each => new DataTransformationReadable(DataTransformationDependency.Of(each.Relation)!, each.Columns))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Reads a page of the rows the table of a registered transformation holds: what was
+    /// published when it was last refreshed.
+    /// </summary>
+    /// <param name="id">The transformation.</param>
+    /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
+    /// <param name="offset">How many rows to skip before the first one returned.</param>
+    /// <param name="sorts">The order of the rows. When none is given, the order of the ID.</param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="ArgumentException">A column to sort by is not one of the transformation's.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The transformation is not registered, or its table is gone or no longer has the
+    /// registered columns.
+    /// </exception>
+    public async Task<SqlRowSet> GetRowsAsync(
+        string id,
+        int limit,
+        int offset = 0,
+        IReadOnlyList<SqlSort>? sorts = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        var transformation = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        foreach (var sort in sorts ?? [])
+        {
+            SqlRowRules.CheckSort(
+                transformation.Columns.FirstOrDefault(column => column.Name == sort.Column)
+                ?? throw new ArgumentException($"Transformation '{id}' has no column named '{sort.Column.Name}'."));
+        }
+
+        var query = new GetRowsQuery(DataTransformationInternalDefinition.OutputTableOf(id), limit, offset)
+        {
+            Columns = transformation.Columns.Select(column => column.Name).ToArray(),
+            Sorts = sorts is { Count: > 0 } ? sorts : transformation.IdColumns.Select(column => new SqlSort(column)).ToArray(),
+        };
+        try
+        {
+            return await sql.QueryAsync(query, context, cancellationToken);
+        }
+        catch (Exception unreadable) when (unreadable is ArgumentException or DbException)
+        {
+            throw new InvalidOperationException($"The rows of transformation '{id}' could not be read. {unreadable.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Runs a SELECT statement that could be the input of a transformation and returns the
+    /// first rows it returns, with how many it returns in all. Nothing is registered or kept.
+    /// </summary>
+    /// <param name="inputSql">One SELECT statement in the database engine's own SQL.</param>
+    /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
+    /// <param name="context">Who is asking and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The statement cannot be the input of a transformation, as <see cref="InspectAsync"/>
+    /// tells, or the database refused to run it.
+    /// </exception>
+    /// <exception cref="TimeoutException">The statement ran longer than a statement is given.</exception>
+    /// <remarks>
+    /// Only SQL that passes <see cref="InspectAsync"/> is run, so it is one statement that
+    /// reads nothing but registered datasets, references, and tables of transformations. It
+    /// is run as a view that is made in a transaction and undone with it, and the statement
+    /// does run: one that reads another server reads it now.
+    /// </remarks>
+    public async Task<SqlRowSet> PreviewRowsAsync(
+        string inputSql, int limit, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await InspectAsync(inputSql, context, cancellationToken);
+        var scratch = new SqlObjectName(DataTransformationInternalDefinition.InputSchema, $"v_inspect_{Guid.NewGuid():N}");
+        await using var batch = await sql.BeginBatchAsync(context, PreviewStatementTimeout, cancellationToken);
+        try
+        {
+            await batch.ExecuteAsync(
+                new CreateOrReplaceViewCommand(new SqlView { Name = scratch, Definition = inputSql.Trim() }), cancellationToken);
+            return await batch.QueryAsync(new GetRowsQuery(scratch, limit), cancellationToken);
+        }
+        catch (DbException refused)
+        {
+            throw new InvalidOperationException($"The rows of the SQL could not be read. {refused.Message}", refused);
+        }
+    }
+
+    /// <summary>How long the database is given to return the first rows of SQL that is being looked at.</summary>
+    public static TimeSpan PreviewStatementTimeout { get; } = TimeSpan.FromSeconds(30);
+
     // Registering and removing
 
     /// <summary>

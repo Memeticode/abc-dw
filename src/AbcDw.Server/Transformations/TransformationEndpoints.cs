@@ -9,10 +9,13 @@ namespace AbcDw.Server;
 /// <list type="table">
 /// <item><term>GET /transformations</term><description>Lists the transformations, each with what its table holds and its latest execution.</description></item>
 /// <item><term>POST /transformations/inspect</term><description>Says what a SELECT statement returns and reads, without registering anything.</description></item>
+/// <item><term>POST /transformations/inspect/rows</term><description>Runs such a statement and answers with the first rows it returns, <c>limit</c> of them (50 unless given), and how many it returns in all.</description></item>
+/// <item><term>GET /transformations/inspect/readable</term><description>Lists everything such a statement may read, each with its columns: what is offered while SQL is written.</description></item>
 /// <item><term>POST /transformations</term><description>Registers a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /transformations/{id}</term><description>Reads a transformation: its definition, what it reads, what reads it, how it stands, and what no longer agrees with the database.</description></item>
 /// <item><term>PUT /transformations/{id}</term><description>Changes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>GET /transformations/{id}/rows</term><description>Reads a page of the rows its table holds, with <c>limit</c>, <c>offset</c>, and <c>sort</c> as for a dataset's rows.</description></item>
 /// <item><term>GET /transformations/{id}/executions</term><description>Reads a page of its executions, the newest first, with <c>limit</c> (50 unless given) and <c>offset</c>.</description></item>
 /// <item><term>GET /refreshes</term><description>Reads a page of the refresh runs, the newest first, with <c>limit</c> and <c>offset</c>.</description></item>
 /// <item><term>POST /refreshes</term><description>Starts a refresh run and answers 202 with the run as it was recorded. The run goes on in the host.</description></item>
@@ -34,10 +37,13 @@ internal static class TransformationEndpoints
         var transformations = api.MapGroup("/transformations");
         transformations.MapGet("/", ListAsync);
         transformations.MapPost("/inspect", InspectAsync);
+        transformations.MapPost("/inspect/rows", PreviewRowsAsync);
+        transformations.MapGet("/inspect/readable", ListReadableAsync);
         transformations.MapPost("/", RegisterAsync);
         transformations.MapGet("/{id}", GetAsync);
         transformations.MapPut("/{id}", ChangeAsync);
         transformations.MapDelete("/{id}", RemoveAsync);
+        transformations.MapGet("/{id}/rows", GetRowsAsync);
         transformations.MapGet("/{id}/executions", ListExecutionsAsync);
 
         var refreshes = api.MapGroup("/refreshes");
@@ -73,6 +79,34 @@ internal static class TransformationEndpoints
         InspectTransformationRequest request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
         Results.Ok(TransformationInspectionDto.From(await new DataTransformationController(sql).InspectAsync(
             request.Sql ?? "", ApiUser.Context(http), cancellationToken)));
+
+    private static async Task<IResult> ListReadableAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
+        Results.Ok((await new DataTransformationController(sql).GetReadableAsync(ApiUser.Context(http), cancellationToken))
+            .Select(TransformationReadableDto.From)
+            .ToArray());
+
+    private static async Task<IResult> PreviewRowsAsync(
+        InspectTransformationRequest request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var (limit, _) = RowRequests.ReadPage(http.Request);
+        return Results.Ok(RowSetDto.From(await new DataTransformationController(sql).PreviewRowsAsync(
+            request.Sql ?? "", limit, ApiUser.Context(http), cancellationToken)));
+    }
+
+    private static async Task<IResult> GetRowsAsync(
+        string id, string? sort, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http);
+        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchTransformation(id);
+        }
+
+        var (limit, offset) = RowRequests.ReadPage(http.Request);
+        return Results.Ok(RowSetDto.From(await transformations.GetRowsAsync(
+            id, limit, offset, RowRequests.ReadSorts(sort), context, cancellationToken)));
+    }
 
     private static async Task<IResult> RegisterAsync(
         TransformationRequest request,

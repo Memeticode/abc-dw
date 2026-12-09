@@ -151,6 +151,24 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(1, history["totalCount"]!.GetValue<long>());
         Assert.Equal(runId, Assert.Single(runs["items"]!.AsArray())!["id"]!.GetValue<string>());
 
+        // The rows that were published, a page at a time, and the rows SQL would return.
+        var rows = await ReadAsync(await Client.GetAsync($"/api/transformations/{id}/rows?limit=2&sort=-order_id"), HttpStatusCode.OK);
+        Assert.Equal(3, rows["totalRowCount"]!.GetValue<long>());
+        Assert.Equal(["3", "2"], rows["rows"]!.AsArray().Select(row => row![0]!.ToString()));
+        var looked = await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/transformations/inspect/rows?limit=1", new { sql = $"SELECT customer FROM warehouse.{id} WHERE order_id = 2" }),
+            HttpStatusCode.OK);
+        Assert.Equal("globex", looked["rows"]![0]![0]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/transformations/{Unique("missing")}/rows")).StatusCode);
+
+        // What SQL may read, as it is offered while SQL is written: the transformation's table is among it.
+        var readable = await ReadAsync(await Client.GetAsync("/api/transformations/inspect/readable"), HttpStatusCode.OK);
+        var own = Assert.Single(readable.AsArray(), each => each!["relation"]!["name"]!.GetValue<string>() == id)!;
+        Assert.Equal(("Transformation", "warehouse"), (own["kind"]!.GetValue<string>(), own["relation"]!["schema"]!.GetValue<string>()));
+        Assert.Equal(["order_id", "customer", "amount"], own["columns"]!.AsArray().Select(column => column!["name"]!.GetValue<string>()));
+        Assert.Contains(readable.AsArray(), each => each!["kind"]!.GetValue<string>() == "SourceDataset");
+
         // A run that does not exist, and one that cannot start.
         Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/refreshes/{Guid.NewGuid()}")).StatusCode);
         var unknown = await ReadAsync(

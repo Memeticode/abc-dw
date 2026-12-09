@@ -1922,3 +1922,144 @@ textarea:disabled {
     --list-width: 200px;
   }
 }
+
+/* Data Transformation */
+
+/* A transformation in the list, with how its latest refresh ended beside its ID. */
+.pane-list a.transformation-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pane-list a.transformation-item .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* What to refresh and how, with the button that starts it. */
+.refresh-controls {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.refresh-options {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.refresh-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* The SQL of a transformation, as it is registered and as it is typed. */
+.sql-text {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+/* The SQL box. Its own look is set where it is made; the colours of the SQL are set here, for both looks. */
+.sql-editor {
+  --sql-keyword: #3b5bdb;
+  --sql-string: #a3401a;
+  --sql-number: #0b7285;
+  --sql-comment: #6b7480;
+  --sql-type: #7a3fb0;
+  --sql-operator: #5b6471;
+  --sql-active-line: rgb(59 91 219 / 0.06);
+  --sql-selection: rgb(59 91 219 / 0.22);
+  width: 100%;
+}
+
+/* What stands in for the box while it is fetched: as tall as the empty box, so the form does not jump. */
+.sql-editor-loading {
+  min-height: 184px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  .sql-editor {
+    --sql-keyword: #8ba0ff;
+    --sql-string: #f0a070;
+    --sql-number: #66d1e0;
+    --sql-comment: #8a94a1;
+    --sql-type: #c9a0f5;
+    --sql-operator: #9aa4b1;
+    --sql-active-line: rgb(139 160 255 / 0.08);
+    --sql-selection: rgb(139 160 255 / 0.3);
+  }
+}
+
+.editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+/* What a transformation reads and what reads it, side by side. */
+.two-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+/* Why an execution did not succeed: long text that wraps inside its cell. */
+td.reason {
+  max-width: 420px;
+  white-space: normal;
+}
+
+/* The way to the refresh runs, above the transformations in their list. */
+.list-pane .runs-link {
+  display: block;
+  margin: 0 8px 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.list-pane .runs-link:hover,
+.list-pane .runs-link.active {
+  background: var(--accent-soft, rgba(59, 91, 219, 0.1));
+}
+
+/* The columns of a transformation as they are decided on: a size to type and two boxes to tick. */
+.column-settings {
+  width: 100%;
+}
+
+.column-settings td {
+  vertical-align: middle;
+}
+
+.column-settings .size-field {
+  width: 120px;
+}
+
+.column-settings .size-pair input {
+  width: 64px;
+}
+
+/* The first rows SQL returns, under the columns it was looked at for. */
+.preview-rows {
+  max-height: 320px;
+  overflow: auto;
+}

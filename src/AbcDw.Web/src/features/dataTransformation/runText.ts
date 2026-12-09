@@ -1,19 +1,4 @@
-import type { RefreshStatus } from '../../api/transformations'
-
-const classOf: Record<RefreshStatus, string> = {
-  Pending: '',
-  Running: 'event-updated',
-  Succeeded: 'ok',
-  Failed: 'danger',
-  Skipped: 'warn',
-  Cancelled: 'warn',
-  Interrupted: 'danger',
-}
-
-/** How a run or an execution stands, as a badge. */
-export function StatusBadge({ status }: { status: RefreshStatus }) {
-  return <span className={`badge ${classOf[status]}`}>{status}</span>
-}
+// How moments, durations, and what a run was asked for are put in words.
 
 /** A moment as the user's clock shows it, or a dash for one that has not come. */
 export function when(moment: string | null): string {

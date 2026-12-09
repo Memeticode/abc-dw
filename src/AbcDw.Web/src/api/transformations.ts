@@ -1,7 +1,8 @@
 import { api } from './client'
 import type { DataKind } from './dataKinds'
-import type { RelationName } from './dataSources'
+import type { RelationName, RowsPageRequest } from './dataSources'
 import type { Preview } from './preview'
+import type { RowSet } from './references'
 
 // The transformation and refresh endpoints of the API, with the shapes they take and return.
 
@@ -22,6 +23,11 @@ export interface TransformationRead {
   /** The data source of a dataset. Null for the other kinds. */
   sourceId: string | null
   relation: RelationName
+}
+
+/** Something an input may read, with the columns it has. */
+export interface TransformationReadable extends TransformationRead {
+  columns: TransformationColumn[]
 }
 
 /** What the database says a SELECT statement returns and reads. */
@@ -123,6 +129,23 @@ const path = (id: string) => `/transformations/${encodeURIComponent(id)}`
 export const listTransformations = () => api.get<TransformationSummary[]>('/transformations')
 export const getTransformation = (id: string) => api.get<Transformation>(path(id))
 export const inspectSql = (sql: string) => api.post<TransformationInspection>('/transformations/inspect', { sql })
+/** Everything a SELECT statement may read, each with its columns, to offer while SQL is written. */
+export const getReadable = () => api.get<TransformationReadable[]>('/transformations/inspect/readable')
+
+/** The first rows a SELECT statement returns, and how many it returns in all. The statement is run for them. */
+export const previewSqlRows = (sql: string, limit: number) =>
+  api.post<RowSet>(`/transformations/inspect/rows?limit=${limit}`, { sql })
+
+/** A page of the rows the table of a transformation holds. */
+export function getTransformationRows(id: string, request: RowsPageRequest) {
+  const query = new URLSearchParams({ limit: String(request.limit), offset: String(request.offset) })
+  if (request.sort) {
+    query.set('sort', `${request.sort.descending ? '-' : ''}${request.sort.column}`)
+  }
+
+  return api.get<RowSet>(`${path(id)}/rows?${query}`)
+}
+
 export const registerTransformation = (draft: TransformationDraft) => api.post<Transformation>('/transformations', draft)
 export const previewRegisterTransformation = (draft: TransformationDraft) =>
   api.post<Preview>('/transformations?preview=true', draft)
@@ -150,6 +173,8 @@ export const isUnderWay = (status: RefreshStatus) => status === 'Running' || sta
 export const transformationKeys = {
   all: ['transformations'] as const,
   one: (id: string) => ['transformations', id] as const,
+  readable: ['transformations', 'inspect', 'readable'] as const,
+  rows: (id: string, request: RowsPageRequest) => ['transformations', id, 'rows', request] as const,
   executions: (id: string, limit: number, offset: number) => ['transformations', id, 'executions', limit, offset] as const,
   runs: ['refreshes'] as const,
   runPage: (limit: number, offset: number) => ['refreshes', 'page', limit, offset] as const,

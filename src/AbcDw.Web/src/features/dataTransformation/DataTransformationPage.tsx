@@ -1,26 +1,34 @@
-import { PlannedFeature } from '../../shell/PlannedFeature'
+import { useQuery } from '@tanstack/react-query'
+import { Outlet } from 'react-router'
+import { isNotSetUp } from '../../api/client'
+import { listTransformations, transformationKeys } from '../../api/transformations'
+import { Split } from '../../components/Split'
+import { DatabaseNotSetUp } from '../../shell/DatabaseNotSetUp'
+import { FeatureHeader } from '../../shell/FeatureHeader'
+import { TransformationList } from './TransformationList'
 
-/** The Data Transformation feature: the views that shape the warehouse's tables, and their refreshes. */
+/**
+ * The Data Transformation feature: the transformations on the left, and on the right the
+ * one that is open, the form that defines one, or the refresh runs. Until the database has
+ * the tables that record transformations, the page says so in their place.
+ */
 export function DataTransformationPage() {
+  // The list reads the same answer. Here it only tells whether there is anything to show.
+  const transformations = useQuery({ queryKey: transformationKeys.all, queryFn: listTransformations })
+
   return (
-    <PlannedFeature
-      title="Data Transformation"
-      summary="The SQL views that shape imported data into warehouse tables, and the refreshes that keep those tables up to date."
-      parts={[
-        {
-          title: 'Transformations',
-          description:
-            "The input views, written in the engine's own SQL, and the warehouse table each one is materialized into.",
-        },
-        {
-          title: 'Dependencies',
-          description: 'Which transformations read which, and so the order they are refreshed in.',
-        },
-        {
-          title: 'Refreshes',
-          description: 'When each table was last refreshed, and what failed.',
-        },
-      ]}
-    />
+    <div className="feature">
+      <FeatureHeader
+        title="Data Transformation"
+        summary="The SQL that shapes what the sources hold into tables of the warehouse, and the refreshes that bring those tables up to date."
+      />
+      {isNotSetUp(transformations.error) ? (
+        <DatabaseNotSetUp error={transformations.error} />
+      ) : (
+        <Split list={<TransformationList />}>
+          <Outlet />
+        </Split>
+      )}
+    </div>
   )
 }

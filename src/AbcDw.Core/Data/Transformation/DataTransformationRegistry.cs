@@ -330,7 +330,8 @@ internal static class DataTransformationRegistry
         Enum.Parse<DataTransformationDependencyKind>(row.Text(Kind)),
         new SqlObjectName(row.Text(RelationSchema), row.Text(RelationName)));
 
-    private static SqlColumn ToColumn(RegistryRow row) => new()
+    /// <summary>The column a row of the column table records.</summary>
+    public static SqlColumn ToColumn(RegistryRow row) => new()
     {
         Name = new SqlColumnName(row.Text(Name)),
         DataKind = Enum.Parse<SqlDataKind>(row.Text(DataKind)),
