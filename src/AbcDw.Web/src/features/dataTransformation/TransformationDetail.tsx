@@ -20,14 +20,16 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { Pager } from '../../components/Pager'
 import { TrashIcon } from '../../components/icons'
 import { PagedRows } from '../dataSources/PagedRows'
+import { pathOf, readPath } from './paths'
 import { RefreshControls } from './RefreshControls'
 import { StatusBadge } from './StatusBadge'
 import { took, when } from './runText'
+import { TransformationDependencies } from './TransformationDependencies'
 
 const tabs = [
   { id: 'definition', label: 'Definition' },
-  { id: 'rows', label: 'Rows' },
-  { id: 'history', label: 'Refreshes' },
+  { id: 'dependencies', label: 'Dependencies' },
+  { id: 'refreshes', label: 'Refreshes' },
 ] as const
 
 /** The transformation the address names. Opening another one starts this view afresh. */
@@ -64,20 +66,12 @@ function Detail({ id }: { id: string }) {
   return <Loaded transformation={transformation.data} />
 }
 
-const pathOf = (id: string) => `/data-transformation/transformations/${encodeURIComponent(id)}`
-
 /** Something an input reads, with the way to where it can be looked at. */
 function ReadLink({ read }: { read: TransformationRead }) {
-  const to =
-    read.kind === 'SourceDataset'
-      ? `/data-sources/sources/${encodeURIComponent(read.sourceId ?? '')}/datasets/${encodeURIComponent(read.id)}`
-      : read.kind === 'Reference'
-        ? `/reference-data/${encodeURIComponent(read.id)}`
-        : pathOf(read.id)
   return (
     <li>
       {read.kind === 'SourceDataset' ? 'Dataset' : read.kind}{' '}
-      <Link className="mono" to={to}>
+      <Link className="mono" to={read.kind === 'Transformation' ? pathOf(read.id) : readPath(read)}>
         {relationText(read.relation)}
       </Link>
     </li>
@@ -210,55 +204,39 @@ function Loaded({ transformation }: { transformation: Transformation }) {
             </table>
           </div>
 
-          <div className="two-lists">
-            <div>
-              <h3>Reads</h3>
-              {transformation.reads.length === 0 ? (
-                <p className="muted">Nothing that is registered.</p>
-              ) : (
-                <ul>
-                  {transformation.reads.map((read) => (
-                    <ReadLink key={relationText(read.relation)} read={read} />
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div>
-              <h3>Read by</h3>
-              {transformation.readBy.length === 0 ? (
-                <p className="muted">No other transformation.</p>
-              ) : (
-                <ul>
-                  {transformation.readBy.map((reader) => (
-                    <li key={reader}>
-                      Transformation{' '}
-                      <Link className="mono" to={pathOf(reader)}>
-                        {reader}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+          <div>
+            <h3>Reads</h3>
+            {transformation.reads.length === 0 ? (
+              <p className="muted">Nothing that is registered.</p>
+            ) : (
+              <ul>
+                {transformation.reads.map((read) => (
+                  <ReadLink key={relationText(read.relation)} read={read} />
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <h3>Rows</h3>
+          <div className="panel definition-rows">
+            <PagedRows
+              keyOf={(request) => transformationKeys.rows(id, request)}
+              read={(request) => getTransformationRows(id, request)}
+              empty={
+                <p className="muted pad">
+                  {publication === null
+                    ? 'Its table holds no rows: it has not been refreshed yet.'
+                    : 'Its table holds no rows: its input returned none when it was last refreshed.'}
+                </p>
+              }
+            />
           </div>
         </div>
       )}
 
-      {tab === 'rows' && (
-        <PagedRows
-          keyOf={(request) => transformationKeys.rows(id, request)}
-          read={(request) => getTransformationRows(id, request)}
-          empty={
-            <EmptyState title="Its table holds no rows">
-              {publication === null
-                ? 'It has not been refreshed yet.'
-                : 'Its input returned none when it was last refreshed.'}
-            </EmptyState>
-          }
-        />
-      )}
+      {tab === 'dependencies' && <TransformationDependencies transformation={transformation} />}
 
-      {tab === 'history' && <History id={id} />}
+      {tab === 'refreshes' && <Refreshes id={id} />}
 
       {removing && (
         <ConfirmChangeDialog
@@ -287,7 +265,7 @@ function Loaded({ transformation }: { transformation: Transformation }) {
 }
 
 /** What refreshing the transformation did, the newest first. */
-function History({ id }: { id: string }) {
+function Refreshes({ id }: { id: string }) {
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(25)
   const executions = useQuery({

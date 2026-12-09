@@ -30,6 +30,15 @@ export interface TransformationReadable extends TransformationRead {
   columns: TransformationColumn[]
 }
 
+/**
+ * A transformation with the chains it is part of: itself first, then everything it is built
+ * on, then every transformation built on it, and which of them reads which.
+ */
+export interface TransformationGraph {
+  nodes: TransformationRead[]
+  edges: { read: RelationName; reader: RelationName }[]
+}
+
 /** What the database says a SELECT statement returns and reads. */
 export interface TransformationInspection {
   columns: TransformationColumn[]
@@ -136,6 +145,10 @@ export const getReadable = () => api.get<TransformationReadable[]>('/transformat
 export const previewSqlRows = (sql: string, limit: number) =>
   api.post<RowSet>(`/transformations/inspect/rows?limit=${limit}`, { sql })
 
+/** The chains a transformation is part of, to draw as a graph. */
+export const getTransformationGraph = (id: string) =>
+  api.get<TransformationGraph>(`/transformations/${encodeURIComponent(id)}/graph`)
+
 /** A page of the rows the table of a transformation holds. */
 export function getTransformationRows(id: string, request: RowsPageRequest) {
   const query = new URLSearchParams({ limit: String(request.limit), offset: String(request.offset) })
@@ -174,6 +187,7 @@ export const transformationKeys = {
   all: ['transformations'] as const,
   one: (id: string) => ['transformations', id] as const,
   readable: ['transformations', 'inspect', 'readable'] as const,
+  graph: (id: string) => ['transformations', id, 'graph'] as const,
   rows: (id: string, request: RowsPageRequest) => ['transformations', id, 'rows', request] as const,
   executions: (id: string, limit: number, offset: number) => ['transformations', id, 'executions', limit, offset] as const,
   runs: ['refreshes'] as const,

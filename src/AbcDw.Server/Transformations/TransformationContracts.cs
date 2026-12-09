@@ -26,6 +26,57 @@ public sealed record TransformationReadDto(
         new(read.Kind, read.Id, read.SourceId, RelationNameDto.From(read.Relation));
 }
 
+/// <summary>
+/// A transformation with the chains it is part of: everything it is built on, however many
+/// transformations lie between, and every transformation that is built on it.
+/// </summary>
+/// <param name="Nodes">The transformation itself first, then what it is built on, the nearest first, then what is built on it.</param>
+/// <param name="Edges">Which of them reads which. What a transformation built on this one reads besides is left out.</param>
+public sealed record TransformationGraphDto(IReadOnlyList<TransformationReadDto> Nodes, IReadOnlyList<TransformationGraphEdgeDto> Edges)
+{
+    public static TransformationGraphDto From(DataTransformationGraph graph, string id)
+    {
+        static SqlObjectName TableOf(string transformation) => DataTransformationInternalDefinition.OutputTableOf(transformation);
+        static DataTransformationDependency NodeOf(string transformation) =>
+            new(DataTransformationDependencyKind.Transformation, TableOf(transformation));
+
+        var upstream = graph.GetUpstream(id, transitive: true);
+        var downstream = graph.GetDownstream(id, transitive: true);
+        var edges = new List<TransformationGraphEdgeDto>();
+
+        // Everything this transformation and those it is built on read.
+        var builtOn = upstream
+            .Where(read => read.Kind is DataTransformationDependencyKind.Transformation && graph.Contains(read.Id))
+            .Select(read => read.Id);
+        foreach (var reader in builtOn.Prepend(id))
+        {
+            edges.AddRange(graph.GetUpstream(reader).Select(read => TransformationGraphEdgeDto.From(read.Relation, TableOf(reader))));
+        }
+
+        // Of what the transformations built on this one read, only what is on the way back to it.
+        var onTheWay = downstream.Select(TableOf).Append(TableOf(id)).ToHashSet();
+        foreach (var reader in downstream)
+        {
+            edges.AddRange(graph.GetUpstream(reader)
+                .Where(read => onTheWay.Contains(read.Relation))
+                .Select(read => TransformationGraphEdgeDto.From(read.Relation, TableOf(reader))));
+        }
+
+        return new(
+            upstream.Prepend(NodeOf(id)).Concat(downstream.Select(NodeOf)).Select(TransformationReadDto.From).ToArray(),
+            edges);
+    }
+}
+
+/// <summary>One thing reading another.</summary>
+/// <param name="Read">The relation that is read.</param>
+/// <param name="Reader">The table of the transformation whose input reads it.</param>
+public sealed record TransformationGraphEdgeDto(RelationNameDto Read, RelationNameDto Reader)
+{
+    public static TransformationGraphEdgeDto From(SqlObjectName read, SqlObjectName reader) =>
+        new(RelationNameDto.From(read), RelationNameDto.From(reader));
+}
+
 /// <summary>Something an input may read, with the columns it has: what is offered while SQL is written.</summary>
 public sealed record TransformationReadableDto(
     DataTransformationDependencyKind Kind, string Id, string? SourceId, RelationNameDto Relation, IReadOnlyList<ColumnDto> Columns)

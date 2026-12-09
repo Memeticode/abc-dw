@@ -133,6 +133,43 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task TheChainsATransformationIsPartOfAreReadAsAGraph()
+    {
+        // The dataset is read by sales, sales by middle, and middle by top. Aside reads sales too.
+        var (sales, dataset) = await RegisterSalesAsync();
+        var (middle, top, aside) = (Unique("middle"), Unique("top"), Unique("aside"));
+        foreach (var (id, reads) in new[] { (middle, sales), (aside, sales), (top, middle) })
+        {
+            await ReadAsync(
+                await Client.PostAsJsonAsync("/api/transformations", Sales(id, $"warehouse.{reads}")), HttpStatusCode.Created);
+        }
+
+        var graph = await ReadAsync(await Client.GetAsync($"/api/transformations/{middle}/graph"), HttpStatusCode.OK);
+        var ofSales = await ReadAsync(await Client.GetAsync($"/api/transformations/{sales}/graph"), HttpStatusCode.OK);
+        var unknown = await Client.GetAsync($"/api/transformations/{Unique("missing")}/graph");
+
+        static string Name(JsonNode relation) => $"{relation["schema"]!.GetValue<string>()}.{relation["name"]!.GetValue<string>()}";
+        static string[] Nodes(JsonNode graph) => graph["nodes"]!.AsArray().Select(node => Name(node!["relation"]!)).ToArray();
+        static string[] Edges(JsonNode graph) => graph["edges"]!.AsArray()
+            .Select(edge => $"{Name(edge!["read"]!)} > {Name(edge["reader"]!)}")
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        // Itself, what it is built on with the nearest first, then what is built on it. Aside is on no chain of middle.
+        Assert.Equal([$"warehouse.{middle}", $"warehouse.{sales}", dataset, $"warehouse.{top}"], Nodes(graph));
+        Assert.Equal(
+            new[] { $"{dataset} > warehouse.{sales}", $"warehouse.{middle} > warehouse.{top}", $"warehouse.{sales} > warehouse.{middle}" }
+                .Order(StringComparer.Ordinal),
+            Edges(graph));
+        Assert.Equal("SourceDataset", graph["nodes"]![2]!["kind"]!.GetValue<string>());
+
+        // Of sales, everything is on a chain.
+        Assert.Equal(5, Nodes(ofSales).Length);
+        Assert.Equal(4, Edges(ofSales).Length);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
     public async Task ARefreshIsStartedAnsweredAtOnceAndBroughtToItsEndByTheHost()
     {
         var (id, _) = await RegisterSalesAsync();

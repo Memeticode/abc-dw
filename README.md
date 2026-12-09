@@ -239,6 +239,8 @@ The graph tells what a transformation is built on, directly or all the way up, a
 
 The graph does not look at the database. Whether a transformation still reads what was recorded is what comparing it with the database tells.
 
+On the Data Transformation page a transformation has three views. Definition shows its SQL, its columns, what it reads, and the rows its table holds. Dependencies draws the chains it is part of, which is everything it is built on and every transformation built on it, with an arrow from what is read to what reads it, and lists what it depends on and what depends on it one step away. A transformation there leads to its own dependencies, so a chain can be followed. Refreshes lists what refreshing it did. The API gives the chains at `GET /api/transformations/{id}/graph`.
+
 ### Refresh
 
 Refreshing is implemented in the core, on both engines, and in the API: one transformation, one with every transformation it reads, or all of them. The Data Transformation page starts refreshes, follows a run while it goes on, and can cancel it.

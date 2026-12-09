@@ -2020,6 +2020,103 @@ textarea:disabled {
   gap: 16px;
 }
 
+/* The rows of a transformation under its definition: a table of its own height that scrolls by itself. */
+.definition-rows {
+  display: flex;
+  flex-direction: column;
+  max-height: 70vh;
+  min-height: 0;
+}
+
+.definition-rows .table-wrap {
+  border-top: 0;
+}
+
+/* A part of a view that can be folded away, with its heading as the handle. */
+details.section > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+details.section > summary h3 {
+  display: inline;
+}
+
+details.section[open] > summary {
+  margin-bottom: 10px;
+}
+
+/* The chains a transformation is part of, drawn. Wider than the view, it scrolls. */
+.dependency-graph {
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.dependency-graph svg {
+  display: block;
+}
+
+.dependency-line {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.25;
+  opacity: 0.7;
+}
+
+.dependency-line.own {
+  stroke: var(--accent);
+  opacity: 1;
+}
+
+.dependency-graph marker path {
+  fill: var(--muted);
+}
+
+.dependency-box rect {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1.25;
+}
+
+.dependency-box.outside rect {
+  fill: var(--surface-raised);
+  stroke-dasharray: 4 3;
+}
+
+.dependency-box.own rect {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+a.dependency-box {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+a.dependency-box:hover rect,
+a.dependency-box:focus-visible rect {
+  stroke: var(--accent);
+}
+
+a.dependency-box:focus-visible {
+  outline: none;
+}
+
+.dependency-kind {
+  fill: var(--muted);
+  font-size: 10.5px;
+}
+
+.dependency-label {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
 /* Why an execution did not succeed: long text that wraps inside its cell. */
 td.reason {
   max-width: 420px;
