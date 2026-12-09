@@ -83,6 +83,7 @@ public sealed class AbcDwDatabaseTests
                 "transformation_registry.refresh_run",
                 "transformation_registry.refresh_execution",
                 "transformation_registry.transformation_publication",
+                "transformation_registry.refresh_cancel_request",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }

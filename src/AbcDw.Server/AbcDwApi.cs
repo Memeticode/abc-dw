@@ -19,7 +19,7 @@ public static class AbcDwApi
 
     /// <summary>
     /// Registers what the API needs to read requests and write answers, and what the host
-    /// does as it starts: it records the refresh runs that a host left unfinished as interrupted.
+    /// does with refresh runs beside that, as <see cref="HostedRefreshRuns"/> describes.
     /// </summary>
     public static IServiceCollection AddAbcDwApi(this IServiceCollection services)
     {
@@ -44,7 +44,8 @@ public static class AbcDwApi
         });
 
         // What the host does by itself as it starts, beside answering requests.
-        services.AddHostedService<InterruptedRefreshRuns>();
+        services.AddSingleton<HostedRefreshRuns>();
+        services.AddHostedService(provider => provider.GetRequiredService<HostedRefreshRuns>());
         return services;
     }
 
@@ -71,6 +72,7 @@ public static class AbcDwApi
         api.MapReferenceEndpoints();
         api.MapConnectionEndpoints();
         api.MapDataSourceEndpoints();
+        api.MapTransformationEndpoints();
 
         // A path under /api that no endpoint handles is an error, not a page of the front end.
         api.MapFallback(() => ApiErrors.NotFound("There is no such endpoint."));

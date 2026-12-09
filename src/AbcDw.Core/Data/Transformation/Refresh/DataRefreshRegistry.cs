@@ -26,6 +26,8 @@ internal static class DataRefreshRegistry
     public static readonly SqlObjectName Executions = new(DataTransformationRegistry.Schema, "refresh_execution");
     public static readonly SqlObjectName Publications = new(DataTransformationRegistry.Schema, "transformation_publication");
 
+    public static readonly SqlObjectName CancelRequests = new(DataTransformationRegistry.Schema, "refresh_cancel_request");
+
     /// <summary>
     /// The name of the lock that a refresh run holds for itself while it runs, and that
     /// registering or removing a transformation shares. So one run runs at a time, on
@@ -54,6 +56,7 @@ internal static class DataRefreshRegistry
     private static readonly SqlColumnName ExecutionId = new("execution_id");
     private static readonly SqlColumnName PublishedAt = new("published_at");
     private static readonly SqlColumnName RowCount = new("row_count");
+    private static readonly SqlColumnName RequestedAt = new("requested_at");
 
     /// <summary>The tables, each after the ones its foreign keys refer to. They come after the tables of the transformations.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
@@ -158,6 +161,29 @@ internal static class DataRefreshRegistry
                     Name = "fk_transformation_publication_refresh_execution",
                     Columns = [ExecutionId],
                     ReferencedTable = Executions,
+                    ReferencedColumns = [Id],
+                },
+            ],
+        },
+
+        // At most one row for a run: that it was asked to stop, which the process that runs it looks for.
+        new SqlTable
+        {
+            Name = CancelRequests,
+            Columns =
+            [
+                new SqlColumn { Name = RunId, DataKind = SqlDataKind.Uuid, IsNullable = false },
+                new SqlColumn { Name = RequestedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(RequestedBy, SqlContext.MaxUserLength, isNullable: true),
+            ],
+            KeyColumns = [RunId],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_refresh_cancel_request_refresh_run",
+                    Columns = [RunId],
+                    ReferencedTable = Runs,
                     ReferencedColumns = [Id],
                 },
             ],
@@ -330,6 +356,10 @@ internal static class DataRefreshRegistry
         };
     }
 
+    /// <summary>The command that records that a run was asked to stop. Asking again changes nothing but when and by whom.</summary>
+    public static UpsertRowsCommand RequestCancel(Guid runId, DateTimeOffset at, string? by) =>
+        new(CancelRequests, [RunId, RequestedAt, RequestedBy], [[runId, at, by]]);
+
     /// <summary>The command that records what the table of a transformation holds now, in place of what it held before.</summary>
     public static UpsertRowsCommand Publish(DataTransformationPublication publication) => new(
         Publications,
@@ -390,7 +420,8 @@ internal static class DataRefreshRegistry
     public static Guid RunIdOf(RegistryRow run) => (Guid)run[Id]!;
 
     /// <summary>The run a row of the run table records, with the executions that belong to it.</summary>
-    public static DataRefreshRun ToRun(RegistryRow row, IEnumerable<RegistryRow> executions) => new(
+    public static DataRefreshRun ToRun(
+        RegistryRow row, IEnumerable<RegistryRow> executions, DateTimeOffset? cancelRequestedAt) => new(
         (Guid)row[Id]!,
         Enum.Parse<DataRefreshScope>(row.Text(Scope)),
         (bool)row[Reload]!,
@@ -399,7 +430,11 @@ internal static class DataRefreshRegistry
         Enum.Parse<DataRefreshStatus>(row.Text(Status)),
         (DateTimeOffset)row[StartedAt]!,
         (DateTimeOffset?)row[CompletedAt],
+        cancelRequestedAt,
         executions.Select(ToExecution).ToArray());
+
+    /// <summary>When a row of the table of cancel requests says its run was asked to stop.</summary>
+    public static DateTimeOffset CancelRequestedAt(RegistryRow request) => (DateTimeOffset)request[RequestedAt]!;
 
     /// <summary>The execution a row of the execution table records.</summary>
     public static DataRefreshExecution ToExecution(RegistryRow row) => new(

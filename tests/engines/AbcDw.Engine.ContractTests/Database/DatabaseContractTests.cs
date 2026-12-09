@@ -194,7 +194,7 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
             [
                 "connection", "data_source", "data_source_database", "dataset", "dataset_column",
                 "transformation", "transformation_revision", "transformation_column", "transformation_dependency",
-                "refresh_run", "refresh_execution", "transformation_publication",
+                "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
             ],
             Names(before.MissingTables));
         Assert.True(after.IsSetUp);

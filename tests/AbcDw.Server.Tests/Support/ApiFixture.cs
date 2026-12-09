@@ -162,6 +162,9 @@ public sealed class TestApi(WebApplication app, PostgresSqlDbController controll
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
+
+        // Stopped as a host is stopped, so that what it is in the middle of is brought to an end.
+        await app.StopAsync();
         await app.DisposeAsync();
         await controller.DisposeAsync();
     }

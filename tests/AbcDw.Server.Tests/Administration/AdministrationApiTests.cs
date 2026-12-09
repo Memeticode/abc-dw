@@ -22,7 +22,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     private static readonly string[] TransformationTables =
     [
         "transformation", "transformation_revision", "transformation_column", "transformation_dependency",
-        "refresh_run", "refresh_execution", "transformation_publication",
+        "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
     ];
 
     /// <summary>Every table of its own that AbcDw keeps, as <c>schema.name</c>, in the order they are created.</summary>

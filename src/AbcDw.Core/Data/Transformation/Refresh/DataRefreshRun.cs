@@ -15,6 +15,10 @@ namespace AbcDw;
 /// <param name="Status">How the run stands.</param>
 /// <param name="StartedAt">When the run started.</param>
 /// <param name="CompletedAt">When the run ended. Null while it runs.</param>
+/// <param name="CancelRequestedAt">
+/// When the run was asked to stop, by whichever process. Null when it was not. A run that is
+/// still running then has yet to see the request.
+/// </param>
 /// <param name="Executions">The execution of each transformation the run covers, in the order they run in.</param>
 /// <remarks>
 /// <para>
@@ -36,6 +40,7 @@ public sealed record DataRefreshRun(
     DataRefreshStatus Status,
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
+    DateTimeOffset? CancelRequestedAt,
     IReadOnlyList<DataRefreshExecution> Executions);
 
 /// <summary>What one transformation did in a refresh run.</summary>

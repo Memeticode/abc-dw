@@ -1,0 +1,231 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+
+namespace AbcDw.Server;
+
+/// <summary>The endpoints for transformations and for refreshing them.</summary>
+/// <remarks>
+/// <list type="table">
+/// <item><term>GET /transformations</term><description>Lists the transformations, each with what its table holds and its latest execution.</description></item>
+/// <item><term>POST /transformations/inspect</term><description>Says what a SELECT statement returns and reads, without registering anything.</description></item>
+/// <item><term>POST /transformations</term><description>Registers a transformation. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>GET /transformations/{id}</term><description>Reads a transformation: its definition, what it reads, what reads it, how it stands, and what no longer agrees with the database.</description></item>
+/// <item><term>PUT /transformations/{id}</term><description>Changes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>GET /transformations/{id}/executions</term><description>Reads a page of its executions, the newest first, with <c>limit</c> (50 unless given) and <c>offset</c>.</description></item>
+/// <item><term>GET /refreshes</term><description>Reads a page of the refresh runs, the newest first, with <c>limit</c> and <c>offset</c>.</description></item>
+/// <item><term>POST /refreshes</term><description>Starts a refresh run and answers 202 with the run as it was recorded. The run goes on in the host.</description></item>
+/// <item><term>GET /refreshes/{id}</term><description>Reads a run as it stands.</description></item>
+/// <item><term>POST /refreshes/{id}/cancel</term><description>Asks for a run to be cancelled, whichever process runs it, and answers 202 with the run.</description></item>
+/// </list>
+/// <para>
+/// Who registered, changed, or refreshed is the user of the request as the server knows it,
+/// never something the request says. A refresh that cannot start, because another is going
+/// on, is answered 409 with the run that is in the way named.
+/// </para>
+/// </remarks>
+internal static class TransformationEndpoints
+{
+    private const int DefaultLimit = 50;
+
+    public static void MapTransformationEndpoints(this IEndpointRouteBuilder api)
+    {
+        var transformations = api.MapGroup("/transformations");
+        transformations.MapGet("/", ListAsync);
+        transformations.MapPost("/inspect", InspectAsync);
+        transformations.MapPost("/", RegisterAsync);
+        transformations.MapGet("/{id}", GetAsync);
+        transformations.MapPut("/{id}", ChangeAsync);
+        transformations.MapDelete("/{id}", RemoveAsync);
+        transformations.MapGet("/{id}/executions", ListExecutionsAsync);
+
+        var refreshes = api.MapGroup("/refreshes");
+        refreshes.MapGet("/", ListRunsAsync);
+        refreshes.MapPost("/", StartRefreshAsync);
+        refreshes.MapGet("/{id:guid}", GetRunAsync);
+        refreshes.MapPost("/{id:guid}/cancel", CancelRunAsync);
+    }
+
+    // Transformations
+
+    private static async Task<IResult> ListAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http);
+        var refreshes = new DataRefreshController(sql);
+        var list = new List<TransformationSummaryDto>();
+        foreach (var each in await new DataTransformationController(sql).ListAsync(context, cancellationToken))
+        {
+            var state = await refreshes.GetStateAsync(each.Id, context, cancellationToken);
+            list.Add(new TransformationSummaryDto(
+                each.Id,
+                each.Name,
+                each.Description,
+                each.Revision,
+                PublicationDto.From(state.Publication),
+                RefreshExecutionDto.From(state.LatestExecution)));
+        }
+
+        return Results.Ok(list);
+    }
+
+    private static async Task<IResult> InspectAsync(
+        InspectTransformationRequest request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
+        Results.Ok(TransformationInspectionDto.From(await new DataTransformationController(sql).InspectAsync(
+            request.Sql ?? "", ApiUser.Context(http), cancellationToken)));
+
+    private static async Task<IResult> RegisterAsync(
+        TransformationRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        var transformation = request.ToTransformation();
+        if (preview == true)
+        {
+            var plan = await transformations.PlanRegisterAsync(transformation, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await transformations.RegisterAsync(transformation, context, cancellationToken);
+        return Results.Created(
+            $"{AbcDwApi.BasePath}/transformations/{transformation.Id}",
+            await DescribeAsync(sql, transformation.Id, context, cancellationToken));
+    }
+
+    private static async Task<IResult> GetAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
+        await DescribeAsync(sql, id, ApiUser.Context(http), cancellationToken) is { } transformation
+            ? Results.Ok(transformation)
+            : NoSuchTransformation(id);
+
+    private static async Task<IResult> ChangeAsync(
+        string id,
+        TransformationRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchTransformation(id);
+        }
+
+        var transformation = request.ToTransformation(id);
+        if (preview == true)
+        {
+            var plan = await transformations.PlanChangeAsync(transformation, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await transformations.ChangeAsync(transformation, context, cancellationToken);
+        return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
+    }
+
+    private static async Task<IResult> RemoveAsync(
+        string id, bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http);
+        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchTransformation(id);
+        }
+
+        if (preview == true)
+        {
+            var plan = await transformations.PlanRemoveAsync(id, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await transformations.RemoveAsync(id, context, cancellationToken);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> ListExecutionsAsync(
+        string id, int? limit, int? offset, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http);
+        if (await new DataTransformationController(sql).GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchTransformation(id);
+        }
+
+        var page = await new DataRefreshController(sql).ListExecutionsAsync(
+            id, limit ?? DefaultLimit, offset ?? 0, context, cancellationToken);
+        return Results.Ok(new RefreshPageDto<RefreshExecutionDto>(
+            page.Items.Select(execution => RefreshExecutionDto.From(execution)!).ToArray(), page.TotalCount));
+    }
+
+    /// <summary>Everything the API tells of one transformation, or null when it is not registered.</summary>
+    private static async Task<TransformationDto?> DescribeAsync(
+        ISqlDbController sql, string id, SqlContext context, CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        if (await transformations.GetAsync(id, context, cancellationToken) is not { } transformation)
+        {
+            return null;
+        }
+
+        var graph = await transformations.GetGraphAsync(context, cancellationToken);
+        var state = await new DataRefreshController(sql).GetStateAsync(id, context, cancellationToken);
+        return new TransformationDto(
+            transformation.Id,
+            transformation.Name,
+            transformation.Description,
+            transformation.InputSql,
+            transformation.Columns.Select(ColumnDto.From).ToArray(),
+            transformation.IdColumns.Select(column => column.Name).ToArray(),
+            transformation.Revision,
+            RelationNameDto.From(DataTransformationInternalDefinition.OutputTableOf(id)),
+            (await transformations.GetDependenciesAsync(id, context, cancellationToken)).Select(TransformationReadDto.From).ToArray(),
+            graph.Contains(id) ? graph.GetDownstream(id) : [],
+            PublicationDto.From(state.Publication),
+            RefreshExecutionDto.From(state.LatestExecution),
+            await transformations.GetProblemsAsync(id, context, cancellationToken));
+    }
+
+    private static IResult NoSuchTransformation(string id) => ApiErrors.NotFound($"There is no transformation '{id}'.");
+
+    // Refreshes
+
+    private static async Task<IResult> ListRunsAsync(
+        int? limit, int? offset, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var page = await new DataRefreshController(sql).ListRunsAsync(
+            limit ?? DefaultLimit, offset ?? 0, ApiUser.Context(http), cancellationToken);
+        return Results.Ok(new RefreshPageDto<RefreshRunDto>(page.Items.Select(RefreshRunDto.From).ToArray(), page.TotalCount));
+    }
+
+    private static async Task<IResult> StartRefreshAsync(
+        StartRefreshRequest request, HttpContext http, HostedRefreshRuns runs, CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http, request.Comment);
+        var reload = request.Reload == true;
+
+        // The request ends when the run has been recorded. The run does not end with it.
+        var run = await runs.StartAsync(refreshes => string.IsNullOrEmpty(request.TransformationId)
+            ? refreshes.StartAllAsync(reload, context: context, cancellationToken: cancellationToken)
+            : refreshes.StartAsync(
+                request.TransformationId, reload, request.WithUpstream == true, context: context, cancellationToken: cancellationToken));
+        return Results.Accepted($"{AbcDwApi.BasePath}/refreshes/{run.Id}", RefreshRunDto.From(run));
+    }
+
+    private static async Task<IResult> GetRunAsync(
+        Guid id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
+        await new DataRefreshController(sql).GetRunAsync(id, ApiUser.Context(http), cancellationToken) is { } run
+            ? Results.Ok(RefreshRunDto.From(run))
+            : ApiErrors.NotFound($"There is no refresh run {id}.");
+
+    private static async Task<IResult> CancelRunAsync(
+        Guid id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
+        await new DataRefreshController(sql).RequestCancelAsync(id, ApiUser.Context(http), cancellationToken) is { } run
+            ? Results.Accepted($"{AbcDwApi.BasePath}/refreshes/{run.Id}", RefreshRunDto.From(run))
+            : ApiErrors.NotFound($"There is no refresh run {id}.");
+}

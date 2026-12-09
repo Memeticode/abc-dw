@@ -427,6 +427,67 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         Assert.Equal(3, (await PublishedAsync(copy)).Length);
     }
 
+    [Fact]
+    public async Task ARunThatIsAskedToStopFromElsewhereStopsAsIfItsOwnProcessHadCancelledIt()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        var activity = await RegisterActivityAsync(sales);
+
+        // Whoever asks has nothing of the run but its ID: another host, or a command line.
+        var elsewhere = new DataRefreshController(Controller);
+        DataRefreshRun? asked;
+        DataRefreshRun run;
+        var held = await HoldUpAsync(sales);
+        var refresh = Refreshes.RefreshAsync(activity.Id, withUpstream: true);
+        try
+        {
+            var going = await WaitUntilLoadingAsync(sales);
+            asked = await elsewhere.RequestCancelAsync(going.Id, new SqlContext { User = "grace" });
+            run = await refresh;
+        }
+        finally
+        {
+            await held.DisposeAsync();
+            await refresh;
+        }
+
+        Assert.Equal(DataRefreshStatus.Running, asked!.Status);
+        Assert.NotNull(asked.CancelRequestedAt);
+        Assert.Equal(DataRefreshStatus.Cancelled, run.Status);
+        Assert.Equal(asked.CancelRequestedAt, run.CancelRequestedAt);
+        Assert.Equal(
+            ["It was cancelled before its rows were published.", "The run was cancelled before its turn came."],
+            run.Executions.Select(execution => execution.Reason));
+        Assert.Empty(await PublishedAsync(sales));
+
+        // A run that has ended cannot be asked to stop, and one that is not there is not there.
+        var late = await Assert.ThrowsAsync<InvalidOperationException>(() => elsewhere.RequestCancelAsync(run.Id));
+        Assert.Equal($"Run {run.Id} cannot be cancelled because it has ended: it is recorded as cancelled.", late.Message);
+        Assert.Null(await elsewhere.RequestCancelAsync(Guid.NewGuid()));
+        Assert.Equal(DataRefreshStatus.Succeeded, (await Refreshes.RefreshAsync(sales.Id)).Status);
+    }
+
+    [Fact]
+    public async Task ARunThatIsStartedIsRecordedBeforeAnythingIsLoadedAndCompletedOnce()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+
+        await using var started = await Refreshes.StartAsync(sales.Id);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Refreshes.RefreshAsync(sales.Id));
+        var recorded = await Refreshes.GetRunAsync(started.Run.Id);
+        var rowsBefore = await PublishedAsync(sales);
+        var run = await started.CompleteAsync();
+
+        Assert.Equal(DataRefreshStatus.Running, started.Run.Status);
+        Assert.Equal(DataRefreshStatus.Pending, ExecutionOf(started.Run).Status);
+        Assert.Equal(started.Run.Executions, recorded!.Executions);
+        Assert.StartsWith($"A refresh is already running: run {started.Run.Id}", refused.Message);
+        Assert.Empty(rowsBefore);
+        Assert.Equal((started.Run.Id, DataRefreshStatus.Succeeded), (run.Id, run.Status));
+        Assert.Equal(3, (await PublishedAsync(sales)).Length);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => started.CompleteAsync());
+    }
+
     /// <summary>
     /// Records, by hand, a run as a host leaves it that stops in the middle: still running,
     /// with one execution that ended, one that was running, and one whose turn had not come.

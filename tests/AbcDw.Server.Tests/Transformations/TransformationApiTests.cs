@@ -1,0 +1,328 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using AbcDw.Engine.Postgres;
+using Xunit;
+
+namespace AbcDw.Server.Tests;
+
+/// <summary>
+/// Transformations and refresh runs through the API, and what the host does with runs by
+/// itself. One run runs at a time in a database, so every test that refreshes in the shared
+/// database is in this one class, whose tests run one after another.
+/// </summary>
+public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
+{
+    private const string NoUser = "test_user_no_auth";
+
+    private static readonly SqlColumnName[] OrderColumns = [new("order_id"), new("customer"), new("amount")];
+
+    /// <summary>A data source with a dataset <c>orders</c> of three orders, and the name of the dataset's view as SQL writes it.</summary>
+    private async Task<string> CreateOrdersAsync()
+    {
+        var source = new DataSource { Id = Unique("erp") };
+        var sources = new DataSourceController(Api.Sql);
+        await sources.CreateAsync(source);
+        var table = new SqlObjectName(Unique("landed"), "orders");
+        await Api.Sql.ExecuteAsync(new CreateSchemaCommand(table.Schema));
+        await Api.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = table,
+            Columns =
+            [
+                new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.Int64, IsNullable = false },
+                new SqlColumn { Name = new("customer"), DataKind = SqlDataKind.String, MaxLength = 40, IsNullable = false },
+                new SqlColumn { Name = new("amount"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2 },
+            ],
+            KeyColumns = [new("order_id")],
+        }));
+        await Api.Sql.ExecuteAsync(new InsertRowsCommand(
+            table, OrderColumns, [[1L, "acme", 10.5m], [2L, "globex", 20m], [3L, "acme", null]]));
+        await sources.RegisterAsync(
+            source.Id,
+            "orders",
+            table,
+            OrderColumns.Select(column => new SourceDatasetColumnChoice(column, column)).ToArray());
+        return $"source_{source.Id}.orders";
+    }
+
+    private static object Sales(string id, string dataset, string? name = null, string? where = null) => new
+    {
+        id,
+        name,
+        sql = $"SELECT order_id, customer, amount FROM {dataset}{where}",
+        columns = new object[]
+        {
+            new { name = "order_id", dataKind = "Int64" },
+            new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
+            new { name = "amount", dataKind = "Decimal", precision = 12, scale = 2 },
+        },
+        idColumns = new[] { "order_id" },
+    };
+
+    private async Task<(string Id, string Dataset)> RegisterSalesAsync()
+    {
+        var dataset = await CreateOrdersAsync();
+        var id = Unique("sales");
+        await ReadAsync(await Client.PostAsJsonAsync("/api/transformations", Sales(id, dataset)), HttpStatusCode.Created);
+        return (id, dataset);
+    }
+
+    /// <summary>Reads a run until it is no longer running, which the host sees to after it has answered.</summary>
+    private async Task<JsonNode> ReadOnceEndedAsync(HttpClient client, string runId)
+    {
+        for (var attempt = 0; attempt < 300; attempt++)
+        {
+            var run = await ReadAsync(await client.GetAsync($"/api/refreshes/{runId}"), HttpStatusCode.OK);
+            if (run["status"]!.GetValue<string>() != "Running")
+            {
+                return run;
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"Run {runId} is still running.");
+    }
+
+    private static string StatusOf(JsonNode node) => node["status"]!.GetValue<string>();
+
+    [Fact]
+    public async Task ATransformationIsLookedAtPreviewedRegisteredAndRead()
+    {
+        var dataset = await CreateOrdersAsync();
+        var id = Unique("sales");
+
+        var inspection = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations/inspect", new { sql = $"SELECT order_id, amount FROM {dataset}" }),
+            HttpStatusCode.OK);
+        var preview = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations?preview=true", Sales(id, dataset)), HttpStatusCode.OK);
+        var missing = await Client.GetAsync($"/api/transformations/{id}");
+        var created = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations", Sales(id, dataset, name: "Sales")), HttpStatusCode.Created);
+        var read = await ReadAsync(await Client.GetAsync($"/api/transformations/{id}"), HttpStatusCode.OK);
+        var list = await ReadAsync(await Client.GetAsync("/api/transformations"), HttpStatusCode.OK);
+        var twice = await Client.PostAsJsonAsync("/api/transformations", Sales(id, dataset));
+
+        Assert.Equal(["order_id", "amount"], inspection["columns"]!.AsArray().Select(column => column!["name"]!.GetValue<string>()));
+        var reads = Assert.Single(inspection["reads"]!.AsArray())!;
+        Assert.Equal(("SourceDataset", "orders"), (reads["kind"]!.GetValue<string>(), reads["id"]!.GetValue<string>()));
+
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal("Share lock abcdw_refresh until the batch ends", preview["steps"]![0]!["description"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        Assert.Equal((id, "Sales", 1), (created["id"]!.GetValue<string>(), created["name"]!.GetValue<string>(), created["revision"]!.GetValue<int>()));
+        Assert.Equal(created.ToJsonString(), read.ToJsonString());
+        Assert.Equal("warehouse", read["table"]!["schema"]!.GetValue<string>());
+        Assert.Empty(read["problems"]!.AsArray());
+        Assert.Empty(read["readBy"]!.AsArray());
+        Assert.Null(read["publication"]);
+        Assert.Contains(list.AsArray(), each => each!["id"]!.GetValue<string>() == id);
+        Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode);
+    }
+
+    [Fact]
+    public async Task ARefreshIsStartedAnsweredAtOnceAndBroughtToItsEndByTheHost()
+    {
+        var (id, _) = await RegisterSalesAsync();
+
+        var response = await Client.PostAsJsonAsync("/api/refreshes", new { transformationId = id, comment = "First load" });
+        var started = await ReadAsync(response, HttpStatusCode.Accepted);
+        var runId = started["id"]!.GetValue<string>();
+        var ended = await ReadOnceEndedAsync(Client, runId);
+        var read = await ReadAsync(await Client.GetAsync($"/api/transformations/{id}"), HttpStatusCode.OK);
+        var history = await ReadAsync(await Client.GetAsync($"/api/transformations/{id}/executions"), HttpStatusCode.OK);
+        var runs = await ReadAsync(await Client.GetAsync("/api/refreshes?limit=1"), HttpStatusCode.OK);
+
+        // The answer is the run as it was recorded, before anything was loaded. Who asked is who the server says.
+        Assert.EndsWith($"/api/refreshes/{runId}", response.Headers.Location!.ToString());
+        Assert.Equal(("Running", "Selected", NoUser, "First load"), (
+            StatusOf(started), started["scope"]!.GetValue<string>(), started["requestedBy"]!.GetValue<string>(),
+            started["comment"]!.GetValue<string>()));
+        Assert.Equal("Pending", StatusOf(Assert.Single(started["executions"]!.AsArray())!));
+
+        Assert.Equal("Succeeded", StatusOf(ended));
+        var execution = Assert.Single(ended["executions"]!.AsArray())!;
+        Assert.Equal(("Succeeded", 3L), (StatusOf(execution), execution["rowsAdded"]!.GetValue<long>()));
+        Assert.Equal(3, read["publication"]!["rowCount"]!.GetValue<long>());
+        Assert.Equal(execution["id"]!.GetValue<string>(), read["latestExecution"]!["id"]!.GetValue<string>());
+        Assert.Equal(1, history["totalCount"]!.GetValue<long>());
+        Assert.Equal(runId, Assert.Single(runs["items"]!.AsArray())!["id"]!.GetValue<string>());
+
+        // A run that does not exist, and one that cannot start.
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/refreshes/{Guid.NewGuid()}")).StatusCode);
+        var unknown = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/refreshes", new { transformationId = Unique("missing") }), HttpStatusCode.Conflict);
+        Assert.Contains("is not registered", unknown["detail"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task WhileARunIsGoingOnAnotherIsRefusedAndItCanBeCancelledFromAnyHost()
+    {
+        var (id, _) = await RegisterSalesAsync();
+        var (other, _) = await RegisterSalesAsync();
+        var table = DataTransformationInternalDefinition.OutputTableOf(id);
+
+        // Another host over the same database, as a second instance or a command line would be.
+        await using var elsewhere = await Api.StartApiAsync(Api.ConnectionString);
+
+        JsonNode started;
+        JsonNode second;
+        JsonNode asked;
+        JsonNode ended;
+        var held = await Api.Sql.BeginBatchAsync();
+        try
+        {
+            // The load waits for this row, which has an ID it is about to add.
+            await held.ExecuteAsync(new InsertRowsCommand(table, OrderColumns, [[1L, "held up", 0m]]));
+            started = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", new { transformationId = id }), HttpStatusCode.Accepted);
+            var runId = started["id"]!.GetValue<string>();
+
+            second = await ReadAsync(
+                await elsewhere.Client.PostAsJsonAsync("/api/refreshes", new { transformationId = other }), HttpStatusCode.Conflict);
+            asked = await ReadAsync(await elsewhere.Client.PostAsync($"/api/refreshes/{runId}/cancel", null), HttpStatusCode.Accepted);
+            ended = await ReadOnceEndedAsync(elsewhere.Client, runId);
+        }
+        finally
+        {
+            await held.DisposeAsync();
+        }
+
+        Assert.StartsWith($"A refresh is already running: run {started["id"]!.GetValue<string>()}", second["detail"]!.GetValue<string>());
+        Assert.Contains($"by {NoUser}", second["detail"]!.GetValue<string>());
+
+        // The request is recorded at once, and the host that runs the run sees it soon after.
+        Assert.Equal("Running", StatusOf(asked));
+        Assert.NotNull(asked["cancelRequestedAt"]);
+        Assert.Equal("Cancelled", StatusOf(ended));
+        Assert.Equal("Cancelled", StatusOf(Assert.Single(ended["executions"]!.AsArray())!));
+
+        // A run that has ended cannot be cancelled, and nor can one that is not there.
+        var late = await Client.PostAsync($"/api/refreshes/{ended["id"]!.GetValue<string>()}/cancel", null);
+        Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.PostAsync($"/api/refreshes/{Guid.NewGuid()}/cancel", null)).StatusCode);
+
+        // What was refused can run now.
+        var next = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", new { transformationId = other }), HttpStatusCode.Accepted);
+        Assert.Equal("Succeeded", StatusOf(await ReadOnceEndedAsync(Client, next["id"]!.GetValue<string>())));
+    }
+
+    [Fact]
+    public async Task ATransformationIsChangedAndRemoved()
+    {
+        var (id, dataset) = await RegisterSalesAsync();
+
+        var renamed = await ReadAsync(
+            await Client.PutAsJsonAsync($"/api/transformations/{id}", Sales(id, dataset, name: "Sales by order")), HttpStatusCode.OK);
+        var preview = await ReadAsync(
+            await Client.PutAsJsonAsync($"/api/transformations/{id}?preview=true", Sales(id, dataset, where: " WHERE order_id <> 2")),
+            HttpStatusCode.OK);
+        var changed = await ReadAsync(
+            await Client.PutAsJsonAsync($"/api/transformations/{id}", Sales(id, dataset, where: " WHERE order_id <> 2")),
+            HttpStatusCode.OK);
+        var unknown = await Client.PutAsJsonAsync($"/api/transformations/{Unique("missing")}", Sales("x", dataset));
+        var removal = await ReadAsync(await Client.DeleteAsync($"/api/transformations/{id}?preview=true"), HttpStatusCode.OK);
+        var removed = await Client.DeleteAsync($"/api/transformations/{id}");
+        var gone = await Client.DeleteAsync($"/api/transformations/{id}");
+
+        Assert.Equal(("Sales by order", 1), (renamed["name"]!.GetValue<string>(), renamed["revision"]!.GetValue<int>()));
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(2, changed["revision"]!.GetValue<int>());
+        Assert.EndsWith("WHERE order_id <> 2", changed["sql"]!.GetValue<string>());
+        Assert.Empty(changed["problems"]!.AsArray());
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.True(removal["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+    }
+
+    // What the host does by itself as it starts and stops
+
+    [Fact]
+    public async Task AHostThatStartsRecordsTheRunsThatWereLeftUnfinishedAsInterrupted()
+    {
+        var connectionString = await Api.CreateDatabaseAsync();
+        await using var database = new PostgresSqlDbController(connectionString);
+        await new AbcDwDatabase(database).SetUpAsync();
+        var startedAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var left = Guid.CreateVersion7(startedAt);
+        await database.ExecuteAsync(new InsertRowsCommand(
+            new SqlObjectName("transformation_registry", "refresh_run"),
+            [new("id"), new("scope"), new("reload"), new("status"), new("started_at")],
+            [[left, "All", false, "Running", startedAt]]));
+
+        await using var host = await Api.StartApiAsync(connectionString);
+        var run = await ReadOnceEndedAsync(host.Client, left.ToString());
+
+        Assert.Equal("Interrupted", StatusOf(run));
+        Assert.NotNull(run["completedAt"]);
+    }
+
+    [Fact]
+    public async Task AHostStartsAlsoWhenItsDatabaseIsNotSetUpOrCannotBeReached()
+    {
+        var connectionString = await Api.CreateDatabaseAsync();
+
+        await using var notSetUp = await Api.StartApiAsync(connectionString);
+        await using var unreachable = await Api.StartApiAsync(ApiFixture.UnreachableConnectionString);
+
+        await ReadAsync(await notSetUp.Client.GetAsync("/api/health"), HttpStatusCode.OK);
+        await ReadAsync(await unreachable.Client.GetAsync("/api/health"), HttpStatusCode.ServiceUnavailable);
+        await ReadAsync(await notSetUp.Client.GetAsync("/api/transformations"), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task AHostThatIsStoppedCancelsTheRunItIsAt()
+    {
+        var connectionString = await Api.CreateDatabaseAsync();
+        await using var database = new PostgresSqlDbController(connectionString);
+        await new AbcDwDatabase(database).SetUpAsync();
+        var host = await Api.StartApiAsync(connectionString);
+        string runId;
+        var held = await database.BeginBatchAsync();
+        try
+        {
+            // The same orders and transformation as elsewhere, in a database of this test's own.
+            var source = new DataSource { Id = "erp" };
+            var sources = new DataSourceController(database);
+            await sources.CreateAsync(source);
+            var orders = new SqlObjectName("landed", "orders");
+            await database.ExecuteAsync(new CreateSchemaCommand(orders.Schema));
+            await database.ExecuteAsync(new CreateTableCommand(new SqlTable
+            {
+                Name = orders,
+                Columns =
+                [
+                    new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.Int64, IsNullable = false },
+                    new SqlColumn { Name = new("customer"), DataKind = SqlDataKind.String, MaxLength = 40, IsNullable = false },
+                    new SqlColumn { Name = new("amount"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2 },
+                ],
+                KeyColumns = [new("order_id")],
+            }));
+            await database.ExecuteAsync(new InsertRowsCommand(orders, OrderColumns, [[1L, "acme", 10.5m]]));
+            await sources.RegisterAsync(
+                source.Id, "orders", orders, OrderColumns.Select(column => new SourceDatasetColumnChoice(column, column)).ToArray());
+            await ReadAsync(
+                await host.Client.PostAsJsonAsync("/api/transformations", Sales("sales", "source_erp.orders")), HttpStatusCode.Created);
+
+            await held.ExecuteAsync(new InsertRowsCommand(
+                DataTransformationInternalDefinition.OutputTableOf("sales"), OrderColumns, [[1L, "held up", 0m]]));
+            var started = await ReadAsync(
+                await host.Client.PostAsJsonAsync("/api/refreshes", new { transformationId = "sales" }), HttpStatusCode.Accepted);
+            runId = started["id"]!.GetValue<string>();
+
+            // Stopping the host waits for the run to be recorded as ended.
+            await host.DisposeAsync();
+        }
+        finally
+        {
+            await held.DisposeAsync();
+        }
+
+        var run = (await new DataRefreshController(database).GetRunAsync(Guid.Parse(runId)))!;
+        Assert.Equal(DataRefreshStatus.Cancelled, run.Status);
+        Assert.NotNull(run.CompletedAt);
+    }
+}
