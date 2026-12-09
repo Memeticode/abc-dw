@@ -17,11 +17,11 @@ namespace AbcDw.Server;
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /transformations/{id}/graph</term><description>Reads the chains a transformation is part of: everything it is built on, every transformation built on it, and which reads which.</description></item>
 /// <item><term>GET /transformations/{id}/revisions</term><description>Lists its revisions, the newest first: the SQL of each, who made it, when and why, and its columns where they were kept.</description></item>
-/// <item><term>GET /transformations/{id}/rows</term><description>Reads a page of the rows its table holds, with <c>limit</c>, <c>offset</c>, and <c>sort</c> as for a dataset's rows.</description></item>
+/// <item><term>GET /transformations/{id}/rows</term><description>Reads a page of the rows its table holds, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c> as for a dataset's rows.</description></item>
 /// <item><term>GET /transformations/{id}/executions</term><description>Reads a page of its executions, the newest first, with <c>limit</c> (50 unless given) and <c>offset</c>.</description></item>
 /// <item><term>GET /transformation-graph</term><description>Reads every transformation with everything any of them reads, and which reads which.</description></item>
 /// <item><term>GET /refreshes</term><description>Reads a page of the refresh runs, the newest first, with <c>limit</c> and <c>offset</c>.</description></item>
-/// <item><term>POST /refreshes</term><description>Starts a refresh run and answers 202 with the run as it was recorded. The run goes on in the host.</description></item>
+/// <item><term>POST /refreshes</term><description>Starts a refresh run, of everything or of the transformations the request names, and answers 202 with the run as it was recorded. The run goes on in the host.</description></item>
 /// <item><term>GET /refreshes/{id}</term><description>Reads a run as it stands.</description></item>
 /// <item><term>POST /refreshes/{id}/cancel</term><description>Asks for a run to be cancelled, whichever process runs it, and answers 202 with the run.</description></item>
 /// </list>
@@ -102,18 +102,22 @@ internal static class TransformationEndpoints
     }
 
     private static async Task<IResult> GetRowsAsync(
-        string id, string? sort, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+        string id, string[]? filter, string? sort, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
         var transformations = new DataTransformationController(sql);
         var context = ApiUser.Context(http);
-        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        if (await transformations.GetAsync(id, context, cancellationToken) is not { } transformation)
         {
             return NoSuchTransformation(id);
         }
 
         var (limit, offset) = RowRequests.ReadPage(http.Request);
+        var filters = RowRequests.ReadFilters(
+            filter,
+            name => transformation.Columns.FirstOrDefault(column => column.Name.Name == name)
+                ?? throw new ArgumentException($"Transformation '{id}' has no column named '{name}'."));
         return Results.Ok(RowSetDto.From(await transformations.GetRowsAsync(
-            id, limit, offset, RowRequests.ReadSorts(sort), context, cancellationToken)));
+            id, limit, offset, RowRequests.ReadSorts(sort), filters, context, cancellationToken)));
     }
 
     private static async Task<IResult> RegisterAsync(
@@ -270,12 +274,20 @@ internal static class TransformationEndpoints
     {
         var context = ApiUser.Context(http, request.Comment);
         var reload = request.Reload == true;
+        var all = request.All == true;
+        var named = request.TransformationIds ?? [];
+        if (all == named.Count > 0)
+        {
+            return ApiErrors.BadRequest(all
+                ? "The request says to refresh everything and also names transformations. It has to say one of the two."
+                : "The request names no transformation and does not say to refresh everything. It has to say one of the two.");
+        }
 
         // The request ends when the run has been recorded. The run does not end with it.
-        var run = await runs.StartAsync(refreshes => string.IsNullOrEmpty(request.TransformationId)
+        var run = await runs.StartAsync(refreshes => all
             ? refreshes.StartAllAsync(reload, context: context, cancellationToken: cancellationToken)
-            : refreshes.StartAsync(
-                request.TransformationId, reload, request.WithUpstream == true, context: context, cancellationToken: cancellationToken));
+            : refreshes.StartManyAsync(
+                named, reload, request.WithUpstream == true, context: context, cancellationToken: cancellationToken));
         return Results.Accepted($"{AbcDwApi.BasePath}/refreshes/{run.Id}", RefreshRunDto.From(run));
     }
 

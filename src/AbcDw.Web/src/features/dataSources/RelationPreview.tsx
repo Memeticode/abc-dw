@@ -15,9 +15,10 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon, PlusIcon } from '../../components/icons'
 import { PagedRows } from './PagedRows'
 
+// The columns come first and are what the view opens on: they say what the rows are made of.
 const tabs = [
-  { id: 'rows', label: 'Rows' },
   { id: 'columns', label: 'Columns' },
+  { id: 'rows', label: 'Rows' },
 ] as const
 
 /**
@@ -54,7 +55,7 @@ function Preview({ sourceId, relation }: { sourceId: string; relation: RelationN
 function Loaded({ source, relation }: { source: DataSource; relation: RelationName }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'rows'
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'columns'
   const sourcePath = `/data-sources/sources/${encodeURIComponent(source.id)}`
   const text = relationText(relation)
 
@@ -115,7 +116,7 @@ function Loaded({ source, relation }: { source: DataSource; relation: RelationNa
         {tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={{ search: candidate.id === 'rows' ? '' : `?tab=${candidate.id}` }}
+            to={{ search: candidate.id === 'columns' ? '' : `?tab=${candidate.id}` }}
             className={candidate.id === tab ? 'active' : undefined}
             aria-current={candidate.id === tab ? 'page' : undefined}
           >

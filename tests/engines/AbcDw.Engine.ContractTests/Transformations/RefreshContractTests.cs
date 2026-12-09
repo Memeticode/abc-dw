@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Xunit;
 
 namespace AbcDw.Engine.ContractTests;
@@ -7,9 +8,17 @@ namespace AbcDw.Engine.ContractTests;
 /// system does to its orders between one refresh and the next, and what a run recorded.
 /// </summary>
 /// <remarks>
+/// <para>
 /// One run at a time holds for a whole database, and so does a refresh of everything that is
 /// registered. So the tests of a class that refreshes have a database of their own, and the
 /// few that refresh everything have one each.
+/// </para>
+/// <para>
+/// The database of a class has one transformation that no test refreshes. Several
+/// transformations that a run names, and that are all there are, make a run of everything,
+/// and with that one there the ones a test names never are all there are, whichever test of
+/// the class runs first. A test that is about a run of everything uses a database of its own.
+/// </para>
 /// </remarks>
 public abstract class RefreshContractTests(SqlEngineFixture engine) : TransformationContractTests(engine), IAsyncLifetime
 {
@@ -19,7 +28,23 @@ public abstract class RefreshContractTests(SqlEngineFixture engine) : Transforma
     protected override ISqlDbController Controller =>
         _database ?? throw new InvalidOperationException("The test has not been initialized.");
 
-    public async ValueTask InitializeAsync() => _database = await Engine.GetOwnDatabaseAsync(GetType().Name);
+    /// <summary>The registration of the transformation no test refreshes, once for each database of a class.</summary>
+    private static readonly ConcurrentDictionary<ISqlDbController, Lazy<Task>> Bystanders = new();
+
+    public async ValueTask InitializeAsync()
+    {
+        _database = await Engine.GetOwnDatabaseAsync(GetType().Name);
+        await Bystanders.GetOrAdd(_database, database => new Lazy<Task>(() => RegisterBystanderAsync(database))).Value;
+    }
+
+    private static Task RegisterBystanderAsync(ISqlDbController database) =>
+        new DataTransformationController(database).RegisterAsync(new DataTransformation
+        {
+            Id = "bystander",
+            InputSql = "SELECT 1 AS n",
+            Columns = [Column("n", SqlDataKind.Int32, isNullable: false)],
+            IdColumns = [new("n")],
+        });
 
     public async ValueTask DisposeAsync()
     {
@@ -73,6 +98,13 @@ public abstract class RefreshContractTests(SqlEngineFixture engine) : Transforma
 
     protected static (long?, long?, long?) Counts(DataRefreshRun run) =>
         (ExecutionOf(run).RowsRead, ExecutionOf(run).RowsAdded, ExecutionOf(run).RowsChanged);
+
+    /// <summary>What an execution says its table held before and after, and whether it was emptied in between.</summary>
+    protected static (long?, long?, bool?) Table(DataRefreshExecution execution) =>
+        (execution.RowsBefore, execution.RowsAfter, execution.Reloaded);
+
+    /// <summary>The same of the one execution of a run of one.</summary>
+    protected static (long?, long?, bool?) Table(DataRefreshRun run) => Table(ExecutionOf(run));
 
     /// <summary>A sales transformation whose every row must have an amount, which the orders have to begin with.</summary>
     protected async Task<(Orders Orders, DataTransformation Sales)> RegisterSalesThatNeedAnAmountAsync()

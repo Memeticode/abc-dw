@@ -195,16 +195,25 @@ public sealed record PublicationDto(int Revision, Guid ExecutionId, DateTimeOffs
         : new(publication.Revision, publication.ExecutionId, publication.PublishedAt, publication.RowCount);
 }
 
-/// <summary>What to refresh. Without an ID, every registered transformation.</summary>
-/// <param name="TransformationId">The transformation to refresh, or null for all.</param>
-/// <param name="WithUpstream">True to refresh, before it, every transformation it reads.</param>
+/// <summary>
+/// What to refresh: either everything, or the transformations that are named. A request has
+/// to say one of the two, so that one that names nothing by mistake refreshes nothing.
+/// </summary>
+/// <param name="All">True to refresh every registered transformation.</param>
+/// <param name="TransformationIds">The transformations to refresh, when not all of them.</param>
+/// <param name="WithUpstream">True to refresh, before the ones that are named, every transformation they read.</param>
 /// <param name="Reload">True to empty each table before it is loaded.</param>
 /// <param name="Comment">Why the refresh is asked for.</param>
-public sealed record StartRefreshRequest(string? TransformationId, bool? WithUpstream, bool? Reload, string? Comment);
+public sealed record StartRefreshRequest(
+    bool? All, IReadOnlyList<string>? TransformationIds, bool? WithUpstream, bool? Reload, string? Comment);
 
-/// <summary>A refresh run with its executions.</summary>
+/// <summary>
+/// A refresh run with its executions: what was asked, and what came of it for each
+/// transformation the run covered.
+/// </summary>
 public sealed record RefreshRunDto(
     Guid Id,
+    DataRefreshType Type,
     DataRefreshScope Scope,
     bool Reload,
     string? RequestedBy,
@@ -217,6 +226,7 @@ public sealed record RefreshRunDto(
 {
     public static RefreshRunDto From(DataRefreshRun run) => new(
         run.Id,
+        run.Type,
         run.Scope,
         run.Reload,
         run.RequestedBy,
@@ -228,7 +238,11 @@ public sealed record RefreshRunDto(
         run.Executions.Select(execution => RefreshExecutionDto.From(execution)!).ToArray());
 }
 
-/// <summary>What one transformation did in a refresh run.</summary>
+/// <summary>
+/// What one transformation did in a refresh run. The rows its table held before and after
+/// are there for an execution that got as far as counting them, and whether the table was
+/// emptied first for one that published.
+/// </summary>
 public sealed record RefreshExecutionDto(
     Guid Id,
     Guid RunId,
@@ -243,7 +257,10 @@ public sealed record RefreshExecutionDto(
     string? Reason,
     long? RowsRead,
     long? RowsAdded,
-    long? RowsChanged)
+    long? RowsChanged,
+    long? RowsBefore,
+    long? RowsAfter,
+    bool? Reloaded)
 {
     public static RefreshExecutionDto? From(DataRefreshExecution? execution) => execution is null
         ? null
@@ -261,7 +278,10 @@ public sealed record RefreshExecutionDto(
             execution.Reason,
             execution.RowsRead,
             execution.RowsAdded,
-            execution.RowsChanged);
+            execution.RowsChanged,
+            execution.RowsBefore,
+            execution.RowsAfter,
+            execution.Reloaded);
 }
 
 /// <summary>One page of runs or executions, the newest first.</summary>

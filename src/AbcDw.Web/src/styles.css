@@ -2020,18 +2020,6 @@ textarea:disabled {
   gap: 16px;
 }
 
-/* The rows of a transformation under its definition: a table of its own height that scrolls by itself. */
-.definition-rows {
-  display: flex;
-  flex-direction: column;
-  max-height: 70vh;
-  min-height: 0;
-}
-
-.definition-rows .table-wrap {
-  border-top: 0;
-}
-
 /* A part of a view that can be folded away, with its heading as the handle. */
 details.section > summary {
   width: fit-content;
@@ -2111,6 +2099,7 @@ details.section[open] > summary {
   stroke: var(--muted);
   stroke-width: 1.25;
   opacity: 0.7;
+  pointer-events: none;
 }
 
 .dependency-line.own {
@@ -2118,8 +2107,32 @@ details.section[open] > summary {
   opacity: 1;
 }
 
+/*
+ * What the pointer is over stands out with what it is joined to: a box with its lines, a line
+ * with its two boxes. Standing out is a heavier stroke in the accent colour, so a line of the
+ * transformation the graph is of, which has that colour already, is told apart by its weight.
+ */
+.dependency-line.emphasized {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  opacity: 1;
+}
+
+/* The band over a line that the pointer finds. It is not seen. */
+.dependency-line-reach {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+
 .dependency-graph marker path {
   fill: var(--muted);
+}
+
+.dependency-graph marker.own path,
+.dependency-graph marker.emphasized path {
+  fill: var(--accent);
 }
 
 .dependency-box rect {
@@ -2147,6 +2160,15 @@ a.dependency-box {
 a.dependency-box:hover rect,
 a.dependency-box:focus-visible rect {
   stroke: var(--accent);
+}
+
+.dependency-box.emphasized rect {
+  stroke: var(--accent);
+  stroke-width: 2.25;
+}
+
+.dependency-box.own.emphasized rect {
+  stroke-width: 3;
 }
 
 a.dependency-box:focus-visible {
@@ -2255,6 +2277,96 @@ ins.sql-diff-key {
   background: var(--ok-soft);
   color: var(--ok);
   text-decoration: underline;
+}
+
+/*
+ * The refresh history. A run of several transformations opens to what it did to each of them,
+ * in a table of its own under the run's row, set in from it.
+ */
+.grid.runs .expander {
+  width: 32px;
+  padding: 0 0 0 8px;
+}
+
+/*
+ * What a run refreshed is said on one line and never cut short: the column is as wide as the
+ * longest of them takes. When that makes the table wider than its place, the table scrolls.
+ */
+.grid.runs td.refreshed {
+  max-width: none;
+  overflow: visible;
+  white-space: nowrap;
+}
+
+.grid.runs > tbody > tr > td.reason {
+  min-width: 250px;
+}
+
+.grid.runs tr.opened > td {
+  border-bottom-color: transparent;
+}
+
+.grid.runs tr.run-children > td {
+  max-width: none;
+  padding: 0 12px 12px 40px;
+  overflow: visible;
+  white-space: normal;
+}
+
+/* That an execution emptied its table first, said beside how it ended. */
+.badge.reloaded {
+  margin-left: 6px;
+  font-weight: 500;
+}
+
+/* Choosing some of the transformations to refresh: a list to tick, under a way to find one. */
+.search.choose-search {
+  margin: 0 0 8px;
+}
+
+.choose-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.choose-bar .link-button + .link-button {
+  margin-left: 12px;
+}
+
+.choose-list {
+  max-height: min(320px, 40vh);
+  margin: 0 0 16px;
+  padding: 4px 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  list-style: none;
+}
+
+.choose-list label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.choose-list label:hover {
+  background: var(--surface-raised);
+}
+
+.choose-list input {
+  align-self: center;
+}
+
+.check-field.choose-option {
+  margin-bottom: 8px;
+  font-weight: 400;
+  cursor: pointer;
 }
 
 /* Why an execution did not succeed: long text that wraps inside its cell. */

@@ -1,10 +1,11 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { RowsPageRequest } from '../../api/dataSources'
-import type { RowSet, Sort } from '../../api/references'
-import { ErrorNote, Loading } from '../../components/Feedback'
+import type { Filter, RowSet, Sort } from '../../api/references'
+import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ArrowDownIcon, ArrowUpIcon } from '../../components/icons'
 import { Pager } from '../../components/Pager'
+import { FilterBar, type FilterColumn } from '../referenceData/FilterBar'
 import { ValueCell } from '../referenceData/ValueField'
 import { isNumeric, isSortable } from '../referenceData/values'
 
@@ -13,20 +14,28 @@ interface PagedRowsProps {
   keyOf: (request: RowsPageRequest) => readonly unknown[]
   /** Reads a page. */
   read: (request: RowsPageRequest) => Promise<RowSet>
-  /** What is said in place of the rows when there are none. */
+  /** What is said in place of the rows when there are none at all. */
   empty: ReactNode
+  /**
+   * The columns the rows can be filtered by. With them, a bar above the rows builds the
+   * conditions a row must meet to be shown, as for the rows of a reference. They are left out
+   * where what supplies the rows cannot filter them.
+   */
+  columns?: FilterColumn[]
 }
 
 /**
- * Rows that are only shown, such as those of a dataset or of a table that is not registered:
- * a page at a time, in an order that can be chosen. The rows belong to whatever supplies them.
+ * Rows that are only shown, such as those of a dataset, of a transformation, or of a table
+ * that is not registered: a page at a time, in an order that can be chosen, and filtered
+ * where their columns are given. The rows belong to whatever supplies them.
  */
-export function PagedRows({ keyOf, read, empty }: PagedRowsProps) {
+export function PagedRows({ keyOf, read, empty, columns }: PagedRowsProps) {
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort | null>(null)
+  const [filters, setFilters] = useState<Filter[]>([])
 
-  const request: RowsPageRequest = { limit: pageSize, offset: page * pageSize, sort }
+  const request: RowsPageRequest = { limit: pageSize, offset: page * pageSize, sort, filters }
   const rows = useQuery({
     queryKey: keyOf(request),
     queryFn: () => read(request),
@@ -57,6 +66,19 @@ export function PagedRows({ keyOf, read, empty }: PagedRowsProps) {
 
   return (
     <div className="tab-content">
+      {columns !== undefined && columns.length > 0 && (
+        <div className="toolbar">
+          <FilterBar
+            columns={columns}
+            filters={filters}
+            onChange={(next) => {
+              setFilters(next)
+              setPage(0)
+            }}
+          />
+        </div>
+      )}
+
       {rows.isPending ? (
         <Loading label="Reading rows…" />
       ) : rows.isError ? (
@@ -64,7 +86,16 @@ export function PagedRows({ keyOf, read, empty }: PagedRowsProps) {
           <ErrorNote error={rows.error} onRetry={() => rows.refetch()} />
         </div>
       ) : rows.data.rows.length === 0 ? (
-        empty
+        filters.length > 0 ? (
+          // There are rows, and none of them meets the filters, which stay in sight above to be taken away.
+          <EmptyState title="No row meets the filters">
+            <button type="button" className="button" onClick={() => setFilters([])}>
+              Clear the filters
+            </button>
+          </EmptyState>
+        ) : (
+          empty
+        )
       ) : (
         <div className={`table-wrap${rows.isPlaceholderData ? ' stale' : ''}`}>
           <table className="grid">

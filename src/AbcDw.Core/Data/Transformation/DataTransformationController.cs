@@ -303,9 +303,16 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
     /// <param name="offset">How many rows to skip before the first one returned.</param>
     /// <param name="sorts">The order of the rows. When none is given, the order of the ID.</param>
+    /// <param name="filters">
+    /// What a row has to meet to be among the rows, every one of them. With none, all rows
+    /// are. The total the answer gives is of the rows that meet them.
+    /// </param>
     /// <param name="context">Who is reading and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
-    /// <exception cref="ArgumentException">A column to sort by is not one of the transformation's.</exception>
+    /// <exception cref="ArgumentException">
+    /// A column to sort or filter by is not one of the transformation's, cannot be sorted by,
+    /// or cannot be compared the way a filter asks, or a filter lacks the value it needs.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The transformation is not registered, or its table is gone or no longer has the
     /// registered columns.
@@ -315,21 +322,31 @@ public sealed class DataTransformationController(ISqlDbController sql)
         int limit,
         int offset = 0,
         IReadOnlyList<SqlSort>? sorts = null,
+        IReadOnlyList<SqlFilter>? filters = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
         var transformation = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        SqlColumn Registered(SqlColumnName name) =>
+            transformation.Columns.FirstOrDefault(column => column.Name == name)
+            ?? throw new ArgumentException($"Transformation '{id}' has no column named '{name.Name}'.");
         foreach (var sort in sorts ?? [])
         {
-            SqlRowRules.CheckSort(
-                transformation.Columns.FirstOrDefault(column => column.Name == sort.Column)
-                ?? throw new ArgumentException($"Transformation '{id}' has no column named '{sort.Column.Name}'."));
+            SqlRowRules.CheckSort(Registered(sort.Column));
+        }
+
+        // A filter that cannot be applied is the request's fault and is said so here, before
+        // the database is asked and what goes wrong there is taken for the table's.
+        foreach (var filter in filters ?? [])
+        {
+            SqlRowRules.CheckFilter(filter, Registered(filter.Column));
         }
 
         var query = new GetRowsQuery(DataTransformationInternalDefinition.OutputTableOf(id), limit, offset)
         {
             Columns = transformation.Columns.Select(column => column.Name).ToArray(),
+            Filters = filters ?? [],
             Sorts = sorts is { Count: > 0 } ? sorts : transformation.IdColumns.Select(column => new SqlSort(column)).ToArray(),
         };
         try

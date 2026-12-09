@@ -2,7 +2,7 @@ import { api } from './client'
 import type { DataKind } from './dataKinds'
 import type { RelationName, RowsPageRequest } from './dataSources'
 import type { Preview } from './preview'
-import type { RowSet } from './references'
+import { rowsQuery, type RowSet } from './references'
 
 // The transformation and refresh endpoints of the API, with the shapes they take and return.
 
@@ -79,10 +79,26 @@ export interface RefreshExecution {
   rowsRead: number | null
   rowsAdded: number | null
   rowsChanged: number | null
+  /** How many rows its table held when its turn came, before anything was emptied or loaded. Null when it did not get as far as counting them. */
+  rowsBefore: number | null
+  /** How many rows its table held when it published its rows. Null when it published nothing, and its table holds what it held. */
+  rowsAfter: number | null
+  /** Whether its table was emptied before it was loaded. Null when it published nothing. */
+  reloaded: boolean | null
 }
 
+/**
+ * What kind of run one is: Full when it covers every transformation there was, whether
+ * everything was asked for or the several that were named came to all of them, Single when
+ * it covers one transformation that was asked for, and Partial when it covers several but
+ * not all.
+ */
+export type RefreshType = 'Full' | 'Partial' | 'Single'
+
+/** One refresh that was asked for, with what came of it for each transformation it covered. */
 export interface RefreshRun {
   id: string
+  type: RefreshType
   scope: 'Selected' | 'SelectedWithUpstream' | 'All'
   reload: boolean
   requestedBy: string | null
@@ -140,10 +156,12 @@ export interface Page<T> {
   totalCount: number
 }
 
-/** What to refresh. Without an ID, every transformation. */
-export interface RefreshRequest {
-  transformationId?: string
-  withUpstream?: boolean
+/**
+ * What to refresh: everything, or the transformations that are named, with or without every
+ * transformation they depend on. A request has to say one of the two.
+ */
+export type RefreshRequest = ({ all: true } | { transformationIds: string[]; withUpstream?: boolean }) & {
+  /** True to empty each table before it is loaded. */
   reload?: boolean
 }
 
@@ -171,14 +189,8 @@ export const listRevisions = (id: string) =>
   api.get<TransformationRevision[]>(`/transformations/${encodeURIComponent(id)}/revisions`)
 
 /** A page of the rows the table of a transformation holds. */
-export function getTransformationRows(id: string, request: RowsPageRequest) {
-  const query = new URLSearchParams({ limit: String(request.limit), offset: String(request.offset) })
-  if (request.sort) {
-    query.set('sort', `${request.sort.descending ? '-' : ''}${request.sort.column}`)
-  }
-
-  return api.get<RowSet>(`${path(id)}/rows?${query}`)
-}
+export const getTransformationRows = (id: string, request: RowsPageRequest) =>
+  api.get<RowSet>(`${path(id)}/rows?${rowsQuery(request)}`)
 
 export const registerTransformation = (draft: TransformationDraft) => api.post<Transformation>('/transformations', draft)
 export const previewRegisterTransformation = (draft: TransformationDraft) =>

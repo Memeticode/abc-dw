@@ -18,7 +18,7 @@ namespace AbcDw.Server;
 /// <item><term>POST /data-sources/{id}/dataset-batches</term><description>Registers several relations at once, each under its name in lower case and with every column that can be used. All are registered or none. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /data-sources/{id}/datasets</term><description>Registers a relation as a dataset. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}/datasets/{datasetId}</term><description>Reads a dataset, and what no longer agrees with the database.</description></item>
-/// <item><term>GET /data-sources/{id}/datasets/{datasetId}/rows</term><description>Reads a page of the dataset's rows through its view. <c>limit</c> (50 unless given, at most 1000) and <c>offset</c> page through them, and <c>sort</c> orders them, as <c>column</c> or <c>-column</c>, several separated by commas.</description></item>
+/// <item><term>GET /data-sources/{id}/datasets/{datasetId}/rows</term><description>Reads a page of the dataset's rows through its view. <c>limit</c> (50 unless given, at most 1000) and <c>offset</c> page through them, <c>sort</c> orders them, as <c>column</c> or <c>-column</c>, several separated by commas, and <c>filter</c>, which can be given more than once, keeps the rows that meet it, as <c>column:operator:value</c> or <c>column:IsNull</c>, as for a reference's rows.</description></item>
 /// <item><term>DELETE /data-sources/{id}/datasets/{datasetId}</term><description>Removes a dataset. <c>?preview=true</c> shows what that would do.</description></item>
 /// </list>
 /// <para>
@@ -274,7 +274,13 @@ internal static class DataSourceEndpoints
     }
 
     private static async Task<IResult> GetRowsAsync(
-        string id, string datasetId, string? sort, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+        string id,
+        string datasetId,
+        string[]? filter,
+        string? sort,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
     {
         var sources = new DataSourceController(sql);
         var context = ApiUser.Context(http);
@@ -284,8 +290,12 @@ internal static class DataSourceEndpoints
         }
 
         var (limit, offset) = RowRequests.ReadPage(http.Request);
+        var filters = RowRequests.ReadFilters(
+            filter,
+            name => dataset.Columns.FirstOrDefault(column => column.Column.Name.Name == name)?.Column
+                ?? throw new ArgumentException($"Dataset '{datasetId}' of data source '{id}' has no column named '{name}'."));
         var rows = await sources.GetRowsAsync(
-            dataset, limit, offset, RowRequests.ReadSorts(sort), context, cancellationToken);
+            dataset, limit, offset, RowRequests.ReadSorts(sort), filters, context, cancellationToken);
         return Results.Ok(RowSetDto.From(rows));
     }
 

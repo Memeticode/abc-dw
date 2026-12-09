@@ -20,15 +20,17 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { Pager } from '../../components/Pager'
 import { TrashIcon } from '../../components/icons'
 import { PagedRows } from '../dataSources/PagedRows'
+import { ExecutionsTable } from './ExecutionsTable'
 import { pathOf, readPath } from './paths'
 import { RefreshControls } from './RefreshControls'
 import { StatusBadge } from './StatusBadge'
-import { took, when } from './runText'
+import { when } from './runText'
 import { TransformationDependencies } from './TransformationDependencies'
 import { TransformationHistory } from './TransformationHistory'
 
 const tabs = [
   { id: 'definition', label: 'Definition' },
+  { id: 'rows', label: 'Rows' },
   { id: 'dependencies', label: 'Dependencies' },
   { id: 'refreshes', label: 'Refreshes' },
   { id: 'history', label: 'History' },
@@ -218,22 +220,22 @@ function Loaded({ transformation }: { transformation: Transformation }) {
               </ul>
             )}
           </div>
-
-          <h3>Rows</h3>
-          <div className="panel definition-rows">
-            <PagedRows
-              keyOf={(request) => transformationKeys.rows(id, request)}
-              read={(request) => getTransformationRows(id, request)}
-              empty={
-                <p className="muted pad">
-                  {publication === null
-                    ? 'Its table holds no rows: it has not been refreshed yet.'
-                    : 'Its table holds no rows: its input returned none when it was last refreshed.'}
-                </p>
-              }
-            />
-          </div>
         </div>
+      )}
+
+      {tab === 'rows' && (
+        <PagedRows
+          columns={transformation.columns}
+          keyOf={(request) => transformationKeys.rows(id, request)}
+          read={(request) => getTransformationRows(id, request)}
+          empty={
+            <EmptyState title="Its table holds no rows">
+              {publication === null
+                ? 'It has not been refreshed yet.'
+                : 'Its input returned none when it was last refreshed.'}
+            </EmptyState>
+          }
+        />
       )}
 
       {tab === 'dependencies' && <TransformationDependencies transformation={transformation} />}
@@ -295,38 +297,7 @@ function Refreshes({ id }: { id: string }) {
 
   return (
     <div className="detail-body">
-      <div className="panel">
-        <table className="grid plain">
-          <thead>
-            <tr>
-              <th scope="col"><span className="th-label">Run</span></th>
-              <th scope="col"><span className="th-label">Status</span></th>
-              <th scope="col"><span className="th-label">Revision</span></th>
-              <th scope="col"><span className="th-label">Rows read</span></th>
-              <th scope="col"><span className="th-label">Added</span></th>
-              <th scope="col"><span className="th-label">Changed</span></th>
-              <th scope="col"><span className="th-label">Took</span></th>
-              <th scope="col"><span className="th-label">Why</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {executions.data.items.map((execution) => (
-              <tr key={execution.id}>
-                <td>
-                  <Link to={`/data-transformation/runs/${execution.runId}`}>{when(execution.runStartedAt)}</Link>
-                </td>
-                <td><StatusBadge status={execution.status} /></td>
-                <td>{execution.revision}</td>
-                <td>{execution.rowsRead?.toLocaleString() ?? '–'}</td>
-                <td>{execution.rowsAdded?.toLocaleString() ?? '–'}</td>
-                <td>{execution.rowsChanged?.toLocaleString() ?? '–'}</td>
-                <td>{took(execution.startedAt, execution.completedAt)}</td>
-                <td className="reason">{execution.reason ?? ''}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ExecutionsTable executions={executions.data.items} by="run" />
       <Pager
         page={page}
         pageSize={pageSize}

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import type { DataKind } from '../../api/dataKinds'
-import { takesValue, type Column, type Filter, type FilterOperator } from '../../api/references'
+import { takesValue, type Filter, type FilterOperator } from '../../api/references'
 import { CloseIcon, PlusIcon } from '../../components/icons'
 import { isNumeric } from './values'
 
@@ -42,8 +42,15 @@ function operatorsFor(kind: DataKind): FilterOperator[] {
   }
 }
 
+/** A column that rows can be filtered by: its name, and the kind of value it holds, which says how it can be compared. */
+export interface FilterColumn {
+  name: string
+  dataKind: DataKind
+}
+
 interface FilterBarProps {
-  columns: Column[]
+  /** The columns of what the rows are of: a reference, a dataset, or a transformation. */
+  columns: FilterColumn[]
   filters: Filter[]
   onChange: (filters: Filter[]) => void
 }

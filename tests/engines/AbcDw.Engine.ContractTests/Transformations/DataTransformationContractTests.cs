@@ -970,6 +970,51 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.EndsWith("is not registered.", unknown.Message);
     }
 
+    [Fact]
+    public async Task TheRowsOfATransformationAreFilteredByItsColumns()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        await LoadAsync(sales);
+        static SqlFilter Filter(string column, SqlFilterOperator comparison, object? value = null) =>
+            new(new SqlColumnName(column), comparison, value);
+        static long[] Orders(SqlRowSet rows) => rows.Rows.Select(row => (long)row[0]!).ToArray();
+
+        var ofAcme = await Transformations.GetRowsAsync(sales.Id, 10, filters: [Filter("customer", SqlFilterOperator.Equal, "acme")]);
+        var starting = await Transformations.GetRowsAsync(
+            sales.Id, 10, filters: [Filter("customer", SqlFilterOperator.StartsWith, "glo")]);
+        var withoutAmount = await Transformations.GetRowsAsync(sales.Id, 10, filters: [Filter("amount", SqlFilterOperator.IsNull)]);
+        var ofAcmeWithAmount = await Transformations.GetRowsAsync(
+            sales.Id,
+            10,
+            filters: [Filter("customer", SqlFilterOperator.Equal, "acme"), Filter("amount", SqlFilterOperator.IsNotNull)]);
+        var secondOfTheFirstThree = await Transformations.GetRowsAsync(
+            sales.Id,
+            1,
+            1,
+            sorts: [new SqlSort(new("order_id"), Descending: true)],
+            filters: [Filter("order_id", SqlFilterOperator.LessThanOrEqual, 3L)]);
+
+        // Every filter has to be met, the rows come in the order of the ID unless another is
+        // asked for, and the total is of the rows that meet the filters.
+        Assert.Equal(2, ofAcme.TotalRowCount);
+        Assert.Equal(new long[] { 1, 3 }, Orders(ofAcme));
+        Assert.Equal(new long[] { 2 }, Orders(starting));
+        Assert.Equal(new long[] { 3 }, Orders(withoutAmount));
+        Assert.Equal(1, ofAcmeWithAmount.TotalRowCount);
+        Assert.Equal(new long[] { 1 }, Orders(ofAcmeWithAmount));
+        Assert.Equal(3, secondOfTheFirstThree.TotalRowCount);
+        Assert.Equal(new long[] { 2 }, Orders(secondOfTheFirstThree));
+
+        // A filter that cannot be applied is refused for what it is, before the database is asked.
+        var unknown = await Assert.ThrowsAsync<ArgumentException>(
+            () => Transformations.GetRowsAsync(sales.Id, 10, filters: [Filter("nothing", SqlFilterOperator.IsNull)]));
+        var unfit = await Assert.ThrowsAsync<ArgumentException>(
+            () => Transformations.GetRowsAsync(sales.Id, 10, filters: [Filter("amount", SqlFilterOperator.Contains, "1")]));
+        Assert.Equal($"Transformation '{sales.Id}' has no column named 'nothing'.", unknown.Message);
+        Assert.Equal(
+            "The filter operator Contains cannot be used on column 'amount', which holds Decimal values.", unfit.Message);
+    }
+
     // Changing
 
     private async Task<long> RevisionsOfAsync(string id) => (await Controller.QueryAsync(

@@ -1,4 +1,6 @@
-// How moments, durations, and what a run was asked for are put in words.
+import type { RefreshExecution } from '../../api/transformations'
+
+// How moments, durations, counts of rows, and what a run was asked for are put in words.
 
 /** A moment as the user's clock shows it, or a dash for one that has not come. */
 export function when(moment: string | null): string {
@@ -18,5 +20,24 @@ export function took(startedAt: string | null, completedAt: string | null): stri
 export function scopeText(scope: 'Selected' | 'SelectedWithUpstream' | 'All', requested: string[]): string {
   if (scope === 'All') return 'Everything'
   const what = requested.join(', ')
-  return scope === 'SelectedWithUpstream' ? `${what}, with what it reads` : what
+  if (scope !== 'SelectedWithUpstream') return what
+  return `${what}, with ${requested.length === 1 ? 'its' : 'their'} dependencies`
+}
+
+/** A count of rows as it is shown, or a dash for one that was not taken. */
+export function rowCount(rows: number | null): string {
+  return rows === null ? '–' : rows.toLocaleString()
+}
+
+/**
+ * What a load did with the rows it read, in a few words: how many it added to the table and
+ * how many of the table's it changed. Nothing for a load that did not say.
+ */
+export function loadText(execution: RefreshExecution): string {
+  const { rowsAdded: added, rowsChanged: changed } = execution
+  if (added === null || changed === null) return ''
+  if (added === 0 && changed === 0) return 'nothing new'
+  return [added > 0 ? `${added.toLocaleString()} added` : '', changed > 0 ? `${changed.toLocaleString()} changed` : '']
+    .filter((part) => part !== '')
+    .join(', ')
 }

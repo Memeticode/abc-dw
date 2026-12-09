@@ -646,9 +646,16 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// usually what identifies a row. Rows that are equal in what they are sorted by can
     /// change places between one page and the next.
     /// </param>
+    /// <param name="filters">
+    /// What a row has to meet to be among the rows, every one of them. With none, all rows
+    /// are. The total the answer gives is of the rows that meet them.
+    /// </param>
     /// <param name="context">Who is reading and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
-    /// <exception cref="ArgumentException">A column to sort by is not in the dataset, or cannot be sorted by.</exception>
+    /// <exception cref="ArgumentException">
+    /// A column to sort or filter by is not in the dataset, cannot be sorted by, or cannot be
+    /// compared the way a filter asks, or a filter lacks the value it needs.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The dataset's view is gone or no longer has the registered columns, or the rows could
     /// not be read, with the reason the database gave.
@@ -658,21 +665,31 @@ public sealed class DataSourceController(ISqlDbController sql)
         int limit,
         int offset = 0,
         IReadOnlyList<SqlSort>? sorts = null,
+        IReadOnlyList<SqlFilter>? filters = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
         var label = $"dataset '{dataset.Id}' of data source '{dataset.SourceId}'";
         var columns = dataset.Columns.Select(column => column.Column).ToArray();
+        SqlColumn Registered(SqlColumnName name) =>
+            columns.FirstOrDefault(column => column.Name == name)
+            ?? throw new ArgumentException($"D{label[1..]} has no column named '{name.Name}'.");
         foreach (var sort in sorts ?? [])
         {
-            SqlRowRules.CheckSort(
-                columns.FirstOrDefault(column => column.Name == sort.Column)
-                ?? throw new ArgumentException($"D{label[1..]} has no column named '{sort.Column.Name}'."));
+            SqlRowRules.CheckSort(Registered(sort.Column));
+        }
+
+        // A filter that cannot be applied is the request's fault and is said so here, before
+        // the database is asked and what goes wrong there is taken for the dataset's.
+        foreach (var filter in filters ?? [])
+        {
+            SqlRowRules.CheckFilter(filter, Registered(filter.Column));
         }
 
         var query = new GetRowsQuery(dataset.Relation, limit, offset)
         {
             Columns = columns.Select(column => column.Name).ToArray(),
+            Filters = filters ?? [],
             Sorts = sorts is { Count: > 0 }
                 ? sorts
                 : columns

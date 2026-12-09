@@ -18,9 +18,10 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon, TrashIcon } from '../../components/icons'
 import { PagedRows } from './PagedRows'
 
+// The columns come first and are what the view opens on: they say what the rows are made of.
 const tabs = [
-  { id: 'rows', label: 'Rows' },
   { id: 'columns', label: 'Columns' },
+  { id: 'rows', label: 'Rows' },
 ] as const
 
 /** The dataset the address names. Opening another dataset starts this view afresh. */
@@ -62,7 +63,7 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
   const queryClient = useQueryClient()
   const [removing, setRemoving] = useState(false)
   const [searchParams] = useSearchParams()
-  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'rows'
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'columns'
 
   // Where the rows come from depends on the source: this database, or one on another server.
   const source = useQuery({
@@ -115,7 +116,7 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
         {tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={{ search: candidate.id === 'rows' ? '' : `?tab=${candidate.id}` }}
+            to={{ search: candidate.id === 'columns' ? '' : `?tab=${candidate.id}` }}
             className={candidate.id === tab ? 'active' : undefined}
             aria-current={candidate.id === tab ? 'page' : undefined}
           >
@@ -128,12 +129,13 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
         <div className="note warning tab-note" role="alert">
           <p>
             <strong>The database no longer agrees with what was registered</strong>, so the rows may not be
-            readable. <Link to={{ search: '?tab=columns' }}>See what changed.</Link>
+            readable. <Link to={{ search: '' }}>See what changed.</Link>
           </p>
         </div>
       )}
       {tab === 'rows' && (
         <PagedRows
+          columns={dataset.columns}
           keyOf={(request) => dataSourceKeys.datasetRows(dataset.sourceId, dataset.id, request)}
           read={(request) => getDatasetRows(dataset.sourceId, dataset.id, request)}
           empty={

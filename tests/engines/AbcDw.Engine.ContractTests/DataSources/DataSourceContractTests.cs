@@ -679,6 +679,49 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
     }
 
     [Fact]
+    public async Task TheRowsOfADatasetAreFilteredByItsColumns()
+    {
+        var (source, _, dataset) = await RegisterOrdersAsync();
+        static SqlFilter Filter(string column, SqlFilterOperator comparison, object? value = null) =>
+            new(new SqlColumnName(column), comparison, value);
+        static long[] Orders(SqlRowSet rows) => rows.Rows.Select(row => Convert.ToInt64(row[0])).ToArray();
+
+        var over = await Sources.GetRowsAsync(dataset, 10, filters: [Filter("amount", SqlFilterOperator.GreaterThan, 15m)]);
+        var both = await Sources.GetRowsAsync(
+            dataset,
+            10,
+            filters: [Filter("amount", SqlFilterOperator.GreaterThan, 5m), Filter("order_id", SqlFilterOperator.NotEqual, 2L)]);
+        var none = await Sources.GetRowsAsync(dataset, 10, filters: [Filter("amount", SqlFilterOperator.IsNull)]);
+        var lastOfThoseWithAnAmount = await Sources.GetRowsAsync(
+            dataset,
+            1,
+            sorts: [new SqlSort(new SqlColumnName("order_id"), Descending: true)],
+            filters: [Filter("amount", SqlFilterOperator.IsNotNull)]);
+
+        // Every filter has to be met, and the total is of the rows that meet them.
+        Assert.Equal(1, over.TotalRowCount);
+        Assert.Equal(new long[] { 2 }, Orders(over));
+        Assert.Equal(1, both.TotalRowCount);
+        Assert.Equal(new long[] { 1 }, Orders(both));
+        Assert.Equal((0L, 0), (none.TotalRowCount, none.Rows.Count));
+        Assert.Equal(2, lastOfThoseWithAnAmount.TotalRowCount);
+        Assert.Equal(new long[] { 2 }, Orders(lastOfThoseWithAnAmount));
+
+        // A filter that cannot be applied is refused for what it is, before the database is asked:
+        // on a column the dataset does not have, of a kind the column cannot be compared by, or without its value.
+        var unknown = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.GetRowsAsync(dataset, 10, filters: [Filter("customer", SqlFilterOperator.Equal, "acme")]));
+        var unfit = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.GetRowsAsync(dataset, 10, filters: [Filter("amount", SqlFilterOperator.Contains, "1")]));
+        var valueless = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.GetRowsAsync(dataset, 10, filters: [Filter("amount", SqlFilterOperator.Equal)]));
+        Assert.Equal($"Dataset 'orders' of data source '{source.Id}' has no column named 'customer'.", unknown.Message);
+        Assert.Equal(
+            "The filter operator Contains cannot be used on column 'amount', which holds Decimal values.", unfit.Message);
+        Assert.StartsWith("The Equal filter on column 'amount' needs a value.", valueless.Message);
+    }
+
+    [Fact]
     public async Task TheRowsOfADatasetWhoseViewIsNotAsRegisteredAreNotRead()
     {
         var (source, orders, dataset) = await RegisterOrdersAsync();

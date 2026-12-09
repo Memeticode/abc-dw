@@ -29,12 +29,16 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         // Refreshed alone, the activity would have added up a table that holds nothing yet.
         Assert.Equal((DataRefreshScope.SelectedWithUpstream, DataRefreshStatus.Succeeded), (run.Scope, run.Status));
+
+        // One transformation was asked for, and with what it reads the run covers two, so it is a partial one.
+        Assert.Equal(DataRefreshType.Partial, run.Type);
         Assert.Equal(
             [(sales.Id, 0, false, DataRefreshStatus.Succeeded), (activity.Id, 1, true, DataRefreshStatus.Succeeded)],
             Outline(run));
         var (first, second) = (run.Executions[0], run.Executions[1]);
         Assert.Equal((3L, 3L, 0L), (first.RowsRead, first.RowsAdded, first.RowsChanged));
         Assert.Equal((2L, 2L, 0L), (second.RowsRead, second.RowsAdded, second.RowsChanged));
+        Assert.Equal([(0L, 3L, false), (0L, 2L, false)], run.Executions.Select(Table));
         Assert.All(run.Executions, execution => Assert.Equal(run.StartedAt, execution.RunStartedAt));
         Assert.True(first.CompletedAt <= second.StartedAt);
         Assert.Equal(
@@ -60,7 +64,11 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         Assert.Equal(DataRefreshStatus.Succeeded, kept.Status);
         Assert.Equal(["acme", "globex"], customersKept);
+        Assert.Equal([(3L, 3L, false), (2L, 2L, false)], kept.Executions.Select(Table));
         Assert.Equal((DataRefreshStatus.Succeeded, true), (reloaded.Status, reloaded.Reload));
+
+        // Each table of the run says that it was emptied, and holds fewer rows than it did.
+        Assert.Equal([(3L, 2L, true), (2L, 1L, true)], reloaded.Executions.Select(Table));
         Assert.Equal(new long[] { 1, 3 }, (await PublishedAsync(sales)).Select(row => (long)row[0]!));
         Assert.Equal(new object?[][] { ["acme", 10.5m] }, await RowsAsync(totals, "customer", "total"));
     }
@@ -111,6 +119,8 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         Assert.NotNull(broken.CompletedAt);
         Assert.Equal(DataRefreshStatus.Failed, ExecutionOf(broken, north).Status);
         Assert.StartsWith(refused, ExecutionOf(broken, north).Reason);
+        Assert.Equal((3L, null, null), Table(ExecutionOf(broken, north)));
+        Assert.Equal((3L, 4L, false), Table(ExecutionOf(broken, south)));
         Assert.Equal(DataRefreshStatus.Succeeded, ExecutionOf(broken, south).Status);
         Assert.Equal(4, (await Refreshes.GetStateAsync(south.Id)).Publication!.RowCount);
         var skipped = ExecutionOf(broken, totals);
@@ -119,6 +129,9 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         Assert.Null(skipped.StartedAt);
         Assert.NotNull(skipped.CompletedAt);
         Assert.Equal((null, null, null), (skipped.RowsRead, skipped.RowsAdded, skipped.RowsChanged));
+
+        // What was skipped never looked at its table.
+        Assert.Equal((null, null, null), Table(skipped));
         Assert.Equal(
             (DataRefreshStatus.Skipped, $"{totals.Id}, which it reads, was skipped in this run."),
             (ExecutionOf(broken, report).Status, ExecutionOf(broken, report).Reason));
@@ -146,15 +159,38 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         var nothing = await Refreshes.RefreshAllAsync();
 
         var (_, sales) = await RegisterSalesAsync();
+        var one = await Refreshes.RefreshAllAsync();
+        var onlyOne = await Refreshes.RefreshAsync(sales.Id);
         var activity = await RegisterActivityAsync(sales);
         var stock = Sales(await CreateOrdersAsync(), Unique("stock"));
         await Transformations.RegisterAsync(stock);
         var run = await Refreshes.RefreshAllAsync(context: new SqlContext { User = "ada" });
+        var named = await Refreshes.RefreshManyAsync([sales.Id, activity.Id, stock.Id]);
+        var withWhatTheyRead = await Refreshes.RefreshManyAsync([stock.Id, activity.Id], withUpstream: true);
+        var twoOfThree = await Refreshes.RefreshManyAsync([stock.Id, activity.Id]);
 
         // With nothing registered there is nothing to do, which is no failure.
         Assert.Equal((DataRefreshScope.All, DataRefreshStatus.Succeeded), (nothing.Scope, nothing.Status));
         Assert.Empty(nothing.Executions);
         Assert.NotNull(nothing.CompletedAt);
+
+        // A run of everything is a full one, however many transformations that is.
+        Assert.Equal(
+            [DataRefreshType.Full, DataRefreshType.Full, DataRefreshType.Full],
+            new[] { nothing, one, run }.Select(each => each.Type));
+        Assert.Single(one.Executions);
+
+        // So is one that names them all, or names some whose dependencies are the rest: it
+        // covers everything, and is recorded as a run of everything, each one asked for.
+        Assert.All(
+            new[] { named, withWhatTheyRead },
+            each => Assert.Equal((DataRefreshType.Full, DataRefreshScope.All), (each.Type, each.Scope)));
+        Assert.All(new[] { named, withWhatTheyRead }, each => Assert.Equal(Outline(run), Outline(each)));
+
+        // Two of the three are a partial run. The one that was the only one there was, and was
+        // asked for by its name, is a single run all the same.
+        Assert.Equal((DataRefreshType.Partial, DataRefreshScope.Selected), (twoOfThree.Type, twoOfThree.Scope));
+        Assert.Equal((DataRefreshType.Single, DataRefreshScope.Selected), (onlyOne.Type, onlyOne.Scope));
 
         // By their IDs alone the activity would come first. It reads the sales, so it comes after them.
         Assert.Equal((DataRefreshScope.All, DataRefreshStatus.Succeeded, "ada"), (run.Scope, run.Status, run.RequestedBy));
@@ -168,6 +204,72 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         Assert.Equal((await Transformations.GetGraphAsync()).GetOrder(), run.Executions.Select(execution => execution.TransformationId));
         Assert.Equal(3, (await PublishedAsync(stock)).Length);
         Assert.Equal(2, (await Refreshes.GetStateAsync(activity.Id)).Publication!.RowCount);
+    }
+
+    [Fact]
+    public async Task SeveralTransformationsThatWereChosenAreRefreshedInOneRunEachAfterTheOnesItReads()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        var activity = await RegisterActivityAsync(sales);
+        var stock = Sales(await CreateOrdersAsync(), Unique("stock"));
+        await Transformations.RegisterAsync(stock);
+        var other = Sales(await CreateOrdersAsync(), Unique("other"));
+        await Transformations.RegisterAsync(other);
+        var missing = Unique("missing");
+
+        // Named out of order, and one of them twice.
+        var chosen = await Refreshes.RefreshManyAsync(
+            [activity.Id, stock.Id, sales.Id, stock.Id], context: new SqlContext { User = "ada", Comment = "Three of four" });
+
+        // The activity and the stock are named, and what they read comes with them.
+        var withWhatTheyRead = await Refreshes.RefreshManyAsync([stock.Id, activity.Id], withUpstream: true);
+
+        // One that is named alone, and one that is asked for with what it reads and reads no transformation.
+        var alone = await Refreshes.RefreshManyAsync([stock.Id]);
+        var nothingToRead = await Refreshes.RefreshAsync(stock.Id, withUpstream: true);
+
+        var recorded = await RecordedExecutionsOfAsync(sales.Id);
+        var none = await Assert.ThrowsAsync<ArgumentException>(() => Refreshes.RefreshManyAsync([]));
+        var unknown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Refreshes.RefreshManyAsync([sales.Id, missing]));
+        await Assert.ThrowsAsync<ArgumentException>(() => Refreshes.RefreshManyAsync([sales.Id, "Not An Id"]));
+
+        // Each is refreshed once, after the ones among them that it reads, and each was asked for.
+        Assert.Equal(
+            (DataRefreshType.Partial, DataRefreshScope.Selected, DataRefreshStatus.Succeeded, "ada", "Three of four"),
+            (chosen.Type, chosen.Scope, chosen.Status, chosen.RequestedBy, chosen.Comment));
+        Assert.Equal(
+            [
+                (sales.Id, 0, true, DataRefreshStatus.Succeeded),
+                (activity.Id, 1, true, DataRefreshStatus.Succeeded),
+                (stock.Id, 2, true, DataRefreshStatus.Succeeded),
+            ],
+            Outline(chosen));
+        Assert.Equal([(0L, 3L, false), (0L, 2L, false), (0L, 3L, false)], chosen.Executions.Select(Table));
+
+        // The one that was not chosen was left alone.
+        Assert.Null((await Refreshes.GetStateAsync(other.Id)).LatestExecution);
+
+        // What the named ones read is part of the run, and says that it was not asked for.
+        Assert.Equal(
+            (DataRefreshType.Partial, DataRefreshScope.SelectedWithUpstream), (withWhatTheyRead.Type, withWhatTheyRead.Scope));
+        Assert.Equal(
+            [
+                (sales.Id, 0, false, DataRefreshStatus.Succeeded),
+                (activity.Id, 1, true, DataRefreshStatus.Succeeded),
+                (stock.Id, 2, true, DataRefreshStatus.Succeeded),
+            ],
+            Outline(withWhatTheyRead));
+
+        // A run that covers one transformation is a single one, however it was asked for.
+        Assert.Equal(
+            [(DataRefreshType.Single, DataRefreshScope.Selected), (DataRefreshType.Single, DataRefreshScope.SelectedWithUpstream)],
+            new[] { alone, nothingToRead }.Select(each => (each.Type, each.Scope)));
+
+        // A run that names nothing, or something that is not registered, is not recorded at all.
+        Assert.Equal("No transformation was named to refresh.", none.Message);
+        Assert.Equal($"Transformation '{missing}' is not registered.", unknown.Message);
+        Assert.Equal(recorded, await RecordedExecutionsOfAsync(sales.Id));
     }
 
     // A circle cannot come about by registering. The record of what one transformation reads
@@ -415,6 +517,14 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         Assert.NotNull(run.Executions[1].StartedAt);
         Assert.Null(run.Executions[2].StartedAt);
         Assert.All(run.Executions, execution => Assert.NotNull(execution.CompletedAt));
+
+        // The one that was stopped published nothing. Whether it had counted its rows by then
+        // depends on the engine: one lets the count through while the table is held up, and
+        // another makes it wait. The one whose turn never came says nothing of its table.
+        Assert.Equal((0L, 3L, false), Table(run.Executions[0]));
+        Assert.Equal((null, null), (run.Executions[1].RowsAfter, run.Executions[1].Reloaded));
+        Assert.Contains(run.Executions[1].RowsBefore, new long?[] { 0, null });
+        Assert.Equal((null, null, null), Table(run.Executions[2]));
         Assert.Equal(3, (await PublishedAsync(sales)).Length);
         Assert.Empty(await PublishedAsync(copy));
         var state = await Refreshes.GetStateAsync(copy.Id);
@@ -539,6 +649,9 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
             run.Executions.Select(execution => execution.Reason));
         Assert.Equal(run.CompletedAt, run.Executions[1].CompletedAt);
         Assert.Null(run.Executions[2].StartedAt);
+
+        // The host that knew what the table held is gone, so the executions it left say nothing of it.
+        Assert.All(run.Executions.Skip(1), execution => Assert.Equal((null, null, null), Table(execution)));
 
         // A run that ended is left as it is.
         var kept = (await Refreshes.GetRunAsync(done.Id))!;

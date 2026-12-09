@@ -1,7 +1,7 @@
 import { api } from './client'
 import type { DataKind } from './dataKinds'
 import type { Preview } from './preview'
-import type { RowSet, Sort } from './references'
+import { rowsQuery, type RowSet, type RowsRequest } from './references'
 
 // The data source endpoints of the API, with the shapes they take and return.
 
@@ -123,12 +123,12 @@ export interface Dataset {
   problems: string[]
 }
 
-/** Which page of rows to read, and in which order. Without a sort they come in the order of the first column. */
-export interface RowsPageRequest {
-  limit: number
-  offset: number
-  sort: Sort | null
-}
+/**
+ * Which page of rows to read, in which order, and which rows are wanted, as for the rows of a
+ * reference. Without a sort they come in the order of the first column. The rows of a table
+ * that is not registered cannot be filtered, and for those the filters are left empty.
+ */
+export type RowsPageRequest = RowsRequest
 
 /** A relation's schema and name as one text, such as `source_erp.orders`. */
 export const relationText = (relation: RelationName) => `${relation.schema}.${relation.name}`
@@ -186,23 +186,14 @@ export const registerDataset = (id: string, request: RegisterDatasetRequest) =>
 
 export const getDataset = (id: string, datasetId: string) => api.get<Dataset>(datasetPathOf(id, datasetId))
 
-function pageQuery(request: RowsPageRequest) {
-  const query = new URLSearchParams({ limit: String(request.limit), offset: String(request.offset) })
-  if (request.sort) {
-    query.set('sort', `${request.sort.descending ? '-' : ''}${request.sort.column}`)
-  }
-
-  return query
-}
-
 /** A page of the rows a dataset's view returns. */
 export const getDatasetRows = (id: string, datasetId: string, request: RowsPageRequest) =>
-  api.get<RowSet>(`${datasetPathOf(id, datasetId)}/rows?${pageQuery(request)}`)
+  api.get<RowSet>(`${datasetPathOf(id, datasetId)}/rows?${rowsQuery(request)}`)
 
 /** A page of the rows of a relation that could be registered, as it is now. Nothing is registered by reading it. */
 export const getRelationRows = (id: string, relation: RelationName, request: RowsPageRequest) =>
   api.get<RowSet>(
-    `${pathOf(id)}/relations/${encodeURIComponent(relation.schema)}/${encodeURIComponent(relation.name)}/rows?${pageQuery(request)}`,
+    `${pathOf(id)}/relations/${encodeURIComponent(relation.schema)}/${encodeURIComponent(relation.name)}/rows?${rowsQuery(request)}`,
   )
 
 /** What registering several relations at once would do: each under its name in lower case, with every column that can be used. */

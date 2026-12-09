@@ -53,6 +53,9 @@ internal static class DataRefreshRegistry
     private static readonly SqlColumnName RowsRead = new("rows_read");
     private static readonly SqlColumnName RowsAdded = new("rows_added");
     private static readonly SqlColumnName RowsChanged = new("rows_changed");
+    private static readonly SqlColumnName RowsBefore = new("rows_before");
+    private static readonly SqlColumnName RowsAfter = new("rows_after");
+    private static readonly SqlColumnName Reloaded = new("reloaded");
     private static readonly SqlColumnName ExecutionId = new("execution_id");
     private static readonly SqlColumnName PublishedAt = new("published_at");
     private static readonly SqlColumnName RowCount = new("row_count");
@@ -103,6 +106,11 @@ internal static class DataRefreshRegistry
                 new SqlColumn { Name = RowsRead, DataKind = SqlDataKind.Int64 },
                 new SqlColumn { Name = RowsAdded, DataKind = SqlDataKind.Int64 },
                 new SqlColumn { Name = RowsChanged, DataKind = SqlDataKind.Int64 },
+
+                // What the table held before and after, and whether it was emptied in between.
+                new SqlColumn { Name = RowsBefore, DataKind = SqlDataKind.Int64 },
+                new SqlColumn { Name = RowsAfter, DataKind = SqlDataKind.Int64 },
+                new SqlColumn { Name = Reloaded, DataKind = SqlDataKind.Boolean },
             ],
             KeyColumns = [Id],
             Indexes =
@@ -231,6 +239,9 @@ internal static class DataRefreshRegistry
                 execution.RowsRead,
                 execution.RowsAdded,
                 execution.RowsChanged,
+                execution.RowsBefore,
+                execution.RowsAfter,
+                execution.Reloaded,
             ])
             .ToArray();
         foreach (var chunk in executions.Chunk(InsertRowsCommand.MaxRows))
@@ -239,7 +250,7 @@ internal static class DataRefreshRegistry
                 Executions,
                 [
                     Id, RunId, RunStartedAt, TransformationId, Position, Requested, Revision, Status, StartedAt,
-                    CompletedAt, Reason, RowsRead, RowsAdded, RowsChanged,
+                    CompletedAt, Reason, RowsRead, RowsAdded, RowsChanged, RowsBefore, RowsAfter, Reloaded,
                 ],
                 chunk);
         }
@@ -264,7 +275,19 @@ internal static class DataRefreshRegistry
     /// recorded as running, so that rows are never published for an execution that says
     /// something else.
     /// </summary>
-    public static UpdateRowsCommand Succeed(Guid executionId, DateTimeOffset completedAt, SqlLoadCounts? counts) => new(
+    /// <param name="executionId">The execution.</param>
+    /// <param name="completedAt">When its rows were published.</param>
+    /// <param name="counts">What the load said it read, added, and changed, when it said.</param>
+    /// <param name="rowsBefore">How many rows the table held before it was emptied or loaded.</param>
+    /// <param name="rowsAfter">How many rows it holds now.</param>
+    /// <param name="reloaded">Whether it was emptied before it was loaded.</param>
+    public static UpdateRowsCommand Succeed(
+        Guid executionId,
+        DateTimeOffset completedAt,
+        SqlLoadCounts? counts,
+        long rowsBefore,
+        long rowsAfter,
+        bool reloaded) => new(
         Executions,
         [
             new SqlColumnValue(Status, nameof(DataRefreshStatus.Succeeded)),
@@ -272,6 +295,9 @@ internal static class DataRefreshRegistry
             new SqlColumnValue(RowsRead, counts?.Read),
             new SqlColumnValue(RowsAdded, counts?.Added),
             new SqlColumnValue(RowsChanged, counts?.Changed),
+            new SqlColumnValue(RowsBefore, rowsBefore),
+            new SqlColumnValue(RowsAfter, rowsAfter),
+            new SqlColumnValue(Reloaded, reloaded),
         ])
     {
         Filters = [Is(Id, executionId), StatusIs(DataRefreshStatus.Running)],
@@ -283,13 +309,22 @@ internal static class DataRefreshRegistry
     /// execution that is still recorded as running and no other, so that one that was
     /// recorded as published stays so.
     /// </summary>
+    /// <param name="executionId">The execution.</param>
+    /// <param name="status">How it ended.</param>
+    /// <param name="completedAt">When it ended.</param>
+    /// <param name="reason">Why it did not publish.</param>
+    /// <param name="rowsBefore">
+    /// How many rows the table held when the execution looked, which is what it still holds,
+    /// or null when the execution did not get that far.
+    /// </param>
     public static UpdateRowsCommand Finish(
-        Guid executionId, DataRefreshStatus status, DateTimeOffset completedAt, string? reason) => new(
+        Guid executionId, DataRefreshStatus status, DateTimeOffset completedAt, string? reason, long? rowsBefore) => new(
         Executions,
         [
             new SqlColumnValue(Status, status.ToString()),
             new SqlColumnValue(CompletedAt, completedAt),
             new SqlColumnValue(Reason, reason),
+            new SqlColumnValue(RowsBefore, rowsBefore),
         ])
     {
         Filters = [Is(Id, executionId), StatusIs(DataRefreshStatus.Running)],
@@ -451,7 +486,10 @@ internal static class DataRefreshRegistry
         (string?)row[Reason],
         (long?)row[RowsRead],
         (long?)row[RowsAdded],
-        (long?)row[RowsChanged]);
+        (long?)row[RowsChanged],
+        (long?)row[RowsBefore],
+        (long?)row[RowsAfter],
+        (bool?)row[Reloaded]);
 
     /// <summary>What a row of the publication table says the table of a transformation holds.</summary>
     public static DataTransformationPublication ToPublication(RegistryRow row) => new(

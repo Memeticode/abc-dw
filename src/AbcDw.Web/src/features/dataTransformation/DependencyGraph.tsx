@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { relationText } from '../../api/dataSources'
 import type { RefreshStatus, TransformationGraph, TransformationRead } from '../../api/transformations'
@@ -209,12 +209,29 @@ interface DependencyGraphProps {
   pathOf?: (node: TransformationRead) => string
 }
 
+/**
+ * The arrowheads: of a line as it is, of a line of the transformation the graph is of, and of
+ * a line that stands out because the pointer is over it or over a box it joins.
+ */
+const arrowheads = [
+  { id: 'dependency-arrow', className: undefined, size: 9 },
+  { id: 'dependency-arrow-own', className: 'own', size: 9 },
+  { id: 'dependency-arrow-emphasized', className: 'emphasized', size: 12 },
+] as const
+
 /** The words for how a transformation's last refresh went. */
 const statusText = (status: RefreshStatus | null) => status ?? 'Never refreshed'
+
+/** What the pointer is over: a box, or the line from one box to another. */
+type Pointed = { box: string } | { from: string; to: string }
 
 /**
  * Transformations with what they read and what reads them. An arrow points from what is read
  * to what reads it, and a box leads to what it stands for.
+ *
+ * What the pointer is over stands out with what it is joined to: a box with the lines to and
+ * from it, and a line with the two boxes it joins. A box that the keyboard has reached does
+ * the same as one the pointer is over.
  */
 export function DependencyGraph({
   graph,
@@ -229,6 +246,18 @@ export function DependencyGraph({
   const isOwn = (box: Box) => box.node.kind === 'Transformation' && box.node.id === transformationId
   const own = boxes.find(isOwn)
 
+  // The pointer comes before the keyboard: while it is over something, that is what stands out.
+  const [pointed, setPointed] = useState<Pointed | null>(null)
+  const [focused, setFocused] = useState<string | null>(null)
+  const marked: Pointed | null = pointed ?? (focused === null ? null : { box: focused })
+  const lineStandsOut = (line: { from: Box; to: Box }) =>
+    marked !== null &&
+    ('box' in marked
+      ? marked.box === line.from.key || marked.box === line.to.key
+      : marked.from === line.from.key && marked.to === line.to.key)
+  const boxStandsOut = (box: Box) =>
+    marked !== null && ('box' in marked ? marked.box === box.key : marked.from === box.key || marked.to === box.key)
+
   return (
     <div className="dependency-graph">
       <svg
@@ -239,17 +268,52 @@ export function DependencyGraph({
         aria-label={label}
       >
         <defs>
-          <marker id="dependency-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-            <path d="M 0 0 L 8 4 L 0 8 z" />
-          </marker>
+          {/* An arrowhead for each way a line is drawn, as big on the screen whatever the width of its line. */}
+          {arrowheads.map((arrowhead) => (
+            <marker
+              key={arrowhead.id}
+              id={arrowhead.id}
+              className={arrowhead.className}
+              viewBox="0 0 8 8"
+              refX="7"
+              refY="4"
+              markerUnits="userSpaceOnUse"
+              markerWidth={arrowhead.size}
+              markerHeight={arrowhead.size}
+              orient="auto"
+            >
+              <path d="M 0 0 L 8 4 L 0 8 z" />
+            </marker>
+          ))}
         </defs>
+
+        {/* The lines that stand out are drawn last, so no other line crosses over them. */}
+        {[...lines]
+          .sort((a, b) => Number(lineStandsOut(a)) - Number(lineStandsOut(b)))
+          .map((line) => {
+            const ofOwn = own !== undefined && (line.from === own || line.to === own)
+            const standsOut = lineStandsOut(line)
+            return (
+              <path
+                key={`${line.from.key}>${line.to.key}`}
+                className={`dependency-line${ofOwn ? ' own' : ''}${standsOut ? ' emphasized' : ''}`}
+                d={linePath(line.from, line.to, layout)}
+                markerEnd={`url(#${(standsOut ? arrowheads[2] : ofOwn ? arrowheads[1] : arrowheads[0]).id})`}
+              />
+            )
+          })}
+
+        {/* A line is too thin to point at, so each has a wide band over it that is not seen and is what the pointer finds. */}
         {lines.map((line) => (
           <path
             key={`${line.from.key}>${line.to.key}`}
-            className={`dependency-line${own && (line.from === own || line.to === own) ? ' own' : ''}`}
+            className="dependency-line-reach"
             d={linePath(line.from, line.to, layout)}
-            markerEnd="url(#dependency-arrow)"
-          />
+            onMouseEnter={() => setPointed({ from: line.from.key, to: line.to.key })}
+            onMouseLeave={() => setPointed(null)}
+          >
+            <title>{`${line.to.label} reads ${line.from.label}`}</title>
+          </path>
         ))}
         {boxes.map((box) => {
           const to = pathOf(box.node)
@@ -277,15 +341,23 @@ export function DependencyGraph({
               </text>
             </>
           )
+          const emphasized = boxStandsOut(box) ? ' emphasized' : ''
+          const pointer = {
+            onMouseEnter: () => setPointed({ box: box.key }),
+            onMouseLeave: () => setPointed(null),
+          }
           return isOwn(box) ? (
-            <g key={box.key} className="dependency-box own">
+            <g key={box.key} className={`dependency-box own${emphasized}`} {...pointer}>
               {drawn}
             </g>
           ) : (
             <a
               key={box.key}
-              className={`dependency-box ${box.node.kind === 'Transformation' ? 'transformation' : 'outside'}`}
+              className={`dependency-box ${box.node.kind === 'Transformation' ? 'transformation' : 'outside'}${emphasized}`}
               href={to}
+              {...pointer}
+              onFocus={() => setFocused(box.key)}
+              onBlur={() => setFocused(null)}
               onClick={(event) => {
                 // An ordinary click stays in the page. One that asks for a new tab is left to the browser.
                 if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return

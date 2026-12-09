@@ -17,10 +17,11 @@ import { ChangesTab } from './ChangesTab'
 import { ColumnsTab } from './ColumnsTab'
 import { RowsTab } from './RowsTab'
 
+// The columns come first and are what the view opens on: they say what the rows are made of.
 const tabs = [
-  { id: 'rows', label: 'Rows' },
-  { id: 'changes', label: 'Changes' },
   { id: 'columns', label: 'Columns' },
+  { id: 'rows', label: 'Rows' },
+  { id: 'history', label: 'History' },
 ] as const
 
 /** The reference the address names. Opening another reference starts this view afresh. */
@@ -58,7 +59,7 @@ function Loaded({ reference }: { reference: Reference }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
-  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'rows'
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'columns'
 
   // The tabs remember choices that name columns, such as the sort and the filters. They
   // start afresh when the columns change, so that no choice names a column that is gone.
@@ -84,7 +85,7 @@ function Loaded({ reference }: { reference: Reference }) {
         {tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={{ search: candidate.id === 'rows' ? '' : `?tab=${candidate.id}` }}
+            to={{ search: candidate.id === 'columns' ? '' : `?tab=${candidate.id}` }}
             className={candidate.id === tab ? 'active' : undefined}
             aria-current={candidate.id === tab ? 'page' : undefined}
           >
@@ -93,9 +94,9 @@ function Loaded({ reference }: { reference: Reference }) {
         ))}
       </nav>
 
-      {tab === 'rows' && <RowsTab key={shape} reference={reference} />}
-      {tab === 'changes' && <ChangesTab key={shape} reference={reference} />}
       {tab === 'columns' && <ColumnsTab key={shape} reference={reference} />}
+      {tab === 'rows' && <RowsTab key={shape} reference={reference} />}
+      {tab === 'history' && <ChangesTab key={shape} reference={reference} />}
 
       {dropping && (
         <ConfirmChangeDialog

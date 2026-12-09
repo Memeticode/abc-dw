@@ -183,7 +183,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
     {
         var (id, _) = await RegisterSalesAsync();
 
-        var response = await Client.PostAsJsonAsync("/api/refreshes", new { transformationId = id, comment = "First load" });
+        var response = await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { id }, comment = "First load" });
         var started = await ReadAsync(response, HttpStatusCode.Accepted);
         var runId = started["id"]!.GetValue<string>();
         var ended = await ReadOnceEndedAsync(Client, runId);
@@ -197,10 +197,17 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
             StatusOf(started), started["scope"]!.GetValue<string>(), started["requestedBy"]!.GetValue<string>(),
             started["comment"]!.GetValue<string>()));
         Assert.Equal("Pending", StatusOf(Assert.Single(started["executions"]!.AsArray())!));
+        Assert.Equal("Single", started["type"]!.GetValue<string>());
 
         Assert.Equal("Succeeded", StatusOf(ended));
         var execution = Assert.Single(ended["executions"]!.AsArray())!;
         Assert.Equal(("Succeeded", 3L), (StatusOf(execution), execution["rowsAdded"]!.GetValue<long>()));
+
+        // What its table held before and after, and that it was not emptied on the way.
+        Assert.Equal(
+            (0L, 3L, false),
+            (execution["rowsBefore"]!.GetValue<long>(), execution["rowsAfter"]!.GetValue<long>(), execution["reloaded"]!.GetValue<bool>()));
+        Assert.Equal(3, history["items"]![0]!["rowsAfter"]!.GetValue<long>());
         Assert.Equal(3, read["publication"]!["rowCount"]!.GetValue<long>());
         Assert.Equal(execution["id"]!.GetValue<string>(), read["latestExecution"]!["id"]!.GetValue<string>());
         Assert.Equal(1, history["totalCount"]!.GetValue<long>());
@@ -217,6 +224,18 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("globex", looked["rows"]![0]![0]!.GetValue<string>());
         Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/transformations/{Unique("missing")}/rows")).StatusCode);
 
+        // Only the rows that meet every filter, with the total of those.
+        var filtered = await ReadAsync(
+            await Client.GetAsync($"/api/transformations/{id}/rows?filter=customer:Equal:acme&filter=amount:IsNotNull"),
+            HttpStatusCode.OK);
+        Assert.Equal((1L, "1"), (filtered["totalRowCount"]!.GetValue<long>(), filtered["rows"]![0]![0]!.ToString()));
+        var ofAcme = await ReadAsync(
+            await Client.GetAsync($"/api/transformations/{id}/rows?filter=customer:Contains:cm&sort=-order_id"), HttpStatusCode.OK);
+        Assert.Equal(["3", "1"], ofAcme["rows"]!.AsArray().Select(row => row![0]!.ToString()));
+        var noSuchColumn = await ReadAsync(
+            await Client.GetAsync($"/api/transformations/{id}/rows?filter=nothing:Equal:1"), HttpStatusCode.BadRequest);
+        Assert.Equal($"Transformation '{id}' has no column named 'nothing'.", noSuchColumn["detail"]!.GetValue<string>());
+
         // What SQL may read, as it is offered while SQL is written: the transformation's table is among it.
         var readable = await ReadAsync(await Client.GetAsync("/api/transformations/inspect/readable"), HttpStatusCode.OK);
         var own = Assert.Single(readable.AsArray(), each => each!["relation"]!["name"]!.GetValue<string>() == id)!;
@@ -227,8 +246,73 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         // A run that does not exist, and one that cannot start.
         Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/refreshes/{Guid.NewGuid()}")).StatusCode);
         var unknown = await ReadAsync(
-            await Client.PostAsJsonAsync("/api/refreshes", new { transformationId = Unique("missing") }), HttpStatusCode.Conflict);
+            await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { Unique("missing") } }), HttpStatusCode.Conflict);
         Assert.Contains("is not registered", unknown["detail"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ARefreshIsOfEverythingOrOfTheTransformationsThatAreNamedAndSaysWhichKindItIs()
+    {
+        var (first, _) = await RegisterSalesAsync();
+        var (second, _) = await RegisterSalesAsync();
+
+        // A third that is not named, so the two that are named are not all there are, whichever test runs first.
+        await RegisterSalesAsync();
+
+        var chosen = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { second, first }, reload = true }),
+            HttpStatusCode.Accepted);
+        var chosenEnded = await ReadOnceEndedAsync(Client, chosen["id"]!.GetValue<string>());
+        var everything = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/refreshes", new { all = true }), HttpStatusCode.Accepted);
+        var everythingEnded = await ReadOnceEndedAsync(Client, everything["id"]!.GetValue<string>());
+
+        // Every transformation there is, named one by one.
+        var registered = (await ReadAsync(await Client.GetAsync("/api/transformations"), HttpStatusCode.OK)).AsArray()
+            .Select(each => each!["id"]!.GetValue<string>())
+            .ToArray();
+        var allNamed = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = registered }), HttpStatusCode.Accepted);
+        await ReadOnceEndedAsync(Client, allNamed["id"]!.GetValue<string>());
+        var neither = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", new { reload = true }), HttpStatusCode.BadRequest);
+        var noneNamed = await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = Array.Empty<string>() });
+        var both = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/refreshes", new { all = true, transformationIds = new[] { first } }),
+            HttpStatusCode.BadRequest);
+        var listed = await ReadAsync(await Client.GetAsync("/api/refreshes?limit=2"), HttpStatusCode.OK);
+
+        // The two that were named, in one run, each with what its table held before and after.
+        Assert.Equal(("Partial", "Selected", true), (
+            chosen["type"]!.GetValue<string>(), chosen["scope"]!.GetValue<string>(), chosen["reload"]!.GetValue<bool>()));
+        Assert.Equal("Succeeded", StatusOf(chosenEnded));
+        Assert.Equal(
+            new[] { first, second }.Order(StringComparer.Ordinal),
+            chosenEnded["executions"]!.AsArray().Select(each => each!["transformationId"]!.GetValue<string>()));
+        Assert.All(chosenEnded["executions"]!.AsArray(), each => Assert.Equal(
+            (0L, 3L, true),
+            (each!["rowsBefore"]!.GetValue<long>(), each["rowsAfter"]!.GetValue<long>(), each["reloaded"]!.GetValue<bool>())));
+
+        // Everything, which is the two of this test and whatever other tests registered.
+        Assert.Equal(("Full", "All"), (everything["type"]!.GetValue<string>(), everything["scope"]!.GetValue<string>()));
+        Assert.NotEqual("Running", StatusOf(everythingEnded));
+        Assert.Contains(
+            everythingEnded["executions"]!.AsArray(), each => each!["transformationId"]!.GetValue<string>() == first);
+
+        // Naming every transformation is asking for everything, and the run says so.
+        Assert.Equal(("Full", "All"), (allNamed["type"]!.GetValue<string>(), allNamed["scope"]!.GetValue<string>()));
+        Assert.Equal(registered.Length, allNamed["executions"]!.AsArray().Count);
+
+        // The list of runs says the kind of each, the newest first.
+        Assert.Equal(["Full", "Full"], listed["items"]!.AsArray().Select(run => run!["type"]!.GetValue<string>()));
+
+        // A request has to say one of the two, so one that names nothing refreshes nothing.
+        Assert.Equal(
+            "The request names no transformation and does not say to refresh everything. It has to say one of the two.",
+            neither["detail"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.BadRequest, noneNamed.StatusCode);
+        Assert.Equal(
+            "The request says to refresh everything and also names transformations. It has to say one of the two.",
+            both["detail"]!.GetValue<string>());
     }
 
     [Fact]
@@ -250,11 +334,11 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         {
             // The load waits for this row, which has an ID it is about to add.
             await held.ExecuteAsync(new InsertRowsCommand(table, OrderColumns, [[1L, "held up", 0m]]));
-            started = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", new { transformationId = id }), HttpStatusCode.Accepted);
+            started = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { id } }), HttpStatusCode.Accepted);
             var runId = started["id"]!.GetValue<string>();
 
             second = await ReadAsync(
-                await elsewhere.Client.PostAsJsonAsync("/api/refreshes", new { transformationId = other }), HttpStatusCode.Conflict);
+                await elsewhere.Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { other } }), HttpStatusCode.Conflict);
             asked = await ReadAsync(await elsewhere.Client.PostAsync($"/api/refreshes/{runId}/cancel", null), HttpStatusCode.Accepted);
             ended = await ReadOnceEndedAsync(elsewhere.Client, runId);
         }
@@ -278,7 +362,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(HttpStatusCode.NotFound, (await Client.PostAsync($"/api/refreshes/{Guid.NewGuid()}/cancel", null)).StatusCode);
 
         // What was refused can run now.
-        var next = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", new { transformationId = other }), HttpStatusCode.Accepted);
+        var next = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { other } }), HttpStatusCode.Accepted);
         Assert.Equal("Succeeded", StatusOf(await ReadOnceEndedAsync(Client, next["id"]!.GetValue<string>())));
     }
 
@@ -396,7 +480,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
             await held.ExecuteAsync(new InsertRowsCommand(
                 DataTransformationInternalDefinition.OutputTableOf("sales"), OrderColumns, [[1L, "held up", 0m]]));
             var started = await ReadAsync(
-                await host.Client.PostAsJsonAsync("/api/refreshes", new { transformationId = "sales" }), HttpStatusCode.Accepted);
+                await host.Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { "sales" } }), HttpStatusCode.Accepted);
             runId = started["id"]!.GetValue<string>();
 
             // Stopping the host waits for the run to be recorded as ended.

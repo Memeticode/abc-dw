@@ -174,7 +174,12 @@ export const previewColumnChange = (id: string, change: ColumnChange) =>
 export const changeColumns = (id: string, change: ColumnChange) =>
   api.post<Reference>(`${pathOf(id)}/columns`, change)
 
-export function getRows(id: string, request: RowsRequest) {
+/**
+ * A request for a page of rows as the query of an address: `limit`, `offset`, `sort`, and a
+ * `filter` for each condition. It is the same for the rows of a reference, a dataset, and a
+ * transformation.
+ */
+export function rowsQuery(request: RowsRequest) {
   const query = new URLSearchParams({ limit: String(request.limit), offset: String(request.offset) })
   if (request.sort) {
     query.set('sort', `${request.sort.descending ? '-' : ''}${request.sort.column}`)
@@ -189,8 +194,11 @@ export function getRows(id: string, request: RowsRequest) {
     )
   }
 
-  return api.get<RowSet>(`${pathOf(id)}/rows?${query}`)
+  return query
 }
+
+export const getRows = (id: string, request: RowsRequest) =>
+  api.get<RowSet>(`${pathOf(id)}/rows?${rowsQuery(request)}`)
 
 export const addRow = (id: string, row: RowValues, comment: string) =>
   api.post<{ rows: number }>(`${pathOf(id)}/rows`, { rows: [row], comment: withComment(comment) })

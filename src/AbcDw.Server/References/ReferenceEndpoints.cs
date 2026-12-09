@@ -172,7 +172,7 @@ internal static class ReferenceEndpoints
         var (limit, offset) = RowRequests.ReadPage(http.Request);
         var query = new GetRowsQuery(reference.Table, limit, offset)
         {
-            Filters = (filter ?? []).Select(text => ReadFilter(reference, text)).ToArray(),
+            Filters = RowRequests.ReadFilters(filter, name => ColumnOf(reference, name)),
             Sorts = RowRequests.ReadSorts(sort),
         };
         return Results.Ok(RowSetDto.From(await sql.QueryAsync(query, context, cancellationToken)));
@@ -268,7 +268,7 @@ internal static class ReferenceEndpoints
         var (limit, offset) = RowRequests.ReadPage(http.Request);
         var values = (key ?? []).Select(text =>
         {
-            var (column, value) = SplitOnce(text, "key", "column:value");
+            var (column, value) = RowRequests.SplitOnce(text, "key", "column:value");
             return new SqlColumnValue(new SqlColumnName(column), SqlValueJson.FromText(value, ColumnOf(reference, column)));
         }).ToArray();
         var history = await references.GetRowHistoryAsync(
@@ -298,52 +298,6 @@ internal static class ReferenceEndpoints
     private static SqlColumn ColumnOf(ReferenceData reference, string name) =>
         reference.Columns.FirstOrDefault(column => column.Name.Name == name)
         ?? throw new ArgumentException($"Reference '{reference.Id}' has no column named '{name}'.");
-
-    /// <summary>Reads a filter such as <c>label:Contains:nor</c> or <c>rank:IsNull</c>.</summary>
-    private static SqlFilter ReadFilter(ReferenceData reference, string text)
-    {
-        var (name, rest) = SplitOnce(text, "filter", "column:operator:value");
-        var separator = rest.IndexOf(':');
-        var operatorName = separator < 0 ? rest : rest[..separator];
-        if (!Enum.TryParse<SqlFilterOperator>(operatorName, ignoreCase: true, out var filterOperator)
-            || !Enum.IsDefined(filterOperator)
-            || int.TryParse(operatorName, out _))
-        {
-            throw new ArgumentException(
-                $"'{operatorName}' is not a filter operator. The operators are: " +
-                $"{string.Join(", ", Enum.GetNames<SqlFilterOperator>())}.");
-        }
-
-        var column = ColumnOf(reference, name);
-        if (filterOperator is SqlFilterOperator.IsNull or SqlFilterOperator.IsNotNull)
-        {
-            return new SqlFilter(column.Name, filterOperator);
-        }
-
-        if (separator < 0)
-        {
-            throw new ArgumentException($"The filter '{text}' needs a value, as column:operator:value.");
-        }
-
-        // A text search compares with text, whatever the column holds; the model then says
-        // whether the column can be searched that way.
-        var value = rest[(separator + 1)..];
-        return new SqlFilter(
-            column.Name,
-            filterOperator,
-            filterOperator is SqlFilterOperator.Contains or SqlFilterOperator.StartsWith
-                ? value
-                : SqlValueJson.FromText(value, column));
-    }
-
-    /// <summary>Splits text at its first colon.</summary>
-    private static (string Before, string After) SplitOnce(string text, string what, string form)
-    {
-        var separator = text.IndexOf(':');
-        return separator > 0
-            ? (text[..separator], text[(separator + 1)..])
-            : throw new ArgumentException($"The {what} '{text}' must be given as {form}.");
-    }
 
     /// <summary>Reads the key of one row as a filter on each key column.</summary>
     private static SqlFilter[] ReadKey(ReferenceData reference, Dictionary<string, JsonElement>? key)

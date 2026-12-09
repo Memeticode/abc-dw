@@ -36,7 +36,7 @@ export function HistoryDialog({ reference, row, onClose }: HistoryDialogProps) {
             <ChangeTimeline columns={read.columns} changes={read.changes} hasOlder={total > read.changes.length} />
             {total > read.changes.length && (
               <p className="muted">
-                These are the latest {read.changes.length} of {total.toLocaleString()} changes. The Changes tab
+                These are the latest {read.changes.length} of {total.toLocaleString()} changes. The History tab
                 has all of them.
               </p>
             )}

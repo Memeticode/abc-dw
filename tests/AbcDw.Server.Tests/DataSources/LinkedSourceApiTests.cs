@@ -353,6 +353,15 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
         Assert.Equal("""[[2,"two"]]""", second["rows"]!.ToJsonString());
         Assert.Equal(2, second["totalRowCount"]!.GetValue<long>());
 
+        // Only the rows that meet every filter, with the total of those.
+        var filtered = await GetAsync($"{path}?filter=label:StartsWith:t");
+        Assert.Equal("""[[2,"two"]]""", filtered["rows"]!.ToJsonString());
+        Assert.Equal(1, filtered["totalRowCount"]!.GetValue<long>());
+        var both = await GetAsync($"{path}?filter=item_id:GreaterThan:0&filter=label:Contains:o&sort=-item_id&limit=1");
+        Assert.Equal("""[[2,"two"]]""", both["rows"]!.ToJsonString());
+        Assert.Equal(2, both["totalRowCount"]!.GetValue<long>());
+        Assert.Equal(0, (await GetAsync($"{path}?filter=label:IsNull"))["totalRowCount"]!.GetValue<long>());
+
         // The rows are those of the other database at this moment.
         await Api.ExecuteAsync("INSERT INTO public.items VALUES (3, 'three')", _database);
         Assert.Equal(3, (await GetAsync(path))["totalRowCount"]!.GetValue<long>());
@@ -361,6 +370,18 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
             await Client.GetAsync($"{path}?sort=colour"),
             HttpStatusCode.BadRequest,
             $"Dataset 'items' of data source '{id}' has no column named 'colour'.");
+
+        // A filter that cannot be applied is the request's fault, and is answered as such.
+        await AssertProblemAsync(
+            await Client.GetAsync($"{path}?filter=colour:Equal:red"),
+            HttpStatusCode.BadRequest,
+            $"Dataset 'items' of data source '{id}' has no column named 'colour'.");
+        await AssertProblemAsync(
+            await Client.GetAsync($"{path}?filter=item_id:Contains:1"),
+            HttpStatusCode.BadRequest,
+            "The filter operator Contains cannot be used on column 'item_id', which holds Int32 values.");
+        await AssertProblemAsync(await Client.GetAsync($"{path}?filter=item_id:Equal:many"), HttpStatusCode.BadRequest);
+        await AssertProblemAsync(await Client.GetAsync($"{path}?filter=item_id"), HttpStatusCode.BadRequest);
         await AssertProblemAsync(await Client.GetAsync($"{path}?limit=0"), HttpStatusCode.BadRequest);
         await AssertProblemAsync(await Client.GetAsync($"{path}?limit=many"), HttpStatusCode.BadRequest);
         await AssertProblemAsync(

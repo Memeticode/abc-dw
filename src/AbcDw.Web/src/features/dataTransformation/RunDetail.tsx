@@ -5,6 +5,7 @@ import { ApiError } from '../../api/client'
 import { cancelRun, getRun, isUnderWay, transformationKeys } from '../../api/transformations'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon } from '../../components/icons'
+import { ExecutionsTable } from './ExecutionsTable'
 import { StatusBadge } from './StatusBadge'
 import { scopeText, took, when } from './runText'
 
@@ -61,6 +62,7 @@ export function RunDetail() {
           </Link>
           <div className="detail-title">
             <h2>Run of {when(data.startedAt)}</h2>
+            <span className="badge">{data.type}</span>
             <StatusBadge status={data.status} />
           </div>
           <p className="muted">
@@ -94,45 +96,12 @@ export function RunDetail() {
         {data.executions.length === 0 ? (
           <p className="muted">There was nothing to refresh: no transformation was registered.</p>
         ) : (
-          <div className="panel">
-            <table className="grid plain">
-              <thead>
-                <tr>
-                  <th scope="col"><span className="th-label">#</span></th>
-                  <th scope="col"><span className="th-label">Transformation</span></th>
-                  <th scope="col"><span className="th-label">Status</span></th>
-                  <th scope="col"><span className="th-label">Rows read</span></th>
-                  <th scope="col"><span className="th-label">Added</span></th>
-                  <th scope="col"><span className="th-label">Changed</span></th>
-                  <th scope="col"><span className="th-label">Took</span></th>
-                  <th scope="col"><span className="th-label">Why</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.executions.map((execution) => (
-                  <tr key={execution.id}>
-                    <td>{execution.position + 1}</td>
-                    <td className="mono">
-                      <Link to={`/data-transformation/transformations/${encodeURIComponent(execution.transformationId)}`}>
-                        {execution.transformationId}
-                      </Link>
-                      {!execution.requested && <span className="muted" title="It is part of the run because a transformation that was asked for reads it."> · read by another</span>}
-                    </td>
-                    <td><StatusBadge status={execution.status} /></td>
-                    <td>{execution.rowsRead?.toLocaleString() ?? '–'}</td>
-                    <td>{execution.rowsAdded?.toLocaleString() ?? '–'}</td>
-                    <td>{execution.rowsChanged?.toLocaleString() ?? '–'}</td>
-                    <td>{took(execution.startedAt, execution.completedAt)}</td>
-                    <td className="reason">{execution.reason ?? ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ExecutionsTable executions={data.executions} by="transformation" />
         )}
         <p className="muted detail-note">
           Each transformation is published in a transaction of its own. One that fails leaves its table as it was,
-          and the ones that read it are skipped.
+          and the ones that read it are skipped. The rows of a table are counted before anything is done to it
+          and again when its rows are published.
         </p>
       </div>
     </div>

@@ -4,6 +4,10 @@ namespace AbcDw;
 /// One refresh that was asked for: what was asked, by whom and why, when it ran, how it
 /// ended, and the execution of each transformation it covered.
 /// </summary>
+/// <remarks>
+/// The run itself is what was asked, and its executions are what came of it: one for each
+/// transformation it covered, each saying what happened to that transformation's table.
+/// </remarks>
 /// <param name="Id">The run's ID, which the host gives it. A later run has a later ID.</param>
 /// <param name="Scope">What was asked to be refreshed.</param>
 /// <param name="Reload">
@@ -41,7 +45,23 @@ public sealed record DataRefreshRun(
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
     DateTimeOffset? CancelRequestedAt,
-    IReadOnlyList<DataRefreshExecution> Executions);
+    IReadOnlyList<DataRefreshExecution> Executions)
+{
+    /// <summary>
+    /// What kind of run it is: full when it covers every transformation there was, single when
+    /// it covers one transformation that was asked for, and partial when it covers several
+    /// but not all.
+    /// </summary>
+    /// <remarks>
+    /// It is worked out from the run's scope and from how many transformations it covers, and
+    /// recorded nowhere by itself. So one transformation that was asked for with what it reads
+    /// makes a single run when it reads no other transformation, a partial run when it reads
+    /// some, and a full run when what it reads is all the others there are.
+    /// </remarks>
+    public DataRefreshType Type => Scope is DataRefreshScope.All
+        ? DataRefreshType.Full
+        : Executions.Count > 1 ? DataRefreshType.Partial : DataRefreshType.Single;
+}
 
 /// <summary>What one transformation did in a refresh run.</summary>
 /// <param name="Id">The execution's ID, which the host gives it.</param>
@@ -70,10 +90,31 @@ public sealed record DataRefreshRun(
 /// How many rows of the table were given other values. A row that was already there with the
 /// same values counts as neither added nor changed. Null like <paramref name="RowsRead"/>.
 /// </param>
+/// <param name="RowsBefore">
+/// How many rows the table held when the execution's turn came, before anything was emptied or
+/// loaded. Null for an execution that did not get as far as counting them: one that was
+/// skipped, never started, or was stopped before it looked at its table.
+/// </param>
+/// <param name="RowsAfter">
+/// How many rows the table held when the execution published its rows. Null for an execution
+/// that published nothing, whose table still holds what it held before.
+/// </param>
+/// <param name="Reloaded">
+/// Whether the table was emptied before it was loaded: because the run was a reload, or
+/// because the table held what another revision of the definition produced. Null for an
+/// execution that published nothing.
+/// </param>
 /// <remarks>
+/// <para>
 /// An execution that succeeded was recorded as such in the transaction that published the
 /// rows, so it says so exactly when the rows are there. One that did not succeed was recorded
 /// after its transaction was undone.
+/// </para>
+/// <para>
+/// A load adds rows and changes rows and takes none away. So without a reload the table
+/// holds as many rows afterwards as before, and as many more as were added. Only a reload
+/// can leave it with fewer, which is why an execution says whether it was one.
+/// </para>
 /// </remarks>
 public sealed record DataRefreshExecution(
     Guid Id,
@@ -89,7 +130,10 @@ public sealed record DataRefreshExecution(
     string? Reason,
     long? RowsRead,
     long? RowsAdded,
-    long? RowsChanged);
+    long? RowsChanged,
+    long? RowsBefore,
+    long? RowsAfter,
+    bool? Reloaded);
 
 /// <summary>How a refresh run, or the execution of one transformation in it, stands.</summary>
 /// <remarks>
@@ -129,6 +173,25 @@ public enum DataRefreshStatus
     Interrupted,
 }
 
+/// <summary>What kind of refresh run one is, going by what was asked and what it covers.</summary>
+public enum DataRefreshType
+{
+    /// <summary>
+    /// Every registered transformation: because everything was asked for, however many that
+    /// was, or because the several that were named came to all there were.
+    /// </summary>
+    Full,
+
+    /// <summary>
+    /// Several transformations, and not all there were: the ones that were named, with every
+    /// transformation they read where that was asked.
+    /// </summary>
+    Partial,
+
+    /// <summary>One transformation that was asked for by itself, also when it was the only one there was.</summary>
+    Single,
+}
+
 /// <summary>What a refresh run was asked to refresh.</summary>
 public enum DataRefreshScope
 {
@@ -141,7 +204,11 @@ public enum DataRefreshScope
     /// </summary>
     SelectedWithUpstream,
 
-    /// <summary>Every registered transformation.</summary>
+    /// <summary>
+    /// Every registered transformation. A run is recorded so when everything was asked for,
+    /// and also when several transformations were named and they, with what they read where
+    /// that was asked, were all there were.
+    /// </summary>
     All,
 }
 

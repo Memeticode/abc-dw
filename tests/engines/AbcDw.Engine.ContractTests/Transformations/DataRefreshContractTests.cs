@@ -41,6 +41,10 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.InRange(execution.CompletedAt!.Value, execution.StartedAt.Value, run.CompletedAt.Value);
         Assert.Equal((3L, 3L, 0L), Counts(run));
 
+        // The table was empty before, holds the three rows now, and was not emptied on the way.
+        Assert.Equal((0L, 3L, false), Table(run));
+        Assert.Equal(DataRefreshType.Single, run.Type);
+
         Assert.Equal(
             new object?[][] { [1L, "acme", 10.5m], [2L, "globex", 20m], [3L, "acme", null] },
             await PublishedAsync(sales));
@@ -66,6 +70,9 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
 
         Assert.Equal(DataRefreshStatus.Succeeded, later.Status);
         Assert.Equal((3L, 1L, 1L), Counts(later));
+
+        // The row that left the input is kept, so the table holds one row more than before.
+        Assert.Equal((3L, 4L, false), Table(later));
         Assert.Equal(
             new object?[][] { [1L, "acme", 11m], [2L, "globex", 20m], [3L, "acme", null], [4L, "initech", 40m] },
             await PublishedAsync(sales));
@@ -87,6 +94,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
 
         Assert.Equal(DataRefreshStatus.Succeeded, again.Status);
         Assert.Equal((3L, 0L, 0L), Counts(again));
+        Assert.Equal((3L, 3L, false), Table(again));
         Assert.Equal(rows, await PublishedAsync(sales));
         var publication = (await Refreshes.GetStateAsync(sales.Id)).Publication!;
         Assert.Equal((ExecutionOf(again).Id, 3L), (publication.ExecutionId, publication.RowCount));
@@ -106,9 +114,13 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         // A refresh keeps a row that left the input, and a reload does not.
         Assert.False(kept.Reload);
         Assert.Equal(new long[] { 1, 2, 3 }, afterKept.Select(row => (long)row[0]!));
+        Assert.Equal((3L, 3L, false), Table(kept));
         Assert.True(reloaded.Reload);
         Assert.Equal(DataRefreshStatus.Succeeded, reloaded.Status);
         Assert.Equal((2L, 2L, 0L), Counts(reloaded));
+
+        // Only a reload leaves a table with fewer rows than it had, and the execution says that it was one.
+        Assert.Equal((3L, 2L, true), Table(reloaded));
         Assert.Equal(new object?[][] { [1L, "acme", 10.5m], [3L, "acme", null] }, await PublishedAsync(sales));
         Assert.Equal(2, (await Refreshes.GetStateAsync(sales.Id)).Publication!.RowCount);
     }
@@ -169,7 +181,11 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.Equal((2L, 2L, 0L), Counts(first));
         Assert.Equal(new long[] { 1, 3 }, afterFirst.Select(row => (long)row[0]!));
 
+        // The run was not asked to reload, and the execution says that the table was emptied all the same.
+        Assert.Equal((3L, 2L, true), Table(first));
+
         Assert.Equal((DataRefreshStatus.Succeeded, (1L, 0L, 0L)), (second.Status, Counts(second)));
+        Assert.Equal((2L, 2L, false), Table(second));
         Assert.Equal(new long[] { 1, 3 }, (await PublishedAsync(sales)).Select(row => (long)row[0]!));
         Assert.Equal(2, (await Refreshes.GetStateAsync(sales.Id)).Publication!.Revision);
     }
@@ -199,6 +215,9 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.NotNull(execution.CompletedAt);
         Assert.Equal((null, null, null), Counts(failed));
 
+        // It says what the table held when it looked, which is what it still holds, and nothing of afterwards.
+        Assert.Equal((3L, null, null), Table(failed));
+
         // The table holds what it held, and what is recorded of it has not moved.
         Assert.Equal(rows, await PublishedAsync(sales));
         var state = await Refreshes.GetStateAsync(sales.Id);
@@ -210,6 +229,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         var recovered = await Refreshes.RefreshAsync(sales.Id);
         Assert.Equal(DataRefreshStatus.Succeeded, recovered.Status);
         Assert.Equal((4L, 1L, 1L), Counts(recovered));
+        Assert.Equal((3L, 4L, false), Table(recovered));
         Assert.Equal(ExecutionOf(recovered).Id, (await Refreshes.GetStateAsync(sales.Id)).Publication!.ExecutionId);
     }
 
@@ -245,6 +265,9 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.StartsWith("Its validation function found 2 broken rules, so nothing was published. ", reason);
         Assert.Contains("amount_cap: An amount is over 100. (2 rows)", reason);
         Assert.Contains("known_customer: A customer is not one of ours. (1 row)", reason);
+
+        // The rows were loaded and counted as broken, and then undone: the table holds its three rows.
+        Assert.Equal((3L, null, null), Table(failed));
         Assert.Equal(new object?[][] { [1L, "acme", 10.5m], [2L, "globex", 20m], [3L, "acme", null] }, await PublishedAsync(sales));
         Assert.Equal(published.Publication, (await Refreshes.GetStateAsync(sales.Id)).Publication);
 
@@ -275,6 +298,9 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
             "It no longer agrees with what is registered, so it was not refreshed. " +
             $"The procedure that loads its table, {Label(load)}, is not the one AbcDw generates for what is registered.",
             ExecutionOf(failed).Reason);
+
+        // It did not get as far as looking at its table.
+        Assert.Equal((null, null, null), Table(failed));
         Assert.Equal(3, (await PublishedAsync(sales)).Length);
         Assert.Equal(published.Publication, (await Refreshes.GetStateAsync(sales.Id)).Publication);
     }
@@ -299,6 +325,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.Equal(DataRefreshStatus.Failed, failed.Status);
         Assert.False(string.IsNullOrWhiteSpace(ExecutionOf(failed).Reason));
         Assert.DoesNotContain("Its input was refused", ExecutionOf(failed).Reason);
+        Assert.Equal((0L, null, null), Table(failed));
         Assert.Empty(await PublishedAsync(sales));
         var state = await Refreshes.GetStateAsync(sales.Id);
         Assert.Null(state.Publication);
