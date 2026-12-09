@@ -87,6 +87,18 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
         IdColumns = [new("order_id")],
     };
 
+    /// <summary>A definition as it is to be after a change: the same but for what is given.</summary>
+    protected static DataTransformation Changed(
+        DataTransformation transformation, string? sql = null, IReadOnlyList<SqlColumn>? columns = null, string? id = null) => new()
+    {
+        Id = id ?? transformation.Id,
+        Name = transformation.Name,
+        Description = transformation.Description,
+        InputSql = sql ?? transformation.InputSql,
+        Columns = columns ?? transformation.Columns,
+        IdColumns = transformation.IdColumns,
+    };
+
     protected async Task<(Orders Orders, DataTransformation Sales)> RegisterSalesAsync()
     {
         var orders = await CreateOrdersAsync();

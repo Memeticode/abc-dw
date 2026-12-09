@@ -175,7 +175,7 @@ internal static class DataRefreshRegistry
     /// and the batch with it, while a run holds the lock.
     /// </summary>
     public static ShareLockCommand ShareLock() => new(
-        Lock, "A refresh is running. No transformation can be registered or removed until it has ended.");
+        Lock, "A refresh is running. No transformation can be registered, changed, or removed until it has ended.");
 
     /// <summary>The commands that record a run that starts, and its executions, the run first.</summary>
     public static IEnumerable<ISqlCommand> Start(DataRefreshRun run)

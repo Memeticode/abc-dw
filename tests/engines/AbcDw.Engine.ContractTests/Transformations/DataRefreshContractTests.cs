@@ -143,6 +143,37 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.Empty(await Transformations.GetProblemsAsync(activity.Id));
     }
 
+    [Fact]
+    public async Task TheFirstRefreshAfterTheDefinitionChangedEmptiesTheTableAndTheNextDoesNot()
+    {
+        var (orders, sales) = await RegisterSalesAsync();
+        await Refreshes.RefreshAsync(sales.Id);
+
+        // The new SQL no longer returns order 2.
+        await Transformations.ChangeAsync(Changed(sales, sql: SalesSql(orders) + " WHERE order_id <> 2"));
+        var changed = await Refreshes.GetStateAsync(sales.Id);
+        var rowsOfBefore = await PublishedAsync(sales);
+        var first = await Refreshes.RefreshAsync(sales.Id);
+        var afterFirst = await PublishedAsync(sales);
+
+        // An order that leaves the input after that is kept, as a refresh keeps it.
+        await RemoveOrderAsync(orders, 3);
+        var second = await Refreshes.RefreshAsync(sales.Id);
+
+        // Until it is refreshed, the table holds what the revision before produced, and says so.
+        Assert.Equal((1, 3L), (changed.Publication!.Revision, changed.Publication.RowCount));
+        Assert.Equal(3, rowsOfBefore.Length);
+
+        Assert.Equal((DataRefreshStatus.Succeeded, false), (first.Status, first.Reload));
+        Assert.Equal(2, ExecutionOf(first).Revision);
+        Assert.Equal((2L, 2L, 0L), Counts(first));
+        Assert.Equal(new long[] { 1, 3 }, afterFirst.Select(row => (long)row[0]!));
+
+        Assert.Equal((DataRefreshStatus.Succeeded, (1L, 0L, 0L)), (second.Status, Counts(second)));
+        Assert.Equal(new long[] { 1, 3 }, (await PublishedAsync(sales)).Select(row => (long)row[0]!));
+        Assert.Equal(2, (await Refreshes.GetStateAsync(sales.Id)).Publication!.Revision);
+    }
+
     // A refresh that does not succeed
 
     [Fact]

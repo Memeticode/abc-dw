@@ -805,6 +805,184 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Null(await Transformations.GetAsync(activity.Id));
     }
 
+    // Changing
+
+    private async Task<long> RevisionsOfAsync(string id) => (await Controller.QueryAsync(
+        new GetRowsQuery(new SqlObjectName("transformation_registry", "transformation_revision"), 1)
+        {
+            Filters = [new SqlFilter(new("transformation_id"), SqlFilterOperator.Equal, id)],
+        })).TotalRowCount;
+
+    private Task LoadAsync(DataTransformation transformation) => Controller.ExecuteAsync(
+        new ExecuteProcedureCommand(DataTransformationInternalDefinition.LoadProcedureOf(transformation.Id)));
+
+    [Fact]
+    public async Task TheNameAndDescriptionAreChangedWithoutANewRevisionAndWhatReadsTheTableIsUntouched()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        var activity = await RegisterActivityAsync(sales);
+        var renamed = new DataTransformation
+        {
+            Id = sales.Id,
+            Name = "Sales by order",
+            Description = "One row for each order.",
+            InputSql = sales.InputSql,
+            Columns = sales.Columns,
+            IdColumns = sales.IdColumns,
+        };
+
+        var steps = await DescribeAsync(await Transformations.PlanChangeAsync(renamed));
+        await Transformations.ChangeAsync(renamed);
+
+        // The lock is shared and one row is changed. No object is.
+        Assert.Equal(2, steps.Length);
+        Assert.Equal("Share lock abcdw_refresh until the batch ends", steps[0]);
+        var read = (await Transformations.GetAsync(sales.Id))!;
+        Assert.Equal(("Sales by order", "One row for each order.", 1), (read.Name, read.Description, read.Revision));
+        Assert.Equal(1, await RevisionsOfAsync(sales.Id));
+        Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
+        Assert.Empty(await Transformations.GetProblemsAsync(activity.Id));
+
+        // The ID is what the table is called and what the other one reads. Under another ID
+        // there is nothing to change.
+        var other = Changed(renamed, id: Unique("sales"));
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.ChangeAsync(other));
+        Assert.Equal($"Transformation '{other.Id}' is not registered.", refusal.Message);
+    }
+
+    [Fact]
+    public async Task ChangedSqlMakesANewRevisionAndWhatItReadsIsRecordedAgain()
+    {
+        var (orders, sales) = await RegisterSalesAsync();
+        var others = await CreateOrdersAsync();
+        await LoadAsync(sales);
+        var changed = Changed(sales, sql: SalesSql(others) + " WHERE order_id <> 2");
+
+        await Transformations.ChangeAsync(changed);
+
+        var read = (await Transformations.GetAsync(sales.Id))!;
+        Assert.Equal(2, read.Revision);
+        Assert.Equal(changed.InputSql, read.InputSql);
+        Assert.Equal(2, await RevisionsOfAsync(sales.Id));
+        Assert.Equal(others.Dataset, Assert.Single(await Transformations.GetDependenciesAsync(sales.Id)).Relation);
+        Assert.Equal(AllSix, await ExistAsync(sales.Id));
+        Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
+        Assert.Equal([sales.Id], (await Transformations.GetGraphAsync()).GetDownstream(others.Dataset));
+        Assert.Empty((await Transformations.GetGraphAsync()).GetDownstream(orders.Dataset));
+
+        // The rows that were loaded stay until the table is loaded again.
+        Assert.Equal(3, (await RowsAsync(DataTransformationInternalDefinition.OutputTableOf(sales.Id), "order_id")).Length);
+    }
+
+    [Fact]
+    public async Task AColumnIsAddedAfterTheOnesThereAreAndTheRowsStay()
+    {
+        var (orders, sales) = await RegisterSalesAsync();
+        var activity = await RegisterActivityAsync(sales);
+        var table = DataTransformationInternalDefinition.OutputTableOf(sales.Id);
+        await LoadAsync(sales);
+        var widened = Changed(
+            sales,
+            sql: $"SELECT order_id, customer, amount, ordered_on FROM {Dialect.Quote(orders.Dataset)}",
+            columns: [.. sales.Columns, Column("ordered_on", SqlDataKind.Date)]);
+
+        await Transformations.ChangeAsync(widened);
+        var kept = await RowsAsync(table, "order_id", "ordered_on");
+        await LoadAsync(sales);
+        var filled = await RowsAsync(table, "order_id", "ordered_on");
+
+        Assert.Equal(2, (await Transformations.GetAsync(sales.Id))!.Revision);
+        Assert.Equal(
+            ["order_id", "customer", "amount", "ordered_on"],
+            ColumnNames((await Controller.QueryAsync(new GetTableQuery(table)))!.Columns));
+        Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
+        Assert.Empty(await Transformations.GetProblemsAsync(activity.Id));
+        Assert.Equal(3, kept.Length);
+        Assert.All(kept, row => Assert.Null(row[1]));
+        Assert.Contains(filled, row => (long)row[0]! == 1 && Equals(row[1], new DateOnly(2026, 1, 2)));
+    }
+
+    [Fact]
+    public async Task AColumnThatNeedsAValueCannotBeAddedToATableThatHoldsRows()
+    {
+        var (orders, sales) = await RegisterSalesAsync();
+        await LoadAsync(sales);
+        var widened = Changed(
+            sales,
+            sql: $"SELECT order_id, customer, amount, ordered_on FROM {Dialect.Quote(orders.Dataset)}",
+            columns: [.. sales.Columns, Column("ordered_on", SqlDataKind.Date, isNullable: false)]);
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.ChangeAsync(widened));
+
+        Assert.Equal(
+            $"Column 'ordered_on' cannot be added to transformation '{sales.Id}' as a column that must have a value, " +
+            "because the rows its table holds have none for it. Add it as a column that can be empty. To change it in " +
+            "another way, remove the transformation and register it again.",
+            refusal.Message);
+        Assert.Equal(1, (await Transformations.GetAsync(sales.Id))!.Revision);
+        Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
+
+        // With no rows in the table there is nothing to make a value up for.
+        await Controller.ExecuteAsync(
+            new DeleteRowsCommand(DataTransformationInternalDefinition.OutputTableOf(sales.Id)) { AllRows = true });
+        await Transformations.ChangeAsync(widened);
+        Assert.Equal(2, (await Transformations.GetAsync(sales.Id))!.Revision);
+        Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
+    }
+
+    [Fact]
+    public async Task AColumnATransformationHasCannotBeChangedMovedOrLeftOut()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        var again = "To change it in another way, remove the transformation and register it again.";
+        async Task<string> RefusalAsync(DataTransformation changed) =>
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.PlanChangeAsync(changed))).Message;
+
+        var leftOut = await RefusalAsync(Changed(sales, columns: [sales.Columns[0], sales.Columns[1]]));
+        var moved = await RefusalAsync(Changed(sales, columns: [sales.Columns[0], sales.Columns[2], sales.Columns[1]]));
+        var resized = await RefusalAsync(Changed(
+            sales, columns: [sales.Columns[0], Column("customer", SqlDataKind.String, isNullable: false, maxLength: 60), sales.Columns[2]]));
+        var otherId = await RefusalAsync(new DataTransformation
+        {
+            Id = sales.Id,
+            InputSql = sales.InputSql,
+            Columns = sales.Columns,
+            IdColumns = [new("order_id"), new("customer")],
+        });
+
+        Assert.Equal(
+            $"Column 'amount' of transformation '{sales.Id}' must stay where it is, as column 3. Columns can only be " +
+            $"added after the ones it has. {again}",
+            leftOut);
+        Assert.Equal(
+            $"Column 'customer' of transformation '{sales.Id}' must stay where it is, as column 2. Columns can only be " +
+            $"added after the ones it has. {again}",
+            moved);
+        Assert.StartsWith($"Column 'customer' of transformation '{sales.Id}' is ", resized);
+        Assert.EndsWith($" and cannot become String(60), not null. {again}", resized);
+        Assert.Equal(
+            $"The ID columns of transformation '{sales.Id}', and how its table is loaded, cannot be changed. {again}", otherId);
+        Assert.Equal(1, (await Transformations.GetAsync(sales.Id))!.Revision);
+    }
+
+    [Fact]
+    public async Task AChangeThatWouldCloseACircleIsRefusedAndNothingIsChanged()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        var copy = await RegisterOverAsync("copy", $"SELECT order_id, customer, amount FROM {Published(sales)}", "order_id");
+        var circular = Changed(sales, sql: $"SELECT order_id, customer, amount FROM {Published(copy)}");
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.ChangeAsync(circular));
+
+        Assert.Equal(
+            $"Transformation '{sales.Id}' cannot be changed because transformations would then read each other in a " +
+            $"circle: '{sales.Id}' reads '{copy.Id}', which reads '{sales.Id}'.",
+            refusal.Message);
+        Assert.Equal(1, (await Transformations.GetAsync(sales.Id))!.Revision);
+        Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
+        Assert.Empty((await Transformations.GetGraphAsync()).GetCycle());
+    }
+
     // Removing
 
     [Fact]

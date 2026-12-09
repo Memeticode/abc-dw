@@ -251,7 +251,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         var registered = Sales(orders);
         await Transformations.RegisterAsync(registered);
         var late = Sales(orders);
-        var busy = "A refresh is running. No transformation can be registered or removed until it has ended.";
+        var busy = "A refresh is running. No transformation can be registered, changed, or removed until it has ended.";
 
         DataRefreshRun going;
         DataRefreshRun? whileGoing;
@@ -259,6 +259,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         InvalidOperationException all;
         SqlBatchException registering;
         SqlBatchException removing;
+        SqlBatchException changing;
         SqlBatchPreview preview;
         int interrupted;
         DataRefreshRun run;
@@ -272,6 +273,8 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
             all = await Assert.ThrowsAsync<InvalidOperationException>(() => Refreshes.RefreshAllAsync());
             registering = await Assert.ThrowsAsync<SqlBatchException>(() => Transformations.RegisterAsync(late));
             removing = await Assert.ThrowsAsync<SqlBatchException>(() => Transformations.RemoveAsync(registered.Id));
+            changing = await Assert.ThrowsAsync<SqlBatchException>(
+                () => Transformations.ChangeAsync(Changed(registered, sql: SalesSql(orders) + " WHERE order_id > 0")));
             preview = await Controller.QueryAsync(
                 new PreviewBatchQuery((await Transformations.PlanRegisterAsync(late)).Commands));
             interrupted = await Refreshes.EndInterruptedRunsAsync();
@@ -295,6 +298,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         // Nothing is registered or removed meanwhile, and a preview says so.
         Assert.Equal((busy, 0), (registering.Failure.Reason, registering.Failure.CommandIndex));
         Assert.Equal((busy, 0), (removing.Failure.Reason, removing.Failure.CommandIndex));
+        Assert.Equal((busy, 0), (changing.Failure.Reason, changing.Failure.CommandIndex));
         Assert.False(preview.WouldSucceed);
         Assert.Equal(busy, preview.Failure!.Reason);
 

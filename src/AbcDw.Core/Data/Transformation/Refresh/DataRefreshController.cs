@@ -60,7 +60,8 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// <param name="reload">
     /// True to empty each table of the run before it is loaded, in the same transaction, so
     /// that it holds exactly what its input returns and no row that an earlier load left.
-    /// When a transformation fails, the rows that were in its table are there again.
+    /// When a transformation fails, the rows that were in its table are there again. A table
+    /// that holds what another revision of its definition produced is emptied either way.
     /// </param>
     /// <param name="withUpstream">
     /// False to refresh the transformation alone, from what the tables it reads hold now.
@@ -386,6 +387,17 @@ public sealed class DataRefreshController(ISqlDbController sql)
 
             var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
             var table = objects.OutputTable.Name;
+
+            // What the table holds from another revision of the definition is not added to:
+            // the table is emptied first, as for a reload.
+            var published = await ReadAllAsync(
+                DataRefreshRegistry.Publications,
+                DataRefreshRegistry.OfTransformation(transformation.Id),
+                [],
+                context,
+                cancellationToken);
+            reload |= published.Count > 0
+                && DataRefreshRegistry.ToPublication(published[0]).Revision != transformation.Revision;
 
             // Disposing the batch without committing it undoes everything it did.
             await using var batch = await sql.BeginBatchAsync(context, statementTimeout, cancellationToken);

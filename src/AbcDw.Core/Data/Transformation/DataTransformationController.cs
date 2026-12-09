@@ -3,7 +3,7 @@ using System.Data.Common;
 namespace AbcDw;
 
 /// <summary>
-/// Registers and removes transformations, reads what is registered, says what the database
+/// Registers, changes, and removes transformations, reads what is registered, says what the database
 /// makes of a SELECT statement that is to be an input, and compares a registered
 /// transformation with the database.
 /// </summary>
@@ -292,6 +292,146 @@ public sealed class DataTransformationController(ISqlDbController sql)
             new CreateOrReplaceProcedureCommand(objects.DeleteProcedure),
             new ExecuteProcedureCommand(objects.CreateProcedure.Name),
             new CreateOrReplaceFunctionCommand(objects.ValidateFunction),
+        ]);
+    }
+
+    /// <summary>
+    /// Changes a transformation that is registered, all of it or none: its name and
+    /// description, its SQL, and columns added after the ones it has. Its table keeps the
+    /// rows it holds.
+    /// </summary>
+    /// <param name="transformation">
+    /// The definition as it is to be, under the ID it is registered with. Its columns are the
+    /// ones it has, as they are, followed by the ones to add.
+    /// </param>
+    /// <param name="context">Who is changing it and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="ArgumentException">
+    /// The definition breaks a rule that <see cref="DataTransformation.Check"/> checks, or its
+    /// columns are not the ones its SQL returns, in the same order and of the same kinds.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The transformation is not registered, a column it has is changed or left out, its ID
+    /// columns are other ones, a column that must have a value is added while its table holds
+    /// rows, its SQL cannot be the input of a transformation, as
+    /// <see cref="InspectAsync"/> tells, or transformations would read each other in a circle.
+    /// </exception>
+    /// <exception cref="SqlBatchException">The database refused a step, or a refresh is running.</exception>
+    /// <remarks>
+    /// <para>
+    /// A change to the SQL or the columns makes a new revision, and a change to the name or
+    /// the description alone does not. The ID cannot be changed: it is what the table is
+    /// called, and what the transformations that read the table name.
+    /// </para>
+    /// <para>
+    /// After a new revision the table still holds what the revision before it produced, with
+    /// nothing in a column that was added, and what is recorded of the table says so. The
+    /// next refresh empties the table before it loads it, as a reload does.
+    /// </para>
+    /// <para>
+    /// The validation function is left as it is, since it may hold rules of the
+    /// transformation's own. To change a column or take one away, or to change the ID
+    /// columns, the transformation is removed and registered again.
+    /// </para>
+    /// </remarks>
+    public async Task ChangeAsync(
+        DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanChangeAsync(transformation, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that change the transformation, with what its input reads as it is now.</summary>
+    /// <remarks>Every check that changing makes is made here, and nothing is changed, as for <see cref="PlanRegisterAsync"/>.</remarks>
+    public async Task<BatchCommand> PlanChangeAsync(
+        DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(transformation);
+        transformation.Check();
+        var id = transformation.Id;
+        var current = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+        var columns = objects.OutputTable.Columns;
+        const string otherwise = "To change it in another way, remove the transformation and register it again.";
+
+        if (transformation.LoadStrategy != current.LoadStrategy
+            || !transformation.IdColumns.SequenceEqual(current.IdColumns))
+        {
+            throw new InvalidOperationException(
+                $"The ID columns of transformation '{id}', and how its table is loaded, cannot be changed. {otherwise}");
+        }
+
+        for (var i = 0; i < current.Columns.Count; i++)
+        {
+            var has = current.Columns[i];
+            if (i >= columns.Count || columns[i].Name != has.Name)
+            {
+                throw new InvalidOperationException(
+                    $"Column '{has.Name.Name}' of transformation '{id}' must stay where it is, as column {i + 1}. " +
+                    $"Columns can only be added after the ones it has. {otherwise}");
+            }
+
+            if (KindSizeAndNull(columns[i]) != KindSizeAndNull(has))
+            {
+                throw new InvalidOperationException(
+                    $"Column '{has.Name.Name}' of transformation '{id}' is {KindSizeAndNull(has)} and cannot become " +
+                    $"{KindSizeAndNull(columns[i])}. {otherwise}");
+            }
+        }
+
+        var added = columns.Skip(current.Columns.Count).ToArray();
+        var isNewRevision = added.Length > 0 || objects.InputView.Definition != current.InputSql;
+
+        // The rows that are in the table have nothing to put in a new column, and nothing is made up for them.
+        if (added.FirstOrDefault(column => !column.IsNullable) is { } required
+            && (await sql.QueryAsync(
+                new GetRowsQuery(objects.OutputTable.Name, 1) { Columns = [current.IdColumns[0]] },
+                context,
+                cancellationToken)).TotalRowCount > 0)
+        {
+            throw new InvalidOperationException(
+                $"Column '{required.Name.Name}' cannot be added to transformation '{id}' as a column that must have a " +
+                $"value, because the rows its table holds have none for it. Add it as a column that can be empty. " +
+                otherwise);
+        }
+        var changed = new DataTransformation
+        {
+            Id = id,
+            Name = Given(transformation.Name),
+            Description = Given(transformation.Description),
+            InputSql = objects.InputView.Definition,
+            Columns = columns,
+            IdColumns = current.IdColumns,
+            LoadStrategy = current.LoadStrategy,
+            Revision = current.Revision + (isNewRevision ? 1 : 0),
+        };
+
+        // Nothing is changed while a refresh runs.
+        if (!isNewRevision)
+        {
+            return new BatchCommand(
+                [DataRefreshRegistry.ShareLock(), .. DataTransformationRegistry.Change(changed, [], isNewRevision, context)]);
+        }
+
+        var inspection = await InspectAsync(changed.InputSql, context, cancellationToken);
+        CheckColumns(changed, inspection.Columns);
+        var graph = (await GetGraphAsync(context, cancellationToken)).With(id, inspection.Dependencies);
+        if (graph.GetCycle(id) is { Count: > 0 } circle)
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' cannot be changed because transformations would then read each other " +
+                $"in a circle: {DataTransformationGraph.DescribeCycle(circle)}.");
+        }
+
+        // The procedures are generated from the columns, so they are made again.
+        return new BatchCommand(
+        [
+            DataRefreshRegistry.ShareLock(),
+            new CreateOrReplaceViewCommand(objects.InputView),
+            .. AddColumns(objects.OutputTable.Name, added),
+            .. DataTransformationRegistry.Change(changed, inspection.Dependencies, isNewRevision, context),
+            new CreateOrReplaceProcedureCommand(objects.CreateProcedure),
+            new CreateOrReplaceProcedureCommand(objects.LoadProcedure),
+            new CreateOrReplaceProcedureCommand(objects.DeleteProcedure),
         ]);
     }
 
@@ -742,6 +882,28 @@ public sealed class DataTransformationController(ISqlDbController sql)
                     $"Column '{given.Name.Name}' of transformation '{transformation.Id}' is given as {given.DataKind}, " +
                     $"but its SQL returns {actual.DataKind} values.");
             }
+        }
+    }
+
+    /// <summary>
+    /// The commands that add columns to the table of a transformation. A column is added as
+    /// one that can be empty, and one that must have a value is then made so, which the
+    /// database takes only for a table without rows.
+    /// </summary>
+    private static IEnumerable<ISqlCommand> AddColumns(SqlObjectName table, IReadOnlyList<SqlColumn> added)
+    {
+        if (added.Count > 0)
+        {
+            yield return new AlterTableCommand(table) { AddColumns = added };
+        }
+
+        var required = added.Where(column => !column.IsNullable).ToArray();
+        if (required.Length > 0)
+        {
+            yield return new AlterTableCommand(table)
+            {
+                ChangeColumns = required.Select(column => new SqlColumnChange(column.Name, column)).ToArray(),
+            };
         }
     }
 
