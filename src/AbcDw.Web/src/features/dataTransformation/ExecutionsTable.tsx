@@ -1,8 +1,10 @@
 import { Link } from 'react-router'
 import type { RefreshExecution } from '../../api/transformations'
-import { pathOf } from './paths'
+import { pathOf, validationsPathOf } from './paths'
 import { StatusBadge } from './StatusBadge'
 import { rowCount, took, when } from './runText'
+import { ValidationStatusBadge } from './ValidationBadges'
+import { summaryOfExecution, summaryText } from './validationText'
 
 interface ExecutionsTableProps {
   executions: RefreshExecution[]
@@ -15,9 +17,10 @@ interface ExecutionsTableProps {
 }
 
 /**
- * What refreshing did to the table of each transformation: how it ended, how many rows the
- * table held before and after, how many rows the load read, added and changed, how long it
- * took, and why when it did not succeed.
+ * What refreshing did to the table of each transformation: how it ended, how its validations
+ * went when they were checked against what it published, how many rows the table held before
+ * and after, how many rows the load read, added and changed, how long it took, and why when
+ * it did not succeed.
  */
 export function ExecutionsTable({ executions, by }: ExecutionsTableProps) {
   return (
@@ -34,6 +37,7 @@ export function ExecutionsTable({ executions, by }: ExecutionsTableProps) {
               <th scope="col"><span className="th-label">Run</span></th>
             )}
             <th scope="col"><span className="th-label">Status</span></th>
+            <th scope="col"><span className="th-label">Validations</span></th>
             {by === 'run' && <th scope="col"><span className="th-label">Revision</span></th>}
             <th scope="col" className="num"><span className="th-label">Rows before</span></th>
             <th scope="col" className="num"><span className="th-label">Rows after</span></th>
@@ -76,6 +80,9 @@ export function ExecutionsTable({ executions, by }: ExecutionsTableProps) {
                   </span>
                 )}
               </td>
+              <td>
+                <Validations execution={execution} />
+              </td>
               {by === 'run' && <td>{execution.revision}</td>}
               <td className="num">{rowCount(execution.rowsBefore)}</td>
               <td className="num">
@@ -91,6 +98,27 @@ export function ExecutionsTable({ executions, by }: ExecutionsTableProps) {
         </tbody>
       </table>
     </div>
+  )
+}
+
+/**
+ * How the validations of the transformation went when they were checked against what the
+ * execution published, with the way to how they stand now. Nothing is said for an execution
+ * that published nothing, or whose validations were not all checked.
+ */
+function Validations({ execution }: { execution: RefreshExecution }) {
+  const summary = summaryOfExecution(execution)
+  if (summary === null) return '–'
+  if (summary.total === 0) return <span className="muted">None</span>
+  return (
+    <Link className="validations-of-execution" to={validationsPathOf(execution.transformationId)} title={summaryText(summary)}>
+      <ValidationStatusBadge summary={summary} />
+      <span>
+        {summary.errors + summary.warnings === 0
+          ? `all ${summary.total.toLocaleString()} passed`
+          : `${(summary.errors + summary.warnings).toLocaleString()} of ${summary.total.toLocaleString()} not passing`}
+      </span>
+    </Link>
   )
 }
 

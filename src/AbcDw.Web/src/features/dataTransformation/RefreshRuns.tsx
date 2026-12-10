@@ -9,10 +9,16 @@ import { ExecutionsTable } from './ExecutionsTable'
 import { RefreshControls } from './RefreshControls'
 import { StatusBadge } from './StatusBadge'
 import { loadText, rowCount, scopeText, took, when } from './runText'
+import { ValidationStatusBadge } from './ValidationBadges'
+import { summaryOfExecution } from './validationText'
 
-/** How many of a run's transformations ended each way, in words. */
+/**
+ * How many of a run's transformations ended each way, in words, and how many of them the
+ * validations found invalid or with warnings once their rows were published.
+ */
 function outcome(run: RefreshRun): string {
   const count = (status: string) => run.executions.filter((execution) => execution.status === status).length
+  const found = (status: string) => run.executions.filter((execution) => execution.validationStatus === status).length
   const parts = [
     [count('Succeeded'), 'succeeded'],
     [count('Failed'), 'failed'],
@@ -20,6 +26,8 @@ function outcome(run: RefreshRun): string {
     [count('Cancelled'), 'cancelled'],
     [count('Interrupted'), 'interrupted'],
     [count('Running') + count('Pending'), 'to go'],
+    [found('Invalid'), 'invalid'],
+    [found('Warnings'), 'with warnings'],
   ] as const
   const said = parts.filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`)
   return said.length === 0 ? 'Nothing to refresh' : said.join(', ')
@@ -35,11 +43,18 @@ function SingleOutcome({ execution }: { execution: RefreshExecution }) {
 
   if (execution.rowsAfter !== null) {
     const done = [loadText(execution), execution.reloaded ? 'reloaded' : ''].filter((part) => part !== '')
+    const validations = summaryOfExecution(execution)
     return (
       <>
         {rowCount(execution.rowsBefore)} <span aria-hidden="true">→</span>
         <span className="visually-hidden">to</span> {rowCount(execution.rowsAfter)} rows
         {done.length > 0 && <span className="muted"> · {done.join(' · ')}</span>}
+        {validations !== null && validations.status !== null && (
+          <>
+            {' '}
+            <ValidationStatusBadge summary={validations} />
+          </>
+        )}
       </>
     )
   }

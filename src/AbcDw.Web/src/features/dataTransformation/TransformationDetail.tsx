@@ -7,30 +7,35 @@ import { relationText } from '../../api/dataSources'
 import {
   getTransformation,
   getTransformationRows,
-  isUnderWay,
+  isSettling,
   listExecutions,
   previewRemoveTransformation,
   removeTransformation,
   transformationKeys,
   type Transformation,
-  type TransformationRead,
 } from '../../api/transformations'
+import { failing } from '../../api/validations'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { Pager } from '../../components/Pager'
 import { TrashIcon } from '../../components/icons'
 import { PagedRows } from '../dataSources/PagedRows'
 import { ExecutionsTable } from './ExecutionsTable'
-import { pathOf, readPath } from './paths'
+import { pathOf } from './paths'
+import { ReadLink } from './ReadLink'
 import { RefreshControls } from './RefreshControls'
 import { StatusBadge } from './StatusBadge'
 import { when } from './runText'
 import { TransformationDependencies } from './TransformationDependencies'
 import { TransformationHistory } from './TransformationHistory'
+import { TransformationValidations } from './TransformationValidations'
+import { ValidationStatusBadge } from './ValidationBadges'
+import { summaryText } from './validationText'
 
 const tabs = [
   { id: 'definition', label: 'Definition' },
   { id: 'rows', label: 'Rows' },
+  { id: 'validations', label: 'Validations' },
   { id: 'dependencies', label: 'Dependencies' },
   { id: 'refreshes', label: 'Refreshes' },
   { id: 'history', label: 'History' },
@@ -46,9 +51,8 @@ function Detail({ id }: { id: string }) {
   const transformation = useQuery({
     queryKey: transformationKeys.one(id),
     queryFn: () => getTransformation(id),
-    // While it is being refreshed, the view keeps up with it.
-    refetchInterval: (query) =>
-      query.state.data?.latestExecution && isUnderWay(query.state.data.latestExecution.status) ? 2000 : false,
+    // While it is being refreshed, and its validations are checked after that, the view keeps up with it.
+    refetchInterval: (query) => (isSettling(query.state.data?.latestExecution ?? null) ? 2000 : false),
   })
 
   if (transformation.isPending) {
@@ -70,18 +74,6 @@ function Detail({ id }: { id: string }) {
   return <Loaded transformation={transformation.data} />
 }
 
-/** Something an input reads, with the way to where it can be looked at. */
-function ReadLink({ read }: { read: TransformationRead }) {
-  return (
-    <li>
-      {read.kind === 'SourceDataset' ? 'Dataset' : read.kind}{' '}
-      <Link className="mono" to={read.kind === 'Transformation' ? pathOf(read.id) : readPath(read)}>
-        {relationText(read.relation)}
-      </Link>
-    </li>
-  )
-}
-
 function Loaded({ transformation }: { transformation: Transformation }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -89,7 +81,8 @@ function Loaded({ transformation }: { transformation: Transformation }) {
   const [searchParams] = useSearchParams()
   const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'definition'
 
-  const { id, publication, latestExecution } = transformation
+  const { id, publication, latestExecution, validations } = transformation
+  const notPassing = failing(validations)
   const agrees = transformation.problems.length === 0
   const behind = publication !== null && publication.revision !== transformation.revision
 
@@ -105,6 +98,7 @@ function Loaded({ transformation }: { transformation: Transformation }) {
               <span className="badge warn">No longer as registered</span>
             )}
             {latestExecution && <StatusBadge status={latestExecution.status} />}
+            <ValidationStatusBadge summary={validations} />
           </div>
           <p className="muted">
             {transformation.name && <>{transformation.name} · </>}
@@ -154,6 +148,15 @@ function Loaded({ transformation }: { transformation: Transformation }) {
             aria-current={candidate.id === tab ? 'page' : undefined}
           >
             {candidate.label}
+            {candidate.id === 'validations' && notPassing > 0 && (
+              <>
+                {' '}
+                <span className={`badge ${validations.errors > 0 ? 'danger' : 'warn'}`} title={summaryText(validations)}>
+                  {notPassing.toLocaleString()}
+                  <span className="visually-hidden"> not passing</span>
+                </span>
+              </>
+            )}
           </Link>
         ))}
       </nav>
@@ -238,6 +241,8 @@ function Loaded({ transformation }: { transformation: Transformation }) {
         />
       )}
 
+      {tab === 'validations' && <TransformationValidations transformation={transformation} />}
+
       {tab === 'dependencies' && <TransformationDependencies transformation={transformation} />}
 
       {tab === 'refreshes' && <Refreshes id={id} />}
@@ -261,8 +266,9 @@ function Loaded({ transformation }: { transformation: Transformation }) {
         >
           <p>
             This drops the table <span className="mono">{relationText(transformation.table)}</span> with every row in
-            it, the view and procedures of the transformation, and the record of it. What it reads is left as it is,
-            and so are the runs that refreshed it.
+            it, the view and procedures of the transformation, and the record of it
+            {validations.total > 0 && ', with its validations and what checking them found'}. What it reads is left as it
+            is, and so are the runs that refreshed it.
           </p>
         </ConfirmChangeDialog>
       )}

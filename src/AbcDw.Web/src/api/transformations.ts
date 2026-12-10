@@ -3,6 +3,7 @@ import type { DataKind } from './dataKinds'
 import type { RelationName, RowsPageRequest } from './dataSources'
 import type { Preview } from './preview'
 import { rowsQuery, type RowSet } from './references'
+import type { ValidationStatus, ValidationSummary } from './validations'
 
 // The transformation and refresh endpoints of the API, with the shapes they take and return.
 
@@ -85,6 +86,18 @@ export interface RefreshExecution {
   rowsAfter: number | null
   /** Whether its table was emptied before it was loaded. Null when it published nothing. */
   reloaded: boolean | null
+  /**
+   * How many validations its transformation had when they were checked against the rows it
+   * published. Null when it published nothing, and when they were not all checked: they are
+   * still being checked, or the run was stopped before they all were.
+   */
+  validations: number | null
+  /** How many of them that are warnings did not pass. Null like `validations`. */
+  validationWarnings: number | null
+  /** How many of them that are errors did not pass. Null like `validations`. */
+  validationErrors: number | null
+  /** What that comes to. Null like `validations`, and when there were none. */
+  validationStatus: ValidationStatus | null
 }
 
 /**
@@ -126,6 +139,8 @@ export interface TransformationSummary {
   revision: number
   publication: Publication | null
   latestExecution: RefreshExecution | null
+  /** How its validations stand now. */
+  validations: ValidationSummary
 }
 
 export interface Transformation extends TransformationSummary {
@@ -211,6 +226,26 @@ export const cancelRun = (id: string) => api.post<RefreshRun>(`/refreshes/${enco
 
 /** Whether a run or an execution has yet to end, and so is worth asking after again. */
 export const isUnderWay = (status: RefreshStatus) => status === 'Running' || status === 'Pending'
+
+/** How long after an execution published its rows a view goes on asking how its validations went. */
+const checkingLastsMs = 120_000
+
+/**
+ * Whether what is known of an execution may still change by itself: it has yet to end, or it
+ * has just published its rows and its validations are still being checked against them. How
+ * they went is recorded once they all are, which a view does not wait for longer than two
+ * minutes: a run that was stopped meanwhile never records it.
+ */
+export function isSettling(execution: RefreshExecution | null): boolean {
+  if (execution === null) return false
+  if (isUnderWay(execution.status)) return true
+  return (
+    execution.status === 'Succeeded' &&
+    execution.validations === null &&
+    execution.completedAt !== null &&
+    Date.now() - new Date(execution.completedAt).getTime() < checkingLastsMs
+  )
+}
 
 /**
  * The keys under which answers are cached. Everything about transformations is under

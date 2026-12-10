@@ -1,0 +1,154 @@
+import { api } from './client'
+import type { RelationName, RowsPageRequest } from './dataSources'
+import type { Preview } from './preview'
+import { rowsQuery, type RowSet } from './references'
+import type { Page, TransformationColumn, TransformationRead } from './transformations'
+
+// The validation endpoints of the API, with the shapes they take and return.
+
+/** How much it matters when a validation fails. */
+export type ValidationSeverity = 'Error' | 'Warning'
+
+/** What a check found: nothing fails, rows fail, or the rows could not be counted. */
+export type ValidationOutcome = 'Passed' | 'Failed' | 'Broken'
+
+/** What the validations of a transformation come to, taken together. */
+export type ValidationStatus = 'Healthy' | 'Warnings' | 'Invalid'
+
+/** How the validations of a transformation stand, in numbers, and what that comes to. */
+export interface ValidationSummary {
+  /** Null when there is nothing to say: there are no validations, or none is known to fail and not every one has been checked. */
+  status: ValidationStatus | null
+  total: number
+  passed: number
+  /** How many warnings did not pass: they failed, or could not be checked. */
+  warnings: number
+  /** How many errors did not pass. */
+  errors: number
+  /** How many have yet to be checked since they or the rows they look at last changed. */
+  notChecked: number
+}
+
+/** One check of a validation: when it was made, and what it found. */
+export interface ValidationCheck {
+  id: string
+  /** The revision of the validation's SQL that was checked. */
+  revision: number
+  /** How much it mattered that the validation failed, as it was set then. */
+  severity: ValidationSeverity
+  outcome: ValidationOutcome
+  /** How many rows failed. Null when they could not be counted. */
+  failingRows: number | null
+  /** Why they could not be counted. */
+  reason: string | null
+  checkedAt: string
+  checkedBy: string | null
+  /** The execution of a refresh run it followed. Null for a check that was asked for by itself. */
+  executionId: string | null
+  durationMs: number
+}
+
+/** A validation as it is listed: what it is called and how it stands, without its SQL. */
+export interface ValidationListItem {
+  number: number
+  name: string
+  description: string | null
+  level: 'Row'
+  severity: ValidationSeverity
+  revision: number
+  changedAt: string
+  removedAt: string | null
+  /** The check that holds now. Null when the validation has yet to be checked. */
+  check: ValidationCheck | null
+}
+
+/** The validations of a transformation, in the order of their numbers, with how they stand taken together. */
+export interface ValidationList {
+  summary: ValidationSummary
+  items: ValidationListItem[]
+}
+
+/** A validation: its definition, what its view returns and reads now, how it stands, and what no longer agrees with the database. */
+export interface Validation extends ValidationListItem {
+  transformationId: string
+  sql: string
+  /** The view the validation is in the database. */
+  view: RelationName
+  createdAt: string
+  createdBy: string | null
+  changedBy: string | null
+  removedBy: string | null
+  /** The columns of each row that fails. Empty when the view is not there. */
+  columns: TransformationColumn[]
+  /** What the view reads. Empty when the view is not there. */
+  reads: TransformationRead[]
+  problems: string[]
+}
+
+/** A validation to add, or what one that is there is to become. */
+export interface ValidationDraft {
+  name: string
+  description: string | null
+  severity: ValidationSeverity
+  sql: string
+}
+
+/** What the database says SQL that is to be a validation returns and reads. */
+export interface ValidationInspection {
+  columns: TransformationColumn[]
+  reads: TransformationRead[]
+}
+
+const path = (id: string) => `/transformations/${encodeURIComponent(id)}/validations`
+
+export const listValidations = (id: string) => api.get<ValidationList>(path(id))
+export const getValidation = (id: string, number: number) => api.get<Validation>(`${path(id)}/${number}`)
+
+/** What SQL returns and reads, and whether it can be a validation of the transformation. Nothing is saved. */
+export const inspectValidationSql = (id: string, sql: string) =>
+  api.post<ValidationInspection>(`${path(id)}/inspect`, { sql })
+
+/** The first rows the SQL returns, which are rows that fail now, and how many there are in all. */
+export const previewValidationRows = (id: string, sql: string, limit: number) =>
+  api.post<RowSet>(`${path(id)}/inspect/rows?limit=${limit}`, { sql })
+
+export const addValidation = (id: string, draft: ValidationDraft) => api.post<Validation>(path(id), draft)
+export const previewAddValidation = (id: string, draft: ValidationDraft) =>
+  api.post<Preview>(`${path(id)}?preview=true`, draft)
+export const changeValidation = (id: string, number: number, draft: ValidationDraft) =>
+  api.put<Validation>(`${path(id)}/${number}`, draft)
+export const previewChangeValidation = (id: string, number: number, draft: ValidationDraft) =>
+  api.put<Preview>(`${path(id)}/${number}?preview=true`, draft)
+export const removeValidation = (id: string, number: number) => api.delete<void>(`${path(id)}/${number}`)
+export const previewRemoveValidation = (id: string, number: number) =>
+  api.delete<Preview>(`${path(id)}/${number}?preview=true`)
+
+/** Checks one validation now. The answer comes when its rows have been counted. */
+export const checkValidation = (id: string, number: number) => api.post<ValidationCheck>(`${path(id)}/${number}/check`)
+
+/** Checks every validation of a transformation now, and answers with the list as it stands then. */
+export const checkAllValidations = (id: string) => api.post<ValidationList>(`${path(id)}/check`)
+
+/** A page of the rows that fail a validation now. */
+export const getValidationRows = (id: string, number: number, request: RowsPageRequest) =>
+  api.get<RowSet>(`${path(id)}/${number}/rows?${rowsQuery(request)}`)
+
+/** A page of the checks that were made of a validation, the newest first. */
+export const listValidationChecks = (id: string, number: number, limit: number, offset: number) =>
+  api.get<Page<ValidationCheck>>(`${path(id)}/${number}/checks?limit=${limit}&offset=${offset}`)
+
+/** How many validations did not pass, of either severity. */
+export const failing = (summary: ValidationSummary) => summary.warnings + summary.errors
+
+/**
+ * The keys under which answers are cached. They are under the key of the transformation, so
+ * whatever makes what is known of a transformation stale makes its validations stale too.
+ */
+export const validationKeys = {
+  list: (id: string) => ['transformations', id, 'validations', 'list'] as const,
+  one: (id: string, number: number) => ['transformations', id, 'validations', number] as const,
+  rows: (id: string, number: number, request: RowsPageRequest) =>
+    ['transformations', id, 'validations', number, 'rows', request] as const,
+  checks: (id: string, number: number, limit: number, offset: number) =>
+    ['transformations', id, 'validations', number, 'checks', limit, offset] as const,
+}

@@ -101,7 +101,8 @@ export function RunDetail() {
         <p className="muted detail-note">
           Each transformation is published in a transaction of its own. One that fails leaves its table as it was,
           and the ones that read it are skipped. The rows of a table are counted before anything is done to it
-          and again when its rows are published.
+          and again when its rows are published. Once they are published, the validations of the transformation
+          are checked against them, and what they find stops nothing.
         </p>
       </div>
     </div>

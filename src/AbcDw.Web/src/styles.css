@@ -2889,3 +2889,119 @@ a.list-pane-heading.active .tree-toggle {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
+
+/* The validations of a transformation, inside their tab. */
+
+/*
+  How many validations do not pass, beside the name of their tab. A tab stays on one line, and
+  where the window has no room for every tab side by side, the last ones go under the first.
+*/
+.tabs {
+  flex-wrap: wrap;
+}
+
+.tabs a {
+  white-space: nowrap;
+}
+
+.tabs a .badge {
+  margin-left: 2px;
+}
+
+/*
+  The badges of a transformation in the list: how its refresh ended, and what its validations
+  come to. Where they have no room beside its ID, they go under it, so that the ID stays whole.
+*/
+.pane-list a.transformation-item {
+  flex-wrap: wrap;
+}
+
+.pane-list .item-badges {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* A table inside a tab that is wider than the window is scrolled, not cut off. */
+.tab-content.scroll .panel {
+  overflow-x: auto;
+}
+
+/* The name of a validation takes the lines it needs, and keeps room to be read. */
+.grid td.validation-name {
+  min-width: 16em;
+  max-width: 560px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* What is said of the validations taken together, with the buttons that act on them at the end of the line. */
+.validations-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+/*
+  The top of one validation, or of the form for one: the way back to the list, what it is
+  called and how it stands, and what can be done with it.
+*/
+.validation-header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 20px;
+}
+
+.validation-header > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.validation-header h3 {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.validation-header p {
+  max-width: 100ch;
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+/* The choice of what is shown of a validation, above what is shown. */
+.validation-views {
+  flex: none;
+  padding: 4px 20px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* The form of a validation is narrow enough to read, and its fields do not run across the window. */
+.detail-body.editor .choice {
+  justify-self: start;
+}
+
+/* The columns SQL returns, on one line that wraps. */
+.returned-columns {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* How the validations of an execution went: what it comes to, and how many did not pass, which is the way to them. */
+.validations-of-execution {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.validations-of-execution > span:last-child {
+  text-decoration: underline;
+}

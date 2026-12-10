@@ -1,15 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
-import { isUnderWay, listTransformations, transformationKeys } from '../../api/transformations'
+import { isSettling, listTransformations, transformationKeys } from '../../api/transformations'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronRightIcon, HierarchyIcon, HistoryIcon, PlusIcon, SearchIcon } from '../../components/icons'
 import { StatusBadge } from './StatusBadge'
+import { ValidationStatusBadge } from './ValidationBadges'
 
 /**
  * What the feature holds, under three headings. Transformations opens and closes the list of
- * them, each with how its latest refresh ended, with a way to find one and to define a new
- * one. Graph and Refresh show nothing here: each opens its view beside the list.
+ * them, each with how its latest refresh ended and what its validations come to, with a way
+ * to find one and to define a new one. Graph and Refresh show nothing here: each opens its
+ * view beside the list.
  */
 export function TransformationList() {
   const listId = useId()
@@ -17,9 +19,8 @@ export function TransformationList() {
   const transformations = useQuery({
     queryKey: transformationKeys.all,
     queryFn: listTransformations,
-    // While something is being refreshed, the list keeps up with it.
-    refetchInterval: (query) =>
-      query.state.data?.some((each) => each.latestExecution && isUnderWay(each.latestExecution.status)) ? 2000 : false,
+    // While something is being refreshed, and its validations are checked after that, the list keeps up with it.
+    refetchInterval: (query) => (query.state.data?.some((each) => isSettling(each.latestExecution)) ? 2000 : false),
   })
   const [open, setOpen] = useState(true)
   const [search, setSearch] = useState('')
@@ -90,11 +91,14 @@ export function TransformationList() {
                     title={each.name ?? undefined}
                   >
                     <span className="mono">{each.id}</span>
-                    {each.latestExecution ? (
-                      <StatusBadge status={each.latestExecution.status} />
-                    ) : (
-                      <span className="badge">Never refreshed</span>
-                    )}
+                    <span className="item-badges">
+                      {each.latestExecution ? (
+                        <StatusBadge status={each.latestExecution.status} />
+                      ) : (
+                        <span className="badge">Never refreshed</span>
+                      )}
+                      <ValidationStatusBadge summary={each.validations} quiet />
+                    </span>
                   </NavLink>
                 </li>
               ))}
