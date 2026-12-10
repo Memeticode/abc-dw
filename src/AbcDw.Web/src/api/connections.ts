@@ -23,17 +23,26 @@ export const defaultPorts: Record<ConnectionKind, number> = {
 }
 
 /**
- * Whether this deployment's database can make connections of a kind: `Available` when it
- * can, `CanBeEnabled` when something is missing that the Administration page can install,
- * and `NotAvailable` when nothing AbcDw may do changes that.
+ * Whether this deployment's database can do something with connections of a kind:
+ * `Available` when it can, `CanBeEnabled` when something is missing that the Administration
+ * page can install, and `NotAvailable` when nothing AbcDw may do changes that.
  */
 export type Availability = 'Available' | 'CanBeEnabled' | 'NotAvailable'
 
 export interface ConnectionKindState {
   kind: ConnectionKind
+  /** Whether connections of the kind can be made. */
   availability: Availability
   /** Why connections of the kind cannot be made as things are. Null when they can. */
   reason: string | null
+  /**
+   * Whether the constraints and indexes of the tables such a connection reaches can be read.
+   * That can need more of the database than a connection does: connections are made, and
+   * rows read through them, while it is missing.
+   */
+  definitions: Availability
+  /** Why they cannot be read as things are. Null when they can. */
+  definitionsReason: string | null
 }
 
 /** A connection as it was recorded: where it goes and the login it signs in with. */

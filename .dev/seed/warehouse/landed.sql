@@ -36,16 +36,20 @@ SELECT n,
        timestamptz '2024-01-01 08:00+00' + n * interval '31 hours'
 FROM generate_series(1, 120) AS n;
 
+-- A foreign key, a check, and two indexes, for the Definition tab of a dataset to show.
 CREATE TABLE landed.orders (
     order_id      bigint PRIMARY KEY,
-    customer_id   integer NOT NULL,
+    customer_id   integer NOT NULL REFERENCES landed.customers,
     ordered_on    date NOT NULL,
-    status        varchar(20) NOT NULL,
-    -- A column name with a space and capitals, to see how a dataset names it.
+    status        varchar(20) NOT NULL CONSTRAINT orders_status_check CHECK (status IN ('open', 'shipped', 'cancelled')),
+    -- A column name with a space and capitals, which cannot be part of a dataset.
     "Order Total" numeric(12, 2) NOT NULL,
     shipped_at    timestamptz,
     notes         text
 );
+
+CREATE INDEX orders_ordered_on_idx ON landed.orders (ordered_on DESC);
+CREATE INDEX orders_open_idx ON landed.orders (customer_id) WHERE status = 'open';
 
 INSERT INTO landed.orders
 SELECT 10000 + n,

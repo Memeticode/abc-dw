@@ -31,6 +31,10 @@ public sealed class SqlServerLinkTests(SqlServerFixture sqlServer)
         Assert.Equal(SqlLinkKind.Postgres, kind.Kind);
         Assert.Equal(SqlLinkAvailability.NotAvailable, kind.Availability);
         Assert.Equal(Reason, kind.Reason);
+
+        // Where no link can be made, nothing is read through one either, for the same reason.
+        Assert.Equal(SqlLinkAvailability.NotAvailable, kind.Definitions);
+        Assert.Equal(Reason, kind.DefinitionsReason);
     }
 
     [Fact]

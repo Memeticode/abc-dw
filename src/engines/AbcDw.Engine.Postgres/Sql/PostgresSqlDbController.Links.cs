@@ -6,12 +6,15 @@ using Npgsql;
 namespace AbcDw.Engine.Postgres;
 
 // Links to other servers. A link to a PostgreSQL server is a foreign server of the extension
-// postgres_fdw, with a user mapping for the login this controller connects as.
+// postgres_fdw, with a user mapping for the login this controller connects as. Rows are read
+// through it. What the other database says of itself in its own SQL, such as how a constraint
+// is written, is asked through the same link with the extension dblink.
 public sealed partial class PostgresSqlDbController
 {
     protected override async Task<SqlLinkKindState> GetLinkKindStateAsync(
         SqlLinkKind kind, CancellationToken cancellationToken)
     {
+        // dblink is found by the schema it was installed in, which is where its functions are.
         var facts = (await ReadAsync(
             """
             SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgres_fdw'),
@@ -23,7 +26,17 @@ public sealed partial class PostgresSqlDbController
                    (SELECT rolsuper FROM pg_roles WHERE rolname = current_user),
                    has_database_privilege(current_database(), 'CREATE'),
                    current_user::text,
-                   quote_ident(current_user)
+                   quote_ident(current_user),
+                   (SELECT quote_ident(n.nspname) FROM pg_extension e
+                      JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'dblink'),
+                   EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'dblink'),
+                   COALESCE((SELECT bool_or(trusted) FROM pg_available_extension_versions
+                              WHERE name = 'dblink'), false),
+                   COALESCE((SELECT has_schema_privilege(e.extnamespace, 'USAGE') AND has_function_privilege(p.oid, 'EXECUTE')
+                               FROM pg_extension e
+                               JOIN pg_proc p ON p.pronamespace = e.extnamespace AND p.proname = 'dblink'
+                                             AND pg_get_function_identity_arguments(p.oid) = 'text, text'
+                              WHERE e.extname = 'dblink'), false)
             """,
             reader => (
                 Installed: reader.GetBoolean(0),
@@ -33,49 +46,95 @@ public sealed partial class PostgresSqlDbController
                 Superuser: reader.GetBoolean(4),
                 MayCreate: reader.GetBoolean(5),
                 Login: reader.GetString(6),
-                QuotedLogin: reader.GetString(7)),
+                QuotedLogin: reader.GetString(7),
+                AskSchema: reader.IsDBNull(8) ? null : reader.GetString(8),
+                AskOnServer: reader.GetBoolean(9),
+                AskTrusted: reader.GetBoolean(10),
+                MayAsk: reader.GetBoolean(11)),
             cancellationToken))[0];
 
         const string grant = "GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO";
-        if (facts.Installed)
+
+        // An extension that is not marked as trusted is installed by a superuser only.
+        var (availability, reason) = ExtensionState(
+            "postgres_fdw",
+            facts.Installed,
+            facts.MayUse,
+            facts.OnServer,
+            facts.Superuser || (facts.Trusted && facts.MayCreate),
+            facts.Login,
+            $"{grant} {facts.QuotedLogin}",
+            $"CREATE EXTENSION postgres_fdw; {grant} {facts.QuotedLogin}");
+        var (definitions, definitionsReason) = ExtensionState(
+            "dblink",
+            facts.AskSchema is not null,
+            facts.MayAsk,
+            facts.AskOnServer,
+            facts.Superuser || (facts.AskTrusted && facts.MayCreate),
+            facts.Login,
+            $"GRANT USAGE ON SCHEMA {facts.AskSchema} TO {facts.QuotedLogin}; " +
+            $"GRANT EXECUTE ON FUNCTION {facts.AskSchema}.dblink(text, text) TO {facts.QuotedLogin}",
+            "CREATE EXTENSION dblink");
+        return new SqlLinkKindState(kind, availability, reason, definitions, definitionsReason);
+    }
+
+    /// <summary>
+    /// Whether what an extension is needed for can be done, and why not when it cannot.
+    /// </summary>
+    /// <param name="extension">The extension's name.</param>
+    /// <param name="installed">Whether it is installed in this database.</param>
+    /// <param name="mayUse">Whether the login may use it.</param>
+    /// <param name="onServer">Whether the server has it to install.</param>
+    /// <param name="mayInstall">Whether the login may install it.</param>
+    /// <param name="login">The login's name.</param>
+    /// <param name="allow">The statements with which an administrator lets the login use it.</param>
+    /// <param name="install">The statements with which an administrator installs it for the login.</param>
+    private static (SqlLinkAvailability Availability, string? Reason) ExtensionState(
+        string extension, bool installed, bool mayUse, bool onServer, bool mayInstall, string login, string allow, string install)
+    {
+        if (installed)
         {
-            return facts.MayUse
-                ? new SqlLinkKindState(kind, SqlLinkAvailability.Available, null)
-                : new SqlLinkKindState(
-                    kind,
-                    SqlLinkAvailability.NotAvailable,
-                    $"The extension postgres_fdw is installed in this database, and the login {facts.Login} may " +
-                    $"not use it. An administrator of the database can allow it with: {grant} {facts.QuotedLogin}");
+            return mayUse
+                ? (SqlLinkAvailability.Available, null)
+                : (SqlLinkAvailability.NotAvailable,
+                    $"The extension {extension} is installed in this database, and the login {login} may not use " +
+                    $"it. An administrator of the database can allow it with: {allow}");
         }
 
-        if (!facts.OnServer)
+        if (!onServer)
         {
-            return new SqlLinkKindState(
-                kind,
-                SqlLinkAvailability.NotAvailable,
-                "The extension postgres_fdw, which comes with PostgreSQL's additional modules, is not on this " +
+            return (SqlLinkAvailability.NotAvailable,
+                $"The extension {extension}, which comes with PostgreSQL's additional modules, is not on this " +
                 "database's server.");
         }
 
-        // An extension that is not marked as trusted is installed by a superuser only.
-        return facts.Superuser || (facts.Trusted && facts.MayCreate)
-            ? new SqlLinkKindState(
-                kind, SqlLinkAvailability.CanBeEnabled, "The extension postgres_fdw is not installed in this database.")
-            : new SqlLinkKindState(
-                kind,
-                SqlLinkAvailability.NotAvailable,
-                $"The extension postgres_fdw is not installed in this database, and the login {facts.Login} may " +
-                "not install it. An administrator of the database can, with: CREATE EXTENSION postgres_fdw; " +
-                $"{grant} {facts.QuotedLogin}");
+        return mayInstall
+            ? (SqlLinkAvailability.CanBeEnabled, $"The extension {extension} is not installed in this database.")
+            : (SqlLinkAvailability.NotAvailable,
+                $"The extension {extension} is not installed in this database, and the login {login} may not " +
+                $"install it. An administrator of the database can, with: {install}");
     }
 
-    // When two connections install the extension at the same moment, the second is told
-    // that it is there already, which is all that was wanted.
-    protected override Task InstallLinkKindAsync(SqlLinkKind kind, CancellationToken cancellationToken) =>
-        TryRunAsync(
-            "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
-            e => IsError(e, PostgresErrorCodes.UniqueViolation),
-            cancellationToken);
+    // When two connections install an extension at the same moment, the second is told that
+    // it is there already, which is all that was wanted.
+    protected override async Task InstallLinkKindAsync(SqlLinkKindState state, CancellationToken cancellationToken)
+    {
+        if (state.Availability == SqlLinkAvailability.CanBeEnabled)
+        {
+            await TryRunAsync(
+                "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
+                e => IsError(e, PostgresErrorCodes.UniqueViolation),
+                cancellationToken);
+        }
+
+        if (state.Definitions == SqlLinkAvailability.CanBeEnabled)
+        {
+            await TryRunAsync(
+                "CREATE EXTENSION IF NOT EXISTS dblink",
+                e => IsError(e, PostgresErrorCodes.UniqueViolation),
+                cancellationToken);
+        }
+    }
 
     // Of the login's options only the user name is read. The password is another of them,
     // and it is left where it is.

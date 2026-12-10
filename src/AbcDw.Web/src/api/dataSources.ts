@@ -90,21 +90,50 @@ export interface RelationColumn {
   unusable: string | null
 }
 
-/** A column a dataset is to have: the column of the relation it reads, and the name it gets. */
-export interface DatasetColumnChoice {
+export type RelationConstraintKind = 'PrimaryKey' | 'Unique' | 'ForeignKey' | 'Check' | 'Exclusion'
+
+/** A rule the rows of a relation keep, as the database that holds the relation has it. */
+export interface RelationConstraint {
   name: string
-  backingColumn: string
+  kind: RelationConstraintKind
+  /** The columns the rule is about, in the order the constraint has them. For a check, the columns its condition names. */
+  columns: string[]
+  /** The relation the rows of a foreign key refer to, or null for every other kind. */
+  referencedRelation: RelationName | null
+  /** The columns of that relation that `columns` match, one for each. Empty for every other kind. */
+  referencedColumns: string[]
+  /** The whole rule in the SQL of the database that holds the relation. */
+  definition: string
+  /** Whether that database vouches that every row keeps the rule. */
+  isValidated: boolean
+}
+
+/** An index of a relation, as the database that holds the relation has it. */
+export interface RelationIndex {
+  name: string
+  /** How the index is built, in that database's own word, such as `btree` or `nonclustered`. */
+  method: string
+  isUnique: boolean
+  /** What the index is ordered by, most significant first: a column, or an expression. */
+  keyColumns: { expression: string; isDescending: boolean }[]
+  /** The columns kept in the index without being part of its order. */
+  includedColumns: string[]
+  /** The condition a row meets to be in the index, or null when every row is in it. */
+  filter: string | null
+  /** The name of the constraint the index is there to enforce, or null when it enforces none. */
+  constraint: string | null
 }
 
 export interface RegisterDatasetRequest {
   id: string
   backingRelation: RelationName
-  columns: DatasetColumnChoice[]
+  /** The names of the columns of the relation that the dataset is to have, in order. Each keeps its name. */
+  columns: string[]
 }
 
 export interface DatasetColumn {
+  /** The column's name, which is the one it has in the relation that supplies the rows. */
   name: string
-  backingColumn: string
   /** The kind of value that was registered for the column. */
   dataKind: DataKind
   isNullable: boolean
@@ -145,6 +174,10 @@ export const dataSourceKeys = {
   relations: (id: string) => ['data-sources', id, 'relations'] as const,
   relationColumns: (id: string, relation: RelationName) =>
     ['data-sources', id, 'relations', relation.schema, relation.name] as const,
+  relationConstraints: (id: string, relation: RelationName) =>
+    ['data-sources', id, 'relations', relation.schema, relation.name, 'constraints'] as const,
+  relationIndexes: (id: string, relation: RelationName) =>
+    ['data-sources', id, 'relations', relation.schema, relation.name, 'indexes'] as const,
   dataset: (id: string, datasetId: string) => ['data-sources', id, 'datasets', datasetId] as const,
   // Not under the dataset's own key: the rows are read apart from what was registered.
   datasetRows: (id: string, datasetId: string, request: RowsPageRequest) =>
@@ -156,6 +189,9 @@ export const dataSourceKeys = {
 const pathOf = (id: string) => `/data-sources/${encodeURIComponent(id)}`
 
 const datasetPathOf = (id: string, datasetId: string) => `${pathOf(id)}/datasets/${encodeURIComponent(datasetId)}`
+
+const relationPathOf = (id: string, relation: RelationName) =>
+  `${pathOf(id)}/relations/${encodeURIComponent(relation.schema)}/${encodeURIComponent(relation.name)}`
 
 export const listDataSources = () => api.get<DataSourceSummary[]>('/data-sources')
 
@@ -174,9 +210,19 @@ export const listRelations = (id: string) => api.get<Relation[]>(`${pathOf(id)}/
 
 /** The columns of such a relation, with the kind each would have in a dataset. */
 export const getRelationColumns = (id: string, relation: RelationName) =>
-  api.get<RelationColumn[]>(
-    `${pathOf(id)}/relations/${encodeURIComponent(relation.schema)}/${encodeURIComponent(relation.name)}/columns`,
-  )
+  api.get<RelationColumn[]>(`${relationPathOf(id, relation)}/columns`)
+
+/**
+ * The constraints of a relation a source can read, as the database that holds it has them
+ * now. Those behind a dataset are read by the relation that supplies its rows: nothing is
+ * recorded of them, and the dataset's view has none of its own.
+ */
+export const getRelationConstraints = (id: string, relation: RelationName) =>
+  api.get<RelationConstraint[]>(`${relationPathOf(id, relation)}/constraints`)
+
+/** The indexes of such a relation, read the same way. */
+export const getRelationIndexes = (id: string, relation: RelationName) =>
+  api.get<RelationIndex[]>(`${relationPathOf(id, relation)}/indexes`)
 
 export const previewRegisterDataset = (id: string, request: RegisterDatasetRequest) =>
   api.post<Preview>(`${pathOf(id)}/datasets?preview=true`, request)
@@ -192,9 +238,7 @@ export const getDatasetRows = (id: string, datasetId: string, request: RowsPageR
 
 /** A page of the rows of a relation that could be registered, as it is now. Nothing is registered by reading it. */
 export const getRelationRows = (id: string, relation: RelationName, request: RowsPageRequest) =>
-  api.get<RowSet>(
-    `${pathOf(id)}/relations/${encodeURIComponent(relation.schema)}/${encodeURIComponent(relation.name)}/rows?${rowsQuery(request)}`,
-  )
+  api.get<RowSet>(`${relationPathOf(id, relation)}/rows?${rowsQuery(request)}`)
 
 /** What registering several relations at once would do: each under its name in lower case, with every column that can be used. */
 export const previewRegisterDatasets = (id: string, relations: RelationName[]) =>

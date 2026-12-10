@@ -8,6 +8,9 @@
 --   erp   customers, products, orders, order lines, a view, and a few awkward cases
 --   crm   accounts, contacts, activities, and a view
 --
+-- The tables have keys, foreign keys, a few checks, and indexes of more than one kind, so
+-- that the Definition tab of a table or a dataset has something to show.
+--
 -- Two logins. The passwords are for this throwaway container and must not be used anywhere else.
 --   source_reader / source_reader_dev_only   reads erp and crm
 --   erp_reader    / erp_reader_dev_only      reads erp, and may not connect to crm
@@ -32,8 +35,12 @@ CREATE TABLE sales.customers (
     email         varchar(200),
     country       char(2) NOT NULL,
     is_active     boolean NOT NULL,
-    created_at    timestamptz NOT NULL
+    created_at    timestamptz NOT NULL,
+    CONSTRAINT customers_country_check CHECK (country = upper(country))
 );
+
+-- An index on an expression.
+CREATE INDEX customers_email_idx ON sales.customers (lower(email));
 
 INSERT INTO sales.customers
 SELECT n,
@@ -50,7 +57,7 @@ CREATE TABLE sales.products (
     sku           varchar(20) NOT NULL UNIQUE,
     name          varchar(100) NOT NULL,
     category      varchar(40) NOT NULL,
-    -- A column name with a space and capitals, to see how a dataset names it.
+    -- A column name with a space and capitals, which cannot be part of a dataset.
     "Unit Price"  numeric(12, 2) NOT NULL,
     weight_kg     double precision,
     discontinued  boolean NOT NULL DEFAULT false
@@ -73,8 +80,13 @@ CREATE TABLE sales.orders (
     status        varchar(20) NOT NULL,
     shipped_at    timestamptz,
     reference     uuid NOT NULL,
-    notes         text
+    notes         text,
+    CONSTRAINT orders_status_check CHECK (status IN ('open', 'shipped', 'cancelled'))
 );
+
+-- A plain index, and one that holds only some of the rows and keeps a column beside its order.
+CREATE INDEX orders_customer_idx ON sales.orders (customer_id);
+CREATE INDEX orders_open_idx ON sales.orders (ordered_on DESC) INCLUDE (customer_id) WHERE status = 'open';
 
 INSERT INTO sales.orders
 SELECT 10000 + n,
@@ -93,8 +105,11 @@ CREATE TABLE sales.order_lines (
     product_id    integer NOT NULL REFERENCES sales.products,
     quantity      integer NOT NULL,
     unit_price    numeric(12, 2) NOT NULL,
-    PRIMARY KEY (order_id, line_number)
+    PRIMARY KEY (order_id, line_number),
+    CONSTRAINT order_lines_quantity_check CHECK (quantity > 0)
 );
+
+CREATE INDEX order_lines_product_idx ON sales.order_lines (product_id);
 
 INSERT INTO sales.order_lines
 SELECT o.order_id,
@@ -143,6 +158,9 @@ CREATE TABLE sales.shipments (
     tracking      jsonb,
     cost          numeric
 );
+
+-- An index of another kind than the usual one.
+CREATE INDEX shipments_tracking_idx ON sales.shipments USING gin (tracking);
 
 INSERT INTO sales.shipments
 SELECT md5('shipment ' || o.order_id)::uuid,
@@ -207,6 +225,8 @@ CREATE TABLE public.contacts (
     opted_in      boolean NOT NULL
 );
 
+CREATE INDEX contacts_account_idx ON public.contacts (account_id);
+
 INSERT INTO public.contacts
 SELECT n,
        1 + n % 80,
@@ -223,7 +243,8 @@ CREATE TABLE public.activities (
     kind          varchar(20) NOT NULL,
     happened_at   timestamp NOT NULL,
     minutes       smallint,
-    summary       text
+    summary       text,
+    CONSTRAINT activities_kind_check CHECK (kind IN ('call', 'email', 'meeting', 'note'))
 );
 
 INSERT INTO public.activities

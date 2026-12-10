@@ -14,6 +14,8 @@ namespace AbcDw.Server;
 /// <item><term>DELETE /data-sources/{id}</term><description>Drops a data source that has no datasets. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}/relations</term><description>Lists the relations that can be registered under the data source.</description></item>
 /// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/columns</term><description>Reads the columns of such a relation, with the kind each would have.</description></item>
+/// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/constraints</term><description>Reads the constraints of such a relation, as the database that holds it has them, in order of their names.</description></item>
+/// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/indexes</term><description>Reads the indexes of such a relation, as the database that holds it has them, in order of their names.</description></item>
 /// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/rows</term><description>Reads a page of such a relation's rows without registering it, with <c>limit</c>, <c>offset</c>, and <c>sort</c> as for a dataset's rows.</description></item>
 /// <item><term>POST /data-sources/{id}/dataset-batches</term><description>Registers several relations at once, each under its name in lower case and with every column that can be used. All are registered or none. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /data-sources/{id}/datasets</term><description>Registers a relation as a dataset. <c>?preview=true</c> shows what that would do.</description></item>
@@ -25,6 +27,14 @@ namespace AbcDw.Server;
 /// Registering a dataset records it and creates the view that transformations read, as one
 /// change. It copies no rows. Every endpoint answers 409 with the code
 /// <c>database-not-set-up</c> until the tables of the registry have been created.
+/// </para>
+/// <para>
+/// Constraints and indexes are read where the relation is, each time they are asked for, and
+/// nothing is recorded of them. A dataset's view has none of its own, so those behind a
+/// dataset are read by the relation that supplies its rows. For a source on another server
+/// that needs more of the database than a connection does, as
+/// <c>GET /administration/database/connection-kinds</c> tells, and the two endpoints answer
+/// 409 with the reason while it is missing.
 /// </para>
 /// </remarks>
 internal static class DataSourceEndpoints
@@ -39,6 +49,8 @@ internal static class DataSourceEndpoints
         sources.MapDelete("/{id}", DropAsync);
         sources.MapGet("/{id}/relations", GetRelationsAsync);
         sources.MapGet("/{id}/relations/{schema}/{name}/columns", GetRelationColumnsAsync);
+        sources.MapGet("/{id}/relations/{schema}/{name}/constraints", GetRelationConstraintsAsync);
+        sources.MapGet("/{id}/relations/{schema}/{name}/indexes", GetRelationIndexesAsync);
         sources.MapGet("/{id}/relations/{schema}/{name}/rows", GetRelationRowsAsync);
         sources.MapPost("/{id}/dataset-batches", RegisterManyAsync);
         sources.MapPost("/{id}/datasets", RegisterAsync);
@@ -172,6 +184,40 @@ internal static class DataSourceEndpoints
             : Results.Ok(columns.Select(RelationColumnDto.From));
     }
 
+    private static async Task<IResult> GetRelationConstraintsAsync(
+        string id, string schema, string name, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        if (await sources.GetAsync(id, context, cancellationToken) is not { } source)
+        {
+            return NoSuchSource(id);
+        }
+
+        var constraints = await sources.GetRelationConstraintsAsync(
+            source, new SqlObjectName(schema, name), context, cancellationToken);
+        return constraints is null
+            ? ApiErrors.NotFound($"There is no table or view {schema}.{name}.")
+            : Results.Ok(constraints.Select(RelationConstraintDto.From));
+    }
+
+    private static async Task<IResult> GetRelationIndexesAsync(
+        string id, string schema, string name, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        if (await sources.GetAsync(id, context, cancellationToken) is not { } source)
+        {
+            return NoSuchSource(id);
+        }
+
+        var indexes = await sources.GetRelationIndexesAsync(
+            source, new SqlObjectName(schema, name), context, cancellationToken);
+        return indexes is null
+            ? ApiErrors.NotFound($"There is no table or view {schema}.{name}.")
+            : Results.Ok(indexes.Select(RelationIndexDto.From));
+    }
+
     private static async Task<IResult> GetRelationRowsAsync(
         string id,
         string schema,
@@ -246,7 +292,7 @@ internal static class DataSourceEndpoints
 
         var datasetId = request.Id ?? "";
         var backing = request.BackingRelation.ToName();
-        var columns = (request.Columns ?? []).Select(column => column.ToChoice()).ToArray();
+        var columns = (request.Columns ?? []).Select(column => new SqlColumnName(column ?? "")).ToArray();
 
         if (preview == true)
         {
@@ -292,7 +338,7 @@ internal static class DataSourceEndpoints
         var (limit, offset) = RowRequests.ReadPage(http.Request);
         var filters = RowRequests.ReadFilters(
             filter,
-            name => dataset.Columns.FirstOrDefault(column => column.Column.Name.Name == name)?.Column
+            name => dataset.Columns.FirstOrDefault(column => column.Name.Name == name)
                 ?? throw new ArgumentException($"Dataset '{datasetId}' of data source '{id}' has no column named '{name}'."));
         var rows = await sources.GetRowsAsync(
             dataset, limit, offset, RowRequests.ReadSorts(sort), filters, context, cancellationToken);

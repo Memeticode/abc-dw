@@ -64,9 +64,7 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
             source.Id,
             "orders",
             table,
-            new[] { "order_id", "customer", "amount", "ordered_on" }
-                .Select(column => new SourceDatasetColumnChoice(new SqlColumnName(column), new SqlColumnName(column)))
-                .ToArray());
+            [new("order_id"), new("customer"), new("amount"), new("ordered_on")]);
         return new Orders(source, table, SourceDataset.RelationOf(source.Id, "orders"));
     }
 

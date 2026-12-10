@@ -38,11 +38,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         }));
         await Api.Sql.ExecuteAsync(new InsertRowsCommand(
             table, OrderColumns, [[1L, "acme", 10.5m], [2L, "globex", 20m], [3L, "acme", null]]));
-        await sources.RegisterAsync(
-            source.Id,
-            "orders",
-            table,
-            OrderColumns.Select(column => new SourceDatasetColumnChoice(column, column)).ToArray());
+        await sources.RegisterAsync(source.Id, "orders", table, OrderColumns);
         return $"source_{source.Id}.orders";
     }
 
@@ -472,8 +468,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
                 KeyColumns = [new("order_id")],
             }));
             await database.ExecuteAsync(new InsertRowsCommand(orders, OrderColumns, [[1L, "acme", 10.5m]]));
-            await sources.RegisterAsync(
-                source.Id, "orders", orders, OrderColumns.Select(column => new SourceDatasetColumnChoice(column, column)).ToArray());
+            await sources.RegisterAsync(source.Id, "orders", orders, OrderColumns);
             await ReadAsync(
                 await host.Client.PostAsJsonAsync("/api/transformations", Sales("sales", "source_erp.orders")), HttpStatusCode.Created);
 

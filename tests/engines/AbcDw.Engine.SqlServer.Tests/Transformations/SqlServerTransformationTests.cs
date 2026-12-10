@@ -29,8 +29,7 @@ public sealed class SqlServerTransformationTests(SqlServerFixture sqlServer)
             CREATE TABLE [{table.Schema}].[orders] (order_id bigint NOT NULL PRIMARY KEY, customer nvarchar(40) NOT NULL);
             INSERT INTO [{table.Schema}].[orders] VALUES (1, N'acme'), (2, N'globex');
             """);
-        await sources.RegisterAsync(
-            source.Id, "orders", table, [new(new("order_id"), new("order_id")), new(new("customer"), new("customer"))]);
+        await sources.RegisterAsync(source.Id, "orders", table, [new("order_id"), new("customer")]);
         return SourceDataset.RelationOf(source.Id, "orders");
     }
 

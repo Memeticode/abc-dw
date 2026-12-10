@@ -16,11 +16,12 @@ import {
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon, TrashIcon } from '../../components/icons'
+import { ConstraintsAndIndexes } from './ConstraintsAndIndexes'
 import { PagedRows } from './PagedRows'
 
-// The columns come first and are what the view opens on: they say what the rows are made of.
+// The definition comes first and is what the view opens on: it says what the rows are made of.
 const tabs = [
-  { id: 'columns', label: 'Columns' },
+  { id: 'definition', label: 'Definition' },
   { id: 'rows', label: 'Rows' },
 ] as const
 
@@ -63,7 +64,7 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
   const queryClient = useQueryClient()
   const [removing, setRemoving] = useState(false)
   const [searchParams] = useSearchParams()
-  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'columns'
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'definition'
 
   // Where the rows come from depends on the source: this database, or one on another server.
   const source = useQuery({
@@ -116,7 +117,7 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
         {tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={{ search: candidate.id === 'columns' ? '' : `?tab=${candidate.id}` }}
+            to={{ search: candidate.id === 'definition' ? '' : `?tab=${candidate.id}` }}
             className={candidate.id === tab ? 'active' : undefined}
             aria-current={candidate.id === tab ? 'page' : undefined}
           >
@@ -146,7 +147,7 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
         />
       )}
 
-      {tab === 'columns' && (
+      {tab === 'definition' && (
         <div className="detail-body">
           {!agrees && (
             <div className="note warning" role="alert">
@@ -165,15 +166,13 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             </div>
           )}
 
+          <h3>Columns</h3>
           <div className="panel">
             <table className="grid plain">
               <thead>
                 <tr>
                   <th scope="col">
                     <span className="th-label">Column</span>
-                  </th>
-                  <th scope="col">
-                    <span className="th-label">Reads the column</span>
                   </th>
                   <th scope="col">
                     <span className="th-label">Kind of value</span>
@@ -187,7 +186,6 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
                 {dataset.columns.map((column) => (
                   <tr key={column.name}>
                     <td className="mono">{column.name}</td>
-                    <td className="mono">{column.backingColumn}</td>
                     <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
                     <td>{column.isNullable ? 'Yes' : 'No'}</td>
                   </tr>
@@ -197,9 +195,30 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
           </div>
 
           <p className="muted detail-note">
-            The columns are as they were registered. They are what a transformation that reads{' '}
-            <span className="mono">{view}</span> can rely on, whatever supplies the rows.
+            The columns are as they were registered, each under the name it has in{' '}
+            <span className="mono">{backing}</span>. They are what a transformation that reads{' '}
+            <span className="mono">{view}</span> can rely on.
           </p>
+
+          {source.isError ? (
+            <ErrorNote error={source.error} onRetry={() => source.refetch()} />
+          ) : (
+            source.data && (
+              <ConstraintsAndIndexes source={source.data} relation={dataset.backingRelation}>
+                <p className="muted detail-note">
+                  The constraints and indexes are those of <span className="mono">{backing}</span>
+                  {linked && (
+                    <>
+                      {' '}
+                      in database <span className="mono">{source.data.database}</span>
+                    </>
+                  )}
+                  , which supplies the rows. They are read there as they are now, and nothing is recorded of
+                  them: <span className="mono">{view}</span> is a view and has none of its own.
+                </p>
+              </ConstraintsAndIndexes>
+            )
+          )}
         </div>
       )}
 

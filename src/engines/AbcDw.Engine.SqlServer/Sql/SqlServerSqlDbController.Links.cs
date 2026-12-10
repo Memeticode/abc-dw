@@ -5,11 +5,12 @@ namespace AbcDw.Engine.SqlServer;
 // is not available, and the model asks for nothing more.
 public sealed partial class SqlServerSqlDbController
 {
-    protected override Task<SqlLinkKindState> GetLinkKindStateAsync(SqlLinkKind kind, CancellationToken cancellationToken) =>
-        Task.FromResult(new SqlLinkKindState(
-            kind,
-            SqlLinkAvailability.NotAvailable,
-            $"A database on SQL Server cannot make a link to {SqlLinkRules.Describe(kind)}."));
+    protected override Task<SqlLinkKindState> GetLinkKindStateAsync(SqlLinkKind kind, CancellationToken cancellationToken)
+    {
+        var reason = $"A database on SQL Server cannot make a link to {SqlLinkRules.Describe(kind)}.";
+        return Task.FromResult(new SqlLinkKindState(
+            kind, SqlLinkAvailability.NotAvailable, reason, SqlLinkAvailability.NotAvailable, reason));
+    }
 
     protected override Task<SqlLink?> ReadLinkAsync(string name, CancellationToken cancellationToken) =>
         Task.FromResult<SqlLink?>(null);
@@ -20,8 +21,8 @@ public sealed partial class SqlServerSqlDbController
     // The model makes, changes, and tries a link only of a kind that is available, and only
     // one it has read back, so these are never reached while no kind is available.
 
-    protected override Task InstallLinkKindAsync(SqlLinkKind kind, CancellationToken cancellationToken) =>
-        throw NoLinks(kind);
+    protected override Task InstallLinkKindAsync(SqlLinkKindState state, CancellationToken cancellationToken) =>
+        throw NoLinks(state.Kind);
 
     protected override Task AddLinkAsync(SqlLink link, SqlSecret password, CancellationToken cancellationToken) =>
         throw NoLinks(link.Kind);
@@ -44,6 +45,14 @@ public sealed partial class SqlServerSqlDbController
 
     protected override Task<SqlRowSet?> ReadLinkRowsAsync(
         SqlLink link, GetLinkRowsQuery query, CancellationToken cancellationToken) =>
+        throw NoLinks(link.Kind);
+
+    protected override Task<List<SqlRelationConstraint>?> ReadLinkRelationConstraintsAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
+        throw NoLinks(link.Kind);
+
+    protected override Task<List<SqlRelationIndex>?> ReadLinkRelationIndexesAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
         throw NoLinks(link.Kind);
 
     protected override Task AddLinkedTableAsync(

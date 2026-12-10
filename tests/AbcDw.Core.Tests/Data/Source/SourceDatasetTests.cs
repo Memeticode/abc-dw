@@ -5,15 +5,14 @@ namespace AbcDw.Core.Tests.Data.Source;
 
 public sealed class SourceDatasetTests
 {
-    /// <summary>A dataset of orders whose columns are given as the name each has in the dataset.</summary>
+    /// <summary>A dataset of orders whose columns are given by their names.</summary>
     private static SourceDataset Orders(string sourceId = "erp", string id = "orders", string[]? columns = null) => new()
     {
         SourceId = sourceId,
         Id = id,
         BackingRelation = new SqlObjectName("landed", "ORDERS_V2"),
         Columns = (columns ?? ["id", "amount"])
-            .Select(name => new SourceDatasetColumn(
-                new SqlColumn { Name = new(name), DataKind = SqlDataKind.Int64 }, new SqlColumnName("order_id")))
+            .Select(name => new SqlColumn { Name = new(name), DataKind = SqlDataKind.Int64 })
             .ToArray(),
     };
 

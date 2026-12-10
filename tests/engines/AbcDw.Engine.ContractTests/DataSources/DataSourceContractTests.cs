@@ -13,9 +13,6 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
     /// <summary>A source that reads this database, for asking what one could register.</summary>
     private static readonly DataSource Local = new() { Id = "local" };
 
-    private static SourceDatasetColumnChoice Choice(string name, string? backingColumn = null) =>
-        new(new SqlColumnName(name), new SqlColumnName(backingColumn ?? name));
-
     private async Task<DataSource> CreateSourceAsync()
     {
         var source = new DataSource { Id = Unique("erp") };
@@ -42,7 +39,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
     {
         var source = await CreateSourceAsync();
         var orders = await CreateOrdersAsync();
-        await Sources.RegisterAsync(source.Id, "orders", orders, [Choice("order_id"), Choice("amount")]);
+        await Sources.RegisterAsync(source.Id, "orders", orders, [new("order_id"), new("amount")]);
         return (source, orders, (await Sources.GetDatasetAsync(source.Id, "orders"))!);
     }
 
@@ -205,6 +202,59 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         Assert.Null(await Sources.GetRelationColumnsAsync(Local, missing));
     }
 
+    [Fact]
+    public async Task ConstraintsAndIndexesOfARelationThatCanBeRegisteredAreRead()
+    {
+        var orders = await CreateOrdersAsync();
+
+        var constraints = await Sources.GetRelationConstraintsAsync(Local, orders);
+        var indexes = await Sources.GetRelationIndexesAsync(Local, orders);
+
+        var key = Assert.Single(constraints!);
+        Assert.Equal(SqlRelationConstraintKind.PrimaryKey, key.Kind);
+        Assert.Equal(["order_id"], key.Columns);
+        var index = Assert.Single(indexes!);
+        Assert.Equal(key.Name, index.Constraint);
+        Assert.Equal([new SqlRelationIndexColumn("order_id", false)], index.KeyColumns);
+    }
+
+    [Fact]
+    public async Task ConstraintsAndIndexesOfARelationThatCannotBeRegisteredAreNotRead()
+    {
+        var kept = new SqlObjectName("warehouse", Unique("orders"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(kept)));
+        var missing = new SqlObjectName(Unique("landed"), "orders");
+
+        var constraints = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.GetRelationConstraintsAsync(Local, kept));
+        var indexes = await Assert.ThrowsAsync<ArgumentException>(() => Sources.GetRelationIndexesAsync(Local, kept));
+
+        Assert.Equal(
+            $"warehouse.{kept.Name} is in a schema AbcDw keeps for itself, so it cannot be registered as a dataset.",
+            constraints.Message);
+        Assert.Equal(constraints.Message, indexes.Message);
+        Assert.Null(await Sources.GetRelationConstraintsAsync(Local, missing));
+        Assert.Null(await Sources.GetRelationIndexesAsync(Local, missing));
+    }
+
+    [Fact]
+    public async Task WhatIsBehindADatasetIsReadByTheRelationItReadsAndItsViewHasNoneOfIt()
+    {
+        var (source, orders, dataset) = await RegisterOrdersAsync();
+
+        // Registering recorded nothing of them: they are read where the rows are, as they are now.
+        var constraints = await Sources.GetRelationConstraintsAsync(source, dataset.BackingRelation);
+        var indexes = await Sources.GetRelationIndexesAsync(source, dataset.BackingRelation);
+
+        Assert.Equal(orders, dataset.BackingRelation);
+        Assert.Equal(SqlRelationConstraintKind.PrimaryKey, Assert.Single(constraints!).Kind);
+        Assert.Single(indexes!);
+
+        // The view that transformations read is there, and has none of its own.
+        Assert.Empty((await Controller.QueryAsync(new GetRelationConstraintsQuery(dataset.Relation)))!);
+        Assert.Empty((await Controller.QueryAsync(new GetRelationIndexesQuery(dataset.Relation)))!);
+    }
+
     // Registering
 
     [Fact]
@@ -213,23 +263,25 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var source = await CreateSourceAsync();
         var orders = await CreateOrdersAsync();
 
+        // The dataset has some of the relation's columns, in the order they were asked for.
         await Sources.RegisterAsync(
-            source.Id, "sales_orders", orders, [Choice("id", "order_id"), Choice("amount"), Choice("placed_on", "ordered_on")]);
+            source.Id, "sales_orders", orders, [new("ordered_on"), new("order_id"), new("amount")]);
 
+        // Each has the name it has in the relation: a dataset gives a column no other.
         var relation = new SqlObjectName(source.Schema, "sales_orders");
         Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(relation, SqlObjectKind.View)));
         var view = await Controller.QueryAsync(new GetViewQuery(relation));
-        Assert.Equal(["id", "amount", "placed_on"], ColumnNames(view!.Columns));
-        Assert.Equal([SqlDataKind.Int64, SqlDataKind.Decimal, SqlDataKind.Date], DataKinds(view.Columns));
+        Assert.Equal(["ordered_on", "order_id", "amount"], ColumnNames(view!.Columns));
+        Assert.Equal([SqlDataKind.Date, SqlDataKind.Int64, SqlDataKind.Decimal], DataKinds(view.Columns));
         Assert.Equal([orders], await Controller.QueryAsync(new GetViewDependenciesQuery(relation)));
 
         // The view reads the rows where they are: nothing was copied.
-        var rows = await RowsAsync(relation, "id", "amount", "placed_on");
+        var rows = await RowsAsync(relation, "order_id", "amount", "ordered_on");
         Assert.Equal(
             [[1L, 10.5m, new DateOnly(2026, 1, 2)], [2L, 20m, new DateOnly(2026, 1, 3)]],
             rows.OrderBy(row => row[0]));
         await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [3L, "initech"]);
-        Assert.Equal(3, (await RowsAsync(relation, "id")).Length);
+        Assert.Equal(3, (await RowsAsync(relation, "order_id")).Length);
     }
 
     [Fact]
@@ -238,7 +290,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var source = await CreateSourceAsync();
         var orders = await CreateOrdersAsync();
 
-        await Sources.RegisterAsync(source.Id, "sales_orders", orders, [Choice("id", "order_id"), Choice("customer")]);
+        await Sources.RegisterAsync(source.Id, "sales_orders", orders, [new("order_id"), new("customer")]);
 
         var dataset = await Sources.GetDatasetAsync(source.Id, "sales_orders");
         Assert.NotNull(dataset);
@@ -246,14 +298,13 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         Assert.Equal("sales_orders", dataset.Id);
         Assert.Equal(orders, dataset.BackingRelation);
         Assert.Equal(new SqlObjectName(source.Schema, "sales_orders"), dataset.Relation);
-        Assert.Equal(["id", "customer"], dataset.Columns.Select(column => column.Column.Name.Name));
-        Assert.Equal(["order_id", "customer"], dataset.Columns.Select(column => column.BackingColumn.Name));
-        Assert.Equal([SqlDataKind.Int64, SqlDataKind.String], dataset.Columns.Select(column => column.Column.DataKind));
-        Assert.Equal([false, true], dataset.Columns.Select(column => column.Column.IsNullable));
+        Assert.Equal(["order_id", "customer"], dataset.Columns.Select(column => column.Name.Name));
+        Assert.Equal([SqlDataKind.Int64, SqlDataKind.String], dataset.Columns.Select(column => column.DataKind));
+        Assert.Equal([false, true], dataset.Columns.Select(column => column.IsNullable));
 
         var listed = await Sources.ListDatasetsAsync(source.Id);
         Assert.Equal(["sales_orders"], listed.Select(each => each.Id));
-        Assert.Equal(["id", "customer"], listed[0].Columns.Select(column => column.Column.Name.Name));
+        Assert.Equal(["order_id", "customer"], listed[0].Columns.Select(column => column.Name.Name));
         Assert.Equal(
             [new SourceDatasetName(source.Id, "sales_orders", orders)],
             (await Sources.ListDatasetNamesAsync())[source.Id]);
@@ -265,14 +316,14 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
     {
         var source = await CreateSourceAsync();
         var orders = await CreateOrdersAsync();
-        await Sources.RegisterAsync(source.Id, "b_orders", orders, [Choice("amount"), Choice("order_id")]);
-        await Sources.RegisterAsync(source.Id, "a_orders", orders, [Choice("customer")]);
+        await Sources.RegisterAsync(source.Id, "b_orders", orders, [new("amount"), new("order_id")]);
+        await Sources.RegisterAsync(source.Id, "a_orders", orders, [new("customer")]);
 
         var listed = await Sources.ListDatasetsAsync(source.Id);
 
         Assert.Equal(["a_orders", "b_orders"], listed.Select(each => each.Id));
-        Assert.Equal(["customer"], listed[0].Columns.Select(column => column.Column.Name.Name));
-        Assert.Equal(["amount", "order_id"], listed[1].Columns.Select(column => column.Column.Name.Name));
+        Assert.Equal(["customer"], listed[0].Columns.Select(column => column.Name.Name));
+        Assert.Equal(["amount", "order_id"], listed[1].Columns.Select(column => column.Name.Name));
     }
 
     /// <summary>
@@ -292,7 +343,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var orders = await CreateOrdersAsync();
         foreach (var id in new[] { "oa", "o_a", "o_1", "o1" })
         {
-            await Sources.RegisterAsync(ids[0], id, orders, [Choice("order_id")]);
+            await Sources.RegisterAsync(ids[0], id, orders, [new("order_id")]);
         }
 
         var sources = (await Sources.ListAsync()).Select(each => each.Id).Where(id => id.StartsWith(prefix));
@@ -315,7 +366,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
             Definition = $"SELECT order_id, amount FROM {orders.Schema}.orders WHERE amount > 15",
         }));
 
-        await Sources.RegisterAsync(source.Id, "large_orders", large, [Choice("order_id"), Choice("amount")]);
+        await Sources.RegisterAsync(source.Id, "large_orders", large, [new("order_id"), new("amount")]);
 
         Assert.Equal([[2L]], await RowsAsync(new(source.Schema, "large_orders"), "order_id"));
     }
@@ -326,7 +377,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var source = await CreateSourceAsync();
         var orders = await CreateOrdersAsync();
 
-        var plan = await Sources.PlanRegisterAsync(source.Id, "orders", orders, [Choice("order_id"), Choice("amount")]);
+        var plan = await Sources.PlanRegisterAsync(source.Id, "orders", orders, [new("order_id"), new("amount")]);
         var preview = await Controller.QueryAsync(new PreviewBatchQuery(plan.Commands));
 
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
@@ -347,7 +398,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
     {
         var source = await CreateSourceAsync();
         var orders = await CreateOrdersAsync();
-        var plan = await Sources.PlanRegisterAsync(source.Id, "orders", orders, [Choice("order_id")]);
+        var plan = await Sources.PlanRegisterAsync(source.Id, "orders", orders, [new("order_id")]);
 
         // Between the plan and its run, something else takes the name the view was to have.
         await Controller.ExecuteAsync(new CreateSchemaCommand(source.Schema));
@@ -366,15 +417,15 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var missing = Unique("missing");
 
         var noSource = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RegisterAsync(missing, "orders", orders, [Choice("order_id")]));
+            () => Sources.RegisterAsync(missing, "orders", orders, [new("order_id")]));
         var twice = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RegisterAsync(source.Id, "orders", orders, [Choice("customer")]));
+            () => Sources.RegisterAsync(source.Id, "orders", orders, [new("customer")]));
 
         Assert.Equal($"Data source '{missing}' does not exist.", noSource.Message);
         Assert.Equal($"Dataset 'orders' of data source '{source.Id}' is already registered.", twice.Message);
         Assert.Equal(
             ["order_id", "amount"],
-            (await Sources.GetDatasetAsync(source.Id, "orders"))!.Columns.Select(column => column.Column.Name.Name));
+            (await Sources.GetDatasetAsync(source.Id, "orders"))!.Columns.Select(column => column.Name.Name));
     }
 
     [Fact]
@@ -384,9 +435,9 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var missing = new SqlObjectName(Unique("landed"), "orders");
 
         var gone = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RegisterAsync(source.Id, "other", missing, [Choice("order_id")]));
+            () => Sources.RegisterAsync(source.Id, "other", missing, [new("order_id")]));
         var own = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.RegisterAsync(source.Id, "other", dataset.Relation, [Choice("order_id")]));
+            () => Sources.RegisterAsync(source.Id, "other", dataset.Relation, [new("order_id")]));
 
         Assert.Equal($"There is no table or view {missing.Schema}.orders to register.", gone.Message);
         Assert.Contains("is in a schema AbcDw keeps for itself", own.Message);
@@ -394,7 +445,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
     }
 
     [Fact]
-    public async Task ADatasetNeedsColumnsThatAreInTheRelationAndHaveNamesOfTheirOwn()
+    public async Task ADatasetNeedsColumnsThatAreInTheRelationEachGivenOnce()
     {
         var source = await CreateSourceAsync();
         var orders = await CreateOrdersAsync();
@@ -402,13 +453,18 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var none = await Assert.ThrowsAsync<ArgumentException>(
             () => Sources.RegisterAsync(source.Id, "orders", orders, []));
         var unknown = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.RegisterAsync(source.Id, "orders", orders, [Choice("order_id"), Choice("total")]));
+            () => Sources.RegisterAsync(source.Id, "orders", orders, [new("order_id"), new("total")]));
         var twice = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.RegisterAsync(source.Id, "orders", orders, [Choice("id", "order_id"), Choice("ID", "amount")]));
+            () => Sources.RegisterAsync(source.Id, "orders", orders, [new("order_id"), new("amount"), new("order_id")]));
+
+        // A name is the column's own, to the letter: one that differs in its capitals names no column.
+        var otherCapitals = await Assert.ThrowsAsync<ArgumentException>(
+            () => Sources.RegisterAsync(source.Id, "orders", orders, [new("Order_Id")]));
 
         Assert.Equal($"Dataset 'orders' of data source '{source.Id}' has no columns.", none.Message);
         Assert.Equal($"{orders.Schema}.orders has no column named 'total'.", unknown.Message);
-        Assert.Equal($"Dataset 'orders' of data source '{source.Id}' lists column 'ID' more than once.", twice.Message);
+        Assert.Equal($"Dataset 'orders' of data source '{source.Id}' lists column 'order_id' more than once.", twice.Message);
+        Assert.Equal($"{orders.Schema}.orders has no column named 'Order_Id'.", otherCapitals.Message);
         Assert.Null(await Sources.GetDatasetAsync(source.Id, "orders"));
     }
 
@@ -422,8 +478,8 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         await Engine.CreateTableWithUnsupportedColumnAsync(shapes);
 
         var refusal = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.RegisterAsync(source.Id, "shapes", shapes, [Choice("id"), Choice("outline")]));
-        await Sources.RegisterAsync(source.Id, "shapes", shapes, [Choice("id")]);
+            () => Sources.RegisterAsync(source.Id, "shapes", shapes, [new("id"), new("outline")]));
+        await Sources.RegisterAsync(source.Id, "shapes", shapes, [new("id")]);
 
         Assert.StartsWith($"Column 'outline' of {schema}.shapes cannot be part of a dataset. No data kind", refusal.Message);
         Assert.Equal([[7L]], await RowsAsync(new(source.Schema, "shapes"), "id"));
@@ -440,7 +496,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var orders = await CreateOrdersAsync();
 
         var refusal = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.RegisterAsync(source.Id, id, orders, [Choice("order_id")]));
+            () => Sources.RegisterAsync(source.Id, id, orders, [new("order_id")]));
 
         Assert.Contains("lower-case", refusal.Message);
     }
@@ -457,7 +513,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         }));
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RegisterAsync(source.Id, "stray", orders, [Choice("order_id")]));
+            () => Sources.RegisterAsync(source.Id, "stray", orders, [new("order_id")]));
 
         Assert.Contains($"{source.Schema}.stray already exists and is not a dataset", refusal.Message);
         Assert.Equal(["customer"], ColumnNames((await Controller.QueryAsync(new GetViewQuery(stray)))!.Columns));
@@ -479,7 +535,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         Assert.Equal(2, (await RowsAsync(orders, "order_id")).Length);
 
         // The ID is free again.
-        await Sources.RegisterAsync(source.Id, "orders", orders, [Choice("customer")]);
+        await Sources.RegisterAsync(source.Id, "orders", orders, [new("customer")]);
         Assert.Equal(["customer"], ColumnNames((await Controller.QueryAsync(new GetViewQuery(dataset.Relation)))!.Columns));
     }
 
@@ -816,8 +872,8 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         Assert.Equal(["orders", "shapes"], datasets.Select(dataset => dataset.Id));
         Assert.Equal([orders, shapes], datasets.Select(dataset => dataset.BackingRelation));
         Assert.Equal(
-            ["order_id", "customer", "amount", "ordered_on"], datasets[0].Columns.Select(column => column.Column.Name.Name));
-        Assert.Equal(["id"], datasets[1].Columns.Select(column => column.Column.Name.Name));
+            ["order_id", "customer", "amount", "ordered_on"], datasets[0].Columns.Select(column => column.Name.Name));
+        Assert.Equal(["id"], datasets[1].Columns.Select(column => column.Name.Name));
         Assert.Equal(2, (await Sources.GetRowsAsync(datasets[0], 10)).TotalRowCount);
         Assert.All(datasets, dataset => Assert.Empty(Sources.GetProblemsAsync(dataset).GetAwaiter().GetResult()));
     }

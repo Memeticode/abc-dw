@@ -13,11 +13,12 @@ import {
 } from '../../api/dataSources'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon, PlusIcon } from '../../components/icons'
+import { ConstraintsAndIndexes } from './ConstraintsAndIndexes'
 import { PagedRows } from './PagedRows'
 
-// The columns come first and are what the view opens on: they say what the rows are made of.
+// The definition comes first and is what the view opens on: it says what the rows are made of.
 const tabs = [
-  { id: 'columns', label: 'Columns' },
+  { id: 'definition', label: 'Definition' },
   { id: 'rows', label: 'Rows' },
 ] as const
 
@@ -55,7 +56,7 @@ function Preview({ sourceId, relation }: { sourceId: string; relation: RelationN
 function Loaded({ source, relation }: { source: DataSource; relation: RelationName }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'columns'
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'definition'
   const sourcePath = `/data-sources/sources/${encodeURIComponent(source.id)}`
   const text = relationText(relation)
 
@@ -116,7 +117,7 @@ function Loaded({ source, relation }: { source: DataSource; relation: RelationNa
         {tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={{ search: candidate.id === 'columns' ? '' : `?tab=${candidate.id}` }}
+            to={{ search: candidate.id === 'definition' ? '' : `?tab=${candidate.id}` }}
             className={candidate.id === tab ? 'active' : undefined}
             aria-current={candidate.id === tab ? 'page' : undefined}
           >
@@ -136,13 +137,16 @@ function Loaded({ source, relation }: { source: DataSource; relation: RelationNa
           }
         />
       )}
-      {tab === 'columns' && <Columns source={source} relation={relation} />}
+      {tab === 'definition' && <Definition source={source} relation={relation} />}
     </div>
   )
 }
 
-/** The columns the table or view has now, each with the kind of value it would have in a dataset. */
-function Columns({ source, relation }: { source: DataSource; relation: RelationName }) {
+/**
+ * What the table or view is made of now: its columns, each with the kind of value it would
+ * have in a dataset, and its constraints and indexes.
+ */
+function Definition({ source, relation }: { source: DataSource; relation: RelationName }) {
   const columns = useQuery({
     queryKey: dataSourceKeys.relationColumns(source.id, relation),
     queryFn: () => getRelationColumns(source.id, relation),
@@ -151,6 +155,7 @@ function Columns({ source, relation }: { source: DataSource; relation: RelationN
 
   return (
     <div className="detail-body">
+      <h3>Columns</h3>
       {columns.isPending ? (
         <Loading label="Reading its columns…" />
       ) : columns.isError ? (
@@ -202,6 +207,14 @@ function Columns({ source, relation }: { source: DataSource; relation: RelationN
           </p>
         </>
       )}
+
+      <ConstraintsAndIndexes source={source} relation={relation}>
+        <p className="muted detail-note">
+          The constraints and indexes are read where <span className="mono">{relationText(relation)}</span> is,
+          as they are now. Registering records nothing of them: the page of a dataset shows those of the table
+          it reads, as they are then.
+        </p>
+      </ConstraintsAndIndexes>
     </div>
   )
 }

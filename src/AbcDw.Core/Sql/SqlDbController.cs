@@ -110,6 +110,8 @@ public abstract partial class SqlDbController : ISqlDbController
                 .ToArray(),
             GetRelationsQuery => await GetRelationsAsync(cancellationToken),
             GetRelationColumnsQuery q => await GetRelationColumnsAsync(q.Relation, cancellationToken),
+            GetRelationConstraintsQuery q => await GetRelationConstraintsAsync(q.Relation, cancellationToken),
+            GetRelationIndexesQuery q => await GetRelationIndexesAsync(q.Relation, cancellationToken),
             GetRowsQuery q => await GetRowsAsync(q, cancellationToken),
             GetRowsByKeyQuery q => await GetRowsByKeyAsync(q, cancellationToken),
             GetQueryColumnsQuery q => await GetQueryColumnsAsync(q.Sql, cancellationToken),
@@ -118,6 +120,8 @@ public abstract partial class SqlDbController : ISqlDbController
             TestLinkQuery q => await TestLinkAsync(q.Name, cancellationToken),
             GetLinkRelationsQuery q => await GetLinkRelationsAsync(q.Link, cancellationToken),
             GetLinkRelationColumnsQuery q => await GetLinkRelationColumnsAsync(q, cancellationToken),
+            GetLinkRelationConstraintsQuery q => await GetLinkRelationConstraintsAsync(q, cancellationToken),
+            GetLinkRelationIndexesQuery q => await GetLinkRelationIndexesAsync(q, cancellationToken),
             GetLinkRowsQuery q => await GetLinkRowsAsync(q, cancellationToken),
             PreviewBatchQuery q => (await RunBatchAsync(q.Commands, commit: false, cancellationToken)).Preview,
             _ => throw new NotSupportedException(

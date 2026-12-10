@@ -234,13 +234,59 @@ public sealed class DataSourceController(ISqlDbController sql)
                 new GetLinkRelationColumnsQuery(source.Link, relation), context, cancellationToken);
         }
 
-        if (IsKeptByAbcDw(relation.Schema))
+        RefuseOwnSchema(relation);
+        return await sql.QueryAsync(new GetRelationColumnsQuery(relation), context, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads the constraints of a relation that can be registered under a source, as the
+    /// database that holds the relation has them, in order of their names. The answer is null
+    /// when there is no such relation, and empty when it has none, as a view never has.
+    /// </summary>
+    /// <remarks>
+    /// They are read where the relation is, each time: from this database, or, for a linked
+    /// source, from its database on the other server. Nothing is recorded of them, and a
+    /// dataset's view and linked table have none. So this is also how the constraints behind
+    /// a dataset are read: by the relation that supplies its rows.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// The relation's schema or name cannot be written, or the source reads this database and
+    /// the relation is in a schema AbcDw keeps for itself.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The database of a linked source could not be read, or this database lacks what reading
+    /// constraints on another server needs, with the reason.
+    /// </exception>
+    public async Task<IReadOnlyList<SqlRelationConstraint>?> GetRelationConstraintsAsync(
+        DataSource source, SqlObjectName relation, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        if (source.ConnectionId is not null)
         {
-            throw new ArgumentException(
-                $"{Label(relation)} is in a schema AbcDw keeps for itself, so it cannot be registered as a dataset.");
+            return await sql.QueryAsync(
+                new GetLinkRelationConstraintsQuery(source.Link, relation), context, cancellationToken);
         }
 
-        return await sql.QueryAsync(new GetRelationColumnsQuery(relation), context, cancellationToken);
+        RefuseOwnSchema(relation);
+        return await sql.QueryAsync(new GetRelationConstraintsQuery(relation), context, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads the indexes of a relation that can be registered under a source, as the database
+    /// that holds the relation has them, in order of their names. The answer is null when
+    /// there is no such relation, and empty when it has none. They are read as
+    /// <see cref="GetRelationConstraintsAsync"/> reads constraints, and fail as it does.
+    /// </summary>
+    public async Task<IReadOnlyList<SqlRelationIndex>?> GetRelationIndexesAsync(
+        DataSource source, SqlObjectName relation, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        if (source.ConnectionId is not null)
+        {
+            return await sql.QueryAsync(
+                new GetLinkRelationIndexesQuery(source.Link, relation), context, cancellationToken);
+        }
+
+        RefuseOwnSchema(relation);
+        return await sql.QueryAsync(new GetRelationIndexesQuery(relation), context, cancellationToken);
     }
 
     /// <summary>
@@ -396,13 +442,13 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// <param name="id">The ID of the dataset, which is also the name of its view.</param>
     /// <param name="backingRelation">The relation that supplies the rows.</param>
     /// <param name="columns">
-    /// The columns the dataset is to have, in order: which column of the relation each reads,
-    /// and under which name. Each gets the data kind its column has in the relation.
+    /// The columns of the relation that the dataset is to have, in order. Each keeps the name
+    /// it has in the relation and gets the data kind it has there.
     /// </param>
     /// <param name="context">Who is registering the dataset and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the change.</param>
     /// <exception cref="ArgumentException">
-    /// An ID is not valid, no columns are given, two have the same name, the relation is in a
+    /// An ID is not valid, no columns are given, one is given twice, the relation is in a
     /// schema AbcDw keeps for itself, or a column is not in the relation or cannot be used.
     /// </exception>
     /// <exception cref="InvalidOperationException">
@@ -417,7 +463,7 @@ public sealed class DataSourceController(ISqlDbController sql)
         string sourceId,
         string id,
         SqlObjectName backingRelation,
-        IReadOnlyList<SourceDatasetColumnChoice> columns,
+        IReadOnlyList<SqlColumnName> columns,
         SqlContext? context = null,
         CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(
@@ -430,7 +476,7 @@ public sealed class DataSourceController(ISqlDbController sql)
         string sourceId,
         string id,
         SqlObjectName backingRelation,
-        IReadOnlyList<SourceDatasetColumnChoice> columns,
+        IReadOnlyList<SqlColumnName> columns,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
@@ -451,7 +497,7 @@ public sealed class DataSourceController(ISqlDbController sql)
             Id = id,
             BackingRelation = backingRelation,
             Columns = columns
-                .Select(choice => Registered(choice, Backing(source, backingRelation), available))
+                .Select(column => Registered(column, Backing(source, backingRelation), available))
                 .ToArray(),
         };
         dataset.Check();
@@ -495,7 +541,7 @@ public sealed class DataSourceController(ISqlDbController sql)
                 linkedTable,
                 source.Link,
                 backingRelation,
-                dataset.Columns.Select(column => column.BackingColumn).Distinct().ToArray()),
+                dataset.Columns.Select(column => column.Name).ToArray()),
             new CreateOrReplaceViewCommand(
                 new SqlView { Name = dataset.Relation, Definition = ViewDefinition(dataset, linkedTable) }),
         ]);
@@ -526,7 +572,7 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// <summary>
     /// Registers several relations of one source at once, each as <see cref="RegisterAsync"/>
     /// does, with the ID <see cref="DefaultDatasetId"/> gives it and every column of it that
-    /// can be part of a dataset, under the column's own name. All of them are registered, or none.
+    /// can be part of a dataset. All of them are registered, or none.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// No relation is given, one is given twice, two would get the same ID, or one has no ID
@@ -581,7 +627,7 @@ public sealed class DataSourceController(ISqlDbController sql)
                     $"There is no table or view {Backing(source, relation)} to register.");
             var columns = available
                 .Where(column => column.Column is not null)
-                .Select(column => new SourceDatasetColumnChoice(column.Column!.Name, column.Column.Name))
+                .Select(column => column.Column!.Name)
                 .ToArray();
             if (columns.Length == 0)
             {
@@ -670,7 +716,7 @@ public sealed class DataSourceController(ISqlDbController sql)
         CancellationToken cancellationToken = default)
     {
         var label = $"dataset '{dataset.Id}' of data source '{dataset.SourceId}'";
-        var columns = dataset.Columns.Select(column => column.Column).ToArray();
+        var columns = dataset.Columns;
         SqlColumn Registered(SqlColumnName name) =>
             columns.FirstOrDefault(column => column.Name == name)
             ?? throw new ArgumentException($"D{label[1..]} has no column named '{name.Name}'.");
@@ -753,20 +799,20 @@ public sealed class DataSourceController(ISqlDbController sql)
 
         foreach (var column in dataset.Columns)
         {
-            var now = available.FirstOrDefault(each => each.Name == column.BackingColumn.Name);
+            var now = available.FirstOrDefault(each => each.Name == column.Name.Name);
             if (now is null)
             {
-                problems.Add($"{backing} no longer has the column '{column.BackingColumn.Name}'.");
+                problems.Add($"{backing} no longer has the column '{column.Name.Name}'.");
             }
             else if (now.Column is null)
             {
-                problems.Add($"Column '{column.BackingColumn.Name}' of {backing} can no longer be used. {now.Unusable}");
+                problems.Add($"Column '{column.Name.Name}' of {backing} can no longer be used. {now.Unusable}");
             }
-            else if (now.Column.DataKind != column.Column.DataKind)
+            else if (now.Column.DataKind != column.DataKind)
             {
                 problems.Add(
-                    $"Column '{column.BackingColumn.Name}' of {backing} now holds {now.Column.DataKind} values. " +
-                    $"It was registered as {column.Column.DataKind}.");
+                    $"Column '{column.Name.Name}' of {backing} now holds {now.Column.DataKind} values. " +
+                    $"It was registered as {column.DataKind}.");
             }
         }
 
@@ -778,7 +824,7 @@ public sealed class DataSourceController(ISqlDbController sql)
             {
                 problems.Add($"Its linked table, {Label(linkedTable)}, is missing.");
             }
-            else if (dataset.Columns.Any(column => linked.All(each => each.Name != column.BackingColumn.Name)))
+            else if (dataset.Columns.Any(column => linked.All(each => each.Name != column.Name.Name)))
             {
                 problems.Add($"Its linked table, {Label(linkedTable)}, no longer has the columns that were registered.");
             }
@@ -789,7 +835,7 @@ public sealed class DataSourceController(ISqlDbController sql)
         {
             problems.Add($"Its view, {Label(dataset.Relation)}, is missing.");
         }
-        else if (!view.Select(column => column.Name).SequenceEqual(dataset.Columns.Select(column => column.Column.Name.Name)))
+        else if (!view.Select(column => column.Name).SequenceEqual(dataset.Columns.Select(column => column.Name.Name)))
         {
             problems.Add($"Its view, {Label(dataset.Relation)}, no longer has the columns that were registered.");
         }
@@ -799,34 +845,34 @@ public sealed class DataSourceController(ISqlDbController sql)
 
     // Helpers
 
-    /// <summary>The column of a dataset that a choice asks for, with the data kind the relation gives it.</summary>
-    private static SourceDatasetColumn Registered(
-        SourceDatasetColumnChoice choice, string relation, IReadOnlyList<SqlRelationColumn> available)
+    /// <summary>
+    /// The column of a relation that a dataset is to have, as it is registered: under the
+    /// name it has in the relation, with the data kind and the size the relation gives it.
+    /// </summary>
+    private static SqlColumn Registered(SqlColumnName name, string relation, IReadOnlyList<SqlRelationColumn> available)
     {
-        var backing = available.FirstOrDefault(column => column.Name == choice.BackingColumn.Name)
-            ?? throw new ArgumentException($"{relation} has no column named '{choice.BackingColumn.Name}'.");
+        var backing = available.FirstOrDefault(column => column.Name == name.Name)
+            ?? throw new ArgumentException($"{relation} has no column named '{name.Name}'.");
         if (backing.Column is null)
         {
             throw new ArgumentException(
                 $"Column '{backing.Name}' of {relation} cannot be part of a dataset. {backing.Unusable}");
         }
 
-        return new SourceDatasetColumn(
-            new SqlColumn
-            {
-                Name = choice.Name,
-                DataKind = backing.Column.DataKind,
-                IsNullable = backing.Column.IsNullable,
-                MaxLength = backing.Column.MaxLength,
-                Precision = backing.Column.Precision,
-                Scale = backing.Column.Scale,
-            },
-            choice.BackingColumn);
+        return new SqlColumn
+        {
+            Name = name,
+            DataKind = backing.Column.DataKind,
+            IsNullable = backing.Column.IsNullable,
+            MaxLength = backing.Column.MaxLength,
+            Precision = backing.Column.Precision,
+            Scale = backing.Column.Scale,
+        };
     }
 
     /// <summary>
-    /// The SELECT statement of a dataset's view: each column of the relation it reads from,
-    /// under the name it has in the dataset. Every engine understands it as it is written.
+    /// The SELECT statement of a dataset's view: the columns of the dataset, read from the
+    /// relation under the names they have there. Every engine understands it as it is written.
     /// </summary>
     /// <param name="dataset">The dataset.</param>
     /// <param name="from">
@@ -836,8 +882,7 @@ public sealed class DataSourceController(ISqlDbController sql)
     private string ViewDefinition(SourceDataset dataset, SqlObjectName from)
     {
         var dialect = sql.Dialect;
-        var columns = dataset.Columns.Select(column =>
-            $"{dialect.Quote(column.BackingColumn)} AS {dialect.Quote(column.Column.Name)}");
+        var columns = dataset.Columns.Select(column => dialect.Quote(column.Name));
         return $"SELECT {string.Join(", ", columns)} FROM {dialect.Quote(from)}";
     }
 
@@ -856,6 +901,16 @@ public sealed class DataSourceController(ISqlDbController sql)
         var rows = await ReadAllAsync(
             DataSourceRegistry.Connections, DataSourceRegistry.ConnectionIs(id), [], context, cancellationToken);
         return rows.Count == 0 ? null : DataSourceRegistry.ToConnection(rows[0]);
+    }
+
+    /// <summary>Refuses a relation of this database that is in a schema AbcDw keeps for itself.</summary>
+    private static void RefuseOwnSchema(SqlObjectName relation)
+    {
+        if (IsKeptByAbcDw(relation.Schema))
+        {
+            throw new ArgumentException(
+                $"{Label(relation)} is in a schema AbcDw keeps for itself, so it cannot be registered as a dataset.");
+        }
     }
 
     /// <summary>Whether a schema is one of AbcDw's own, or the schema of a data source.</summary>

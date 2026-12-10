@@ -243,11 +243,16 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("CanBeEnabled", kind["availability"]!.GetValue<string>());
         Assert.Equal("The extension postgres_fdw is not installed in this database.", kind["reason"]!.GetValue<string>());
 
+        // Whether the constraints and indexes of the tables it reaches can be read is told apart.
+        Assert.Equal("CanBeEnabled", kind["definitions"]!.GetValue<string>());
+        Assert.Equal("The extension dblink is not installed in this database.", kind["definitionsReason"]!.GetValue<string>());
+
         var preview = await PostAsync(own.Client, "/api/administration/database/connection-kinds/Postgres/enable?preview=true");
         Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
         Assert.Equal(["Install what a link to a PostgreSQL server needs"], Descriptions(preview));
         Assert.Equal(
-            ["CREATE EXTENSION IF NOT EXISTS postgres_fdw"], Texts(preview["steps"]![0]!["statements"]));
+            ["CREATE EXTENSION IF NOT EXISTS postgres_fdw", "CREATE EXTENSION IF NOT EXISTS dblink"],
+            Texts(preview["steps"]![0]!["statements"]));
         Assert.Equal(
             "CanBeEnabled",
             (await GetAsync(own.Client, "/api/administration/database/connection-kinds"))[0]!["availability"]!.GetValue<string>());
@@ -255,6 +260,8 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         var enabled = await PostAsync(own.Client, "/api/administration/database/connection-kinds/Postgres/enable");
         Assert.Equal("Available", enabled[0]!["availability"]!.GetValue<string>());
         Assert.Null(enabled[0]!["reason"]);
+        Assert.Equal("Available", enabled[0]!["definitions"]!.GetValue<string>());
+        Assert.Null(enabled[0]!["definitionsReason"]);
 
         var after = await GetAsync(own.Client, "/api/administration/database/connection-kinds");
         Assert.Equal(enabled.ToJsonString(), after.ToJsonString());

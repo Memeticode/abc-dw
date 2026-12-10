@@ -63,6 +63,8 @@ public sealed class PostgresLinkTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Equal(SqlLinkKind.Postgres, before.Kind);
         Assert.Equal(SqlLinkAvailability.CanBeEnabled, before.Availability);
         Assert.Equal("The extension postgres_fdw is not installed in this database.", before.Reason);
+        Assert.Equal(SqlLinkAvailability.CanBeEnabled, before.Definitions);
+        Assert.Equal("The extension dblink is not installed in this database.", before.DefinitionsReason);
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
             () => empty.ExecuteAsync(new CreateLinkCommand(LinkTo(), Password)));
@@ -74,7 +76,10 @@ public sealed class PostgresLinkTests(PostgresFixture postgres) : IAsyncLifetime
         var preview = await empty.QueryAsync(new PreviewBatchQuery([new EnableLinkKindCommand(SqlLinkKind.Postgres)]));
         Assert.True(preview.WouldSucceed);
         Assert.Equal("Install what a link to a PostgreSQL server needs", Assert.Single(preview.Steps).Description);
-        Assert.Equal(["CREATE EXTENSION IF NOT EXISTS postgres_fdw"], preview.Steps[0].Statements);
+        // What rows are read with, and what the other database is asked with, are installed together.
+        Assert.Equal(
+            ["CREATE EXTENSION IF NOT EXISTS postgres_fdw", "CREATE EXTENSION IF NOT EXISTS dblink"],
+            preview.Steps[0].Statements);
         Assert.Equal(SqlLinkAvailability.CanBeEnabled, (await KindAsync(empty)).Availability);
 
         await empty.ExecuteAsync(new EnableLinkKindCommand(SqlLinkKind.Postgres));
@@ -82,6 +87,8 @@ public sealed class PostgresLinkTests(PostgresFixture postgres) : IAsyncLifetime
         var after = await KindAsync(empty);
         Assert.Equal(SqlLinkAvailability.Available, after.Availability);
         Assert.Null(after.Reason);
+        Assert.Equal(SqlLinkAvailability.Available, after.Definitions);
+        Assert.Null(after.DefinitionsReason);
 
         // Enabling what is enabled changes nothing.
         var again = await empty.QueryAsync(new PreviewBatchQuery([new EnableLinkKindCommand(SqlLinkKind.Postgres)]));
@@ -134,6 +141,120 @@ public sealed class PostgresLinkTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Contains(_remote, test.Databases);
         await asLogin.ExecuteAsync(new DropLinkCommand(link.Name));
         Assert.Null(await asLogin.QueryAsync(new GetLinkQuery(link.Name)));
+    }
+
+    // Whether the constraints and indexes at the other end can be read
+
+    private static readonly SqlObjectName Items = new("public", "items");
+
+    private const string ItemsKey = "items_pkey | PrimaryKey | id | - | PRIMARY KEY (id) | validated";
+
+    [Fact]
+    public async Task ADatabaseThatLacksOnlyDblinkStillMakesLinksAndSaysWhatReadingConstraintsNeeds()
+    {
+        // A database as it was before dblink was asked for: it has what links are made with.
+        var empty = await postgres.CreateEmptyDatabaseAsync();
+        await using var disposal = empty as IAsyncDisposable;
+        await postgres.ExecuteAsync("CREATE EXTENSION postgres_fdw", empty.Connection.Database!);
+
+        var before = await KindAsync(empty);
+        Assert.Equal(SqlLinkAvailability.Available, before.Availability);
+        Assert.Null(before.Reason);
+        Assert.Equal(SqlLinkAvailability.CanBeEnabled, before.Definitions);
+        Assert.Equal("The extension dblink is not installed in this database.", before.DefinitionsReason);
+
+        // A link is made, reaches, and reads columns as it always did.
+        var link = LinkTo();
+        await empty.ExecuteAsync(new CreateLinkCommand(link, Password));
+        Assert.True((await empty.QueryAsync(new TestLinkQuery(link.Name))).Reached);
+        Assert.Equal(
+            ["id", "label"],
+            (await empty.QueryAsync(new GetLinkRelationColumnsQuery(link.Name, Items)))!.Select(column => column.Name));
+
+        var constraints = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => empty.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, Items)));
+        var indexes = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => empty.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, Items)));
+        Assert.Equal(
+            "The constraints and indexes of what is on a PostgreSQL server cannot be read here. The extension " +
+            "dblink is not installed in this database.",
+            constraints.Message);
+        Assert.Equal(constraints.Message, indexes.Message);
+
+        // Enabling installs the one thing that is missing.
+        var preview = await empty.QueryAsync(new PreviewBatchQuery([new EnableLinkKindCommand(SqlLinkKind.Postgres)]));
+        Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
+        Assert.Equal(["CREATE EXTENSION IF NOT EXISTS dblink"], Assert.Single(preview.Steps).Statements);
+        Assert.Equal(SqlLinkAvailability.CanBeEnabled, (await KindAsync(empty)).Definitions);
+
+        await empty.ExecuteAsync(new EnableLinkKindCommand(SqlLinkKind.Postgres));
+
+        var after = await KindAsync(empty);
+        Assert.Equal(SqlLinkAvailability.Available, after.Definitions);
+        Assert.Null(after.DefinitionsReason);
+        Assert.Equal(
+            [ItemsKey],
+            (await empty.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, Items)))!.Select(RelationText.Of));
+        Assert.Equal(
+            ["items_pkey | btree | unique | id | - | - | items_pkey"],
+            (await empty.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, Items)))!.Select(RelationText.Of));
+    }
+
+    [Fact]
+    public async Task ALoginThatMayNotInstallOrUseDblinkIsToldWhatAnAdministratorCanDoAndStillMakesLinks()
+    {
+        var empty = await postgres.CreateEmptyDatabaseAsync();
+        await using var disposal = empty as IAsyncDisposable;
+        var database = empty.Connection.Database!;
+        var login = await postgres.CreateLoginAsync();
+        await using var asLogin = postgres.ControllerFor(login, database);
+        await postgres.ExecuteAsync(
+            $"""
+            CREATE EXTENSION postgres_fdw;
+            GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO "{login.Name}";
+            """,
+            database);
+
+        var missing = await KindAsync(asLogin);
+        Assert.Equal(SqlLinkAvailability.Available, missing.Availability);
+        Assert.Equal(SqlLinkAvailability.NotAvailable, missing.Definitions);
+        Assert.Equal(
+            $"The extension dblink is not installed in this database, and the login {login.Name} may not install " +
+            "it. An administrator of the database can, with: CREATE EXTENSION dblink",
+            missing.DefinitionsReason);
+
+        // Enabling is no failure, since links can be made. What is missing stays missing.
+        await asLogin.ExecuteAsync(new EnableLinkKindCommand(SqlLinkKind.Postgres));
+        Assert.Equal(missing, await KindAsync(asLogin));
+
+        await postgres.ExecuteAsync(
+            "CREATE EXTENSION dblink; REVOKE EXECUTE ON FUNCTION dblink(text, text) FROM PUBLIC", database);
+        var installed = await KindAsync(asLogin);
+        Assert.Equal(SqlLinkAvailability.NotAvailable, installed.Definitions);
+        Assert.Equal(
+            $"The extension dblink is installed in this database, and the login {login.Name} may not use it. An " +
+            $"administrator of the database can allow it with: GRANT USAGE ON SCHEMA public TO {login.Name}; " +
+            $"GRANT EXECUTE ON FUNCTION public.dblink(text, text) TO {login.Name}",
+            installed.DefinitionsReason);
+
+        var link = LinkTo();
+        await asLogin.ExecuteAsync(new CreateLinkCommand(link, Password));
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => asLogin.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, Items)));
+        Assert.Equal(
+            "The constraints and indexes of what is on a PostgreSQL server cannot be read here. " +
+            installed.DefinitionsReason,
+            refusal.Message);
+
+        await postgres.ExecuteAsync($"GRANT EXECUTE ON FUNCTION dblink(text, text) TO \"{login.Name}\"", database);
+        Assert.Equal(SqlLinkAvailability.Available, (await KindAsync(asLogin)).Definitions);
+
+        // A login that is not a superuser asks the other database through a link it made. It
+        // signs in there with the password the link keeps, which it is never shown.
+        Assert.Equal(
+            [ItemsKey],
+            (await asLogin.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, Items)))!.Select(RelationText.Of));
+        Assert.DoesNotContain(_reader.Password, await postgres.ReadServerLogAsync());
     }
 
     // Making and reading

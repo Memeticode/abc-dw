@@ -10,8 +10,8 @@ namespace AbcDw.Server;
 /// <item><term>GET /administration/database</term><description>Reads the engine and where the settings of the database point. The database is not asked.</description></item>
 /// <item><term>GET /administration/database/state</term><description>Asks the database whether it answers, for its version, and which of AbcDw's schemas and tables it lacks.</description></item>
 /// <item><term>POST /administration/database/setup</term><description>Creates the schemas and tables the database lacks. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>GET /administration/database/connection-kinds</term><description>Tells, for each kind of connection, whether the database can make connections of that kind.</description></item>
-/// <item><term>POST /administration/database/connection-kinds/{kind}/enable</term><description>Installs in the database what connections of a kind need. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>GET /administration/database/connection-kinds</term><description>Tells, for each kind of connection, whether the database can make connections of that kind, and whether it can read the constraints and indexes of the tables such a connection reaches.</description></item>
+/// <item><term>POST /administration/database/connection-kinds/{kind}/enable</term><description>Installs in the database what connections of a kind need and it lacks, for both. <c>?preview=true</c> shows what that would do.</description></item>
 /// </list>
 /// <para>
 /// The settings themselves are the host's: they are read here and changed in the host's

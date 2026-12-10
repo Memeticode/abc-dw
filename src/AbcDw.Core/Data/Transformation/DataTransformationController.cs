@@ -267,7 +267,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         foreach (var row in await ReadAllAsync(DataSourceRegistry.Datasets, [], [], context, cancellationToken))
         {
             var dataset = DataSourceRegistry.ToDataset(row, datasetColumns[DataSourceRegistry.KeyOf(row)]);
-            readable.Add((dataset.Relation, dataset.Columns.Select(column => column.Column).ToArray()));
+            readable.Add((dataset.Relation, dataset.Columns));
         }
 
         // A reference is whatever tables its schema holds, so those are asked of the database.

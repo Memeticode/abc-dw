@@ -13,8 +13,8 @@ namespace AbcDw;
 /// the transformation changing, as long as the view keeps its columns.
 /// </para>
 /// <para>
-/// The columns are the contract: each has a name of its own and the data kind that was
-/// registered for it. Registering a dataset copies no rows.
+/// The columns are the contract: each has the name it has in the backing relation and the
+/// data kind that was registered for it. Registering a dataset copies no rows.
 /// </para>
 /// </remarks>
 public sealed class SourceDataset
@@ -36,8 +36,12 @@ public sealed class SourceDataset
     /// <summary>The relation that supplies the rows: a table, a view, or anything else rows can be read from.</summary>
     public required SqlObjectName BackingRelation { get; init; }
 
-    /// <summary>The columns of the dataset, in the order its view has them. At least one is needed.</summary>
-    public required IReadOnlyList<SourceDatasetColumn> Columns { get; init; }
+    /// <summary>
+    /// The columns of the dataset, in the order its view has them. At least one is needed.
+    /// Each is a column of the backing relation, under the name it has there, with the kind
+    /// of value that was registered for it.
+    /// </summary>
+    public required IReadOnlyList<SqlColumn> Columns { get; init; }
 
     /// <summary>The view that transformations read: the dataset's ID in the schema of its data source.</summary>
     public SqlObjectName Relation => RelationOf(SourceId, Id);
@@ -76,9 +80,9 @@ public sealed class SourceDataset
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in Columns)
         {
-            if (!names.Add(column.Column.Name.Name))
+            if (!names.Add(column.Name.Name))
             {
-                throw new ArgumentException($"{label} lists column '{column.Column.Name.Name}' more than once.");
+                throw new ArgumentException($"{label} lists column '{column.Name.Name}' more than once.");
             }
         }
     }
@@ -89,13 +93,3 @@ public sealed class SourceDataset
 /// <param name="Id">The dataset's ID.</param>
 /// <param name="BackingRelation">The relation that supplies the rows.</param>
 public sealed record SourceDatasetName(string SourceId, string Id, SqlObjectName BackingRelation);
-
-/// <summary>A column of a dataset.</summary>
-/// <param name="Column">The column as the dataset's view has it: its name, and the kind of value that was registered for it.</param>
-/// <param name="BackingColumn">The column of the backing relation it reads.</param>
-public sealed record SourceDatasetColumn(SqlColumn Column, SqlColumnName BackingColumn);
-
-/// <summary>Which column of a backing relation a dataset is to have, and under which name.</summary>
-/// <param name="Name">The name of the column in the dataset.</param>
-/// <param name="BackingColumn">The column of the backing relation it reads.</param>
-public sealed record SourceDatasetColumnChoice(SqlColumnName Name, SqlColumnName BackingColumn);

@@ -60,7 +60,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
             _source.Id,
             "items",
             new SqlObjectName("public", "items"),
-            [new(new("item_id"), new("id")), new(new("label"), new("label"))]);
+            [new("id"), new("label")]);
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -73,19 +73,19 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
     private DataTransformation Items(string? sql = null) => new()
     {
         Id = SqlEngineFixture.Unique("items"),
-        InputSql = sql ?? $"SELECT item_id, label FROM {_source.Schema}.items",
+        InputSql = sql ?? $"SELECT id, label FROM {_source.Schema}.items",
         Columns =
         [
-            new SqlColumn { Name = new("item_id"), DataKind = SqlDataKind.Int32 },
+            new SqlColumn { Name = new("id"), DataKind = SqlDataKind.Int32 },
             new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String },
         ],
-        IdColumns = [new("item_id")],
+        IdColumns = [new("id")],
     };
 
     private async Task<object?[][]> LoadedAsync(string id)
     {
         var rows = await Controller.QueryAsync(
-            new GetRowsQuery(DataTransformationInternalDefinition.OutputTableOf(id), 100) { Sorts = [new SqlSort(new("item_id"))] });
+            new GetRowsQuery(DataTransformationInternalDefinition.OutputTableOf(id), 100) { Sorts = [new SqlSort(new("id"))] });
         return rows.Rows.Select(row => row.ToArray()).ToArray();
     }
 
@@ -164,7 +164,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
     /// </summary>
     private async Task<DataTransformation> RegisterSlowItemsAsync(int seconds)
     {
-        var slow = Items($"SELECT i.item_id, i.label FROM {_source.Schema}.items i, pg_sleep({seconds})");
+        var slow = Items($"SELECT i.id, i.label FROM {_source.Schema}.items i, pg_sleep({seconds})");
         await Transformations.RegisterAsync(slow);
         return slow;
     }
@@ -267,7 +267,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
             """);
 
         var refusal = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Transformations.InspectAsync(
-            $"SELECT item_id, \"{schema}\".shout(label) AS label FROM {_source.Schema}.items"));
+            $"SELECT id, \"{schema}\".shout(label) AS label FROM {_source.Schema}.items"));
 
         Assert.StartsWith($"The input reads {schema}.shout, which is not a registered dataset", refusal.Message);
     }
@@ -277,12 +277,12 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
     {
         var inspection = await Transformations.InspectAsync(
             $"""
-            WITH numbered AS (SELECT item_id, upper(label) AS label, now() AS seen FROM {_source.Schema}.items)
-            SELECT n.item_id, n.label, n.seen, g.n AS copy
+            WITH numbered AS (SELECT id, upper(label) AS label, now() AS seen FROM {_source.Schema}.items)
+            SELECT n.id, n.label, n.seen, g.n AS copy
             FROM numbered n CROSS JOIN generate_series(1, 2) AS g (n)
             """);
 
-        Assert.Equal(["item_id", "label", "seen", "copy"], inspection.Columns.Select(column => column.Name.Name));
+        Assert.Equal(["id", "label", "seen", "copy"], inspection.Columns.Select(column => column.Name.Name));
         Assert.Equal(
             [SqlDataKind.Int32, SqlDataKind.String, SqlDataKind.DateTimeOffset, SqlDataKind.Int32],
             inspection.Columns.Select(column => column.DataKind));

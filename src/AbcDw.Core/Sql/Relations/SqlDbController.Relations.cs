@@ -49,7 +49,65 @@ public abstract partial class SqlDbController
         }
     }
 
+    /// <summary>
+    /// The constraints of a relation as the system catalog has them, in any order: every
+    /// primary key, unique, foreign key, and check constraint, and what else the engine has of
+    /// the kind. Null when there is no such relation, and empty when it has none.
+    /// </summary>
+    protected abstract Task<List<SqlRelationConstraint>?> ReadRelationConstraintsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The indexes of a relation that the database keeps up, as the system catalog has them,
+    /// in any order. Null when there is no such relation, and empty when it has none.
+    /// </summary>
+    protected abstract Task<List<SqlRelationIndex>?> ReadRelationIndexesAsync(
+        SqlObjectName relation, CancellationToken cancellationToken);
+
+    private async Task<IReadOnlyList<SqlRelationConstraint>?> GetRelationConstraintsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        CheckCanBeNamed(relation);
+        return InOrder(await ReadRelationConstraintsAsync(relation, cancellationToken));
+    }
+
+    private async Task<IReadOnlyList<SqlRelationIndex>?> GetRelationIndexesAsync(
+        SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        CheckCanBeNamed(relation);
+        return InOrder(await ReadRelationIndexesAsync(relation, cancellationToken));
+    }
+
+    // The order is worked out here and not by the database, because the engines do not agree
+    // on where an underscore or a digit comes among letters.
+
+    private static IReadOnlyList<SqlRelationConstraint>? InOrder(List<SqlRelationConstraint>? constraints) =>
+        constraints?.OrderBy(constraint => constraint.Name, StringComparer.Ordinal).ToArray();
+
+    private static IReadOnlyList<SqlRelationIndex>? InOrder(List<SqlRelationIndex>? indexes) =>
+        indexes?.OrderBy(index => index.Name, StringComparer.Ordinal).ToArray();
+
     /// <summary>Whether a name found in the database is one a command or query could name.</summary>
     protected static bool CanBeNamed(string name) =>
         name.Length <= SqlIdentifier.MaxLength && Regex.IsMatch(name, SqlIdentifier.Pattern);
+
+    /// <summary>Checks that a name is one a command or query could name.</summary>
+    /// <exception cref="ArgumentException">The name breaks the rules for identifiers.</exception>
+    protected static void CheckCanBeNamed(string name)
+    {
+        if (!CanBeNamed(name))
+        {
+            throw new ArgumentException(
+                $"The name '{name}' must be 1 to {SqlIdentifier.MaxLength} characters, start with a letter or " +
+                "underscore, and contain only ASCII letters, digits, and underscores.");
+        }
+    }
+
+    /// <summary>Checks that the schema and the name of a relation are ones a command or query could name.</summary>
+    /// <exception cref="ArgumentException">One of them breaks the rules for identifiers.</exception>
+    protected static void CheckCanBeNamed(SqlObjectName relation)
+    {
+        CheckCanBeNamed(relation.Schema);
+        CheckCanBeNamed(relation.Name);
+    }
 }

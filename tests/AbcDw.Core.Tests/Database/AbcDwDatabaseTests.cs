@@ -125,7 +125,6 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(SqlIdentifier.MaxLength, MaxLength("dataset", "backing_schema"));
         Assert.Equal(SqlIdentifier.MaxLength, MaxLength("dataset", "backing_name"));
         Assert.Equal(SqlIdentifier.MaxLength, MaxLength("dataset_column", "name"));
-        Assert.Equal(SqlIdentifier.MaxLength, MaxLength("dataset_column", "backing_column"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("data_source", "created_by"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("dataset", "created_by"));
         Assert.Equal(DataConnection.MaxIdLength, MaxLength("connection", "id"));

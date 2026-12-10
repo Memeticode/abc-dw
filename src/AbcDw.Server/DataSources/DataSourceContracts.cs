@@ -128,20 +128,76 @@ public sealed record RelationColumnDto(
         column.Unusable);
 }
 
+/// <summary>A constraint of a relation, as the database that holds the relation has it.</summary>
+/// <param name="Name">The constraint's name.</param>
+/// <param name="Kind">What kind of rule it is.</param>
+/// <param name="Columns">The columns the rule is about, in the order the constraint has them. For a check, the columns its condition names.</param>
+/// <param name="ReferencedRelation">The relation the rows of a foreign key refer to, or null for every other kind.</param>
+/// <param name="ReferencedColumns">The columns of that relation that <paramref name="Columns"/> match, one for each. Empty for every other kind.</param>
+/// <param name="Definition">The whole rule in the SQL of the database that holds the relation.</param>
+/// <param name="IsValidated">
+/// Whether that database vouches that every row keeps the rule. False when the constraint was
+/// added without the rows that were there being checked, or is switched off.
+/// </param>
+public sealed record RelationConstraintDto(
+    string Name,
+    SqlRelationConstraintKind Kind,
+    IReadOnlyList<string> Columns,
+    RelationNameDto? ReferencedRelation,
+    IReadOnlyList<string> ReferencedColumns,
+    string Definition,
+    bool IsValidated)
+{
+    public static RelationConstraintDto From(SqlRelationConstraint constraint) => new(
+        constraint.Name,
+        constraint.Kind,
+        constraint.Columns,
+        constraint.ReferencedRelation is { } referenced ? RelationNameDto.From(referenced) : null,
+        constraint.ReferencedColumns,
+        constraint.Definition,
+        constraint.IsValidated);
+}
+
+/// <summary>An index of a relation, as the database that holds the relation has it.</summary>
+/// <param name="Name">The index's name.</param>
+/// <param name="Method">How the index is built, in that database's own word, such as <c>btree</c> or <c>nonclustered</c>.</param>
+/// <param name="IsUnique">Whether no two rows may hold the same values in what the index is ordered by.</param>
+/// <param name="KeyColumns">What the index is ordered by, most significant first.</param>
+/// <param name="IncludedColumns">The columns kept in the index without being part of its order.</param>
+/// <param name="Filter">The condition a row meets to be in the index, or null when every row is in it.</param>
+/// <param name="Constraint">The name of the constraint the index is there to enforce, or null when it enforces none.</param>
+public sealed record RelationIndexDto(
+    string Name,
+    string Method,
+    bool IsUnique,
+    IReadOnlyList<RelationIndexColumnDto> KeyColumns,
+    IReadOnlyList<string> IncludedColumns,
+    string? Filter,
+    string? Constraint)
+{
+    public static RelationIndexDto From(SqlRelationIndex index) => new(
+        index.Name,
+        index.Method,
+        index.IsUnique,
+        index.KeyColumns.Select(column => new RelationIndexColumnDto(column.Expression, column.IsDescending)).ToArray(),
+        index.IncludedColumns,
+        index.Filter,
+        index.Constraint);
+}
+
+/// <summary>One of the things an index is ordered by.</summary>
+/// <param name="Expression">The name of a column, or the expression the index is on.</param>
+/// <param name="IsDescending">Whether the index runs from the largest value to the smallest.</param>
+public sealed record RelationIndexColumnDto(string Expression, bool IsDescending);
+
 /// <summary>The request to register a relation as a dataset.</summary>
 /// <param name="Id">The ID the dataset is to have, which is also the name of its view.</param>
 /// <param name="BackingRelation">The relation that supplies the rows.</param>
-/// <param name="Columns">The columns the dataset is to have, in order.</param>
-public sealed record RegisterDatasetRequest(
-    string? Id, RelationNameDto? BackingRelation, IReadOnlyList<DatasetColumnChoiceDto>? Columns);
-
-/// <summary>A column a dataset is to have.</summary>
-/// <param name="Name">The name of the column in the dataset.</param>
-/// <param name="BackingColumn">The column of the relation it reads. Left out, it is the column of the same name.</param>
-public sealed record DatasetColumnChoiceDto([property: JsonRequired] string Name, string? BackingColumn = null)
-{
-    public SourceDatasetColumnChoice ToChoice() => new(new SqlColumnName(Name), new SqlColumnName(BackingColumn ?? Name));
-}
+/// <param name="Columns">
+/// The names of the columns of the relation that the dataset is to have, in order. Each keeps
+/// its name in the dataset.
+/// </param>
+public sealed record RegisterDatasetRequest(string? Id, RelationNameDto? BackingRelation, IReadOnlyList<string>? Columns);
 
 /// <summary>A dataset as it was registered, and what no longer agrees with the database.</summary>
 /// <param name="SourceId">The ID of the data source it belongs to.</param>
@@ -171,22 +227,15 @@ public sealed record DatasetDto(
 }
 
 /// <summary>A column of a dataset.</summary>
-/// <param name="Name">The column's name in the dataset.</param>
-/// <param name="BackingColumn">The column of the backing relation it reads.</param>
+/// <param name="Name">The column's name, which is the one it has in the backing relation.</param>
 /// <param name="DataKind">The kind of value that was registered for it.</param>
 /// <param name="IsNullable">Whether the column allowed null when it was registered.</param>
 /// <param name="MaxLength">The most characters a String column held when it was registered, when that was known.</param>
 /// <param name="Precision">How many digits a Decimal column held in all when it was registered, when that was known.</param>
 /// <param name="Scale">How many of those digits were after the decimal point.</param>
 public sealed record DatasetColumnDto(
-    string Name, string BackingColumn, SqlDataKind DataKind, bool IsNullable, int? MaxLength, int? Precision, int? Scale)
+    string Name, SqlDataKind DataKind, bool IsNullable, int? MaxLength, int? Precision, int? Scale)
 {
-    public static DatasetColumnDto From(SourceDatasetColumn column) => new(
-        column.Column.Name.Name,
-        column.BackingColumn.Name,
-        column.Column.DataKind,
-        column.Column.IsNullable,
-        column.Column.MaxLength,
-        column.Column.Precision,
-        column.Column.Scale);
+    public static DatasetColumnDto From(SqlColumn column) => new(
+        column.Name.Name, column.DataKind, column.IsNullable, column.MaxLength, column.Precision, column.Scale);
 }

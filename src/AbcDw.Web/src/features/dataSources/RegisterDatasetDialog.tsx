@@ -24,14 +24,6 @@ const kindLabels: Record<RelationKind, string> = {
   Synonym: 'synonym',
 }
 
-/** What the user has changed about a column of the relation. Whatever is left out is as the form starts. */
-interface ColumnChoice {
-  /** Whether the dataset is to have the column. Left out, it has every column that can be part of one. */
-  included?: boolean
-  /** The name the column is to have in the dataset. Left out, it keeps the name it has in the relation. */
-  name?: string
-}
-
 /**
  * The ID to offer for a dataset made from a relation: its name in lower case, when that can
  * be an ID. The server decides what an ID can be; this only saves typing the usual one.
@@ -62,14 +54,16 @@ interface RegisterDatasetDialogProps {
 
 /**
  * Asks which table or view a new dataset reads, what the dataset is called, and which of the
- * relation's columns it has, under which names. Nothing is registered here: the choice goes
- * on to be shown as the change it would make.
+ * relation's columns it has. A column keeps the name it has there. Nothing is registered
+ * here: the choice goes on to be shown as the change it would make.
  */
 export function RegisterDatasetDialog({ source, relation: picked, onClose, onReview }: RegisterDatasetDialogProps) {
   const formId = useId()
   const [relation, setRelation] = useState<RelationName | null>(picked ?? null)
   const [id, setId] = useState(picked ? suggestId(picked) : '')
-  const [choices, setChoices] = useState<Record<string, ColumnChoice>>({})
+  // Whether the dataset is to have each column, for the ones the user has ticked or unticked.
+  // Left alone, it has every column that can be part of one.
+  const [choices, setChoices] = useState<Record<string, boolean>>({})
 
   // What is in the database can change without AbcDw knowing, so both are asked for each time.
   const relations = useQuery({
@@ -83,18 +77,13 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
     staleTime: 0,
   })
 
-  const isIncluded = (column: RelationColumn) => column.unusable === null && (choices[column.name]?.included ?? true)
-  const nameOf = (column: RelationColumn) => choices[column.name]?.name ?? column.name
-  const choose = (column: RelationColumn, choice: ColumnChoice) =>
-    setChoices((current) => ({ ...current, [column.name]: { ...current[column.name], ...choice } }))
+  const isIncluded = (column: RelationColumn) => column.unusable === null && (choices[column.name] ?? true)
+  const choose = (column: RelationColumn, included: boolean) =>
+    setChoices((current) => ({ ...current, [column.name]: included }))
 
   const usable = (columns.data ?? []).filter((column) => column.unusable === null)
   const included = usable.filter(isIncluded)
-  const canReview =
-    relation !== null &&
-    id.trim() !== '' &&
-    included.length > 0 &&
-    included.every((column) => nameOf(column).trim() !== '')
+  const canReview = relation !== null && id.trim() !== '' && included.length > 0
 
   // A relation is told from the others by its schema and name, which is also what the list offers.
   const chooseRelation = (text: string) => {
@@ -116,7 +105,7 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
       onReview({
         id: id.trim(),
         backingRelation: { schema: relation.schema, name: relation.name },
-        columns: included.map((column) => ({ name: nameOf(column).trim(), backingColumn: column.name })),
+        columns: included.map((column) => column.name),
       })
     }
   }
@@ -205,7 +194,7 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
           {relation && columns.isPending && <Loading label="Reading its columns…" />}
           {relation && columns.isError && <ErrorNote error={columns.error} onRetry={() => columns.refetch()} />}
           {relation && columns.data && (
-            <fieldset className="column-choices">
+            <fieldset className="column-choices of-relation">
               <legend>Columns</legend>
               <table>
                 <thead>
@@ -218,14 +207,7 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                         checked={usable.length > 0 && included.length === usable.length}
                         disabled={usable.length === 0}
                         onChange={(event) =>
-                          setChoices((current) =>
-                            Object.fromEntries(
-                              usable.map((column) => [
-                                column.name,
-                                { ...current[column.name], included: event.target.checked },
-                              ]),
-                            ),
-                          )
+                          setChoices(Object.fromEntries(usable.map((column) => [column.name, event.target.checked])))
                         }
                       />
                     </th>
@@ -233,7 +215,6 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                     <th scope="col">Type</th>
                     <th scope="col">Kind of value</th>
                     <th scope="col">Allows null</th>
-                    <th scope="col">Name in the dataset</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -245,25 +226,13 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                             type="checkbox"
                             aria-label={`The dataset has the column ${column.name}`}
                             checked={isIncluded(column)}
-                            onChange={(event) => choose(column, { included: event.target.checked })}
+                            onChange={(event) => choose(column, event.target.checked)}
                           />
                         </td>
                         <td className="mono">{column.name}</td>
                         <td className="mono muted">{column.typeName}</td>
                         <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
                         <td>{column.isNullable ? 'Yes' : 'No'}</td>
-                        <td>
-                          <input
-                            type="text"
-                            className="mono"
-                            aria-label={`Name of the column ${column.name} in the dataset`}
-                            value={nameOf(column)}
-                            disabled={!isIncluded(column)}
-                            autoComplete="off"
-                            spellCheck={false}
-                            onChange={(event) => choose(column, { name: event.target.value })}
-                          />
-                        </td>
                       </tr>
                     ) : (
                       <tr key={column.name} className="unusable">
@@ -278,7 +247,7 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                         </td>
                         <td className="mono">{column.name}</td>
                         <td className="mono muted">{column.typeName}</td>
-                        <td colSpan={3} className="muted">
+                        <td colSpan={2} className="muted">
                           Cannot be part of a dataset. {column.unusable}
                         </td>
                       </tr>
@@ -287,9 +256,9 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                 </tbody>
               </table>
               <p className="field-hint">
-                The dataset has the columns that are ticked, in this order, each with the kind of value its
-                column has now. Those columns are what transformations can rely on: a later change to the
-                table or view is reported, and never taken over on its own.
+                The dataset has the columns that are ticked, in this order, each under the name and with the
+                kind of value it has now. Those columns are what transformations can rely on: a later change
+                to the table or view is reported, and never taken over on its own.
               </p>
             </fieldset>
           )}

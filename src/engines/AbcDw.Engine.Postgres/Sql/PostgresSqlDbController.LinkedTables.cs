@@ -1,10 +1,12 @@
+using System.Data.Common;
 using Npgsql;
 
 namespace AbcDw.Engine.Postgres;
 
 // Reading what is at the other end of a link. A linked table is a foreign table of the
 // extension postgres_fdw. What the other database holds is read from its system catalog,
-// through foreign tables that last no longer than the question.
+// through foreign tables that last no longer than the question. What only the other database
+// can put into words, its constraints and indexes, it is asked with the extension dblink.
 public sealed partial class PostgresSqlDbController
 {
     // Copying a link
@@ -422,6 +424,146 @@ public sealed partial class PostgresSqlDbController
 
     protected override Task RemoveLinkedTableAsync(SqlObjectName name, CancellationToken cancellationToken) =>
         RunAsync($"DROP FOREIGN TABLE IF EXISTS {Quote(name)}", cancellationToken);
+
+    // Asking the other database
+    //
+    // What PostgreSQL writes of a constraint or an index, it writes with functions that look
+    // the thing up in the catalog of the database they run in. Through a foreign table such a
+    // function runs here, where the thing is not. So these questions are sent to the other
+    // database whole, with the extension dblink, which signs in with the login and password
+    // the link keeps and closes its connection when it has the answer.
+
+    protected override async Task<List<SqlRelationConstraint>?> ReadLinkRelationConstraintsAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
+        ToConstraints(await AskThroughLinkAsync(
+            link, About(ConstraintsSql, relation), ConstraintsColumns, ReadConstraint, cancellationToken));
+
+    protected override async Task<List<SqlRelationIndex>?> ReadLinkRelationIndexesAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
+        ToIndexes(await AskThroughLinkAsync(
+            link, About(IndexesSql, relation), IndexesColumns, ReadIndexColumn, cancellationToken));
+
+    /// <summary>
+    /// A question about a relation, as it is sent to another database: with the schema and
+    /// the name written into it, since the values of a statement do not travel with it.
+    /// </summary>
+    /// <exception cref="ArgumentException">A name has a character that an identifier cannot have.</exception>
+    private static string About(string sql, SqlObjectName relation)
+    {
+        // Only a name that passed the rules for identifiers is written into SQL: it holds no quote.
+        CheckCanBeNamed(relation);
+        return sql.Replace("@schema", $"'{relation.Schema}'").Replace("@name", $"'{relation.Name}'");
+    }
+
+    /// <summary>
+    /// Sends a question to the database at the other end of a link, in that database's own
+    /// SQL, and reads the rows it answers with. Everything is undone afterwards, and the
+    /// transaction goes on whatever the other server did.
+    /// </summary>
+    /// <param name="link">The link.</param>
+    /// <param name="sql">The question. It changes nothing in the other database.</param>
+    /// <param name="columns">The columns the answer has, each with its type, as dblink is told to expect them.</param>
+    /// <param name="map">Turns a row of the answer into a value.</param>
+    /// <param name="cancellationToken">Cancels the question.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The other server could not be reached, refused, or took too long, with the reason.
+    /// </exception>
+    private async Task<List<T>> AskThroughLinkAsync<T>(
+        SqlLink link, string sql, string columns, Func<DbDataReader, T> map, CancellationToken cancellationToken)
+    {
+        var schema = (await ReadAsync(
+            """
+            SELECT quote_ident(n.nspname) FROM pg_extension e
+            JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'dblink'
+            """,
+            reader => reader.GetString(0),
+            cancellationToken)).FirstOrDefault()
+            ?? throw new InvalidOperationException("The extension dblink is not installed in this database.");
+
+        // The answer is kept in a table that lasts no longer than the question, and whatever
+        // the other server says instead of answering is caught where it is said and kept as
+        // text, as where a link is tried, so that the reason reaches the caller whole. The
+        // link and the question travel as values, which a block of this kind cannot be given.
+        var ask =
+            $"""
+            DO $abcdw$
+            DECLARE
+                state text;
+                reason text;
+                detail text;
+            BEGIN
+                CREATE TEMPORARY TABLE abcdw_answer AS
+                SELECT * FROM {schema}.dblink(current_setting('abcdw.ask_link'), current_setting('abcdw.ask_question'))
+                    AS answer ({columns});
+                PERFORM set_config('abcdw.probe_state', '', true);
+            EXCEPTION WHEN OTHERS THEN
+                GET STACKED DIAGNOSTICS state = RETURNED_SQLSTATE, reason = MESSAGE_TEXT, detail = PG_EXCEPTION_DETAIL;
+                PERFORM set_config('abcdw.probe_state', state, true);
+                PERFORM set_config('abcdw.probe_reason', reason, true);
+                PERFORM set_config('abcdw.probe_detail', COALESCE(detail, ''), true);
+            END
+            $abcdw$
+            """;
+
+        var transaction = BatchTransaction!;
+        await SaveAsync(transaction, ReachSavepoint, cancellationToken);
+        List<T> rows = [];
+        string? refused = null;
+        try
+        {
+            await using (var settings = CreateCommand(
+                BatchConnection!,
+                transaction,
+                "SELECT set_config('abcdw.ask_link', @link, true), set_config('abcdw.ask_question', @question, true)"))
+            {
+                AddParameters(
+                    settings,
+                    [new("link", SqlDataKind.String, link.Name), new("question", SqlDataKind.String, sql)]);
+                await settings.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            foreach (var statement in new[] { $"SET LOCAL statement_timeout = '{SqlLinkTest.TimeoutSeconds}s'", ask })
+            {
+                await using var command = CreateCommand(BatchConnection!, transaction, statement);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            var answered = (await ReadAsync(
+                """
+                SELECT current_setting('abcdw.probe_state'), current_setting('abcdw.probe_reason', true),
+                       current_setting('abcdw.probe_detail', true)
+                """,
+                reader => (
+                    State: reader.GetString(0),
+                    Reason: reader.IsDBNull(1) ? "" : reader.GetString(1),
+                    Detail: reader.IsDBNull(2) ? "" : reader.GetString(2)),
+                cancellationToken))[0];
+
+            if (answered.State.Length > 0)
+            {
+                refused = ReasonOf(answered.State, answered.Reason, answered.Detail);
+            }
+            else
+            {
+                rows = await ReadAsync("SELECT * FROM pg_temp.abcdw_answer", map, cancellationToken);
+            }
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.QueryCanceled)
+        {
+            refused = $"The other server did not answer within {SqlLinkTest.TimeoutSeconds} seconds.";
+        }
+        catch (PostgresException error)
+        {
+            refused = OnOneLine(error.MessageText);
+        }
+
+        // Any other failure is passed on as it is: the transaction cannot go on after it.
+        await RollbackToAsync(transaction, ReachSavepoint, cancellationToken);
+        return refused is null
+            ? rows
+            : throw new InvalidOperationException(
+                $"Database {link.Database} on {link.Server} could not be read. {AsSentence(refused)}");
+    }
 
     private static string Where(SqlLink link) => $"database {link.Database} on {link.Server}";
 

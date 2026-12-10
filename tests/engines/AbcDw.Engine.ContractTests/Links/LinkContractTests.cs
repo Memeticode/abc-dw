@@ -37,6 +37,10 @@ public abstract class LinkContractTests(SqlEngineFixture engine) : SqlContractTe
         {
             Assert.True(Enum.IsDefined(state.Availability));
             Assert.Equal(state.Availability == SqlLinkAvailability.Available, state.Reason is null);
+
+            // Whether the constraints and indexes at the other end can be read is told the same way.
+            Assert.True(Enum.IsDefined(state.Definitions));
+            Assert.Equal(state.Definitions == SqlLinkAvailability.Available, state.DefinitionsReason is null);
         });
     }
 
@@ -197,14 +201,40 @@ public abstract class LinkContractTests(SqlEngineFixture engine) : SqlContractTe
             () => Controller.QueryAsync(new GetLinkRelationsQuery(name)));
         var columns = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.QueryAsync(new GetLinkRelationColumnsQuery(name, relation)));
+        var constraints = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationConstraintsQuery(name, relation)));
+        var indexes = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationIndexesQuery(name, relation)));
         var copy = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.ExecuteAsync(new CopyLinkCommand(name, Unique("link"), "erp")));
         var linked = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.ExecuteAsync(new CreateLinkedTableCommand(table, name, relation, [new SqlColumnName("id")])));
 
         Assert.All(
-            new[] { relations, columns, copy, linked },
+            new[] { relations, columns, constraints, indexes, copy, linked },
             refusal => Assert.Equal($"Link {name} does not exist.", refusal.Message));
+    }
+
+    [Fact]
+    public async Task ConstraintsAndIndexesAreNotReadThroughALinkUnderNamesThatBreakTheRules()
+    {
+        var relation = new SqlObjectName("sales", "orders");
+        var unwritable = new SqlObjectName("sales", "orders'; --");
+
+        var refusals = new[]
+        {
+            await Assert.ThrowsAsync<ArgumentException>(
+                () => Controller.QueryAsync(new GetLinkRelationConstraintsQuery("has space", relation))),
+            await Assert.ThrowsAsync<ArgumentException>(
+                () => Controller.QueryAsync(new GetLinkRelationIndexesQuery("has space", relation))),
+            await Assert.ThrowsAsync<ArgumentException>(
+                () => Controller.QueryAsync(new GetLinkRelationConstraintsQuery(Unique("link"), unwritable))),
+            await Assert.ThrowsAsync<ArgumentException>(
+                () => Controller.QueryAsync(new GetLinkRelationIndexesQuery(Unique("link"), unwritable))),
+        };
+
+        Assert.All(refusals[..2], refusal => Assert.StartsWith("The link name 'has space' must be", refusal.Message));
+        Assert.All(refusals[2..], refusal => Assert.StartsWith("The name 'orders'; --' must be", refusal.Message));
     }
 
     [Fact]

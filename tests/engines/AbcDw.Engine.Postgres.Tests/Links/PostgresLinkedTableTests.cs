@@ -307,10 +307,167 @@ public sealed class PostgresLinkedTableTests(PostgresFixture postgres) : IAsyncL
         var table = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.ExecuteAsync(new CreateLinkedTableCommand(
                 new SqlObjectName("public", SqlEngineFixture.Unique("t")), link, Items, Columns("id"))));
+        var constraints = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link, Items)));
+        var indexes = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationIndexesQuery(link, Items)));
 
         Assert.Equal(reason, relations.Message);
         Assert.Equal(reason, columns.Message);
         Assert.Equal(reason, table.Message);
+
+        // Asked in its own words, the other server gives the same reason.
+        Assert.Equal(reason, constraints.Message);
+        Assert.Equal(reason, indexes.Message);
+    }
+
+    // The constraints and indexes of what is there
+
+    private static readonly SqlObjectName Customers = new("sales", "customers");
+    private static readonly SqlObjectName Orders = new("sales", "orders");
+
+    /// <summary>
+    /// Gives the other database a schema <c>sales</c> with customers, orders that refer to
+    /// them, rules that only a condition can tell, indexes of more than one kind, and a view.
+    /// The login of the links may read them and nothing more.
+    /// </summary>
+    private Task CreateSalesAtTheOtherEndAsync() => postgres.ExecuteAsync(
+        $"""
+        CREATE SCHEMA sales;
+        CREATE TABLE sales.customers (
+            customer_id integer PRIMARY KEY,
+            email text,
+            country char(2) NOT NULL,
+            CONSTRAINT customers_country_check CHECK (country = upper(country)));
+        CREATE TABLE sales.orders (
+            order_id bigint PRIMARY KEY,
+            customer_id integer NOT NULL REFERENCES sales.customers ON DELETE CASCADE,
+            status text NOT NULL,
+            ordered_on date,
+            CONSTRAINT orders_status_check CHECK (status IN ('open', 'shipped')));
+        CREATE INDEX ix_customers_email ON sales.customers (lower(email));
+        CREATE INDEX ix_orders_open ON sales.orders (ordered_on DESC, customer_id) INCLUDE (status) WHERE status = 'open';
+        CREATE VIEW sales.open_orders AS SELECT order_id FROM sales.orders WHERE status = 'open';
+        GRANT USAGE ON SCHEMA sales TO "{_reader.Name}";
+        GRANT SELECT ON ALL TABLES IN SCHEMA sales TO "{_reader.Name}";
+        """,
+        _remote);
+
+    [Fact]
+    public async Task ConstraintsAtTheOtherEndAreReadAsTheOtherDatabaseWritesThem()
+    {
+        await CreateSalesAtTheOtherEndAsync();
+        var link = await CreateLinkAsync();
+
+        var ofCustomers = await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link, Customers));
+        var ofOrders = await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link, Orders));
+
+        // The condition of a check is among them, which only the other database can put into words.
+        Assert.Equal(
+            [
+                "customers_country_check | Check | country | - | CHECK (country::text = upper(country::text)) | validated",
+                "customers_pkey | PrimaryKey | customer_id | - | PRIMARY KEY (customer_id) | validated",
+            ],
+            ofCustomers!.Select(RelationText.Of));
+        Assert.Equal(
+            [
+                "orders_customer_id_fkey | ForeignKey | customer_id | sales.customers (customer_id) | FOREIGN KEY " +
+                "(customer_id) REFERENCES sales.customers(customer_id) ON DELETE CASCADE | validated",
+                "orders_pkey | PrimaryKey | order_id | - | PRIMARY KEY (order_id) | validated",
+                "orders_status_check | Check | status | - | CHECK (status = ANY (ARRAY['open'::text, 'shipped'::text])) " +
+                "| validated",
+            ],
+            ofOrders!.Select(RelationText.Of));
+
+        // They are what a controller that is connected to that database reads of it there.
+        await using var there = postgres.ControllerFor(_reader, _remote);
+        Assert.Equal(
+            (await there.QueryAsync(new GetRelationConstraintsQuery(Orders)))!.Select(RelationText.Of),
+            ofOrders!.Select(RelationText.Of));
+    }
+
+    [Fact]
+    public async Task IndexesAtTheOtherEndAreReadAsTheOtherDatabaseWritesThem()
+    {
+        await CreateSalesAtTheOtherEndAsync();
+        var link = await CreateLinkAsync();
+
+        var ofCustomers = await Controller.QueryAsync(new GetLinkRelationIndexesQuery(link, Customers));
+        var ofOrders = await Controller.QueryAsync(new GetLinkRelationIndexesQuery(link, Orders));
+
+        Assert.Equal(
+            [
+                "customers_pkey | btree | unique | customer_id | - | - | customers_pkey",
+                "ix_customers_email | btree | not unique | lower(email) | - | - | -",
+            ],
+            ofCustomers!.Select(RelationText.Of));
+        Assert.Equal(
+            [
+                "ix_orders_open | btree | not unique | ordered_on DESC, customer_id | status | status = 'open'::text | -",
+                "orders_pkey | btree | unique | order_id | - | - | orders_pkey",
+            ],
+            ofOrders!.Select(RelationText.Of));
+
+        await using var there = postgres.ControllerFor(_reader, _remote);
+        Assert.Equal(
+            (await there.QueryAsync(new GetRelationIndexesQuery(Orders)))!.Select(RelationText.Of),
+            ofOrders!.Select(RelationText.Of));
+    }
+
+    [Fact]
+    public async Task ALinkedTableHasNoneOfTheConstraintsAndIndexesOfWhatItStandsFor()
+    {
+        await CreateSalesAtTheOtherEndAsync();
+        var link = await CreateLinkAsync();
+        var table = new SqlObjectName(await CreateSchemaAsync(), "orders");
+        await Controller.ExecuteAsync(new CreateLinkedTableCommand(table, link, Orders, Columns("order_id", "status")));
+
+        // That is why they are asked of the other database, and not read here.
+        Assert.Empty((await Controller.QueryAsync(new GetRelationConstraintsQuery(table)))!);
+        Assert.Empty((await Controller.QueryAsync(new GetRelationIndexesQuery(table)))!);
+        Assert.Equal(3, (await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link, Orders)))!.Count);
+    }
+
+    [Fact]
+    public async Task AViewAtTheOtherEndHasNoneAndARelationThatIsNotThereHasNothingToRead()
+    {
+        await CreateSalesAtTheOtherEndAsync();
+        var link = await CreateLinkAsync();
+        var view = new SqlObjectName("sales", "open_orders");
+        var missing = new SqlObjectName("sales", "nothing");
+
+        Assert.Empty((await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link, view)))!);
+        Assert.Empty((await Controller.QueryAsync(new GetLinkRelationIndexesQuery(link, view)))!);
+        Assert.Null(await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link, missing)));
+        Assert.Null(await Controller.QueryAsync(new GetLinkRelationIndexesQuery(link, missing)));
+
+        // A table of that name in this database is not what is asked about.
+        Assert.Null(await Controller.QueryAsync(
+            new GetLinkRelationConstraintsQuery(link, new SqlObjectName("data_source_registry", "dataset"))));
+    }
+
+    [Fact]
+    public async Task TheOtherDatabaseIsAskedInsideABatchWhichGoesOnAndKeepsNothingOfTheQuestion()
+    {
+        await CreateSalesAtTheOtherEndAsync();
+        var link = await CreateLinkAsync();
+        var schema = SqlEngineFixture.Unique("after");
+
+        await using (var batch = await Controller.BeginBatchAsync())
+        {
+            var constraints = await batch.QueryAsync(new GetLinkRelationConstraintsQuery(link, Orders));
+            var indexes = await batch.QueryAsync(new GetLinkRelationIndexesQuery(link, Orders));
+            await batch.ExecuteAsync(new CreateSchemaCommand(schema));
+            await batch.CommitAsync();
+
+            Assert.Equal(3, constraints!.Count);
+            Assert.Equal(2, indexes!.Count);
+        }
+
+        // What the batch made after asking is kept. What an answer was kept in while it was
+        // read is not: it was undone with the question.
+        Assert.True(await Controller.QueryAsync(new SchemaExistsQuery(schema)));
+        Assert.Equal("0", await postgres.ScalarAsync("SELECT count(*) FROM pg_class WHERE relname = 'abcdw_answer'"));
     }
 
     // Linked tables

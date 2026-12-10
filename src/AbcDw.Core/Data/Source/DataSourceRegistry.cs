@@ -29,7 +29,6 @@ internal static class DataSourceRegistry
     private static readonly SqlColumnName DatasetId = new("dataset_id");
     private static readonly SqlColumnName Name = new("name");
     private static readonly SqlColumnName Position = new("position");
-    private static readonly SqlColumnName BackingColumn = new("backing_column");
     private static readonly SqlColumnName DataKind = new("data_kind");
     private static readonly SqlColumnName IsNullable = new("is_nullable");
     private static readonly SqlColumnName MaxLength = new("max_length");
@@ -138,7 +137,6 @@ internal static class DataSourceRegistry
                 Text(DatasetId, SourceDataset.MaxIdLength),
                 Text(Name, SqlIdentifier.MaxLength),
                 new SqlColumn { Name = Position, DataKind = SqlDataKind.Int32, IsNullable = false },
-                Text(BackingColumn, SqlIdentifier.MaxLength),
                 Text(DataKind, 40),
                 new SqlColumn { Name = IsNullable, DataKind = SqlDataKind.Boolean, IsNullable = false },
                 new SqlColumn { Name = MaxLength, DataKind = SqlDataKind.Int32 },
@@ -236,14 +234,13 @@ internal static class DataSourceRegistry
             [
                 dataset.SourceId,
                 dataset.Id,
-                column.Column.Name.Name,
+                column.Name.Name,
                 position,
-                column.BackingColumn.Name,
-                column.Column.DataKind.ToString(),
-                column.Column.IsNullable,
-                column.Column.MaxLength,
-                column.Column.Precision,
-                column.Column.Scale,
+                column.DataKind.ToString(),
+                column.IsNullable,
+                column.MaxLength,
+                column.Precision,
+                column.Scale,
             ])
             .ToArray();
 
@@ -252,7 +249,7 @@ internal static class DataSourceRegistry
         {
             yield return new InsertRowsCommand(
                 DatasetColumns,
-                [SourceId, DatasetId, Name, Position, BackingColumn, DataKind, IsNullable, MaxLength, Precision, Scale],
+                [SourceId, DatasetId, Name, Position, DataKind, IsNullable, MaxLength, Precision, Scale],
                 chunk);
         }
     }
@@ -359,17 +356,15 @@ internal static class DataSourceRegistry
     /// <summary>The source and dataset a row of the dataset column table belongs to.</summary>
     public static (string SourceId, string DatasetId) DatasetOf(RegistryRow column) => (column.Text(SourceId), column.Text(DatasetId));
 
-    private static SourceDatasetColumn ToColumn(RegistryRow row) => new(
-        new SqlColumn
-        {
-            Name = new SqlColumnName(row.Text(Name)),
-            DataKind = Enum.Parse<SqlDataKind>(row.Text(DataKind)),
-            IsNullable = (bool)row[IsNullable]!,
-            MaxLength = (int?)row[MaxLength],
-            Precision = (int?)row[Precision],
-            Scale = (int?)row[Scale],
-        },
-        new SqlColumnName(row.Text(BackingColumn)));
+    private static SqlColumn ToColumn(RegistryRow row) => new()
+    {
+        Name = new SqlColumnName(row.Text(Name)),
+        DataKind = Enum.Parse<SqlDataKind>(row.Text(DataKind)),
+        IsNullable = (bool)row[IsNullable]!,
+        MaxLength = (int?)row[MaxLength],
+        Precision = (int?)row[Precision],
+        Scale = (int?)row[Scale],
+    };
 
     private static SqlFilter Is(SqlColumnName column, string value) => new(column, SqlFilterOperator.Equal, value);
 }

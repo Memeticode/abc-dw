@@ -2,8 +2,8 @@ namespace AbcDw;
 
 /// <summary>
 /// Tells, for every kind of link the model knows, whether this database can make links of
-/// that kind. The answer has one entry for each <see cref="SqlLinkKind"/>, in the order of
-/// the kinds.
+/// that kind, and whether it can read the constraints and indexes at the other end of one.
+/// The answer has one entry for each <see cref="SqlLinkKind"/>, in the order of the kinds.
 /// </summary>
 /// <remarks>
 /// What a database can link to depends on its engine, on what is installed in it, and on
@@ -11,19 +11,35 @@ namespace AbcDw;
 /// </remarks>
 public sealed record GetLinkKindsQuery : ISqlQuery<IReadOnlyList<SqlLinkKindState>>;
 
-/// <summary>Whether a database can make links of a kind.</summary>
+/// <summary>What a database can do with links of a kind.</summary>
 /// <param name="Kind">The kind of link.</param>
 /// <param name="Availability">Whether links of the kind can be made.</param>
 /// <param name="Reason">
 /// Why links of the kind cannot be made as things are, and what would change that, in a
 /// sentence or two. Null when they can be made.
 /// </param>
-public sealed record SqlLinkKindState(SqlLinkKind Kind, SqlLinkAvailability Availability, string? Reason);
+/// <param name="Definitions">
+/// Whether the constraints and indexes of the relations at the other end of a link of the
+/// kind can be read, as <see cref="GetLinkRelationConstraintsQuery"/> and
+/// <see cref="GetLinkRelationIndexesQuery"/> read them. That can need more of the database
+/// than making a link does, so it is told apart: links can be made, and rows read through
+/// them, while this is missing.
+/// </param>
+/// <param name="DefinitionsReason">
+/// Why they cannot be read as things are, and what would change that, in a sentence or two.
+/// Null when they can be read.
+/// </param>
+public sealed record SqlLinkKindState(
+    SqlLinkKind Kind,
+    SqlLinkAvailability Availability,
+    string? Reason,
+    SqlLinkAvailability Definitions,
+    string? DefinitionsReason);
 
-/// <summary>Whether a database can make links of a kind.</summary>
+/// <summary>Whether a database can do something with links of a kind.</summary>
 public enum SqlLinkAvailability
 {
-    /// <summary>Links of the kind can be made.</summary>
+    /// <summary>It can.</summary>
     Available,
 
     /// <summary>
@@ -33,7 +49,7 @@ public enum SqlLinkAvailability
     CanBeEnabled,
 
     /// <summary>
-    /// Links of the kind cannot be made, and nothing this login may do changes that.
+    /// It cannot, and nothing this login may do changes that.
     /// </summary>
     NotAvailable,
 }

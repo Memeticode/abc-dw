@@ -1168,6 +1168,18 @@ button.tree-toggle:hover {
   text-align: right;
 }
 
+/* A cell that holds a sentence or a piece of SQL takes the lines it needs. */
+.grid td.wrap {
+  max-width: 560px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* The constraints and indexes of a table: a row can be several lines high, and starts at the top. */
+.grid.definition td {
+  vertical-align: top;
+}
+
 .null {
   color: var(--muted);
   font-style: italic;
@@ -1602,8 +1614,16 @@ textarea:disabled {
   padding-right: 0;
 }
 
-.column-choices td input[type='text'] {
-  width: 100%;
+/* The columns of one table or view. The name of a column is one word, which reads badly when
+   it is broken, and the last cell takes the room it needs and no fixed share. */
+.column-choices.of-relation td:nth-child(2) {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+.column-choices.of-relation th:last-child,
+.column-choices.of-relation td:last-child {
+  width: auto;
 }
 
 /* A row that names a group of the rows under it, such as the schema of the tables. */

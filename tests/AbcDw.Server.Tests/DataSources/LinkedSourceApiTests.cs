@@ -62,11 +62,7 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
     {
         id,
         backingRelation = new { schema = "public", name = "items" },
-        columns = new[]
-        {
-            new { name = "item_id", backingColumn = "id" },
-            new { name = "label", backingColumn = "label" },
-        },
+        columns = new[] { "id", "label" },
     };
 
     [Fact]
@@ -200,6 +196,129 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
             await Client.GetAsync($"/api/data-sources/{id}/relations"),
             HttpStatusCode.Conflict,
             $"Database {nowhere} on {Api.ServerAddress} could not be read.");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/relations/public/items/constraints"),
+            HttpStatusCode.Conflict,
+            $"Database {nowhere} on {Api.ServerAddress} could not be read. Connection to server at");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/relations/public/items/indexes"),
+            HttpStatusCode.Conflict,
+            $"Database {nowhere} on {Api.ServerAddress} could not be read. Connection to server at");
+    }
+
+    // Constraints and indexes
+
+    [Fact]
+    public async Task TheConstraintsAndIndexesOfATableOnTheOtherServerAreReadThere()
+    {
+        await Api.ExecuteAsync(
+            """
+            ALTER TABLE public.items ADD CONSTRAINT items_label_check CHECK (label <> '');
+            CREATE INDEX ix_items_label ON public.items (label DESC) WHERE label IS NOT NULL;
+            CREATE VIEW public.item_labels AS SELECT label FROM public.items;
+            """,
+            _database);
+        var id = await CreateSourceAsync();
+        await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/datasets", Items()), HttpStatusCode.Created);
+
+        // The dataset says which table supplies its rows, and that table is asked on its server.
+        var backing = (await GetAsync($"/api/data-sources/{id}/datasets/items"))["backingRelation"]!;
+        var of = $"/api/data-sources/{id}/relations/{backing["schema"]!.GetValue<string>()}/{backing["name"]!.GetValue<string>()}";
+        var constraints = (await GetAsync($"{of}/constraints")).AsArray();
+        var indexes = (await GetAsync($"{of}/indexes")).AsArray();
+
+        // The condition of a check is in the other server's words, which only it can write.
+        Assert.Equal(["items_label_check", "items_pkey"], Texts(constraints, "name"));
+        Assert.Equal(["Check", "PrimaryKey"], Texts(constraints, "kind"));
+        Assert.Equal(["CHECK (label <> ''::text)", "PRIMARY KEY (id)"], Texts(constraints, "definition"));
+        Assert.Equal("label", Assert.Single(constraints[0]!["columns"]!.AsArray())!.GetValue<string>());
+
+        Assert.Equal(["items_pkey", "ix_items_label"], Texts(indexes, "name"));
+        Assert.Equal("items_pkey", indexes[0]!["constraint"]!.GetValue<string>());
+        Assert.Equal(["label"], Texts(indexes[1]!["keyColumns"], "expression"));
+        Assert.True(indexes[1]!["keyColumns"]![0]!["isDescending"]!.GetValue<bool>());
+        Assert.Equal("label IS NOT NULL", indexes[1]!["filter"]!.GetValue<string>());
+
+        // A view there has none, and a table that is not there has nothing to read.
+        Assert.Empty((await GetAsync($"/api/data-sources/{id}/relations/public/item_labels/constraints")).AsArray());
+        Assert.Empty((await GetAsync($"/api/data-sources/{id}/relations/public/item_labels/indexes")).AsArray());
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/relations/public/nothing/constraints"),
+            HttpStatusCode.NotFound,
+            "There is no table or view public.nothing.");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{id}/relations/public/nothing/indexes"),
+            HttpStatusCode.NotFound,
+            "There is no table or view public.nothing.");
+    }
+
+    [Fact]
+    public async Task ADatabaseThatLacksWhatAskingNeedsKeepsItsSourcesAndSaysWhatIsMissingUntilItIsEnabled()
+    {
+        // A database as one was before dblink was asked for: set up, with what connections are made with.
+        await using var own = await Api.StartApiAsync(await Api.CreateDatabaseAsync());
+        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
+        await Api.ExecuteAsync("CREATE EXTENSION postgres_fdw", own.Sql.Connection.Database);
+        const string kinds = "/api/administration/database/connection-kinds";
+
+        var before = (await ReadAsync(await own.Client.GetAsync(kinds), HttpStatusCode.OK))[0]!;
+        Assert.Equal("Available", before["availability"]!.GetValue<string>());
+        Assert.Null(before["reason"]);
+        Assert.Equal("CanBeEnabled", before["definitions"]!.GetValue<string>());
+        Assert.Equal(
+            "The extension dblink is not installed in this database.", before["definitionsReason"]!.GetValue<string>());
+
+        // A connection, a source on it, and a dataset are made, and its rows read, as before.
+        await ReadAsync(
+            await own.Client.PostAsJsonAsync("/api/connections", new
+            {
+                id = "pg",
+                kind = "Postgres",
+                server = Api.ServerAddress,
+                port = 5432,
+                database = "postgres",
+                login = _login,
+                password = _password,
+            }),
+            HttpStatusCode.Created);
+        await ReadAsync(
+            await own.Client.PostAsJsonAsync("/api/data-sources", new { id = "erp", connectionId = "pg", database = _database }),
+            HttpStatusCode.Created);
+        await ReadAsync(
+            await own.Client.PostAsJsonAsync("/api/data-sources/erp/datasets", Items()), HttpStatusCode.Created);
+        var rows = await ReadAsync(await own.Client.GetAsync("/api/data-sources/erp/datasets/items/rows"), HttpStatusCode.OK);
+        Assert.Equal(2, rows["totalRowCount"]!.GetValue<int>());
+        var dataset = await ReadAsync(await own.Client.GetAsync("/api/data-sources/erp/datasets/items"), HttpStatusCode.OK);
+        Assert.Empty(dataset["problems"]!.AsArray());
+
+        const string missing =
+            "The constraints and indexes of what is on a PostgreSQL server cannot be read here. The extension dblink " +
+            "is not installed in this database.";
+        await AssertProblemAsync(
+            await own.Client.GetAsync("/api/data-sources/erp/relations/public/items/constraints"),
+            HttpStatusCode.Conflict,
+            missing);
+        await AssertProblemAsync(
+            await own.Client.GetAsync("/api/data-sources/erp/relations/public/items/indexes"),
+            HttpStatusCode.Conflict,
+            missing);
+
+        // Enabling the kind again installs the one thing that is missing.
+        var preview = await ReadAsync(await own.Client.PostAsync($"{kinds}/Postgres/enable?preview=true", null), HttpStatusCode.OK);
+        Assert.Equal(
+            "CREATE EXTENSION IF NOT EXISTS dblink",
+            Assert.Single(preview["steps"]![0]!["statements"]!.AsArray())!.GetValue<string>());
+        var enabled = (await ReadAsync(await own.Client.PostAsync($"{kinds}/Postgres/enable", null), HttpStatusCode.OK))[0]!;
+        Assert.Equal("Available", enabled["definitions"]!.GetValue<string>());
+        Assert.Null(enabled["definitionsReason"]);
+
+        var constraints = await ReadAsync(
+            await own.Client.GetAsync("/api/data-sources/erp/relations/public/items/constraints"), HttpStatusCode.OK);
+        Assert.Equal(["items_pkey"], Texts(constraints, "name"));
+        var indexes = await ReadAsync(
+            await own.Client.GetAsync("/api/data-sources/erp/relations/public/items/indexes"), HttpStatusCode.OK);
+        Assert.Equal(["items_pkey"], Texts(indexes, "name"));
     }
 
     [Fact]
@@ -228,14 +347,14 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
         Assert.Equal($$"""{"schema":"source_{{id}}","name":"items"}""", registered["relation"]!.ToJsonString());
 
         var dataset = await GetAsync($"/api/data-sources/{id}/datasets/items");
-        Assert.Equal(["item_id", "label"], Texts(dataset["columns"], "name"));
+        Assert.Equal(["id", "label"], Texts(dataset["columns"], "name"));
         Assert.Equal(["Int32", "String"], Texts(dataset["columns"], "dataKind"));
         Assert.Empty(dataset["problems"]!.AsArray());
 
         // The view returns the rows of the other database, under the dataset's column names.
         var view = new SqlObjectName($"source_{id}", "items");
-        var rows = await Api.Sql.QueryAsync(new GetRowsQuery(view, 10, 0) { Sorts = [new SqlSort(new SqlColumnName("item_id"))] });
-        Assert.Equal(["item_id", "label"], rows.Columns.Select(column => column.Name.Name));
+        var rows = await Api.Sql.QueryAsync(new GetRowsQuery(view, 10, 0) { Sorts = [new SqlSort(new SqlColumnName("id"))] });
+        Assert.Equal(["id", "label"], rows.Columns.Select(column => column.Name.Name));
         Assert.Equal(["1:one", "2:two"], rows.Rows.Select(row => $"{row[0]}:{row[1]}"));
 
         // What changes there is told here.
@@ -255,7 +374,7 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
         {
             id = "salaries",
             backingRelation = new { schema = "public", name = "salaries" },
-            columns = new[] { new { name = "id", backingColumn = "id" } },
+            columns = new[] { "id" },
         };
         var reason =
             $"public.salaries in database {_database} on {Api.ServerAddress} cannot be read as {_login}. " +
@@ -341,7 +460,7 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
         var path = $"/api/data-sources/{id}/datasets/items/rows";
 
         var rows = await GetAsync(path);
-        Assert.Equal(["item_id", "label"], Texts(rows["columns"], "name"));
+        Assert.Equal(["id", "label"], Texts(rows["columns"], "name"));
         Assert.Equal(["Int32", "String"], Texts(rows["columns"], "dataKind"));
         Assert.Equal("""[[1,"one"],[2,"two"]]""", rows["rows"]!.ToJsonString());
         Assert.Equal(2, rows["totalRowCount"]!.GetValue<long>());
@@ -357,7 +476,7 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
         var filtered = await GetAsync($"{path}?filter=label:StartsWith:t");
         Assert.Equal("""[[2,"two"]]""", filtered["rows"]!.ToJsonString());
         Assert.Equal(1, filtered["totalRowCount"]!.GetValue<long>());
-        var both = await GetAsync($"{path}?filter=item_id:GreaterThan:0&filter=label:Contains:o&sort=-item_id&limit=1");
+        var both = await GetAsync($"{path}?filter=id:GreaterThan:0&filter=label:Contains:o&sort=-id&limit=1");
         Assert.Equal("""[[2,"two"]]""", both["rows"]!.ToJsonString());
         Assert.Equal(2, both["totalRowCount"]!.GetValue<long>());
         Assert.Equal(0, (await GetAsync($"{path}?filter=label:IsNull"))["totalRowCount"]!.GetValue<long>());
@@ -377,11 +496,11 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
             HttpStatusCode.BadRequest,
             $"Dataset 'items' of data source '{id}' has no column named 'colour'.");
         await AssertProblemAsync(
-            await Client.GetAsync($"{path}?filter=item_id:Contains:1"),
+            await Client.GetAsync($"{path}?filter=id:Contains:1"),
             HttpStatusCode.BadRequest,
-            "The filter operator Contains cannot be used on column 'item_id', which holds Int32 values.");
-        await AssertProblemAsync(await Client.GetAsync($"{path}?filter=item_id:Equal:many"), HttpStatusCode.BadRequest);
-        await AssertProblemAsync(await Client.GetAsync($"{path}?filter=item_id"), HttpStatusCode.BadRequest);
+            "The filter operator Contains cannot be used on column 'id', which holds Int32 values.");
+        await AssertProblemAsync(await Client.GetAsync($"{path}?filter=id:Equal:many"), HttpStatusCode.BadRequest);
+        await AssertProblemAsync(await Client.GetAsync($"{path}?filter=id"), HttpStatusCode.BadRequest);
         await AssertProblemAsync(await Client.GetAsync($"{path}?limit=0"), HttpStatusCode.BadRequest);
         await AssertProblemAsync(await Client.GetAsync($"{path}?limit=many"), HttpStatusCode.BadRequest);
         await AssertProblemAsync(

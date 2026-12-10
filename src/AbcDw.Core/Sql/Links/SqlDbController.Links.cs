@@ -3,14 +3,18 @@ namespace AbcDw;
 // Links to other servers.
 public abstract partial class SqlDbController
 {
-    /// <summary>Whether this database can make links of the kind, and why not when it cannot.</summary>
+    /// <summary>
+    /// Whether this database can make links of the kind, and read the constraints and indexes
+    /// at the other end of one, and why not when it cannot.
+    /// </summary>
     protected abstract Task<SqlLinkKindState> GetLinkKindStateAsync(SqlLinkKind kind, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Installs what links of the kind need. It is called only for a kind whose state is
-    /// <see cref="SqlLinkAvailability.CanBeEnabled"/>.
+    /// Installs what the state of a kind says is missing and
+    /// <see cref="SqlLinkAvailability.CanBeEnabled"/>, and nothing else. It is called only
+    /// with a state that says so of something.
     /// </summary>
-    protected abstract Task InstallLinkKindAsync(SqlLinkKind kind, CancellationToken cancellationToken);
+    protected abstract Task InstallLinkKindAsync(SqlLinkKindState state, CancellationToken cancellationToken);
 
     /// <summary>
     /// Reads a link as the database has it, or null when there is none of that name. The
@@ -62,16 +66,18 @@ public abstract partial class SqlDbController
     private async Task EnableLinkKindAsync(SqlLinkKind kind, CancellationToken cancellationToken)
     {
         var state = await GetLinkKindStateAsync(Known(kind), cancellationToken);
-        switch (state.Availability)
+        if (state.Availability == SqlLinkAvailability.NotAvailable)
         {
-            case SqlLinkAvailability.Available:
-                return;
-            case SqlLinkAvailability.CanBeEnabled:
-                await InstallLinkKindAsync(kind, cancellationToken);
-                return;
-            default:
-                throw new InvalidOperationException(
-                    $"Links to {SqlLinkRules.Describe(kind)} cannot be enabled here. {state.Reason}");
+            throw new InvalidOperationException(
+                $"Links to {SqlLinkRules.Describe(kind)} cannot be enabled here. {state.Reason}");
+        }
+
+        // What reading constraints and indexes needs is installed with the rest when it can
+        // be. When it cannot, links are still made, and the state goes on saying what is missing.
+        if (state.Availability == SqlLinkAvailability.CanBeEnabled
+            || state.Definitions == SqlLinkAvailability.CanBeEnabled)
+        {
+            await InstallLinkKindAsync(state, cancellationToken);
         }
     }
 

@@ -11,6 +11,8 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
     private static string[] Texts(JsonNode? array, string property) =>
         array!.AsArray().Select(item => item![property]!.GetValue<string>()).ToArray();
 
+    private static string[] Texts(JsonNode? array) => array!.AsArray().Select(item => item!.GetValue<string>()).ToArray();
+
     private async Task<string> CreateSourceAsync()
     {
         var id = Unique("erp");
@@ -44,7 +46,7 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
     {
         id,
         backingRelation = new { schema, name = "orders" },
-        columns = new object[] { new { name = "id", backingColumn = "order_id" }, new { name = "amount" } },
+        columns = new[] { "order_id", "amount" },
     };
 
     private async Task<(string Source, string Schema)> RegisterOrdersAsync()
@@ -208,6 +210,127 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
             "keeps for itself");
     }
 
+    /// <summary>Customers, and orders that refer to them and are held to a condition, with an index of their own.</summary>
+    private async Task<string> CreateCustomersAndOrdersAsync()
+    {
+        var schema = Unique("landed");
+        await Api.Sql.ExecuteAsync(new CreateSchemaCommand(schema));
+        await Api.ExecuteAsync(
+            $"""
+            CREATE TABLE "{schema}".customers (customer_id integer CONSTRAINT customers_pkey PRIMARY KEY);
+            CREATE TABLE "{schema}".orders (
+                order_id bigint CONSTRAINT orders_pkey PRIMARY KEY,
+                customer_id integer NOT NULL
+                    CONSTRAINT orders_customer_fkey REFERENCES "{schema}".customers ON DELETE CASCADE,
+                status text NOT NULL CONSTRAINT orders_status_check CHECK (status <> ''));
+            CREATE INDEX ix_orders_open ON "{schema}".orders (customer_id DESC, order_id) INCLUDE (status) WHERE status = 'open';
+            CREATE VIEW "{schema}".open_orders AS SELECT order_id FROM "{schema}".orders WHERE status = 'open';
+            """);
+        return schema;
+    }
+
+    [Fact]
+    public async Task ConstraintsOfARelationAreReadAsTheDatabaseHasThem()
+    {
+        var source = await CreateSourceAsync();
+        var schema = await CreateCustomersAndOrdersAsync();
+
+        var constraints = (await GetAsync($"/api/data-sources/{source}/relations/{schema}/orders/constraints")).AsArray();
+
+        Assert.Equal(["orders_customer_fkey", "orders_pkey", "orders_status_check"], Texts(constraints, "name"));
+        Assert.Equal(["ForeignKey", "PrimaryKey", "Check"], Texts(constraints, "kind"));
+        Assert.Equal(
+            [
+                $"FOREIGN KEY (customer_id) REFERENCES {schema}.customers(customer_id) ON DELETE CASCADE",
+                "PRIMARY KEY (order_id)",
+                "CHECK (status <> ''::text)",
+            ],
+            Texts(constraints, "definition"));
+        Assert.Equal(["customer_id"], Texts(constraints[0]!["columns"]));
+        Assert.Equal(["order_id"], Texts(constraints[1]!["columns"]));
+        Assert.Equal(["status"], Texts(constraints[2]!["columns"]));
+        Assert.All(constraints, constraint => Assert.True(constraint!["isValidated"]!.GetValue<bool>()));
+
+        // Only a foreign key refers to another relation.
+        Assert.Equal(schema, constraints[0]!["referencedRelation"]!["schema"]!.GetValue<string>());
+        Assert.Equal("customers", constraints[0]!["referencedRelation"]!["name"]!.GetValue<string>());
+        Assert.Equal(["customer_id"], Texts(constraints[0]!["referencedColumns"]));
+        Assert.Null(constraints[1]!["referencedRelation"]);
+        Assert.Empty(constraints[1]!["referencedColumns"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task IndexesOfARelationAreReadAsTheDatabaseHasThem()
+    {
+        var source = await CreateSourceAsync();
+        var schema = await CreateCustomersAndOrdersAsync();
+
+        var indexes = (await GetAsync($"/api/data-sources/{source}/relations/{schema}/orders/indexes")).AsArray();
+
+        Assert.Equal(["ix_orders_open", "orders_pkey"], Texts(indexes, "name"));
+        Assert.Equal(["btree", "btree"], Texts(indexes, "method"));
+        Assert.Equal([false, true], indexes.Select(index => index!["isUnique"]!.GetValue<bool>()));
+
+        var open = indexes[0]!;
+        Assert.Equal(["customer_id", "order_id"], Texts(open["keyColumns"], "expression"));
+        Assert.Equal([true, false], open["keyColumns"]!.AsArray().Select(column => column!["isDescending"]!.GetValue<bool>()));
+        Assert.Equal(["status"], Texts(open["includedColumns"]));
+        Assert.Equal("status = 'open'::text", open["filter"]!.GetValue<string>());
+        Assert.Null(open["constraint"]);
+
+        // The index of the key says which constraint it is there for.
+        Assert.Equal("orders_pkey", indexes[1]!["constraint"]!.GetValue<string>());
+        Assert.Null(indexes[1]!["filter"]);
+        Assert.Empty(indexes[1]!["includedColumns"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task WhatIsBehindADatasetIsReadByTheRelationItReadsAndAViewHasNone()
+    {
+        var (source, schema) = await RegisterOrdersAsync();
+        var views = await CreateCustomersAndOrdersAsync();
+
+        // The dataset says which relation supplies its rows, and that relation is asked.
+        var backing = (await GetAsync($"/api/data-sources/{source}/datasets/orders"))["backingRelation"]!;
+        var of = $"/api/data-sources/{source}/relations/{backing["schema"]!.GetValue<string>()}/{backing["name"]!.GetValue<string>()}";
+        var constraints = (await GetAsync($"{of}/constraints")).AsArray();
+        var indexes = (await GetAsync($"{of}/indexes")).AsArray();
+
+        Assert.Equal(schema, backing["schema"]!.GetValue<string>());
+        Assert.Equal(["PrimaryKey"], Texts(constraints, "kind"));
+        Assert.Equal(["order_id"], Texts(constraints[0]!["columns"]));
+        Assert.Equal(Texts(constraints, "name"), Texts(indexes, "constraint"));
+
+        // A view is there and has none of its own, which is an empty list and no error.
+        Assert.Empty((await GetAsync($"/api/data-sources/{source}/relations/{views}/open_orders/constraints")).AsArray());
+        Assert.Empty((await GetAsync($"/api/data-sources/{source}/relations/{views}/open_orders/indexes")).AsArray());
+    }
+
+    [Theory]
+    [InlineData("constraints")]
+    [InlineData("indexes")]
+    public async Task ConstraintsAndIndexesOfARelationThatIsMissingKeptByAbcDwOrUnwritableAreNotRead(string what)
+    {
+        var source = await CreateSourceAsync();
+
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{source}/relations/{Unique("landed")}/orders/{what}"),
+            HttpStatusCode.NotFound,
+            "There is no table or view");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{source}/relations/data_source_registry/dataset/{what}"),
+            HttpStatusCode.BadRequest,
+            "keeps for itself");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{source}/relations/landed/order%20lines/{what}"),
+            HttpStatusCode.BadRequest,
+            "The name 'order lines' must be 1 to 128 characters");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{Unique("none")}/relations/landed/orders/{what}"),
+            HttpStatusCode.NotFound,
+            "does not exist");
+    }
+
     // Datasets
 
     [Fact]
@@ -226,8 +349,9 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("sales_orders", created["relation"]!["name"]!.GetValue<string>());
         Assert.Equal(schema, created["backingRelation"]!["schema"]!.GetValue<string>());
         Assert.Equal("orders", created["backingRelation"]!["name"]!.GetValue<string>());
-        Assert.Equal(["id", "amount"], Texts(created["columns"], "name"));
-        Assert.Equal(["order_id", "amount"], Texts(created["columns"], "backingColumn"));
+        // Each column has the name it has in the relation, and nothing says another.
+        Assert.Equal(["order_id", "amount"], Texts(created["columns"], "name"));
+        Assert.All(created["columns"]!.AsArray(), column => Assert.Null(column!["backingColumn"]));
         Assert.Equal(["Int64", "Decimal"], Texts(created["columns"], "dataKind"));
         Assert.Equal(12, created["columns"]![1]!["precision"]!.GetValue<int>());
         Assert.Equal(2, created["columns"]![1]!["scale"]!.GetValue<int>());
@@ -248,7 +372,7 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
 
         // The dataset is a view over the rows where they are.
         var rows = await Api.Sql.QueryAsync(new GetRowsQuery(new($"source_{source}", "sales_orders"), 10));
-        Assert.Equal(["id", "amount"], rows.Columns.Select(column => column.Name.Name));
+        Assert.Equal(["order_id", "amount"], rows.Columns.Select(column => column.Name.Name));
         Assert.Equal(2, rows.TotalRowCount);
     }
 
@@ -273,23 +397,24 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
             Texts(preview["steps"], "description"));
         Assert.Contains(
             preview["steps"]![3]!["statements"]!.AsArray(),
-            sql => sql!.GetValue<string>().Contains($"""SELECT "order_id" AS "id", "amount" AS "amount" FROM "{schema}"."orders" """.Trim()));
+            sql => sql!.GetValue<string>().Contains($"""SELECT "order_id", "amount" FROM "{schema}"."orders" """.Trim()));
         await AssertProblemAsync(await Client.GetAsync($"/api/data-sources/{source}/datasets/orders"), HttpStatusCode.NotFound);
         Assert.False(await Api.Sql.QueryAsync(new SchemaExistsQuery($"source_{source}")));
     }
 
     [Theory]
-    [InlineData("""{ "id": "orders", "columns": [{ "name": "order_id" }] }""", HttpStatusCode.BadRequest, "was not given")]
-    [InlineData("""{ "id": "Orders", "backingRelation": RELATION, "columns": [{ "name": "order_id" }] }""", HttpStatusCode.BadRequest, "lower-case")]
-    [InlineData("""{ "backingRelation": RELATION, "columns": [{ "name": "order_id" }] }""", HttpStatusCode.BadRequest, "lower-case")]
+    [InlineData("""{ "id": "orders", "columns": ["order_id"] }""", HttpStatusCode.BadRequest, "was not given")]
+    [InlineData("""{ "id": "Orders", "backingRelation": RELATION, "columns": ["order_id"] }""", HttpStatusCode.BadRequest, "lower-case")]
+    [InlineData("""{ "backingRelation": RELATION, "columns": ["order_id"] }""", HttpStatusCode.BadRequest, "lower-case")]
     [InlineData("""{ "id": "orders", "backingRelation": RELATION, "columns": [] }""", HttpStatusCode.BadRequest, "has no columns")]
     [InlineData("""{ "id": "orders", "backingRelation": RELATION }""", HttpStatusCode.BadRequest, "has no columns")]
-    [InlineData("""{ "id": "orders", "backingRelation": RELATION, "columns": [{ "name": "total" }] }""", HttpStatusCode.BadRequest, "has no column named 'total'")]
-    [InlineData("""{ "id": "orders", "backingRelation": RELATION, "columns": [{ "name": "a", "backingColumn": "order_id" }, { "name": "A", "backingColumn": "amount" }] }""", HttpStatusCode.BadRequest, "more than once")]
-    [InlineData("""{ "id": "orders", "backingRelation": RELATION, "columns": [{ "name": "bad name", "backingColumn": "order_id" }] }""", HttpStatusCode.BadRequest, "identifier")]
-    [InlineData("""{ "id": "orders", "backingRelation": { "schema": "nowhere", "name": "orders" }, "columns": [{ "name": "order_id" }] }""", HttpStatusCode.Conflict, "There is no table or view nowhere.orders")]
-    [InlineData("""{ "id": "orders", "backingRelation": { "schema": "data_source_registry", "name": "dataset" }, "columns": [{ "name": "id" }] }""", HttpStatusCode.BadRequest, "keeps for itself")]
-    [InlineData("""{ "id": "orders", "backingRelation": { "schema": "landed" }, "columns": [{ "name": "order_id" }] }""", HttpStatusCode.BadRequest, null)]
+    [InlineData("""{ "id": "orders", "backingRelation": RELATION, "columns": ["total"] }""", HttpStatusCode.BadRequest, "has no column named 'total'")]
+    [InlineData("""{ "id": "orders", "backingRelation": RELATION, "columns": ["order_id", "amount", "order_id"] }""", HttpStatusCode.BadRequest, "more than once")]
+    [InlineData("""{ "id": "orders", "backingRelation": RELATION, "columns": ["Order_Id"] }""", HttpStatusCode.BadRequest, "has no column named 'Order_Id'")]
+    [InlineData("""{ "id": "orders", "backingRelation": RELATION, "columns": [{ "name": "id", "backingColumn": "order_id" }] }""", HttpStatusCode.BadRequest, null)]
+    [InlineData("""{ "id": "orders", "backingRelation": { "schema": "nowhere", "name": "orders" }, "columns": ["order_id"] }""", HttpStatusCode.Conflict, "There is no table or view nowhere.orders")]
+    [InlineData("""{ "id": "orders", "backingRelation": { "schema": "data_source_registry", "name": "dataset" }, "columns": ["id"] }""", HttpStatusCode.BadRequest, "keeps for itself")]
+    [InlineData("""{ "id": "orders", "backingRelation": { "schema": "landed" }, "columns": ["order_id"] }""", HttpStatusCode.BadRequest, null)]
     public async Task ADatasetThatBreaksARuleIsRefusedAndNotRegistered(string body, HttpStatusCode status, string? detailContains)
     {
         var source = await CreateSourceAsync();
@@ -346,7 +471,7 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
         await Api.Sql.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
         {
             Name = reader,
-            Definition = $"SELECT id FROM source_{source}.orders",
+            Definition = $"SELECT order_id FROM source_{source}.orders",
         }));
 
         foreach (var path in new[] { $"/api/data-sources/{source}/datasets/orders?preview=true", $"/api/data-sources/{source}/datasets/orders" })

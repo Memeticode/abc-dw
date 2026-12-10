@@ -87,7 +87,7 @@ public sealed record ConnectionStateDto(
         state.Reached, state.Version, state.Databases, state.Error, state.Problems);
 }
 
-/// <summary>Whether this deployment's database can make connections of a kind.</summary>
+/// <summary>What this deployment's database can do with connections of a kind.</summary>
 /// <param name="Kind">The kind of connection.</param>
 /// <param name="Availability">
 /// <c>Available</c> when connections of the kind can be made, <c>CanBeEnabled</c> when
@@ -95,7 +95,19 @@ public sealed record ConnectionStateDto(
 /// when nothing AbcDw may do changes that.
 /// </param>
 /// <param name="Reason">Why connections of the kind cannot be made as things are. Null when they can.</param>
-public sealed record ConnectionKindDto(SqlLinkKind Kind, SqlLinkAvailability Availability, string? Reason)
+/// <param name="Definitions">
+/// Whether the constraints and indexes of the tables a connection of the kind reaches can be
+/// read, with the same three answers. That can need more of the database than a connection
+/// does: connections are made, and rows read through them, while it is missing.
+/// </param>
+/// <param name="DefinitionsReason">Why they cannot be read as things are. Null when they can.</param>
+public sealed record ConnectionKindDto(
+    SqlLinkKind Kind,
+    SqlLinkAvailability Availability,
+    string? Reason,
+    SqlLinkAvailability Definitions,
+    string? DefinitionsReason)
 {
-    public static ConnectionKindDto From(SqlLinkKindState state) => new(state.Kind, state.Availability, state.Reason);
+    public static ConnectionKindDto From(SqlLinkKindState state) => new(
+        state.Kind, state.Availability, state.Reason, state.Definitions, state.DefinitionsReason);
 }
