@@ -11,9 +11,13 @@ namespace AbcDw.Server;
 /// <list type="table">
 /// <item><term>GET /references</term><description>Lists the references.</description></item>
 /// <item><term>POST /references</term><description>Creates a reference. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>GET /references/{id}</term><description>Reads a reference's columns and key.</description></item>
+/// <item><term>GET /references/{id}</term><description>Reads a reference's columns, key, indexes, and foreign keys.</description></item>
 /// <item><term>DELETE /references/{id}</term><description>Drops a reference and its history. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /references/{id}/columns</term><description>Adds, drops, and changes columns. <c>?preview=true</c> shows what that would do, and what it would cost the history.</description></item>
+/// <item><term>POST /references/{id}/indexes</term><description>Gives the reference an index, ordered by the columns given and unique or not. AbcDw names it. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>DELETE /references/{id}/indexes/{index}</term><description>Takes an index away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /references/{id}/foreign-keys</term><description>Gives the reference a foreign key: columns of its own that refer to the key of another reference. AbcDw names it. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>DELETE /references/{id}/foreign-keys/{foreignKey}</term><description>Takes a foreign key away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /references/{id}/rows</term><description>Reads a page of rows, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c>.</description></item>
 /// <item><term>POST /references/{id}/rows</term><description>Adds rows.</description></item>
 /// <item><term>PUT /references/{id}/rows</term><description>Adds rows, or changes the rows whose key is already there.</description></item>
@@ -41,6 +45,10 @@ internal static class ReferenceEndpoints
         references.MapGet("/{id}", GetAsync);
         references.MapDelete("/{id}", DropAsync);
         references.MapPost("/{id}/columns", AlterAsync);
+        references.MapPost("/{id}/indexes", AddIndexAsync);
+        references.MapDelete("/{id}/indexes/{index}", DropIndexAsync);
+        references.MapPost("/{id}/foreign-keys", AddForeignKeyAsync);
+        references.MapDelete("/{id}/foreign-keys/{foreignKey}", DropForeignKeyAsync);
         references.MapGet("/{id}/rows", GetRowsAsync);
         references.MapPost("/{id}/rows", InsertRowsAsync);
         references.MapPut("/{id}/rows", UpsertRowsAsync);
@@ -133,6 +141,129 @@ internal static class ReferenceEndpoints
         await references.AlterAsync(id, add, drop, change, request.LoseHistory, context, cancellationToken);
         var altered = await references.GetAsync(id, context, cancellationToken);
         return Results.Ok(ReferenceDto.From(altered!));
+    }
+
+    // Indexes
+
+    private static async Task<IResult> AddIndexAsync(
+        string id,
+        AddReferenceIndexRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var references = new ReferenceDataController(sql);
+        var context = ApiUser.Context(http);
+        if (await references.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchReference(id);
+        }
+
+        var columns = (request.Columns ?? []).Select(column => column.ToSort()).ToArray();
+        if (preview == true)
+        {
+            var plan = await references.PlanAddIndexAsync(id, columns, request.IsUnique, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await references.AddIndexAsync(id, columns, request.IsUnique, context, cancellationToken);
+        var indexed = await references.GetAsync(id, context, cancellationToken);
+        return Results.Ok(ReferenceDto.From(indexed!));
+    }
+
+    private static async Task<IResult> DropIndexAsync(
+        string id,
+        string index,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var references = new ReferenceDataController(sql);
+        var context = ApiUser.Context(http);
+        if (await references.GetAsync(id, context, cancellationToken) is not { } reference)
+        {
+            return NoSuchReference(id);
+        }
+
+        if (reference.Indexes.All(existing => existing.Name != index))
+        {
+            return ApiErrors.NotFound($"Reference '{id}' has no index named '{index}'.");
+        }
+
+        if (preview == true)
+        {
+            var plan = await references.PlanDropIndexAsync(id, index, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await references.DropIndexAsync(id, index, context, cancellationToken);
+        var remaining = await references.GetAsync(id, context, cancellationToken);
+        return Results.Ok(ReferenceDto.From(remaining!));
+    }
+
+    // Foreign keys
+
+    private static async Task<IResult> AddForeignKeyAsync(
+        string id,
+        AddReferenceForeignKeyRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var references = new ReferenceDataController(sql);
+        var context = ApiUser.Context(http);
+        if (await references.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchReference(id);
+        }
+
+        var columns = (request.Columns ?? []).Select(name => new SqlColumnName(name)).ToArray();
+        var referencedId = request.ReferencedReference ?? "";
+        var referencedColumns = request.ReferencedColumns?.Select(name => new SqlColumnName(name)).ToArray();
+        if (preview == true)
+        {
+            var plan = await references.PlanAddForeignKeyAsync(
+                id, columns, referencedId, referencedColumns, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await references.AddForeignKeyAsync(id, columns, referencedId, referencedColumns, context, cancellationToken);
+        var referring = await references.GetAsync(id, context, cancellationToken);
+        return Results.Ok(ReferenceDto.From(referring!));
+    }
+
+    private static async Task<IResult> DropForeignKeyAsync(
+        string id,
+        string foreignKey,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var references = new ReferenceDataController(sql);
+        var context = ApiUser.Context(http);
+        if (await references.GetAsync(id, context, cancellationToken) is not { } reference)
+        {
+            return NoSuchReference(id);
+        }
+
+        if (reference.ForeignKeys.All(existing => existing.Name != foreignKey))
+        {
+            return ApiErrors.NotFound($"Reference '{id}' has no foreign key named '{foreignKey}'.");
+        }
+
+        if (preview == true)
+        {
+            var plan = await references.PlanDropForeignKeyAsync(id, foreignKey, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await references.DropForeignKeyAsync(id, foreignKey, context, cancellationToken);
+        var remaining = await references.GetAsync(id, context, cancellationToken);
+        return Results.Ok(ReferenceDto.From(remaining!));
     }
 
     private static async Task<IResult> DropAsync(

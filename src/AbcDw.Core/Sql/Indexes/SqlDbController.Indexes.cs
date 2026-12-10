@@ -34,6 +34,12 @@ public abstract partial class SqlDbController
     protected abstract Task<bool> IndexNameIsTakenAsync(
         string schema, string index, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether an exception is the database refusing to build a unique index because rows of
+    /// the table already repeat its key.
+    /// </summary>
+    protected abstract bool IsDuplicateInNewIndex(Exception exception);
+
     /// <summary>Checks that the names of a table's new indexes are free in its schema.</summary>
     private async Task CheckIndexNamesAsync(
         SqlObjectName table, IEnumerable<SqlIndex> indexes, CancellationToken cancellationToken)
@@ -84,7 +90,19 @@ public abstract partial class SqlDbController
                 .ToArray(),
             cancellationToken);
         statements.Add(CreateIndexSql(command.Table, command.Index));
-        await RunInTransactionAsync(statements, cancellationToken);
+        try
+        {
+            await RunInTransactionAsync(statements, cancellationToken);
+        }
+        catch (Exception duplicate) when (command.Index.IsUnique && IsDuplicateInNewIndex(duplicate))
+        {
+            // Said in the same words on every engine, and by the columns, as a refused row is.
+            throw new InvalidOperationException(
+                $"Cannot create a unique index on {label} ordered by {SqlCommandDescriptions.OrderedBy(command.Index)} " +
+                "because some of its rows have the same " +
+                $"{string.Join(", ", command.Index.KeyColumns.Select(key => key.Column.Name))} as another row.",
+                duplicate);
+        }
     }
 
     private async Task DropIndexAsync(DropIndexCommand command, CancellationToken cancellationToken)

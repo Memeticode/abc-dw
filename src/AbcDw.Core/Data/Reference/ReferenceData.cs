@@ -13,6 +13,8 @@ namespace AbcDw;
 /// A reference is three kinds of SQL object that are managed as one, all in the
 /// <see cref="Schema"/> schema: the table itself, an audit table that records every change to
 /// its rows (see <see cref="ReferenceDataAudit"/>), and the triggers that write to the audit table.
+/// The table can be given indexes and foreign keys to other references, which are its own
+/// and not the audit table's.
 /// </para>
 /// <para>
 /// The rows of the table are added, changed, and removed with the ordinary row commands, such
@@ -33,6 +35,10 @@ public sealed class ReferenceData
     public const int MaxIdLength = 40;
 
     private const string AuditSuffix = "__audit";
+
+    private const string IndexMark = "__ix_";
+
+    private const string ForeignKeyMark = "__fk_";
 
     /// <summary>
     /// A stable ID that is also the name of the reference's table. It must be at most
@@ -58,6 +64,47 @@ public sealed class ReferenceData
     /// </summary>
     public required IReadOnlyList<SqlColumnName> KeyColumns { get; init; }
 
+    /// <summary>
+    /// The indexes of the reference's table beyond the one that keeps its key, as the
+    /// database has them: the ones it was given, in the order they were given in, and then
+    /// any that were made by other means, in the order of their names.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A reference is created without any. <see cref="ReferenceDataController.AddIndexAsync"/>
+    /// adds one to a reference that exists, and <see cref="ReferenceDataController.DropIndexAsync"/>
+    /// drops one. The name of an index is given to it there, from the reference's ID and a
+    /// number, and tells nothing of the index: what tells one index from another is what it
+    /// is ordered by.
+    /// </para>
+    /// <para>
+    /// A column that an index is ordered by holds no JSON and no binary values, and, when it
+    /// holds text, has a max length of at most <see cref="SqlColumnRules.MaxIndexedLength"/>.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<SqlIndex> Indexes { get; init; } = [];
+
+    /// <summary>
+    /// The foreign keys of the reference's table, as the database has them: the ones it was
+    /// given, in the order they were given in, and then any that were made by other means, in
+    /// the order of their names.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A reference is created without any. <see cref="ReferenceDataController.AddForeignKeyAsync"/>
+    /// adds one to a reference that exists, and <see cref="ReferenceDataController.DropForeignKeyAsync"/>
+    /// drops one. One that is added there refers to the key of another reference, all of it,
+    /// and keeps a row that others refer to from being removed. Its name is given to it there,
+    /// from the reference's ID and a number, and tells nothing of it: what tells one foreign
+    /// key from another is which columns refer to which reference.
+    /// </para>
+    /// <para>
+    /// A column of a foreign key holds the same kind of value as the key column it refers to,
+    /// in the same size. A row that holds null in such a column refers to nothing.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<SqlForeignKey> ForeignKeys { get; init; } = [];
+
     /// <summary>The table that holds the rows.</summary>
     public SqlObjectName Table => TableOf(Id);
 
@@ -73,6 +120,39 @@ public sealed class ReferenceData
     /// <summary>The index of the audit table that finds the changes to one row.</summary>
     internal static string AuditIndexOf(string id) => $"ix_{id}{AuditSuffix}";
 
+    /// <summary>
+    /// The name of the index of the reference's table that has the given number. A reference
+    /// ID has no two underscores in a row, so the name is no other reference's table, audit
+    /// table, index, or trigger, and at its longest it is a name PostgreSQL keeps in full.
+    /// </summary>
+    internal static string IndexNameOf(string id, int number) => $"{id}{IndexMark}{number}";
+
+    /// <summary>
+    /// The number in the name of an index that <see cref="IndexNameOf"/> named for the
+    /// reference, or null when the name was not made there.
+    /// </summary>
+    internal static int? IndexNumberOf(string id, string index) => NumberOf(id + IndexMark, index);
+
+    /// <summary>
+    /// The name of the foreign key of the reference's table that has the given number. Like
+    /// the name of an index, it is no other name made from an ID, and PostgreSQL keeps it in full.
+    /// </summary>
+    internal static string ForeignKeyNameOf(string id, int number) => $"{id}{ForeignKeyMark}{number}";
+
+    /// <summary>
+    /// The number in the name of a foreign key that <see cref="ForeignKeyNameOf"/> named for
+    /// the reference, or null when the name was not made there.
+    /// </summary>
+    internal static int? ForeignKeyNumberOf(string id, string foreignKey) => NumberOf(id + ForeignKeyMark, foreignKey);
+
+    /// <summary>The number that follows a start in a name, or null when the name is not that start and a number.</summary>
+    private static int? NumberOf(string start, string name) =>
+        name.StartsWith(start, StringComparison.Ordinal)
+        && name[start.Length..] is { Length: > 0 and <= 9 } digits
+        && digits.All(char.IsAsciiDigit)
+            ? int.Parse(digits, System.Globalization.CultureInfo.InvariantCulture)
+            : null;
+
     /// <summary>The trigger that records one kind of change to the rows.</summary>
     internal static SqlObjectName AuditTriggerOf(string id, SqlTriggerEvents change) =>
         new(Schema, $"{id}{AuditSuffix}_{change.ToString().ToLowerInvariant()}");
@@ -86,6 +166,13 @@ public sealed class ReferenceData
     /// </summary>
     internal static string IdOf(SqlObjectName table) =>
         IsAuditTable(table) ? table.Name[..^AuditSuffix.Length] : table.Name;
+
+    /// <summary>
+    /// The ID of the reference that a table is the table of, or null when it is not one: a
+    /// table of another schema, or the audit table of a reference.
+    /// </summary>
+    public static string? ReferenceOf(SqlObjectName table) =>
+        table.Schema == Schema && !IsAuditTable(table) ? table.Name : null;
 
     /// <summary>Checks that an ID can name a reference.</summary>
     /// <exception cref="ArgumentException">The ID breaks a rule listed on <see cref="Id"/>.</exception>
@@ -110,12 +197,24 @@ public sealed class ReferenceData
     /// <exception cref="ArgumentException">
     /// The ID is not valid, there are no columns, a column is listed twice or has a name kept
     /// for the audit table, there is no key, a key column is listed twice or is not a column,
-    /// or a column breaks a rule of <see cref="SqlColumnRules"/>.
+    /// a column breaks a rule of <see cref="SqlColumnRules"/>, or the reference is given
+    /// indexes or foreign keys.
     /// </exception>
     public void Check()
     {
         CheckId(Id);
         var label = $"Reference '{Id}'";
+
+        if (Indexes.Count > 0)
+        {
+            throw new ArgumentException($"{label} is created without indexes. They are added to it once it exists.");
+        }
+
+        if (ForeignKeys.Count > 0)
+        {
+            throw new ArgumentException(
+                $"{label} is created without foreign keys. They are added to it once it exists.");
+        }
 
         if (Columns.Count == 0)
         {

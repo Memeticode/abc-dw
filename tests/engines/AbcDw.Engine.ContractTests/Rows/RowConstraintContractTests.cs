@@ -119,7 +119,7 @@ public abstract class RowConstraintContractTests(SqlEngineFixture engine) : SqlC
     }
 
     [Fact]
-    public async Task RowThatRepeatsAUniqueIndexIsRefusedAndTheRefusalNamesTheIndexAndItsColumns()
+    public async Task RowThatRepeatsAUniqueIndexIsRefusedAndTheRefusalSaysInWhichColumns()
     {
         var (customers, index) = await CreateCustomersAsync();
 
@@ -137,7 +137,7 @@ public abstract class RowConstraintContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal(customers, added.Table);
         Assert.Equal(
             $"Cannot add rows to {customers.Schema}.{customers.Name} because a row would have the same email " +
-            $"as another row, which the unique index '{index}' does not allow.",
+            "as another row, which a unique index of the table does not allow.",
             added.Message);
         Assert.StartsWith($"Cannot change rows of {customers.Schema}.{customers.Name} because", changed.Message);
         Assert.StartsWith($"Cannot add or change rows of {customers.Schema}.{customers.Name} because", upserted.Message);
@@ -167,7 +167,7 @@ public abstract class RowConstraintContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal(foreignKey, added.ConstraintName);
         Assert.Equal(
             $"Cannot add rows to {invoices.Schema}.{invoices.Name} because a row would refer, through customer, " +
-            $"to a row of {customers.Schema}.{customers.Name} that does not exist (foreign key '{foreignKey}').",
+            $"to a row of {customers.Schema}.{customers.Name} that does not exist.",
             added.Message);
         Assert.StartsWith($"Cannot change rows of {invoices.Schema}.{invoices.Name} because", changed.Message);
         Assert.StartsWith($"Cannot add or change rows of {invoices.Schema}.{invoices.Name} because", upserted.Message);
@@ -190,7 +190,7 @@ public abstract class RowConstraintContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal(foreignKey, removed.ConstraintName);
         Assert.Equal(
             $"Cannot remove rows of {customers.Schema}.{customers.Name} because rows of " +
-            $"{invoices.Schema}.{invoices.Name} refer to them (foreign key '{foreignKey}').",
+            $"{invoices.Schema}.{invoices.Name} refer to them through customer.",
             removed.Message);
         Assert.StartsWith($"Cannot change rows of {customers.Schema}.{customers.Name} because", changed.Message);
         Assert.Equal(new[] { "ACME", "BOLT" }, await CodesAsync(customers));

@@ -14,11 +14,16 @@ namespace AbcDw;
 /// refreshed all the same.
 /// </para>
 /// <para>
-/// A transformation is published in one transaction: its load procedure runs, its validation
-/// function is asked whether the table breaks a rule, and what the table holds now is
-/// recorded, with the execution as succeeded. When any of it fails the transaction is undone,
-/// so the table and the record of what it holds are as they were, and the execution is then
-/// recorded as failed, with the reason, in a write of its own.
+/// A transformation is published in one transaction: its load procedure runs, and what the
+/// table holds now is recorded, with the execution as succeeded. When any of it fails the
+/// transaction is undone, so the table and the record of what it holds are as they were, and
+/// the execution is then recorded as failed, with the reason, in a write of its own.
+/// </para>
+/// <para>
+/// Once its rows are published, the transformation's validations are checked against them,
+/// one after another, and how many there were and how many did not pass is recorded with the
+/// execution. A validation that fails stops nothing: the rows stay published, the execution
+/// stays succeeded, and the run goes on to the transformations that read the table.
 /// </para>
 /// <para>
 /// The rows of the table are counted in that transaction before anything is emptied or
@@ -54,10 +59,9 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// <summary>How often a run looks whether a request to cancel it has been recorded.</summary>
     public static TimeSpan CancelCheckInterval { get; } = TimeSpan.FromSeconds(2);
 
-    /// <summary>How many of the rules a validation function found broken are told of in the reason of a failure.</summary>
-    private const int BrokenRulesTold = 5;
-
     private DataTransformationController Transformations => new(sql);
+
+    private DataValidationController Validations => new(sql);
 
     // Refreshing
 
@@ -100,9 +104,8 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// </para>
     /// <para>
     /// The rows of a transformation are not published, and its table is left as it was, when
-    /// the load refuses them, when the database refuses a value, when the validation function
-    /// returns a rule that is broken, when a statement takes longer than it is given, and
-    /// when the run is cancelled.
+    /// the load refuses them, when the database refuses a value, when a statement takes longer
+    /// than it is given, and when the run is cancelled.
     /// </para>
     /// </remarks>
     public async Task<DataRefreshRun> RefreshAsync(
@@ -324,6 +327,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
     {
         await DataTransformationRegistry.RequireAsync(sql, context, cancellationToken);
         await DataRefreshRegistry.RequireAsync(sql, context, cancellationToken);
+        await DataValidationRegistry.RequireAsync(sql, context, cancellationToken);
 
         // Held until the run has been recorded as ended, or until this host stops.
         var held = await sql.TryLockAsync(DataRefreshRegistry.Lock, cancellationToken)
@@ -383,7 +387,10 @@ public sealed class DataRefreshController(ISqlDbController sql)
                     RowsChanged: null,
                     RowsBefore: null,
                     RowsAfter: null,
-                    Reloaded: null))
+                    Reloaded: null,
+                    Validations: null,
+                    ValidationWarnings: null,
+                    ValidationErrors: null))
                 .ToArray();
             var run = new DataRefreshRun(
                 runId,
@@ -568,7 +575,38 @@ public sealed class DataRefreshController(ISqlDbController sql)
         // they can be published without this having been told.
         var recorded = await ReadAllAsync(
             DataRefreshRegistry.Executions, DataRefreshRegistry.IdIs(execution.Id), [], context, CancellationToken.None);
-        return DataRefreshRegistry.ToExecution(recorded[0]).Status;
+        var ended = DataRefreshRegistry.ToExecution(recorded[0]).Status;
+        if (ended is DataRefreshStatus.Succeeded)
+        {
+            await CheckValidationsAsync(execution, context, cancellationToken);
+        }
+
+        return ended;
+    }
+
+    /// <summary>
+    /// Checks the validations of a transformation against the rows an execution has just
+    /// published, and records with the execution how many there were and how many did not pass.
+    /// </summary>
+    /// <remarks>
+    /// Nothing that goes wrong here is passed on, and nothing is recorded with the execution
+    /// when the validations were not all checked, as when the run is cancelled meanwhile. The
+    /// rows are published either way, and a validation that was not checked says so itself.
+    /// </remarks>
+    private async Task CheckValidationsAsync(
+        DataRefreshExecution execution, SqlContext? context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var summary = await Validations.CheckAfterPublicationAsync(
+                DataValidationSubject.Transformation(execution.TransformationId), execution.Id, context, cancellationToken);
+            await sql.ExecuteAsync(
+                DataRefreshRegistry.RecordValidations(execution.Id, summary), context, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // So that the run is always brought to an end.
+        }
     }
 
     private async Task<DataRefreshStatus> PassOverAsync(
@@ -643,18 +681,18 @@ public sealed class DataRefreshController(ISqlDbController sql)
             await batch.ExecuteAsync(new ExecuteProcedureCommand(objects.LoadProcedure.Name), cancellationToken);
             var counts = await batch.QueryAsync(new GetLoadCountsQuery(), cancellationToken);
 
-            var broken = await batch.QueryAsync(
-                new GetFunctionRowsQuery(objects.ValidateFunction.Name, BrokenRulesTold), cancellationToken);
-            if (broken.TotalRowCount > 0)
-            {
-                return (DataRefreshStatus.Failed, DescribeBrokenRules(broken), rowsBefore);
-            }
-
             var rowsAfter = (await batch.QueryAsync(countRows, cancellationToken)).TotalRowCount;
             var publishedAt = DateTimeOffset.UtcNow;
             await batch.ExecuteAsync(
                 DataRefreshRegistry.Publish(new DataTransformationPublication(
                     transformation.Id, transformation.Revision, executionId, publishedAt, rowsAfter)),
+                cancellationToken);
+
+            // What checking its validations found was found of the rows it held before. It
+            // goes with them, so that no validation is taken to have passed for rows it has
+            // not been checked against.
+            await batch.ExecuteAsync(
+                DataValidationRegistry.DeleteResults(DataValidationSubject.Transformation(transformation.Id)),
                 cancellationToken);
             await batch.ExecuteAsync(
                 DataRefreshRegistry.Succeed(executionId, publishedAt, counts, rowsBefore.Value, rowsAfter, reload),
@@ -677,25 +715,6 @@ public sealed class DataRefreshController(ISqlDbController sql)
             // always brought to an end.
             return (DataRefreshStatus.Failed, failure.Message, rowsBefore);
         }
-    }
-
-    /// <summary>What a validation function found, in words: how many rules are broken, and the first of them.</summary>
-    private static string DescribeBrokenRules(SqlRowSet broken)
-    {
-        int Index(int column) => broken.Columns
-            .Select((each, index) => (each, index))
-            .First(pair => pair.each.Name == DataTransformationInternalDefinition.ValidationColumns[column].Name)
-            .index;
-        var (rule, message, rowCount) = (Index(0), Index(1), Index(2));
-
-        var told = broken.Rows.Select(row =>
-            $"{row[rule]}: {row[message]}" +
-            (row[rowCount] is long rows ? $" ({(rows == 1 ? "1 row" : $"{rows} rows")})" : ""));
-        var more = broken.TotalRowCount - broken.Rows.Count;
-        return
-            $"Its validation function found {(broken.TotalRowCount == 1 ? "1 broken rule" : $"{broken.TotalRowCount} broken rules")}, " +
-            $"so nothing was published. {string.Join("; ", told)}" +
-            (more > 0 ? $"; and {more} more." : "");
     }
 
     // Reading what was recorded

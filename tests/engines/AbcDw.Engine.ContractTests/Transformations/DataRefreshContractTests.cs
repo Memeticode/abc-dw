@@ -234,52 +234,6 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
     }
 
     [Fact]
-    public async Task ARuleTheValidationFunctionFindsBrokenUndoesWhatWasLoaded()
-    {
-        var (orders, sales) = await RegisterSalesAsync();
-        string Rule(string name, string says, string where) =>
-            $"SELECT CAST('{name}' AS varchar(200)) AS {Dialect.Quote("rule")}, " +
-            $"CAST('{says}' AS varchar(2000)) AS {Dialect.Quote("message")}, " +
-            $"CAST(COUNT(*) AS bigint) AS {Dialect.Quote("row_count")} " +
-            $"FROM {Dialect.Quote(TableOf(sales))} WHERE {where} HAVING COUNT(*) > 0";
-
-        // A validation function with rules of its own returns what every such function returns.
-        await Controller.ExecuteAsync(new CreateOrReplaceFunctionCommand(new SqlFunction
-        {
-            Name = DataTransformationInternalDefinition.ValidateFunctionOf(sales.Id),
-            ReturnColumns = DataTransformationInternalDefinition.ValidationColumns,
-            Definition =
-                Rule("amount_cap", "An amount is over 100.", "amount > 100") + " UNION ALL " +
-                Rule("known_customer", "A customer is not one of ours.", "customer = 'nobody'"),
-        }));
-        var first = await Refreshes.RefreshAsync(sales.Id);
-        var published = await Refreshes.GetStateAsync(sales.Id);
-
-        await SetAmountAsync(orders, 2, 500m);
-        await AddOrderAsync(orders, 4, "nobody", 600m);
-        var failed = await Refreshes.RefreshAsync(sales.Id);
-
-        Assert.Equal(DataRefreshStatus.Succeeded, first.Status);
-        Assert.Equal(DataRefreshStatus.Failed, failed.Status);
-        var reason = ExecutionOf(failed).Reason!;
-        Assert.StartsWith("Its validation function found 2 broken rules, so nothing was published. ", reason);
-        Assert.Contains("amount_cap: An amount is over 100. (2 rows)", reason);
-        Assert.Contains("known_customer: A customer is not one of ours. (1 row)", reason);
-
-        // The rows were loaded and counted as broken, and then undone: the table holds its three rows.
-        Assert.Equal((3L, null, null), Table(failed));
-        Assert.Equal(new object?[][] { [1L, "acme", 10.5m], [2L, "globex", 20m], [3L, "acme", null] }, await PublishedAsync(sales));
-        Assert.Equal(published.Publication, (await Refreshes.GetStateAsync(sales.Id)).Publication);
-
-        // With the rules kept again, the same function lets the rows through.
-        await SetAmountAsync(orders, 2, 50m);
-        await RemoveOrderAsync(orders, 4);
-        var kept = await Refreshes.RefreshAsync(sales.Id);
-        Assert.Equal(DataRefreshStatus.Succeeded, kept.Status);
-        Assert.Equal(50m, (await PublishedAsync(sales))[1][2]);
-    }
-
-    [Fact]
     public async Task ATransformationThatNoLongerAgreesWithTheDatabaseIsNotLoaded()
     {
         var (orders, sales) = await RegisterSalesAsync();

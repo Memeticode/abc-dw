@@ -4,12 +4,12 @@ namespace AbcDw.Engine.ContractTests;
 
 /// <summary>
 /// Transformations: what the database makes of SQL that is to be an input, registering a
-/// transformation, which is a record and six SQL objects, removing it, and telling when the
+/// transformation, which is a record and five SQL objects, removing it, and telling when the
 /// database no longer agrees with what was registered.
 /// </summary>
 public abstract class DataTransformationContractTests(SqlEngineFixture engine) : TransformationContractTests(engine)
 {
-    /// <summary>The six objects of a transformation, each with its kind, in the order they are named in the README.</summary>
+    /// <summary>The five objects of a transformation, each with its kind, in the order they are named in the README.</summary>
     private static (SqlObjectName Name, SqlObjectKind Kind)[] ObjectsOf(string id) =>
     [
         (DataTransformationInternalDefinition.InputViewOf(id), SqlObjectKind.View),
@@ -17,7 +17,6 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         (DataTransformationInternalDefinition.LoadProcedureOf(id), SqlObjectKind.Procedure),
         (DataTransformationInternalDefinition.DeleteProcedureOf(id), SqlObjectKind.Procedure),
         (DataTransformationInternalDefinition.OutputTableOf(id), SqlObjectKind.Table),
-        (DataTransformationInternalDefinition.ValidateFunctionOf(id), SqlObjectKind.Function),
     ];
 
     private async Task<bool[]> ExistAsync(string id)
@@ -31,9 +30,9 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         return exist.ToArray();
     }
 
-    private static readonly bool[] AllSix = [true, true, true, true, true, true];
+    private static readonly bool[] AllFive = [true, true, true, true, true];
 
-    private static readonly bool[] NoneOfTheSix = [false, false, false, false, false, false];
+    private static readonly bool[] NoneOfTheFive = [false, false, false, false, false];
 
     private async Task<string[]> DescribeAsync(BatchCommand plan)
     {
@@ -123,7 +122,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.All(problems, Assert.Empty);
         foreach (var sales in registered)
         {
-            Assert.Equal(AllSix, await ExistAsync(sales.Id));
+            Assert.Equal(AllFive, await ExistAsync(sales.Id));
         }
     }
 
@@ -297,7 +296,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         }));
 
         Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(victim, SqlObjectKind.Table)));
-        Assert.Equal(NoneOfTheSix, await ExistAsync(transformation.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(transformation.Id));
         Assert.Null(await Transformations.GetAsync(transformation.Id));
     }
 
@@ -328,7 +327,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
     {
         var (orders, sales) = await RegisterSalesAsync();
 
-        Assert.Equal(AllSix, await ExistAsync(sales.Id));
+        Assert.Equal(AllFive, await ExistAsync(sales.Id));
 
         var read = await Transformations.GetAsync(sales.Id);
         Assert.NotNull(read);
@@ -463,10 +462,9 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"Create or replace procedure transform.up_load_{sales.Id}",
                 $"Create or replace procedure transform.up_delete_{sales.Id}",
                 $"Run procedure transform.up_create_{sales.Id}",
-                $"Create or replace function warehouse.fn_validate_{sales.Id}",
             ],
             steps);
-        Assert.Equal(NoneOfTheSix, await ExistAsync(sales.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(sales.Id));
         Assert.Null(await Transformations.GetAsync(sales.Id));
         Assert.DoesNotContain(await Transformations.ListAsync(), each => each.Id == sales.Id);
     }
@@ -486,7 +484,6 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
     [InlineData("")]
     [InlineData("Sales")]
     [InlineData("sales-orders")]
-    [InlineData("fn_validate_sales")]
     public async Task AnIdThatBreaksTheRulesIsRefused(string id)
     {
         var orders = await CreateOrdersAsync();
@@ -503,7 +500,6 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         ViewWhereTheTableWouldBe,
         View,
         Procedure,
-        Function,
     }
 
     [Theory]
@@ -511,7 +507,6 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
     [InlineData(Taken.ViewWhereTheTableWouldBe)]
     [InlineData(Taken.View)]
     [InlineData(Taken.Procedure)]
-    [InlineData(Taken.Function)]
     public async Task ANameThatIsTakenIsRefusedAndWhatHasItIsLeftAsItIs(Taken taken)
     {
         var orders = await CreateOrdersAsync();
@@ -534,15 +529,10 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 (name, kind) = (DataTransformationInternalDefinition.InputViewOf(sales.Id), SqlObjectKind.View);
                 await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView { Name = name, Definition = select }));
                 break;
-            case Taken.Procedure:
+            default:
                 (name, kind) = (DataTransformationInternalDefinition.LoadProcedureOf(sales.Id), SqlObjectKind.Procedure);
                 await Controller.ExecuteAsync(new CreateOrReplaceProcedureCommand(
                     new SqlProcedure { Name = name, Definition = $"DELETE FROM {Dialect.Quote(orders.Table)} WHERE order_id < 0;" }));
-                break;
-            default:
-                (name, kind) = (DataTransformationInternalDefinition.ValidateFunctionOf(sales.Id), SqlObjectKind.Function);
-                await Controller.ExecuteAsync(new CreateOrReplaceFunctionCommand(
-                    new SqlFunction { Name = name, ReturnKind = SqlDataKind.Int64, Definition = "SELECT CAST(42 AS bigint)" }));
                 break;
         }
 
@@ -596,7 +586,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Equal(
             $"Column 'amount' of transformation '{sales.Id}' is given as Int32, but its SQL returns Decimal values.",
             retyped.Message);
-        Assert.Equal(NoneOfTheSix, await ExistAsync(sales.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(sales.Id));
         Assert.Null(await Transformations.GetAsync(sales.Id));
     }
 
@@ -615,7 +605,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         }));
 
         Assert.StartsWith($"The input reads {Label(orders.Table)}, which is not a registered dataset", refusal.Message);
-        Assert.Equal(NoneOfTheSix, await ExistAsync(sales.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(sales.Id));
         Assert.Null(await Transformations.GetAsync(sales.Id));
     }
 
@@ -634,7 +624,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         Assert.IsType<CreateOrReplaceProcedureCommand>(failure.Failure.Command);
         Assert.True(failure.Failure.CommandIndex > 4, "The view and the record were made before the step that failed.");
-        Assert.Equal(NoneOfTheSix, await ExistAsync(sales.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(sales.Id));
         Assert.Null(await Transformations.GetAsync(sales.Id));
         Assert.Empty(await Transformations.GetDependenciesAsync(sales.Id));
         Assert.DoesNotContain(await Transformations.ListAsync(), each => each.Id == sales.Id);
@@ -691,32 +681,6 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Empty(await RowsAsync(DataTransformationInternalDefinition.OutputTableOf(perCustomer.Id), "customer"));
     }
 
-    [Fact]
-    public async Task TheValidationFunctionReturnsNoRowsAsItIsGenerated()
-    {
-        var (_, sales) = await RegisterSalesAsync();
-        var name = DataTransformationInternalDefinition.ValidateFunctionOf(sales.Id);
-
-        var function = await Controller.QueryAsync(new GetFunctionQuery(name));
-
-        Assert.NotNull(function);
-        Assert.Empty(function.Parameters);
-        Assert.Equal(["rule", "message", "row_count"], ColumnNames(function.ReturnColumns));
-        Assert.Equal([SqlDataKind.String, SqlDataKind.String, SqlDataKind.Int64], DataKinds(function.ReturnColumns));
-
-        // A function is read through a view, which every engine can do.
-        var view = new SqlObjectName(Unique("check"), "broken_rules");
-        await Controller.ExecuteAsync(new CreateSchemaCommand(view.Schema));
-        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
-        {
-            Name = view,
-            Definition =
-                $"SELECT f.{Dialect.Quote("rule")}, f.{Dialect.Quote("message")}, f.{Dialect.Quote("row_count")} " +
-                $"FROM {Dialect.Quote(name)}() f",
-        }));
-        Assert.Empty(await RowsAsync(view, "rule", "message", "row_count"));
-    }
-
     // Transformations that read transformations
 
     [Fact]
@@ -751,14 +715,14 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             $"Transformation '{sales.Id}' cannot be removed because transformation '{activity.Id}' reads its table, " +
             $"{Label(table)}.",
             refusal.Message);
-        Assert.Equal(AllSix, await ExistAsync(sales.Id));
+        Assert.Equal(AllFive, await ExistAsync(sales.Id));
         Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
 
         await Transformations.RemoveAsync(activity.Id);
         await Transformations.RemoveAsync(sales.Id);
 
-        Assert.Equal(NoneOfTheSix, await ExistAsync(sales.Id));
-        Assert.Equal(NoneOfTheSix, await ExistAsync(activity.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(sales.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(activity.Id));
     }
 
     // The graph of what is registered
@@ -835,7 +799,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             $"in a circle: '{activity.Id}' reads '{sales.Id}', which reads '{activity.Id}'.",
             planned.Message);
         Assert.Equal(planned.Message, registered.Message);
-        Assert.Equal(NoneOfTheSix, await ExistAsync(activity.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(activity.Id));
         Assert.Null(await Transformations.GetAsync(activity.Id));
     }
 
@@ -1075,7 +1039,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Equal(changed.InputSql, read.InputSql);
         Assert.Equal(2, await RevisionsOfAsync(sales.Id));
         Assert.Equal(others.Dataset, Assert.Single(await Transformations.GetDependenciesAsync(sales.Id)).Relation);
-        Assert.Equal(AllSix, await ExistAsync(sales.Id));
+        Assert.Equal(AllFive, await ExistAsync(sales.Id));
         Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
         Assert.Equal([sales.Id], (await Transformations.GetGraphAsync()).GetDownstream(others.Dataset));
         Assert.Empty((await Transformations.GetGraphAsync()).GetDownstream(orders.Dataset));
@@ -1204,7 +1168,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         await Transformations.RemoveAsync(sales.Id);
 
-        Assert.Equal(NoneOfTheSix, await ExistAsync(sales.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(sales.Id));
         Assert.Null(await Transformations.GetAsync(sales.Id));
         Assert.Empty(await Transformations.GetDependenciesAsync(sales.Id));
         Assert.DoesNotContain(await Transformations.ListAsync(), each => each.Id == sales.Id);
@@ -1215,7 +1179,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         // And the ID can be used again.
         await Transformations.RegisterAsync(sales);
-        Assert.Equal(AllSix, await ExistAsync(sales.Id));
+        Assert.Equal(AllFive, await ExistAsync(sales.Id));
     }
 
     [Fact]
@@ -1228,7 +1192,9 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Equal(
             [
                 "Share lock abcdw_refresh until the batch ends",
-                $"Drop function warehouse.fn_validate_{sales.Id} if it exists",
+                "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_result",
+                "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_check",
+                "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation",
                 $"Run procedure transform.up_delete_{sales.Id}",
                 $"Drop procedure transform.up_create_{sales.Id} if it exists",
                 $"Drop procedure transform.up_load_{sales.Id} if it exists",
@@ -1242,7 +1208,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 "Delete the rows filtered on id of table transformation_registry.transformation",
             ],
             steps);
-        Assert.Equal(AllSix, await ExistAsync(sales.Id));
+        Assert.Equal(AllFive, await ExistAsync(sales.Id));
         Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
     }
 
@@ -1278,7 +1244,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Equal(
             $"Transformation '{sales.Id}' cannot be removed because view {Label(report)} reads its table, {Label(table)}.",
             refusal.Message);
-        Assert.Equal(AllSix, await ExistAsync(sales.Id));
+        Assert.Equal(AllFive, await ExistAsync(sales.Id));
     }
 
     [Fact]
@@ -1311,7 +1277,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             $"Transformation '{sales.Id}' cannot be removed because foreign key 'fk_order_notes_order' of " +
             $"{Label(notes)} refers to its table, {Label(table)}.",
             refusal.Message);
-        Assert.Equal(AllSix, await ExistAsync(sales.Id));
+        Assert.Equal(AllFive, await ExistAsync(sales.Id));
     }
 
     [Fact]
@@ -1321,11 +1287,11 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         await Controller.ExecuteAsync(new DropObjectCommand(
             DataTransformationInternalDefinition.DeleteProcedureOf(sales.Id), SqlObjectKind.Procedure));
         await Controller.ExecuteAsync(new DropObjectCommand(
-            DataTransformationInternalDefinition.ValidateFunctionOf(sales.Id), SqlObjectKind.Function));
+            DataTransformationInternalDefinition.CreateProcedureOf(sales.Id), SqlObjectKind.Procedure));
 
         await Transformations.RemoveAsync(sales.Id);
 
-        Assert.Equal(NoneOfTheSix, await ExistAsync(sales.Id));
+        Assert.Equal(NoneOfTheFive, await ExistAsync(sales.Id));
         Assert.Null(await Transformations.GetAsync(sales.Id));
     }
 
@@ -1363,7 +1329,6 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"The procedure that creates its table, transform.up_create_{id}, is missing.",
                 $"The procedure that loads its table, transform.up_load_{id}, is missing.",
                 $"The procedure that deletes its table, transform.up_delete_{id}, is missing.",
-                $"Its validation function, warehouse.fn_validate_{id}, is missing.",
             ],
             await Transformations.GetProblemsAsync(id));
     }
@@ -1501,25 +1466,6 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         Assert.Equal(
             [$"The procedure that loads its table, {Label(load)}, is not the one AbcDw generates for what is registered."],
-            problems);
-    }
-
-    [Fact]
-    public async Task AValidationFunctionThatReturnsSomethingElseIsReported()
-    {
-        var (_, sales) = await RegisterSalesAsync();
-        var validate = DataTransformationInternalDefinition.ValidateFunctionOf(sales.Id);
-        await Controller.ExecuteAsync(new CreateOrReplaceFunctionCommand(new SqlFunction
-        {
-            Name = validate,
-            ReturnColumns = [Column("rule", SqlDataKind.String), Column("broken", SqlDataKind.Int32)],
-            Definition = "SELECT CAST('none' AS varchar(20)) AS " + Dialect.Quote("rule") + ", CAST(0 AS integer) AS broken",
-        }));
-
-        var problems = await Transformations.GetProblemsAsync(sales.Id);
-
-        Assert.Equal(
-            [$"Its validation function, {Label(validate)}, does not return the columns rule, message, row_count."],
             problems);
     }
 

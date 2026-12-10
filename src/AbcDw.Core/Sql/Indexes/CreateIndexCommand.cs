@@ -8,7 +8,8 @@ namespace AbcDw;
 /// The index must follow <see cref="SqlIndexRules"/>. The command fails with
 /// <see cref="InvalidOperationException"/> when the table does not exist, or when an
 /// index of any table in the schema, or a table or view in the schema, already has the index's
-/// name. A unique index fails when the rows already in the table repeat a key.
+/// name. A unique index fails with the same exception, and nothing is changed, when rows
+/// already in the table repeat its key.
 /// </para>
 /// <para>
 /// A text column that the index is ordered by cannot have a max length over

@@ -60,7 +60,6 @@ public sealed class DataTransformationInternalDefinitionTests
         Assert.Equal(new SqlObjectName("transform", "up_load_sales_orders"), objects.LoadProcedure.Name);
         Assert.Equal(new SqlObjectName("transform", "up_delete_sales_orders"), objects.DeleteProcedure.Name);
         Assert.Equal(new SqlObjectName("warehouse", "sales_orders"), objects.OutputTable.Name);
-        Assert.Equal(new SqlObjectName("warehouse", "fn_validate_sales_orders"), objects.ValidateFunction.Name);
     }
 
     [Fact]
@@ -73,7 +72,6 @@ public sealed class DataTransformationInternalDefinitionTests
         Assert.Equal(objects.LoadProcedure.Name, DataTransformationInternalDefinition.LoadProcedureOf("sales_orders"));
         Assert.Equal(objects.DeleteProcedure.Name, DataTransformationInternalDefinition.DeleteProcedureOf("sales_orders"));
         Assert.Equal(objects.OutputTable.Name, DataTransformationInternalDefinition.OutputTableOf("sales_orders"));
-        Assert.Equal(objects.ValidateFunction.Name, DataTransformationInternalDefinition.ValidateFunctionOf("sales_orders"));
     }
 
     [Fact]
@@ -84,11 +82,11 @@ public sealed class DataTransformationInternalDefinitionTests
         SqlObjectName[] names =
         [
             objects.InputView.Name, objects.CreateProcedure.Name, objects.LoadProcedure.Name,
-            objects.DeleteProcedure.Name, objects.OutputTable.Name, objects.ValidateFunction.Name,
+            objects.DeleteProcedure.Name, objects.OutputTable.Name,
         ];
 
         Assert.All(names, name => Assert.True(name.Name.Length <= 63, $"{name.Name} is too long."));
-        Assert.Equal(63, names.Max(name => name.Name.Length));
+        Assert.Equal(61, names.Max(name => name.Name.Length));
     }
 
     [Fact]
@@ -177,23 +175,5 @@ public sealed class DataTransformationInternalDefinitionTests
 
         Assert.Empty(procedure.Parameters);
         Assert.Equal("DROP TABLE IF EXISTS \"warehouse\".\"sales_orders\";", procedure.Definition);
-    }
-
-    [Fact]
-    public void TheValidationFunctionReturnsARowForEachRuleThatIsBrokenAndFindsNoneAsItIsGenerated()
-    {
-        var function = ObjectsOf(SalesOrders()).ValidateFunction;
-
-        Assert.Empty(function.Parameters);
-        Assert.Null(function.ReturnKind);
-        Assert.Same(DataTransformationInternalDefinition.ValidationColumns, function.ReturnColumns);
-        Assert.Equal(["rule", "message", "row_count"], function.ReturnColumns.Select(column => column.Name.Name));
-        Assert.Equal(
-            [SqlDataKind.String, SqlDataKind.String, SqlDataKind.Int64],
-            function.ReturnColumns.Select(column => column.DataKind));
-        Assert.Equal(
-            "SELECT CAST(NULL AS varchar(200)) AS \"rule\", CAST(NULL AS varchar(2000)) AS \"message\", " +
-            "CAST(NULL AS bigint) AS \"row_count\" WHERE 1 = 0",
-            function.Definition);
     }
 }

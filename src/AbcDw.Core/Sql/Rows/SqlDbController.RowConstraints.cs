@@ -107,7 +107,7 @@ public abstract partial class SqlDbController
                     null,
                     $"Cannot {Attempt(change, table)} because a row would have the same " +
                     $"{string.Join(", ", index.KeyColumns.Select(key => key.Column.Name))} as another row, " +
-                    $"which the unique index '{index.Name}' does not allow.",
+                    "which a unique index of the table does not allow.",
                     error);
             }
         }
@@ -153,7 +153,7 @@ public abstract partial class SqlDbController
                     outgoing!.ReferencedTable,
                     $"Cannot {Attempt(change, table)} because a row would refer, through " +
                     $"{string.Join(", ", outgoing.Columns.Select(column => column.Name))}, to a row of " +
-                    $"{Label(outgoing.ReferencedTable)} that does not exist (foreign key '{name}').",
+                    $"{Label(outgoing.ReferencedTable)} that does not exist.",
                     error),
                 false => new SqlConstraintException(
                     SqlConstraintKind.StillReferenced,
@@ -161,7 +161,7 @@ public abstract partial class SqlDbController
                     name,
                     incoming!.Table,
                     $"Cannot {Attempt(change, table)} because rows of {Label(incoming.Table)} " +
-                    $"refer to them (foreign key '{name}').",
+                    $"refer to them through {string.Join(", ", incoming.ForeignKey.Columns.Select(column => column.Name))}.",
                     error),
                 null => null,
             };

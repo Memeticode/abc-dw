@@ -1017,6 +1017,93 @@ button.tree-toggle:hover {
   margin: 0;
 }
 
+/* The form that puts an index together: the columns it is ordered by, one under another and
+   numbered, since their order counts, and then the rest. */
+.add-index {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow: visible;
+}
+
+.add-index h2 {
+  font-size: 14px;
+}
+
+.add-index .check-field {
+  margin: 0;
+}
+
+.index-columns {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: index-column;
+}
+
+.index-columns li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.index-columns li::before {
+  width: 1.4em;
+  color: var(--muted);
+  font-size: 13px;
+  content: counter(index-column) '.';
+  counter-increment: index-column;
+}
+
+.index-columns li select:first-of-type {
+  min-width: 240px;
+}
+
+/* The form that puts a foreign key together: the reference to refer to, and then one line
+   for each column of its key, with the column that is to refer to it. */
+.add-foreign-key {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow: visible;
+}
+
+.add-foreign-key h2 {
+  font-size: 14px;
+}
+
+.add-foreign-key .field {
+  margin: 0;
+}
+
+.add-foreign-key .field select {
+  min-width: 240px;
+}
+
+/* One width for every line, whatever the longest column on offer is, so that the lines line up. */
+.key-pairs li select {
+  width: 300px;
+}
+
+.key-pairs {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.key-pairs li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Filters. */
 
 .filter-bar {
@@ -2059,6 +2146,14 @@ details.section > summary h3 {
 
 details.section[open] > summary {
   margin-bottom: 10px;
+}
+
+/* What such a part holds under its heading, one thing under another. A table that is wider
+   than the part is scrolled where it is, and does not widen the part. */
+.section-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
 
 /* A choice of one among a few, as buttons side by side. The one that is chosen is pressed in. */

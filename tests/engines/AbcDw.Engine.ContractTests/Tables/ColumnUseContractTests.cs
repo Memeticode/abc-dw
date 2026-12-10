@@ -161,7 +161,7 @@ public abstract class ColumnUseContractTests(SqlEngineFixture engine) : SqlContr
     {
         var countries = await CreateCountriesAsync();
         var index = await CreateLabelIndexAsync(countries);
-        var label = $"Column 'label' of {countries.Schema}.{countries.Name} is part of index '{index}'";
+        var label = $"Column 'label' of {countries.Schema}.{countries.Name} is part of the index ordered by label";
 
         Assert.Equal(
             $"{label}, so it can only be renamed or given a larger max length.",
@@ -169,7 +169,8 @@ public abstract class ColumnUseContractTests(SqlEngineFixture engine) : SqlContr
         await RefusalAsync(countries, Change("label", Text("label", 40, allowsNull: false)));
         // A column the index only carries along is held to the same.
         Assert.Equal(
-            $"Column 'rank' of {countries.Schema}.{countries.Name} is part of index '{index}', so it can only be renamed.",
+            $"Column 'rank' of {countries.Schema}.{countries.Name} is part of the index ordered by label, so it can " +
+            "only be renamed.",
             await RefusalAsync(countries, Change("rank", Whole("rank", SqlDataKind.Int64))));
         await RefusalAsync(countries, Change("rank", Whole("rank", allowsNull: false)));
 
@@ -234,7 +235,7 @@ public abstract class ColumnUseContractTests(SqlEngineFixture engine) : SqlContr
 
         Assert.Equal(
             $"Column 'country' of {cities.Schema}.{cities.Name} cannot change its kind or size because " +
-            $"foreign key '{foreignKey}' uses it.",
+            $"it is part of a foreign key that refers to {countries.Schema}.{countries.Name}.",
             await RefusalAsync(cities, Change("country", Text("country", 5))));
         Assert.Equal(3, (await ColumnAsync(cities, "country")).MaxLength);
 
@@ -266,7 +267,7 @@ public abstract class ColumnUseContractTests(SqlEngineFixture engine) : SqlContr
 
         Assert.Equal(
             $"Column 'code' of {countries.Schema}.{countries.Name} cannot change its kind or size because " +
-            $"foreign key '{foreignKey}' of {cities.Schema}.{cities.Name} refers to it.",
+            $"a foreign key of {cities.Schema}.{cities.Name} refers to it.",
             await RefusalAsync(countries, Change("code", Text("code", 5))));
 
         await ChangeAsync(countries, Change("code", Text("iso", 3)));

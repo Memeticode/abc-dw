@@ -16,7 +16,7 @@ import { EditColumnDialog } from './EditColumnDialog'
 import { describeAlteration, describeKind, noSize, sizeToSend } from './values'
 
 /** The columns of a reference, with the ways to add one, to change one, and to drop one. */
-export function ColumnsTab({ reference }: { reference: Reference }) {
+export function ReferenceColumns({ reference }: { reference: Reference }) {
   const queryClient = useQueryClient()
   const formId = useId()
   const [name, setName] = useState('')
@@ -33,6 +33,14 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
   const dropped = change?.drop[0]
   const altered = change?.change?.[0]
 
+  // A column that an index is ordered by, or keeps, stays until that index is dropped.
+  const indexed = new Set(
+    reference.indexes.flatMap((index) => [...index.columns.map((column) => column.name), ...index.includedColumns]),
+  )
+
+  // So does a column that refers to another reference, until that foreign key is dropped.
+  const referring = new Set(reference.foreignKeys.flatMap((foreignKey) => foreignKey.columns))
+
   const add = (event: FormEvent) => {
     event.preventDefault()
     if (name.trim() !== '') {
@@ -44,7 +52,7 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
   }
 
   return (
-    <div className="tab-content scroll">
+    <>
       <div className="panel">
         <table className="grid plain">
           <thead>
@@ -91,8 +99,16 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
                       type="button"
                       className="icon-button danger"
                       aria-label={`Drop the column ${column.name}`}
-                      title={isKey ? 'A key column cannot be dropped' : 'Drop'}
-                      disabled={isKey}
+                      title={
+                        isKey
+                          ? 'A key column cannot be dropped'
+                          : referring.has(column.name)
+                            ? 'A foreign key uses this column. Drop the foreign key first.'
+                            : indexed.has(column.name)
+                              ? 'An index uses this column. Drop the index first.'
+                              : 'Drop'
+                      }
+                      disabled={isKey || indexed.has(column.name) || referring.has(column.name)}
                       onClick={() => setChange({ add: [], drop: [column.name] })}
                     >
                       <TrashIcon />
@@ -196,6 +212,6 @@ export function ColumnsTab({ reference }: { reference: Reference }) {
           )}
         </ConfirmChangeDialog>
       )}
-    </div>
+    </>
   )
 }

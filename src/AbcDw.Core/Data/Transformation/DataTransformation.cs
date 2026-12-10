@@ -10,8 +10,9 @@ namespace AbcDw;
 /// <remarks>
 /// <para>
 /// This is the definition as an engineer writes it, and the only one that is written.
-/// <see cref="DataTransformationInternalDefinition"/> is the six SQL objects that are made
-/// from it, and what a refresh did to its table is recorded apart from both.
+/// <see cref="DataTransformationInternalDefinition"/> is the five SQL objects that are made
+/// from it, and what a refresh did to its table is recorded apart from both. The checks a
+/// person writes on its rows are its validations, each a <see cref="DataValidation"/>.
 /// </para>
 /// <para>
 /// <see cref="DataTransformationController"/> registers and removes transformations. What is
@@ -22,7 +23,8 @@ public sealed class DataTransformation
 {
     /// <summary>
     /// The longest transformation ID allowed. PostgreSQL limits object names to 63 characters,
-    /// and the longest generated name adds the 12-character prefix <c>fn_validate_</c>.
+    /// and this leaves 12 for what a generated name adds to the ID: the longest prefix, such
+    /// as <c>up_create_</c>, has 10, and what the view of a validation adds after it has 7.
     /// </summary>
     public const int MaxIdLength = 51;
 
@@ -35,8 +37,7 @@ public sealed class DataTransformation
     /// <summary>
     /// A stable ID, from which the names of the transformation's SQL objects are made. It must
     /// be at most <see cref="MaxIdLength"/> characters, start with a lower-case letter or
-    /// underscore, and contain only lower-case ASCII letters, digits, and underscores. It
-    /// cannot start with <c>fn_validate_</c>, which starts the name of every validation function.
+    /// underscore, and contain only lower-case ASCII letters, digits, and underscores.
     /// </summary>
     /// <remarks>
     /// It has no capitals, so that it names the same objects on an engine that tells capitals
@@ -106,15 +107,6 @@ public sealed class DataTransformation
             throw new ArgumentException(
                 $"The transformation ID '{id}' must be 1 to {MaxIdLength} characters, start with a lower-case " +
                 "letter or underscore, and contain only lower-case ASCII letters, digits, and underscores.");
-        }
-
-        // Not every engine lets a table and a function of one schema have the same name.
-        if (id.StartsWith(DataTransformationInternalDefinition.ValidateFunctionPrefix, StringComparison.Ordinal))
-        {
-            throw new ArgumentException(
-                $"The transformation ID '{id}' cannot start with " +
-                $"'{DataTransformationInternalDefinition.ValidateFunctionPrefix}', which starts the name of the " +
-                "validation function of every transformation.");
         }
     }
 

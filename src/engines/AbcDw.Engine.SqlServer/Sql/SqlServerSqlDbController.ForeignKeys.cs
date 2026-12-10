@@ -1,3 +1,5 @@
+using Microsoft.Data.SqlClient;
+
 namespace AbcDw.Engine.SqlServer;
 
 // Foreign keys.
@@ -66,6 +68,11 @@ public sealed partial class SqlServerSqlDbController
             .OrderBy(foreignKey => foreignKey.Name, StringComparer.Ordinal)
             .ToList();
     }
+
+    // Error 547 is a statement that conflicted with a constraint. The statement here adds a
+    // foreign key, so the rows that conflict are the ones the table already holds.
+    protected override bool IsMissingRowInNewForeignKey(Exception exception) =>
+        exception is SqlException { Number: 547 };
 
     // SQL Server keeps constraints, tables, views, and routines of a schema under one set of names.
     protected override async Task<bool> ForeignKeyNameIsTakenAsync(

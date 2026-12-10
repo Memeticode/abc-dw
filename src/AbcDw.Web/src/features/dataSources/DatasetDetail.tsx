@@ -16,6 +16,7 @@ import {
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon, TrashIcon } from '../../components/icons'
+import { Section } from '../../components/Section'
 import { ConstraintsAndIndexes } from './ConstraintsAndIndexes'
 import { PagedRows } from './PagedRows'
 
@@ -166,39 +167,40 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             </div>
           )}
 
-          <h3>Columns</h3>
-          <div className="panel">
-            <table className="grid plain">
-              <thead>
-                <tr>
-                  <th scope="col">
-                    <span className="th-label">Column</span>
-                  </th>
-                  <th scope="col">
-                    <span className="th-label">Kind of value</span>
-                  </th>
-                  <th scope="col">
-                    <span className="th-label">Allows null</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {dataset.columns.map((column) => (
-                  <tr key={column.name}>
-                    <td className="mono">{column.name}</td>
-                    <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
-                    <td>{column.isNullable ? 'Yes' : 'No'}</td>
+          <Section title="Columns">
+            <div className="panel">
+              <table className="grid plain">
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      <span className="th-label">Column</span>
+                    </th>
+                    <th scope="col">
+                      <span className="th-label">Kind of value</span>
+                    </th>
+                    <th scope="col">
+                      <span className="th-label">Allows null</span>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {dataset.columns.map((column) => (
+                    <tr key={column.name}>
+                      <td className="mono">{column.name}</td>
+                      <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
+                      <td>{column.isNullable ? 'Yes' : 'No'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-          <p className="muted detail-note">
-            The columns are as they were registered, each under the name it has in{' '}
-            <span className="mono">{backing}</span>. They are what a transformation that reads{' '}
-            <span className="mono">{view}</span> can rely on.
-          </p>
+            <p className="muted detail-note">
+              The columns are as they were registered, each under the name it has in{' '}
+              <span className="mono">{backing}</span>. They are what a transformation that reads{' '}
+              <span className="mono">{view}</span> can rely on.
+            </p>
+          </Section>
 
           {source.isError ? (
             <ErrorNote error={source.error} onRetry={() => source.refetch()} />

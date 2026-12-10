@@ -31,6 +31,12 @@ public abstract partial class SqlDbController
     protected abstract Task<bool> ForeignKeyNameIsTakenAsync(
         string schema, string foreignKey, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether an exception is the database refusing to add a foreign key to a table because
+    /// rows of the table already refer to rows that are not there.
+    /// </summary>
+    protected abstract bool IsMissingRowInNewForeignKey(Exception exception);
+
     /// <summary>Checks that the names of a table's new foreign keys are free in its schema.</summary>
     private async Task CheckForeignKeyNamesAsync(
         SqlObjectName table, IEnumerable<SqlForeignKey> foreignKeys, CancellationToken cancellationToken)
@@ -129,7 +135,18 @@ public abstract partial class SqlDbController
             .ToArray();
         var statements = await IndexableColumnStatementsAsync(command.Table, sizes, cancellationToken);
         statements.Add($"ALTER TABLE {Quote(command.Table)} ADD {ForeignKeySql(foreignKey)}");
-        await RunInTransactionAsync(statements, cancellationToken);
+        try
+        {
+            await RunInTransactionAsync(statements, cancellationToken);
+        }
+        catch (Exception missing) when (IsMissingRowInNewForeignKey(missing))
+        {
+            // Said in the same words on every engine, and by the columns, as a refused row is.
+            throw new InvalidOperationException(
+                $"Cannot create a foreign key from {SqlCommandDescriptions.Between(command.Table, foreignKey)} " +
+                $"because rows of {label} refer to rows of {Label(foreignKey.ReferencedTable)} that do not exist.",
+                missing);
+        }
     }
 
     private async Task DropForeignKeyAsync(DropForeignKeyCommand command, CancellationToken cancellationToken)

@@ -56,6 +56,9 @@ internal static class DataRefreshRegistry
     private static readonly SqlColumnName RowsBefore = new("rows_before");
     private static readonly SqlColumnName RowsAfter = new("rows_after");
     private static readonly SqlColumnName Reloaded = new("reloaded");
+    private static readonly SqlColumnName Validations = new("validations");
+    private static readonly SqlColumnName ValidationWarnings = new("validation_warnings");
+    private static readonly SqlColumnName ValidationErrors = new("validation_errors");
     private static readonly SqlColumnName ExecutionId = new("execution_id");
     private static readonly SqlColumnName PublishedAt = new("published_at");
     private static readonly SqlColumnName RowCount = new("row_count");
@@ -111,6 +114,13 @@ internal static class DataRefreshRegistry
                 new SqlColumn { Name = RowsBefore, DataKind = SqlDataKind.Int64 },
                 new SqlColumn { Name = RowsAfter, DataKind = SqlDataKind.Int64 },
                 new SqlColumn { Name = Reloaded, DataKind = SqlDataKind.Boolean },
+
+                // How the transformation's validations went when they were checked against
+                // what it published: how many there were, and how many of each severity did
+                // not pass.
+                new SqlColumn { Name = Validations, DataKind = SqlDataKind.Int32 },
+                new SqlColumn { Name = ValidationWarnings, DataKind = SqlDataKind.Int32 },
+                new SqlColumn { Name = ValidationErrors, DataKind = SqlDataKind.Int32 },
             ],
             KeyColumns = [Id],
             Indexes =
@@ -347,6 +357,23 @@ internal static class DataRefreshRegistry
     };
 
     /// <summary>
+    /// The command that records, with the execution that published a transformation's rows,
+    /// how its validations went when they were checked against those rows.
+    /// </summary>
+    /// <param name="executionId">The execution.</param>
+    /// <param name="summary">How the validations went. Every one of them was checked.</param>
+    public static UpdateRowsCommand RecordValidations(Guid executionId, DataValidationSummary summary) => new(
+        Executions,
+        [
+            new SqlColumnValue(Validations, summary.Total),
+            new SqlColumnValue(ValidationWarnings, summary.Warnings),
+            new SqlColumnValue(ValidationErrors, summary.Errors),
+        ])
+    {
+        Filters = [Is(Id, executionId)],
+    };
+
+    /// <summary>
     /// The command that records how a run ended. It changes a run that is still recorded as
     /// running and no other, so that one that was taken for interrupted stays so.
     /// </summary>
@@ -489,7 +516,10 @@ internal static class DataRefreshRegistry
         (long?)row[RowsChanged],
         (long?)row[RowsBefore],
         (long?)row[RowsAfter],
-        (bool?)row[Reloaded]);
+        (bool?)row[Reloaded],
+        (int?)row[Validations],
+        (int?)row[ValidationWarnings],
+        (int?)row[ValidationErrors]);
 
     /// <summary>What a row of the publication table says the table of a transformation holds.</summary>
     public static DataTransformationPublication ToPublication(RegistryRow row) => new(

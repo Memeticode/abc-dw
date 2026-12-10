@@ -90,15 +90,22 @@ public abstract class ForeignKeyCommandContractTests(SqlEngineFixture engine) : 
     }
 
     [Fact]
-    public async Task ForeignKeyIsRefusedWhenARowAlreadyRefersToAMissingRow()
+    public async Task ForeignKeyIsRefusedWhenARowAlreadyRefersToAMissingRowAndTheRefusalSaysBetweenWhichColumns()
     {
         var customers = await CreateCustomersAsync();
         var invoices = await CreateInvoicesAsync();
         await Engine.InsertRowsAsync(invoices, ["invoice_id", "customer_code"], [1L, "NOBODY"]);
         var foreignKey = ForeignKey(Unique("fk"), customers);
 
-        await Assert.ThrowsAnyAsync<DbException>(
+        // In the same words on every engine, and without the name of the foreign key, which
+        // whoever asked for it may never have seen.
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.ExecuteAsync(new CreateForeignKeyCommand(invoices, foreignKey)));
+        Assert.Equal(
+            $"Cannot create a foreign key from customer_code of table {invoices.Schema}.{invoices.Name} to code " +
+            $"of table {customers.Schema}.{customers.Name} because rows of {invoices.Schema}.{invoices.Name} " +
+            $"refer to rows of {customers.Schema}.{customers.Name} that do not exist.",
+            refused.Message);
 
         Assert.Null(await Controller.QueryAsync(new GetForeignKeyQuery(invoices, foreignKey.Name)));
         Assert.Single(await RowsAsync(invoices, "invoice_id"));
@@ -378,12 +385,16 @@ public abstract class ForeignKeyCommandContractTests(SqlEngineFixture engine) : 
 
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
         Assert.Equal(
-            $"Create foreign key {added.Name} from table {invoices.Schema}.{invoices.Name} " +
-            $"to table {customers.Schema}.{customers.Name}",
+            $"Create a foreign key from billed_to of table {invoices.Schema}.{invoices.Name} " +
+            $"to code of table {customers.Schema}.{customers.Name}",
             preview.Steps[0].Description);
         Assert.Equal(
-            $"Drop foreign key {kept} from table {invoices.Schema}.{invoices.Name} if it exists",
+            $"Drop a foreign key from table {invoices.Schema}.{invoices.Name} if it exists",
             preview.Steps[1].Description);
+
+        // The names are in the statements, for whoever wants to see what is run.
+        Assert.Contains(preview.Steps[0].Statements, statement => statement.Contains(added.Name));
+        Assert.Contains(preview.Steps[1].Statements, statement => statement.Contains(kept));
         Assert.All(preview.Steps, step => Assert.NotEmpty(step.Statements));
         Assert.Null(await Controller.QueryAsync(new GetForeignKeyQuery(invoices, added.Name)));
         Assert.NotNull(await Controller.QueryAsync(new GetForeignKeyQuery(invoices, kept)));

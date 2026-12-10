@@ -28,9 +28,24 @@ internal sealed class RegistryRow(IReadOnlyList<SqlColumn> columns, IReadOnlyLis
     /// Reads every row of a registry table that meets the filters. A query returns one page,
     /// so the pages are read one after another until there are no more.
     /// </summary>
+    public static Task<List<RegistryRow>> ReadAllAsync(
+        ISqlDbController sql,
+        SqlObjectName table,
+        IReadOnlyList<SqlFilter> filters,
+        IReadOnlyList<SqlSort> sorts,
+        SqlContext? context,
+        CancellationToken cancellationToken) =>
+        ReadAllAsync(sql, table, [], filters, sorts, context, cancellationToken);
+
+    /// <summary>
+    /// Reads some columns of every row of a registry table that meets the filters, for a table
+    /// with a column that is long and not needed, such as the SQL of a definition.
+    /// </summary>
+    /// <param name="columns">The columns to read. Empty reads every column.</param>
     public static async Task<List<RegistryRow>> ReadAllAsync(
         ISqlDbController sql,
         SqlObjectName table,
+        IReadOnlyList<SqlColumnName> columns,
         IReadOnlyList<SqlFilter> filters,
         IReadOnlyList<SqlSort> sorts,
         SqlContext? context,
@@ -40,7 +55,7 @@ internal sealed class RegistryRow(IReadOnlyList<SqlColumn> columns, IReadOnlyLis
         while (true)
         {
             var page = await sql.QueryAsync(
-                new GetRowsQuery(table, GetRowsQuery.MaxLimit, rows.Count) { Filters = filters, Sorts = sorts },
+                new GetRowsQuery(table, GetRowsQuery.MaxLimit, rows.Count) { Columns = columns, Filters = filters, Sorts = sorts },
                 context,
                 cancellationToken);
             rows.AddRange(page.Rows.Select(values => new RegistryRow(page.Columns, values)));

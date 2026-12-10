@@ -14,12 +14,12 @@ import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { TrashIcon } from '../../components/icons'
 import { ChangesTab } from './ChangesTab'
-import { ColumnsTab } from './ColumnsTab'
+import { DefinitionTab } from './DefinitionTab'
 import { RowsTab } from './RowsTab'
 
-// The columns come first and are what the view opens on: they say what the rows are made of.
+// The definition comes first and is what the view opens on: it says what the rows are made of.
 const tabs = [
-  { id: 'columns', label: 'Columns' },
+  { id: 'definition', label: 'Definition' },
   { id: 'rows', label: 'Rows' },
   { id: 'history', label: 'History' },
 ] as const
@@ -59,7 +59,7 @@ function Loaded({ reference }: { reference: Reference }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
-  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'columns'
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'definition'
 
   // The tabs remember choices that name columns, such as the sort and the filters. They
   // start afresh when the columns change, so that no choice names a column that is gone.
@@ -85,7 +85,7 @@ function Loaded({ reference }: { reference: Reference }) {
         {tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={{ search: candidate.id === 'columns' ? '' : `?tab=${candidate.id}` }}
+            to={{ search: candidate.id === 'definition' ? '' : `?tab=${candidate.id}` }}
             className={candidate.id === tab ? 'active' : undefined}
             aria-current={candidate.id === tab ? 'page' : undefined}
           >
@@ -94,7 +94,7 @@ function Loaded({ reference }: { reference: Reference }) {
         ))}
       </nav>
 
-      {tab === 'columns' && <ColumnsTab key={shape} reference={reference} />}
+      {tab === 'definition' && <DefinitionTab key={shape} reference={reference} />}
       {tab === 'rows' && <RowsTab key={shape} reference={reference} />}
       {tab === 'history' && <ChangesTab key={shape} reference={reference} />}
 

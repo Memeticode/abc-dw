@@ -166,16 +166,18 @@ public static class SqlColumnChangeRules
         {
             if (table.ForeignKeys.FirstOrDefault(foreignKey => foreignKey.Columns.Contains(change.Column)) is { } own)
             {
+                // A foreign key is told by what it refers to, as an index is by its order.
                 throw new InvalidOperationException(
-                    $"{label} cannot change its kind or size because foreign key '{own.Name}' uses it.");
+                    $"{label} cannot change its kind or size because it is part of a foreign key that refers to " +
+                    $"{Label(own.ReferencedTable)}.");
             }
 
             if (referencing.FirstOrDefault(reference => reference.ForeignKey.ReferencedColumns.Contains(change.Column))
                 is { } other)
             {
                 throw new InvalidOperationException(
-                    $"{label} cannot change its kind or size because foreign key '{other.ForeignKey.Name}' " +
-                    $"of {Label(other.Table)} refers to it.");
+                    $"{label} cannot change its kind or size because a foreign key of {Label(other.Table)} " +
+                    "refers to it.");
             }
         }
 
@@ -190,7 +192,9 @@ public static class SqlColumnChangeRules
             if (changesNull || (changesKindOrSize && !isLongerText))
             {
                 throw new InvalidOperationException(
-                    $"{label} is part of {(isKey ? "the table's key" : $"index '{index!.Name}'")}, so it can only be " +
+                    $"{label} is part of " +
+                    (isKey ? "the table's key" : $"the index ordered by {SqlCommandDescriptions.OrderedBy(index!)}") +
+                    ", so it can only be " +
                     (current.DataKind is SqlDataKind.String ? "renamed or given a larger max length." : "renamed."));
             }
         }

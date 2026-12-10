@@ -28,8 +28,10 @@ public sealed class AbcDwDatabase
         new(DataTransformationInternalDefinition.InputSchema, AbcDwSchemaGroup.Warehouse,
             "Native SQL input views, and the procedures that create, load, and delete their outputs."),
         new(DataTransformationInternalDefinition.OutputSchema, AbcDwSchemaGroup.Warehouse,
-            "Persisted transformation outputs and validation functions."),
+            "Persisted transformation outputs."),
         new(ReferenceData.Schema, AbcDwSchemaGroup.Warehouse, "Shared, managed reference tables, such as currencies."),
+        new(DataValidationView.Schema, AbcDwSchemaGroup.Warehouse,
+            "The views of the validations: each returns the rows that fail one check."),
         new("ontology", AbcDwSchemaGroup.Catalog, "Business populations, relations, and rules."),
         new("mapping", AbcDwSchemaGroup.Catalog, "The bindings from those definitions to warehouse data."),
         new(DataSourceRegistry.Schema, AbcDwSchemaGroup.Catalog,
@@ -37,6 +39,8 @@ public sealed class AbcDwDatabase
         new(DataTransformationRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "The transformations: the SQL of each revision, the columns of each one's table, what each one reads, " +
             "and what refreshing them did."),
+        new(DataValidationRegistry.Schema, AbcDwSchemaGroup.Catalog,
+            "The validations: what each one checks, its SQL, and what checking it found."),
     ];
 
     /// <summary>
@@ -44,7 +48,12 @@ public sealed class AbcDwDatabase
     /// foreign keys refer to. A table that users define, such as a reference, is not one of them.
     /// </summary>
     public static IReadOnlyList<SqlTable> OwnTables { get; } =
-        [.. DataSourceRegistry.Tables, .. DataTransformationRegistry.Tables, .. DataRefreshRegistry.Tables];
+    [
+        .. DataSourceRegistry.Tables,
+        .. DataTransformationRegistry.Tables,
+        .. DataRefreshRegistry.Tables,
+        .. DataValidationRegistry.Tables,
+    ];
 
     private readonly ISqlDbController _sql;
 

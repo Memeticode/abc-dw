@@ -59,6 +59,10 @@ public sealed class PostgresReferenceDataTests(PostgresFixture postgres) : Refer
 
 public sealed class PostgresReferenceColumnChangeTests(PostgresFixture postgres) : ReferenceColumnChangeContractTests(postgres);
 
+public sealed class PostgresReferenceIndexTests(PostgresFixture postgres) : ReferenceIndexContractTests(postgres);
+
+public sealed class PostgresReferenceForeignKeyTests(PostgresFixture postgres) : ReferenceForeignKeyContractTests(postgres);
+
 public sealed class PostgresReferenceDataImportTests(PostgresFixture postgres) : ReferenceDataImportContractTests(postgres);
 
 public sealed class PostgresConnectionTests(PostgresFixture postgres) : ConnectionContractTests(postgres);
@@ -80,3 +84,7 @@ public sealed class PostgresDataTransformationTests(PostgresFixture postgres) : 
 public sealed class PostgresDataRefreshTests(PostgresFixture postgres) : DataRefreshContractTests(postgres);
 
 public sealed class PostgresDataRefreshRunTests(PostgresFixture postgres) : DataRefreshRunContractTests(postgres);
+
+public sealed class PostgresDataValidationTests(PostgresFixture postgres) : DataValidationContractTests(postgres);
+
+public sealed class PostgresDataValidationRefreshTests(PostgresFixture postgres) : DataValidationRefreshContractTests(postgres);

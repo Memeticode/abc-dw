@@ -104,11 +104,31 @@ public sealed record DataRefreshRun(
 /// because the table held what another revision of the definition produced. Null for an
 /// execution that published nothing.
 /// </param>
+/// <param name="Validations">
+/// How many validations the transformation had when they were checked against the rows the
+/// execution published: 0 for a transformation without any. Null for an execution that
+/// published nothing, and for one whose validations have not all been checked: they are still
+/// being checked, or the run was stopped before they all were.
+/// </param>
+/// <param name="ValidationWarnings">
+/// How many of them of severity <see cref="DataValidationSeverity.Warning"/> did not pass:
+/// they failed, or could not be checked. Null like <paramref name="Validations"/>.
+/// </param>
+/// <param name="ValidationErrors">
+/// How many of them of severity <see cref="DataValidationSeverity.Error"/> did not pass. Null
+/// like <paramref name="Validations"/>.
+/// </param>
 /// <remarks>
 /// <para>
 /// An execution that succeeded was recorded as such in the transaction that published the
 /// rows, so it says so exactly when the rows are there. One that did not succeed was recorded
 /// after its transaction was undone.
+/// </para>
+/// <para>
+/// The validations are checked once the rows are published, and what they find changes
+/// nothing about the execution: it succeeded, and its rows stay published. The numbers are
+/// what was found then. How a validation stands now is told by
+/// <see cref="DataValidationController"/>.
 /// </para>
 /// <para>
 /// A load adds rows and changes rows and takes none away. So without a reload the table
@@ -133,7 +153,24 @@ public sealed record DataRefreshExecution(
     long? RowsChanged,
     long? RowsBefore,
     long? RowsAfter,
-    bool? Reloaded);
+    bool? Reloaded,
+    int? Validations,
+    int? ValidationWarnings,
+    int? ValidationErrors)
+{
+    /// <summary>
+    /// What the validations came to when they were checked against what the execution
+    /// published. Null when they were not all checked, and for a transformation without any.
+    /// </summary>
+    public DataValidationStatus? ValidationStatus => Validations is not { } total
+        ? null
+        : new DataValidationSummary(
+            total,
+            total - (ValidationWarnings ?? 0) - (ValidationErrors ?? 0),
+            ValidationWarnings ?? 0,
+            ValidationErrors ?? 0,
+            NotChecked: 0).Status;
+}
 
 /// <summary>How a refresh run, or the execution of one transformation in it, stands.</summary>
 /// <remarks>
@@ -240,7 +277,10 @@ public sealed record DataTransformationPublication(
 public sealed record DataTransformationState(
     DataTransformationPublication? Publication, DataRefreshExecution? LatestExecution);
 
-/// <summary>One page of the runs, or of the executions, that were recorded, the newest first.</summary>
-/// <param name="Items">The runs or executions on this page.</param>
+/// <summary>
+/// One page of the runs, of the executions, or of the checks of a validation, that were
+/// recorded, the newest first.
+/// </summary>
+/// <param name="Items">The runs, executions, or checks on this page.</param>
 /// <param name="TotalCount">How many there are in all.</param>
 public sealed record DataRefreshPage<T>(IReadOnlyList<T> Items, long TotalCount);

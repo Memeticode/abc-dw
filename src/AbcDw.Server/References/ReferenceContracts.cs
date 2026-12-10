@@ -69,21 +69,154 @@ public sealed record ColumnDto(
     };
 }
 
-/// <summary>A reference: its ID, its columns in table order, and the columns of its key.</summary>
-public sealed record ReferenceDto(string Id, IReadOnlyList<ColumnDto> Columns, IReadOnlyList<string> KeyColumns)
+/// <summary>
+/// A reference: its ID, its columns in table order, the columns of its key, its indexes, and
+/// its foreign keys.
+/// </summary>
+/// <param name="Id">The reference's ID.</param>
+/// <param name="Columns">Its columns in table order.</param>
+/// <param name="KeyColumns">The names of the columns of its key, in key order.</param>
+/// <param name="Indexes">
+/// The indexes of its table beyond the one that keeps its key, in the order they were given
+/// to it. A reference is created without any, so a request to create one that lists some is
+/// refused: they are added once it exists.
+/// </param>
+/// <param name="ForeignKeys">
+/// The foreign keys of its table, in the order they were given to it. Like indexes, they are
+/// added once the reference exists, and a request to create one that lists some is refused.
+/// </param>
+public sealed record ReferenceDto(
+    string Id,
+    IReadOnlyList<ColumnDto> Columns,
+    IReadOnlyList<string> KeyColumns,
+    IReadOnlyList<ReferenceIndexDto>? Indexes = null,
+    IReadOnlyList<ReferenceForeignKeyDto>? ForeignKeys = null)
 {
     public static ReferenceDto From(ReferenceData reference) => new(
         reference.Id,
         reference.Columns.Select(ColumnDto.From).ToArray(),
-        reference.KeyColumns.Select(column => column.Name).ToArray());
+        reference.KeyColumns.Select(column => column.Name).ToArray(),
+        reference.Indexes.Select(ReferenceIndexDto.From).ToArray(),
+        reference.ForeignKeys.Select(ReferenceForeignKeyDto.From).ToArray());
 
     public ReferenceData ToReference() => new()
     {
         Id = Id,
         Columns = (Columns ?? []).Select(column => column.ToColumn()).ToArray(),
         KeyColumns = (KeyColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
+        Indexes = (Indexes ?? []).Select(index => index.ToIndex()).ToArray(),
+        ForeignKeys = (ForeignKeys ?? []).Select(foreignKey => foreignKey.ToForeignKey()).ToArray(),
     };
 }
+
+/// <summary>An index of a reference's table.</summary>
+/// <param name="Name">
+/// The name the index has in the database, which AbcDw made from the reference's ID and a
+/// number. It says nothing of the index: it is what the index is dropped by.
+/// </param>
+/// <param name="Columns">What the index is ordered by, most significant first.</param>
+/// <param name="IsUnique">
+/// Whether no two rows may hold the same values in those columns. Null counts as a value.
+/// </param>
+/// <param name="IncludedColumns">
+/// The columns kept in the index without being part of its order. An index that was added
+/// through AbcDw has none.
+/// </param>
+public sealed record ReferenceIndexDto(
+    string? Name,
+    IReadOnlyList<ReferenceIndexColumnDto>? Columns,
+    bool IsUnique = false,
+    IReadOnlyList<string>? IncludedColumns = null)
+{
+    public static ReferenceIndexDto From(SqlIndex index) => new(
+        index.Name,
+        index.KeyColumns.Select(key => new ReferenceIndexColumnDto(key.Column.Name, key.Descending)).ToArray(),
+        index.IsUnique,
+        index.IncludedColumns.Select(column => column.Name).ToArray());
+
+    public SqlIndex ToIndex() => new()
+    {
+        Name = Name ?? "",
+        KeyColumns = (Columns ?? []).Select(column => column.ToSort()).ToArray(),
+        IncludedColumns = (IncludedColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
+        IsUnique = IsUnique,
+    };
+}
+
+/// <summary>One of the columns an index is ordered by.</summary>
+/// <param name="Name">The column's name.</param>
+/// <param name="IsDescending">Whether the index runs from the largest value to the smallest in this column.</param>
+public sealed record ReferenceIndexColumnDto([property: JsonRequired] string Name, bool IsDescending = false)
+{
+    public SqlSort ToSort() => new(new SqlColumnName(Name), IsDescending);
+}
+
+/// <summary>The request to give a reference an index. The index gets its name from AbcDw.</summary>
+/// <param name="Columns">The columns the index is to be ordered by, most significant first.</param>
+/// <param name="IsUnique">
+/// True when no two rows may hold the same values in those columns. Null counts as a value.
+/// </param>
+public sealed record AddReferenceIndexRequest(IReadOnlyList<ReferenceIndexColumnDto>? Columns, bool IsUnique = false);
+
+/// <summary>A foreign key of a reference's table.</summary>
+/// <param name="Name">
+/// The name the foreign key has in the database, which AbcDw made from the reference's ID and
+/// a number. It says nothing of the foreign key: it is what the foreign key is dropped by.
+/// </param>
+/// <param name="Columns">The columns of the reference that refer to the other table.</param>
+/// <param name="ReferencedReference">
+/// The ID of the reference referred to. Null for a foreign key that was made by other means
+/// and refers to a table that is not a reference's.
+/// </param>
+/// <param name="ReferencedTable">The table referred to, as its schema and its name with a dot between them.</param>
+/// <param name="ReferencedColumns">
+/// The column of the other table that each of <paramref name="Columns"/> refers to, in the
+/// same order. For a foreign key that was added through AbcDw they are the other reference's key.
+/// </param>
+/// <param name="CascadesDeletes">
+/// Whether removing a row that is referred to removes the rows that refer to it. A foreign
+/// key that was added through AbcDw does not: it keeps such a row from being removed.
+/// </param>
+public sealed record ReferenceForeignKeyDto(
+    string? Name,
+    IReadOnlyList<string>? Columns,
+    string? ReferencedReference,
+    string? ReferencedTable = null,
+    IReadOnlyList<string>? ReferencedColumns = null,
+    bool CascadesDeletes = false)
+{
+    public static ReferenceForeignKeyDto From(SqlForeignKey foreignKey) => new(
+        foreignKey.Name,
+        foreignKey.Columns.Select(column => column.Name).ToArray(),
+        ReferenceData.ReferenceOf(foreignKey.ReferencedTable),
+        $"{foreignKey.ReferencedTable.Schema}.{foreignKey.ReferencedTable.Name}",
+        foreignKey.ReferencedColumns.Select(column => column.Name).ToArray(),
+        foreignKey.OnDelete is SqlForeignKeyAction.Cascade);
+
+    public SqlForeignKey ToForeignKey() => new()
+    {
+        Name = Name ?? "",
+        Columns = (Columns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
+        ReferencedTable = ReferenceData.TableOf(ReferencedReference ?? ""),
+        ReferencedColumns = (ReferencedColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
+    };
+}
+
+/// <summary>
+/// The request to give a reference a foreign key to another reference. The foreign key gets
+/// its name from AbcDw.
+/// </summary>
+/// <param name="Columns">
+/// The columns of the reference that are to refer to the other one: one for each column of
+/// the other one's key.
+/// </param>
+/// <param name="ReferencedReference">The ID of the reference to refer to.</param>
+/// <param name="ReferencedColumns">
+/// The key column of the other reference that each of <paramref name="Columns"/> is to refer
+/// to, in the same order. Left out, they are the columns of its key in key order.
+/// </param>
+public sealed record AddReferenceForeignKeyRequest(
+    IReadOnlyList<string>? Columns, string? ReferencedReference, IReadOnlyList<string>? ReferencedColumns = null);
 
 /// <summary>One entry in the list of references.</summary>
 public sealed record ReferenceSummaryDto(string Id);

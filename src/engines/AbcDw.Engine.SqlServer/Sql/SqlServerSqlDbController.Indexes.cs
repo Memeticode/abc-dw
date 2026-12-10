@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using static AbcDw.Engine.SqlServer.SqlServerSqlDialect;
 
 namespace AbcDw.Engine.SqlServer;
@@ -19,6 +20,10 @@ public sealed partial class SqlServerSqlDbController
 
     protected override string DropIndexSql(SqlObjectName table, string index) =>
         $"DROP INDEX {Quote(index)} ON {Quote(table)}";
+
+    // SQL Server reports 1505 when the rows of a table repeat the key of a unique index it is
+    // asked to build.
+    protected override bool IsDuplicateInNewIndex(Exception exception) => exception is SqlException { Number: 1505 };
 
     /// <summary>
     /// The statements that give the named text and binary columns an indexable size, for those

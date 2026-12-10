@@ -50,8 +50,9 @@ flowchart TD
 | --- | --- |
 | `source_<id>` | Managed views exposing registered source datasets, one schema per source. |
 | `transform` | Native SQL input views and supporting procedures for creating, loading, and deleting transformation outputs. |
-| `warehouse` | Persisted transformation outputs and validation functions. |
+| `warehouse` | Persisted transformation outputs. |
 | `reference` | Shared, managed reference tables, such as currencies and other controlled lookup values. |
+| `validation` | The views of the validations, one for each: a view returns the rows that fail one check. |
 
 ### Catalog schemas
 
@@ -62,6 +63,8 @@ The `mapping` schema binds these definitions to warehouse data, using transforma
 The `data_source_registry` schema records the connections, the sources, the database each linked source reads, their datasets, and the columns of each dataset. A connection's password is not recorded there: the database keeps it with the connection's link.
 
 The `transformation_registry` schema records the transformations: what each is called, the SQL of each revision of its definition, the columns of its table, and what its input reads. It also records what refreshing them did: each run, the execution of each transformation in a run, and what the table of each transformation holds now.
+
+The `validation_registry` schema records the validations: what each one checks the data of, its number, how much it matters when it fails, and its SQL. It also records what checking them found: the check of each validation that holds now, and every check that was made.
 
 ## Data source abstraction
 
@@ -200,7 +203,6 @@ For example, the `sales_orders` transformation uses:
 | `transform.up_load_sales_orders` | Loads the transformation result. |
 | `transform.up_delete_sales_orders` | Removes the output table. |
 | `warehouse.sales_orders` | Published transformation data. |
-| `warehouse.fn_validate_sales_orders` | Validates the published data. |
 
 A transformation can read registered source views, reference data, and upstream transformation outputs. The resulting data is materialized into a warehouse table rather than requiring every consumer query to reach the original source.
 
@@ -208,13 +210,13 @@ A transformation can read registered source views, reference data, and upstream 
 
 Registering a transformation is implemented in the core, on both engines, in the API, and on the Data Transformation page, where the SQL is looked at by the database before its columns are decided on. The SQL is written in a box with numbered lines and coloured SQL, which offers the keywords and functions of the deployment's engine while typing, and the names of what an input may read: the schemas, their datasets, references and transformation tables, and the columns of each. SQL the database cannot read is underlined where the fault is: PostgreSQL says at which character, and SQL Server at which line and over which name.
 
-A definition is the one thing an engineer writes: an ID, an optional name and description, one SELECT statement, the columns of the table, and the ID columns that tell one row from another. The six objects are generated from it and are never written by hand. The ID is in lower case, like the IDs of sources and datasets, so that it names the same objects on both engines.
+A definition is the one thing an engineer writes: an ID, an optional name and description, one SELECT statement, the columns of the table, and the ID columns that tell one row from another. The five objects are generated from it and are never written by hand. The ID is in lower case, like the IDs of sources and datasets, so that it names the same objects on both engines.
 
 The columns are the ones the SQL returns, in the same order and of the same kinds. How long text can be, how many digits a number has, and whether a column must have a value are the engineer's to say, because the database does not always know: PostgreSQL cannot tell whether a column that is read through a view can be null, and does not work out the size of a computed column. Before a transformation is registered, the database is asked what its SQL returns and what it reads, without running it for its rows, and the answer is what the columns start from.
 
 An input may read registered datasets, references, and the tables of other transformations, and nothing else. What it reads is not worked out from the text of the SQL: the statement is made into a view inside a transaction that is then undone, and the database says what the view reads. A statement that reads anything else is refused with the list, and so is text that holds more than one statement, none of which is run. What the engine itself provides, such as its own functions and its catalog, is not recorded by the database as read and can be used.
 
-Registration records the definition and what its input reads in `transformation_registry` and creates the six objects, all in one transaction. It copies no rows: the table is empty until the transformation is refreshed. A definition has a revision number, which is 1 when it is registered and is to go up each time what produces its rows is changed, so that it can be told which definition produced the published data.
+Registration records the definition and what its input reads in `transformation_registry` and creates the five objects, all in one transaction. It copies no rows: the table is empty until the transformation is refreshed. A definition has a revision number, which is 1 when it is registered and is to go up each time what produces its rows is changed, so that it can be told which definition produced the published data.
 
 A definition can be checked before it is registered. Planning a registration makes every check that registering makes and creates nothing, and the plan can then be tried in a transaction that is undone, which shows what the database makes of each step. A definition that would make transformations read each other in a circle is refused there, and the transformations of the circle are named.
 
@@ -225,7 +227,6 @@ A definition can be checked before it is registered. Planning a registration mak
 | Create procedure | One statement that creates the table with the registered columns and the ID columns as its key. An ID column always has a value, and a text ID column holds at most 450 characters. |
 | Load procedure | The whole load, in the database and as one unit, as described below. |
 | Delete procedure | One statement that drops the table. |
-| Validation function | A function that returns one row, of `rule`, `message`, and `row_count`, for each rule the table breaks, and no rows when it breaks none. As generated it finds nothing wrong: it is where rules of a transformation's own are to go. |
 
 The load procedure reads the input view once, into a temporary table that has the registered columns, so that the rows that are checked are the rows that are loaded. It refuses the rows, and leaves the table as it was, when one of them has no value in a column that needs one, or when two of them have the same ID. It then changes the rows whose ID is already in the table and whose values differ, and adds the others. A row whose ID the input no longer returns stays: the strategy is a keyed upsert, so the table is not always exactly what the input returns now. The procedure says how many rows it read, added, and changed. Each engine writes the procedure in its own SQL, and both refuse in the same words. On PostgreSQL it uses a statement that says of each row whether it was added or changed, which PostgreSQL has from version 17 on.
 
@@ -233,15 +234,15 @@ The load procedure reads the input view once, into a temporary table that has th
 
 A registered transformation can be given another name and description, other SQL, and columns after the ones it has. A change to the SQL or the columns makes a new revision, and the SQL of every revision is kept. A change to the name or the description alone makes none. Like a registration, a change is checked and planned without anything being changed, and it is refused when transformations would then read each other in a circle.
 
-The ID cannot be changed. It is what the table is called, and what the transformations that read the table name. A column the transformation has cannot be changed, moved, or taken away, and neither can its ID columns: for that it is removed and registered again. The validation function is left as it is, since it may hold rules of the transformation's own.
+The ID cannot be changed. It is what the table is called, and what the transformations that read the table name. A column the transformation has cannot be changed, moved, or taken away, and neither can its ID columns: for that it is removed and registered again. When columns are added, the views of the transformation's validations are made again from their SQL, so that one that selects every column of the table returns the new ones too.
 
 The table keeps its rows through a change, with nothing in a column that was added. So a column that must have a value can only be added while the table holds no rows. What is recorded of the table goes on saying which revision produced its rows, and the first refresh after the change empties the table before it loads it, so that it then holds exactly what the new definition returns.
 
 ### Removing and comparing
 
-A transformation cannot be removed while another transformation, a view, or a foreign key reads its table. Removing one drops its six objects and its record and leaves what it read as it is. A dataset or a reference that an input reads cannot be removed either, on an engine that would let it go as well as on one that would not.
+A transformation cannot be removed while another transformation, a validation of another transformation, a view, or a foreign key reads its table. Removing one drops its five objects, its validations with their views, and its record, and leaves what it read as it is. A dataset or a reference that an input reads cannot be removed either, on an engine that would let it go as well as on one that would not.
 
-A registered transformation can be compared with the database, which says in words what no longer agrees: an object that is missing, an input view that returns other columns, reads something else, or is not the view the registered SQL defines, a table whose columns or key are not the registered ones, a procedure that is not the generated one, and a validation function that returns something else.
+A registered transformation can be compared with the database, which says in words what no longer agrees: an object that is missing, an input view that returns other columns, reads something else, or is not the view the registered SQL defines, a table whose columns or key are not the registered ones, and a procedure that is not the generated one. Its validations are not part of the comparison: one whose view is gone or no longer works says so when it is checked.
 
 ### The dependency graph
 
@@ -265,9 +266,9 @@ A refresh is recorded as a run, with one execution for each transformation it co
 
 The run is what was asked: what to refresh, whether to reload, by whom and why. Its executions are what came of it, one for each transformation, and each belongs to its run. A run is full, partial, or single. It is full when it covers every transformation there is: because everything was asked for, or because the several that were named, with what they read where that was asked, are all of them. It is single when it covers one transformation that was asked for by name, also when no other is registered, and partial when it covers several but not all. That is worked out from what the run records of what was asked and from how many transformations it covers, and is recorded nowhere by itself. A request to the API has to say either that everything is to be refreshed or which transformations are, so that one that names nothing refreshes nothing.
 
-A transformation is published in one transaction: its load procedure runs, its validation function is asked whether the table breaks a rule, and what the table holds now is recorded, with the execution as succeeded. So the rows and the record of them are there together or not at all.
+A transformation is published in one transaction: its load procedure runs, and what the table holds now is recorded, with the execution as succeeded. So the rows and the record of them are there together or not at all. Once its rows are published, its validations are checked against them, as described under Validations. What they find is recorded with the execution and stops nothing.
 
-When the load refuses its input, the database refuses a value, the validation function returns a rule that is broken, or a statement takes longer than it is given, the transaction is undone. The table holds what it held, the record of what it holds has not moved, and the execution is then recorded as failed, with the reason, in a write of its own. A transformation that no longer agrees with the database is not loaded at all: its execution fails and says what was found.
+When the load refuses its input, the database refuses a value, or a statement takes longer than it is given, the transaction is undone. The table holds what it held, the record of what it holds has not moved, and the execution is then recorded as failed, with the reason, in a write of its own. A transformation that no longer agrees with the database is not loaded at all: its execution fails and says what was found.
 
 A refresh can be asked to reload. Each table of the run is then emptied, in the same transaction, before it is loaded, so that it holds exactly what its input returns. That is how rows that left the input are removed, since a refresh by itself keeps them, and when a reload fails the rows that were there are there again.
 
@@ -284,6 +285,54 @@ One statement of a refresh is given an hour unless the caller says otherwise, wh
 A separate ingestion engine is not an initial requirement: a transformation reading a federated source can already materialize the result into a warehouse table. When ingestion is needed, its refresh operations should participate in the same execution graph and failure model.
 
 Source freshness should be reported as live access or as of the most recent successful copy, as applicable. Published transformation freshness is tracked separately. No stronger cross-source consistency or historical reproducibility guarantees are assumed at this stage.
+
+### Validations
+
+A validation is a check that a person writes on the rows of a transformation: one SELECT statement, in the engine's own SQL, that returns the rows that fail it. It passes when the statement returns no rows. For example, `sales_orders` could have:
+
+| Validation | SQL |
+| --- | --- |
+| 1: Paid is not more than the amount | `SELECT order_id, amount, paid FROM warehouse.sales_orders WHERE paid > amount` |
+| 2: Every order has a customer | `SELECT o.* FROM warehouse.sales_orders o LEFT JOIN warehouse.customers c ON c.customer_id = o.customer_id WHERE c.customer_id IS NULL` |
+
+Each validation is kept as a view in the `validation` schema, named after the transformation and the validation's number: `validation.sales_orders__r0001`. The `r` says that each row it returns is a row that fails. A transformation can have up to 1,000 validations at a time. A number is given once: a validation that is removed keeps its record and its number, and the next one gets a number of its own, up to 9999.
+
+A validation reads the table of its transformation and returns that table's ID columns, so that each row that fails can be told from the others. Whatever else it returns is shown with the row. Beside the table it may read what an input may read: registered datasets, references, and the tables of other transformations. Before it is saved, the database is asked what the SQL returns and what it reads, as it is of an input.
+
+A validation is an error unless it is said to be a warning. Checking a validation counts the rows its view returns: it passed when there are none and failed when there are some. One whose rows could not be counted, because the database refused the statement or it took more than five minutes, is recorded as broken, with the reason, and counts as not passing. Taken together, the validations of a transformation give it a status:
+
+| Status | When |
+| --- | --- |
+| Healthy | Every validation passed. |
+| Warnings | A warning did not pass, and no error is known not to. |
+| Invalid | An error did not pass. |
+
+A transformation without validations has no status, and neither has one where nothing is known to fail while a validation has yet to be checked.
+
+A refresh checks the validations of each transformation once it has published its rows, one after another, and records with the execution how many there were and how many warnings and errors did not pass. A validation that fails stops nothing: the rows stay published, the execution stays succeeded, and the transformations that read the table are refreshed. A check can also be asked for by itself, though not while a refresh runs, and adding or changing a validation does not check it. Every check is kept, with what it found and the execution it followed.
+
+A run that is cancelled while it checks validations has published the rows of that transformation, and they stay published. The checks that were made stay, the rest are not made, and the execution then says nothing of how its validations went. The transformations whose turn had not come are cancelled. When there were none left, the run is recorded as succeeded, since it published everything it was to publish.
+
+What a check found holds for the rows as they were. It no longer holds once the SQL of the validation is changed, or once the rows of its transformation are published again, and from then until it is checked again the validation counts as not checked. A validation that also reads the table of another transformation is not checked again when that other table is refreshed.
+
+A validation can be compared with the database, like a transformation: it says in words when its view is missing, no longer reads the transformation's table, reads something a validation cannot read, or no longer returns the ID columns. Saving a validation again makes its view again.
+
+The API has the validations of a transformation under `/api/transformations/{id}/validations`:
+
+| Request | What it does |
+| --- | --- |
+| `GET` | Lists the validations, each with the check that holds for it, and how they stand taken together. `?removed=true` lists the removed ones as well. |
+| `POST /inspect`, `POST /inspect/rows` | Says what SQL returns and reads and whether it can be a validation, and runs it for the first rows that fail now, without saving anything. |
+| `POST` | Adds a validation, which gets the next number. `?preview=true` shows what that would do. |
+| `GET /{number}` | Reads a validation: its definition, what its view returns and reads, how it stands, and what no longer agrees with the database. |
+| `PUT /{number}`, `DELETE /{number}` | Changes or removes a validation. `?preview=true` shows what that would do. |
+| `POST /{number}/check`, `POST /check` | Checks one validation, or all of them, now, and answers with what was found. |
+| `GET /{number}/rows` | Reads a page of the rows that fail now, sorted and filtered as the rows of a transformation are. |
+| `GET /{number}/checks` | Reads a page of the checks that were made, the newest first. |
+
+A transformation says how its validations stand at `GET /api/transformations` and `GET /api/transformations/{id}`. An execution of a refresh run says how they went when it had published the rows, and `GET /api/transformations/{id}/executions/{executionId}/validations` lists what was found of each of them then.
+
+Validations are implemented in the core, on both engines, and in the API. The page for them is to come. Validations of a transformation as a whole, such as that it has rows at all, and validations of datasets and references, are planned: a validation is recorded by the kind and the ID of what it checks, so they need no change to the record.
 
 ## Business ontology and semantic mappings
 
@@ -355,13 +404,19 @@ The integration tests use Docker-hosted database instances.
 
 ## Current status and roadmap
 
-The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift. Connections to other PostgreSQL servers can be made, tried, changed, and dropped on the same page, with the password kept by the database. A source can be made for a database on such a connection, its tables and views discovered, and each registered as a dataset whose view reads the other server through a foreign table. The page of a dataset opens on its definition: its columns as they were registered, and the constraints and indexes of the table that supplies its rows, read where that table is as they are now, with a foreign key leading to the table it refers to. The rows of any dataset can be looked at on its page, a page at a time, sorted, and filtered by its columns as the rows of a reference are, as its view returns them. The page shows connections, sources, and datasets as one tree, as a database client does. Beside what is registered it shows, in grey, the databases of a connection's server that are no source yet and the tables and views of a source that are no dataset yet, and each can be registered from there. A table or view that is not registered can be looked at first: its columns, its constraints and indexes, and its rows, a page at a time, with nothing kept in the database. Several can be registered at once, each under its name in lower case with every column that can be used, and either all of them are registered or none is.
+The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift. Connections to other PostgreSQL servers can be made, tried, changed, and dropped on the same page, with the password kept by the database. A source can be made for a database on such a connection, its tables and views discovered, and each registered as a dataset whose view reads the other server through a foreign table. The page of a dataset opens on its definition: its columns as they were registered, and the constraints and indexes of the table that supplies its rows, read where that table is as they are now, with a foreign key leading to the table it refers to. Each of the three can be folded away under its heading. The rows of any dataset can be looked at on its page, a page at a time, sorted, and filtered by its columns as the rows of a reference are, as its view returns them. The page shows connections, sources, and datasets as one tree, as a database client does. Beside what is registered it shows, in grey, the databases of a connection's server that are no source yet and the tables and views of a source that are no dataset yet, and each can be registered from there. A table or view that is not registered can be looked at first: its columns, its constraints and indexes, and its rows, a page at a time, with nothing kept in the database. Several can be registered at once, each under its name in lower case with every column that can be used, and either all of them are registered or none is.
+
+The page of a reference opens on its definition, in the three parts the definition of a dataset has, each of which folds away: its columns, which are added, changed, and dropped there, the constraints on its rows, and the indexes of its table. An index is ordered by one or more columns, each ascending or descending, and can be unique, which keeps two rows from holding the same values in those columns, with null counting as a value. AbcDw names an index itself, from the reference's ID and a number, and the page does not show the name: an index is told by what it is ordered by, also where a change is refused because of one. A column of text needs a max length of at most 450 before an index can be ordered by it, and a column of JSON or binary values cannot be part of one, so that no engine has to cut a column down to index it. A column that an index uses can be renamed, and a text one given a larger max length, and is otherwise left as it is until the index is dropped. The history of a reference is not indexed this way, and adding or dropping an index is not part of it. The API gives the indexes with the reference, adds one at `POST /api/references/{id}/indexes`, and drops one at `DELETE /api/references/{id}/indexes/{name}`, each with `?preview=true`.
+
+The constraints of a reference are its primary key, which it has from the start and keeps, and its foreign keys, which are added and dropped there. A foreign key refers to the primary key of another reference, all of it, with one column for each column of that key, and to nothing else: not to the reference itself, to a unique index, or to a table that is not a reference's. A row must then match a row of the other reference or hold no value in those columns, and a row that others refer to cannot be removed or given another key: nothing is removed along with it. A column refers to a key column of the same kind and size, and is not given that size on the way: text of any length is refused until the column has the max length of the key column. A foreign key cannot be added while rows already refer to rows that are not there. Like an index it is named by AbcDw, from the reference's ID and a number, and the page tells it by which columns refer to which reference, also where a row, a change to a column, or dropping a reference is refused because of one. The columns on both sides can be renamed, and are otherwise left as they are until the foreign key is dropped, and a reference that another refers to cannot be dropped until then either. The history of a reference has no foreign keys, so it keeps what a row once referred to. The API gives the foreign keys with the reference, adds one at `POST /api/references/{id}/foreign-keys`, and drops one at `DELETE /api/references/{id}/foreign-keys/{name}`, each with `?preview=true`.
 
 Many rows can be brought into a reference in one go, on its page and through the API. On the Rows tab, beside the button that adds one row, Paste rows opens a grid to type several rows into, or to paste the cells of a spreadsheet into from the cell they start at, and Import file takes a CSV file and shows its first rows as they were read. Either way the rows are checked first, which changes nothing and says how many of them would be added, changed, and left as they are, and how many rows would be removed, or what is wrong with which row of the grid or line of the file. Only rows that came through the check can be imported. The API takes the text of a file or rows of cells at `POST /api/references/{id}/rows/import`, and `?preview=true` is the check. An import adds every row given and refuses one whose key is there, or changes the rows whose key is there where their values differ, or does that and removes the rows that are not given, so that the reference holds what was given and nothing else. It is made as one unit: when anything is wrong with a row nothing is imported, and what is wrong is said for each line it is wrong on, so a file can be put right in one go. A row the reference already holds with the same values is left alone and nothing is recorded for it, so a file can be brought in again after a few of its lines were changed, and the history then shows those lines only. The delimiter of a file is found from its first line or said, and so can the quote be and whether the first line names the columns. One import takes up to 100,000 rows.
 
 A value is written in one way wherever it is typed, in a file, in a row, or in a filter: a date as `2026-03-31`, a date and time as `2026-03-31T13:45:00`, a number with a point before its decimals. Anything else is refused with the reason, so a day and a month are never taken for each other and a comma is never read as a decimal point.
 
-Transformations can be registered, changed, and removed through the UI and the API, on both engines: a definition is checked against what the database says its SQL returns and reads, its six objects are generated, and a registered transformation can be compared with the database. What the transformations read is held as a graph, which gives the order to refresh them in and what a change would reach. Transformations can be refreshed one at a time, with what they read, or all together, also by emptying each table first: the rows of each are published in one transaction, one that fails leaves its table and the record of what it holds as they were and is skipped by the ones that read it, only one run runs at a time, and each run is kept with what it did.
+Transformations can be registered, changed, and removed through the UI and the API, on both engines: a definition is checked against what the database says its SQL returns and reads, its five objects are generated, and a registered transformation can be compared with the database. What the transformations read is held as a graph, which gives the order to refresh them in and what a change would reach. Transformations can be refreshed one at a time, with what they read, or all together, also by emptying each table first: the rows of each are published in one transaction, one that fails leaves its table and the record of what it holds as they were and is skipped by the ones that read it, only one run runs at a time, and each run is kept with what it did.
+
+Validations of a transformation are implemented in the core, on both engines, and in the API: checks that a person writes in SQL on the rows of a transformation, each kept as a view that returns the rows that fail it, as an error or a warning. A refresh checks them once it has published the rows and records how they went, and nothing they find stops it. The UI does not show them yet.
 
 Every view of the web application has an address of its own, and the browser's tab says what the address opens: what is open, then the feature it belongs to, then the application, such as `sales · Rows · Data Transformation · AbcDw`. So tabs, the browser's history, and bookmarks tell the views apart.
 

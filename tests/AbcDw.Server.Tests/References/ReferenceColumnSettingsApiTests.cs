@@ -298,7 +298,7 @@ public sealed class ReferenceColumnSettingsApiTests(ApiFixture api) : ApiTests(a
         var problem = await ReadAsync(removed, HttpStatusCode.Conflict);
         Assert.Equal(
             $"Cannot remove rows of reference.{id} because rows of {cities.Schema}.{cities.Name} " +
-            $"refer to them (foreign key '{foreignKey}').",
+            "refer to them through country.",
             problem["detail"]!.GetValue<string>());
         await AssertProblemAsync(renamed, HttpStatusCode.Conflict, "refer to them");
         Assert.Equal(new[] { "NO", "SE" }, Column(await GetAsync(path), "code"));

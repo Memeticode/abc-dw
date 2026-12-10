@@ -43,10 +43,71 @@ export interface NewColumn {
   scale?: number | null
 }
 
+/** One of the columns an index is ordered by. */
+export interface IndexColumn {
+  name: string
+  /** Whether the index runs from the largest value to the smallest in this column. */
+  isDescending: boolean
+}
+
+/** An index of a reference's table, beyond the one that keeps its key. */
+export interface ReferenceIndex {
+  /**
+   * The name the index has in the database, which AbcDw gave it. It says nothing of the
+   * index and is shown nowhere: it is what the index is dropped by.
+   */
+  name: string
+  /** What the index is ordered by, most significant first. */
+  columns: IndexColumn[]
+  /** Whether no two rows may hold the same values in those columns. Null counts as a value. */
+  isUnique: boolean
+  /** The columns kept in the index without being part of its order. One that was added here has none. */
+  includedColumns: string[]
+}
+
+/** An index a reference is to be given. AbcDw names it. */
+export interface NewIndex {
+  columns: IndexColumn[]
+  isUnique: boolean
+}
+
+/** A foreign key of a reference's table: columns of its own that refer to the rows of another table. */
+export interface ReferenceForeignKey {
+  /**
+   * The name the foreign key has in the database, which AbcDw gave it. It says nothing of
+   * the foreign key and is shown nowhere: it is what the foreign key is dropped by.
+   */
+  name: string
+  /** The columns of the reference that refer to the other table. */
+  columns: string[]
+  /**
+   * The ID of the reference referred to. Null for a foreign key that was made by other
+   * means and refers to a table that is not a reference's.
+   */
+  referencedReference: string | null
+  /** The table referred to, as its schema and its name with a dot between them. */
+  referencedTable: string
+  /** The column of the other table that each of the columns refers to, in the same order. */
+  referencedColumns: string[]
+  /** Whether removing a row that is referred to removes the rows that refer to it. One that was added here does not. */
+  cascadesDeletes: boolean
+}
+
+/** A foreign key a reference is to be given: its columns, and the key columns of another reference they refer to. AbcDw names it. */
+export interface NewForeignKey {
+  columns: string[]
+  referencedReference: string
+  referencedColumns: string[]
+}
+
 export interface Reference {
   id: string
   columns: Column[]
   keyColumns: string[]
+  /** The indexes of its table beyond the one that keeps its key, in the order they were given to it. */
+  indexes: ReferenceIndex[]
+  /** The foreign keys of its table, in the order they were given to it. */
+  foreignKeys: ReferenceForeignKey[]
 }
 
 export interface ReferenceSummary {
@@ -233,6 +294,37 @@ export const previewColumnChange = (id: string, change: ColumnChange) =>
 
 export const changeColumns = (id: string, change: ColumnChange) =>
   api.post<Reference>(`${pathOf(id)}/columns`, change)
+
+const indexPathOf = (id: string, index: ReferenceIndex) => `${pathOf(id)}/indexes/${encodeURIComponent(index.name)}`
+
+export const previewAddIndex = (id: string, index: NewIndex) =>
+  api.post<Preview>(`${pathOf(id)}/indexes?preview=true`, index)
+
+/** Gives the reference an index, and answers with the reference as it is afterwards. */
+export const addIndex = (id: string, index: NewIndex) => api.post<Reference>(`${pathOf(id)}/indexes`, index)
+
+export const previewDropIndex = (id: string, index: ReferenceIndex) =>
+  api.delete<Preview>(`${indexPathOf(id, index)}?preview=true`)
+
+/** Takes an index away from the reference, and answers with the reference as it is afterwards. */
+export const dropIndex = (id: string, index: ReferenceIndex) => api.delete<Reference>(indexPathOf(id, index))
+
+const foreignKeyPathOf = (id: string, foreignKey: ReferenceForeignKey) =>
+  `${pathOf(id)}/foreign-keys/${encodeURIComponent(foreignKey.name)}`
+
+export const previewAddForeignKey = (id: string, foreignKey: NewForeignKey) =>
+  api.post<Preview>(`${pathOf(id)}/foreign-keys?preview=true`, foreignKey)
+
+/** Gives the reference a foreign key, and answers with the reference as it is afterwards. */
+export const addForeignKey = (id: string, foreignKey: NewForeignKey) =>
+  api.post<Reference>(`${pathOf(id)}/foreign-keys`, foreignKey)
+
+export const previewDropForeignKey = (id: string, foreignKey: ReferenceForeignKey) =>
+  api.delete<Preview>(`${foreignKeyPathOf(id, foreignKey)}?preview=true`)
+
+/** Takes a foreign key away from the reference, and answers with the reference as it is afterwards. */
+export const dropForeignKey = (id: string, foreignKey: ReferenceForeignKey) =>
+  api.delete<Reference>(foreignKeyPathOf(id, foreignKey))
 
 /**
  * A request for a page of rows as the query of an address: `limit`, `offset`, `sort`, and a

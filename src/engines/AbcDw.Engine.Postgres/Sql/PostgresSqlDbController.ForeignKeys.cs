@@ -1,4 +1,6 @@
 
+using Npgsql;
+
 namespace AbcDw.Engine.Postgres;
 
 // Foreign keys.
@@ -59,6 +61,9 @@ public sealed partial class PostgresSqlDbController
             .OrderBy(foreignKey => foreignKey.Name, StringComparer.Ordinal)
             .ToList();
     }
+
+    protected override bool IsMissingRowInNewForeignKey(Exception exception) =>
+        IsError(exception, PostgresErrorCodes.ForeignKeyViolation);
 
     // PostgreSQL only wants a constraint's name to be new to its table. The rest of the schema
     // is checked so that it refuses the names SQL Server refuses.

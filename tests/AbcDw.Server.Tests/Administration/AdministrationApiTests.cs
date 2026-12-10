@@ -10,8 +10,8 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 {
     private static readonly string[] Schemas =
     [
-        "transform", "warehouse", "reference", "ontology", "mapping", "data_source_registry",
-        "transformation_registry",
+        "transform", "warehouse", "reference", "validation", "ontology", "mapping", "data_source_registry",
+        "transformation_registry", "validation_registry",
     ];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of data sources.</summary>
@@ -26,11 +26,15 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
     ];
 
+    /// <summary>The tables of its own that AbcDw keeps in the registry of validations.</summary>
+    private static readonly string[] ValidationTables = ["validation", "validation_result", "validation_check"];
+
     /// <summary>Every table of its own that AbcDw keeps, as <c>schema.name</c>, in the order they are created.</summary>
     private static readonly string[] Tables =
     [
         .. SourceTables.Select(table => $"data_source_registry.{table}"),
         .. TransformationTables.Select(table => $"transformation_registry.{table}"),
+        .. ValidationTables.Select(table => $"validation_registry.{table}"),
     ];
 
     private static async Task<JsonNode> GetAsync(HttpClient client, string path) =>
@@ -71,14 +75,15 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         var schemas = database["schemas"]!.AsArray();
         Assert.Equal(Schemas, schemas.Select(schema => schema!["name"]!.GetValue<string>()));
         Assert.Equal(
-            ["Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog", "Catalog"],
+            ["Warehouse", "Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog", "Catalog", "Catalog"],
             schemas.Select(schema => schema!["group"]!.GetValue<string>()));
         Assert.All(schemas, schema => Assert.False(string.IsNullOrWhiteSpace(schema!["holds"]!.GetValue<string>())));
 
-        // Only the two registries have tables of AbcDw's own so far.
-        Assert.Equal(SourceTables, Texts(schemas[5]!["tables"]));
-        Assert.Equal(TransformationTables, Texts(schemas[6]!["tables"]));
-        Assert.All(schemas.Take(5), schema => Assert.Empty(schema!["tables"]!.AsArray()));
+        // Only the three registries have tables of AbcDw's own so far.
+        Assert.Equal(SourceTables, Texts(schemas[6]!["tables"]));
+        Assert.Equal(TransformationTables, Texts(schemas[7]!["tables"]));
+        Assert.Equal(ValidationTables, Texts(schemas[8]!["tables"]));
+        Assert.All(schemas.Take(6), schema => Assert.Empty(schema!["tables"]!.AsArray()));
     }
 
     [Fact]
@@ -133,7 +138,11 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         await using var own = await StartApiOverNewDatabaseAsync();
         await own.Sql.ExecuteAsync(new CreateSchemaCommand("warehouse"));
         await own.Sql.ExecuteAsync(new CreateSchemaCommand("mapping"));
-        string[] missing = ["transform", "reference", "ontology", "data_source_registry", "transformation_registry"];
+        string[] missing =
+        [
+            "transform", "reference", "validation", "ontology", "data_source_registry", "transformation_registry",
+            "validation_registry",
+        ];
 
         var preview = await PostAsync(own.Client, "/api/administration/database/setup?preview=true");
 

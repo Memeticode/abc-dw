@@ -198,9 +198,10 @@ public sealed class ReferenceApiTests(ApiFixture api) : ApiTests(api)
     public async Task ReferenceThatAForeignKeyRefersToCannotBeDropped()
     {
         var id = await CreateCountriesAsync();
+        var orders = new SqlObjectName("warehouse", Unique("orders"));
         await Api.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
         {
-            Name = new SqlObjectName("warehouse", Unique("orders")),
+            Name = orders,
             Columns = [new SqlColumn { Name = new("country"), DataKind = SqlDataKind.String }],
             ForeignKeys =
             [
@@ -214,11 +215,13 @@ public sealed class ReferenceApiTests(ApiFixture api) : ApiTests(api)
             ],
         }));
 
-        var preview = await ReadAsync(await Client.DeleteAsync($"/api/references/{id}?preview=true"), HttpStatusCode.OK);
-        Assert.False(preview["wouldSucceed"]!.GetValue<bool>());
-        Assert.False(string.IsNullOrWhiteSpace(preview["failureReason"]!.GetValue<string>()));
-
-        await AssertProblemAsync(await Client.DeleteAsync($"/api/references/{id}"), HttpStatusCode.Conflict);
+        // Said by what refers to it and through which column, before the database is asked to drop anything.
+        var reason =
+            $"Reference '{id}' cannot be dropped because table {orders.Schema}.{orders.Name} (through country) refers " +
+            "to it. Drop that foreign key first.";
+        await AssertProblemAsync(
+            await Client.DeleteAsync($"/api/references/{id}?preview=true"), HttpStatusCode.Conflict, reason);
+        await AssertProblemAsync(await Client.DeleteAsync($"/api/references/{id}"), HttpStatusCode.Conflict, reason);
         Assert.Equal(id, (await GetAsync($"/api/references/{id}"))["id"]!.GetValue<string>());
     }
 

@@ -311,7 +311,8 @@ public sealed class SqlColumnChangeRulesTests
 
         var error = Refused("supplier", As("supplier", maxLength: 10));
         Assert.Equal(
-            "Column 'supplier' of warehouse.products cannot change its kind or size because foreign key 'fk_supplier' uses it.",
+            "Column 'supplier' of warehouse.products cannot change its kind or size because it is part of a " +
+            "foreign key that refers to warehouse.suppliers.",
             error.Message);
     }
 
@@ -334,8 +335,8 @@ public sealed class SqlColumnChangeRulesTests
 
         var error = Refused("sku", As("sku", maxLength: 12), referencing);
         Assert.Equal(
-            "Column 'sku' of warehouse.products cannot change its kind or size because foreign key 'fk_product' " +
-            "of warehouse.orders refers to it.",
+            "Column 'sku' of warehouse.products cannot change its kind or size because a foreign key of " +
+            "warehouse.orders refers to it.",
             error.Message);
     }
 
@@ -367,11 +368,12 @@ public sealed class SqlColumnChangeRulesTests
         Refused("label", Same("label", allowsNull: false));
         var included = Refused("shelf", As("shelf", SqlDataKind.Int64));
         Refused("shelf", Same("shelf", allowsNull: false));
+        // The index is told by what it is ordered by, also for a column it only carries along.
         Assert.Equal(
-            "Column 'label' of warehouse.products is part of index 'ix_label', so it can only be renamed or given a larger max length.",
+            "Column 'label' of warehouse.products is part of the index ordered by label, so it can only be renamed or given a larger max length.",
             shorter.Message);
         Assert.Equal(
-            "Column 'shelf' of warehouse.products is part of index 'ix_label', so it can only be renamed.",
+            "Column 'shelf' of warehouse.products is part of the index ordered by label, so it can only be renamed.",
             included.Message);
     }
 

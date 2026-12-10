@@ -218,8 +218,13 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
             ],
         }));
 
-        await Assert.ThrowsAsync<SqlBatchException>(() => References.DropAsync(countries.Id));
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => References.DropAsync(countries.Id));
 
+        // Said by what refers to it and through which column. The foreign key is not named.
+        Assert.Equal(
+            $"Reference '{countries.Id}' cannot be dropped because table {orders.Schema}.{orders.Name} (through country) " +
+            "refers to it. Drop that foreign key first.",
+            refusal.Message);
         Assert.NotNull(await References.GetAsync(countries.Id));
         Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(countries.AuditTable, SqlObjectKind.Table)));
     }

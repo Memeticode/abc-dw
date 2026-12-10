@@ -73,17 +73,16 @@ public sealed class DataTransformationTests
         Assert.Throws<ArgumentException>(() => DataTransformation.CheckId(new string('a', 109)));
     }
 
-    // Where a table and a function of one schema cannot have the same name, the table of a
-    // transformation called fn_validate_orders would be in the way of the validation function
-    // of one called orders.
-    [Fact]
-    public void AnIdCannotStartWithWhatTheNameOfAValidationFunctionStartsWith()
+    // The names made from an ID are told apart by the schema they are in and by what they start
+    // or end with, so an ID that looks like one of those names is an ID like any other.
+    [Theory]
+    [InlineData("v_input_orders")]
+    [InlineData("up_load_orders")]
+    [InlineData("fn_validate_orders")]
+    [InlineData("orders__r0001")]
+    public void AnIdCanLookLikeANameThatIsMadeFromAnId(string id)
     {
-        var refusal = Assert.Throws<ArgumentException>(() => DataTransformation.CheckId("fn_validate_orders"));
-
-        Assert.Contains("cannot start with 'fn_validate_'", refusal.Message);
-        DataTransformation.CheckId("fn_validated");
-        DataTransformation.CheckId("orders_fn_validate_");
+        DataTransformation.CheckId(id);
     }
 
     // What describes it

@@ -13,10 +13,12 @@ public sealed class AbcDwDatabaseTests
     [Fact]
     public void TheSchemasAreTheOnesTheReadmeGivesEachGroup()
     {
-        Assert.Equal(["transform", "warehouse", "reference"], Names(AbcDwSchemaGroup.Warehouse));
+        Assert.Equal(["transform", "warehouse", "reference", "validation"], Names(AbcDwSchemaGroup.Warehouse));
         Assert.Equal(
-            ["ontology", "mapping", "data_source_registry", "transformation_registry"], Names(AbcDwSchemaGroup.Catalog));
+            ["ontology", "mapping", "data_source_registry", "transformation_registry", "validation_registry"],
+            Names(AbcDwSchemaGroup.Catalog));
         Assert.Contains(ReferenceData.Schema, Names(AbcDwSchemaGroup.Warehouse));
+        Assert.Contains(DataValidationView.Schema, Names(AbcDwSchemaGroup.Warehouse));
     }
 
     [Fact]
@@ -67,7 +69,7 @@ public sealed class AbcDwDatabaseTests
         .MaxLength ?? throw new InvalidOperationException($"Column {table}.{column} has no length.");
 
     [Fact]
-    public void TheTablesOfItsOwnAreThoseOfTheTwoRegistries()
+    public void TheTablesOfItsOwnAreThoseOfTheThreeRegistries()
     {
         Assert.Equal(
             [
@@ -85,6 +87,9 @@ public sealed class AbcDwDatabaseTests
                 "transformation_registry.refresh_execution",
                 "transformation_registry.transformation_publication",
                 "transformation_registry.refresh_cancel_request",
+                "validation_registry.validation",
+                "validation_registry.validation_result",
+                "validation_registry.validation_check",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -148,6 +153,49 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(SqlContext.MaxCommentLength, MaxLength("refresh_run", "comment"));
         Assert.Equal(DataTransformation.MaxIdLength, MaxLength("refresh_execution", "transformation_id"));
         Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation_publication", "transformation_id"));
+        foreach (var table in new[] { "validation", "validation_result", "validation_check" })
+        {
+            Assert.Equal(DataValidationSubject.MaxIdLength, MaxLength(table, "subject_id"));
+        }
+
+        Assert.Equal(DataValidation.MaxNameLength, MaxLength("validation", "name"));
+        Assert.Equal(DataValidation.MaxDescriptionLength, MaxLength("validation", "description"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation", "created_by"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation", "changed_by"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation", "removed_by"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation_check", "checked_by"));
+    }
+
+    // A validation is as long as its author makes it, and so is what the database says of one that could not be checked.
+    [Fact]
+    public void TheSqlOfAValidationAndTheReasonOfACheckHaveNoMaxLength()
+    {
+        SqlColumn Column(string table, string column) => AbcDwDatabase.OwnTables
+            .Single(each => each.Name.Name == table)
+            .Columns.Single(each => each.Name.Name == column);
+
+        Assert.Null(Column("validation", "sql").MaxLength);
+        Assert.False(Column("validation", "sql").IsNullable);
+        Assert.Null(Column("validation_check", "reason").MaxLength);
+        Assert.Null(Column("validation_result", "reason").MaxLength);
+    }
+
+    // The same check is recorded twice: among all of them, and as the one that holds now.
+    [Fact]
+    public void TheTwoTablesOfChecksHaveTheSameColumns()
+    {
+        string[] Columns(string table) => AbcDwDatabase.OwnTables
+            .Single(each => each.Name.Name == table)
+            .Columns.Select(column => $"{column.Name.Name} {column.DataKind} {column.MaxLength} {column.IsNullable}")
+            .ToArray();
+
+        Assert.Equal(Columns("validation_check"), Columns("validation_result"));
+        Assert.Equal(
+            ["subject_kind", "subject_id", "number"],
+            AbcDwDatabase.OwnTables.Single(table => table.Name.Name == "validation_result").KeyColumns.Select(key => key.Name));
+        Assert.Equal(
+            ["check_id"],
+            AbcDwDatabase.OwnTables.Single(table => table.Name.Name == "validation_check").KeyColumns.Select(key => key.Name));
     }
 
     // Why a refresh failed is told in the words of whatever failed, however many they are.

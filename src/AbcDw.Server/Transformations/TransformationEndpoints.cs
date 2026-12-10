@@ -7,12 +7,12 @@ namespace AbcDw.Server;
 /// <summary>The endpoints for transformations and for refreshing them.</summary>
 /// <remarks>
 /// <list type="table">
-/// <item><term>GET /transformations</term><description>Lists the transformations, each with what its table holds and its latest execution.</description></item>
+/// <item><term>GET /transformations</term><description>Lists the transformations, each with what its table holds, its latest execution, and how its validations stand.</description></item>
 /// <item><term>POST /transformations/inspect</term><description>Says what a SELECT statement returns and reads, without registering anything.</description></item>
 /// <item><term>POST /transformations/inspect/rows</term><description>Runs such a statement and answers with the first rows it returns, <c>limit</c> of them (50 unless given), and how many it returns in all.</description></item>
 /// <item><term>GET /transformations/inspect/readable</term><description>Lists everything such a statement may read, each with its columns: what is offered while SQL is written.</description></item>
 /// <item><term>POST /transformations</term><description>Registers a transformation. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>GET /transformations/{id}</term><description>Reads a transformation: its definition, what it reads, what reads it, how it stands, and what no longer agrees with the database.</description></item>
+/// <item><term>GET /transformations/{id}</term><description>Reads a transformation: its definition, what it reads, what reads it, how it stands, how its validations stand, and what no longer agrees with the database.</description></item>
 /// <item><term>PUT /transformations/{id}</term><description>Changes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /transformations/{id}/graph</term><description>Reads the chains a transformation is part of: everything it is built on, every transformation built on it, and which reads which.</description></item>
@@ -25,6 +25,10 @@ namespace AbcDw.Server;
 /// <item><term>GET /refreshes/{id}</term><description>Reads a run as it stands.</description></item>
 /// <item><term>POST /refreshes/{id}/cancel</term><description>Asks for a run to be cancelled, whichever process runs it, and answers 202 with the run.</description></item>
 /// </list>
+/// <para>
+/// The validations of a transformation have endpoints of their own, which
+/// <see cref="ValidationEndpoints"/> lists.
+/// </para>
 /// <para>
 /// Who registered, changed, or refreshed is the user of the request as the server knows it,
 /// never something the request says. A refresh that cannot start, because another is going
@@ -68,7 +72,12 @@ internal static class TransformationEndpoints
         var context = ApiUser.Context(http);
         var refreshes = new DataRefreshController(sql);
         var list = new List<TransformationSummaryDto>();
-        foreach (var each in await new DataTransformationController(sql).ListAsync(context, cancellationToken))
+        var transformations = await new DataTransformationController(sql).ListAsync(context, cancellationToken);
+
+        // How the validations of all of them stand is read once, and one without any is not among them.
+        var validations = await new DataValidationController(sql).GetSummariesAsync(
+            DataValidationSubjectKind.Transformation, context, cancellationToken);
+        foreach (var each in transformations)
         {
             var state = await refreshes.GetStateAsync(each.Id, context, cancellationToken);
             list.Add(new TransformationSummaryDto(
@@ -77,7 +86,8 @@ internal static class TransformationEndpoints
                 each.Description,
                 each.Revision,
                 PublicationDto.From(state.Publication),
-                RefreshExecutionDto.From(state.LatestExecution)));
+                RefreshExecutionDto.From(state.LatestExecution),
+                ValidationSummaryDto.From(validations.GetValueOrDefault(each.Id, DataValidationSummary.None))));
         }
 
         return Results.Ok(list);
@@ -254,6 +264,8 @@ internal static class TransformationEndpoints
             graph.Contains(id) ? graph.GetDownstream(id) : [],
             PublicationDto.From(state.Publication),
             RefreshExecutionDto.From(state.LatestExecution),
+            ValidationSummaryDto.From(await new DataValidationController(sql).GetSummaryAsync(
+                DataValidationSubject.Transformation(id), context, cancellationToken)),
             await transformations.GetProblemsAsync(id, context, cancellationToken));
     }
 

@@ -167,11 +167,20 @@ public sealed record TransformationRequest(
     };
 }
 
-/// <summary>One entry in the list of transformations, with how it stands.</summary>
+/// <summary>One entry in the list of transformations, with how it stands and how its validations do.</summary>
 public sealed record TransformationSummaryDto(
-    string Id, string? Name, string? Description, int Revision, PublicationDto? Publication, RefreshExecutionDto? LatestExecution);
+    string Id,
+    string? Name,
+    string? Description,
+    int Revision,
+    PublicationDto? Publication,
+    RefreshExecutionDto? LatestExecution,
+    ValidationSummaryDto Validations);
 
-/// <summary>A registered transformation: its definition, what it reads and what reads it, how it stands, and what no longer agrees with the database.</summary>
+/// <summary>
+/// A registered transformation: its definition, what it reads and what reads it, how it
+/// stands, how its validations stand, and what no longer agrees with the database.
+/// </summary>
 public sealed record TransformationDto(
     string Id,
     string? Name,
@@ -185,6 +194,7 @@ public sealed record TransformationDto(
     IReadOnlyList<string> ReadBy,
     PublicationDto? Publication,
     RefreshExecutionDto? LatestExecution,
+    ValidationSummaryDto Validations,
     IReadOnlyList<string> Problems);
 
 /// <summary>What the table of a transformation holds: the outcome of the last refresh of it that succeeded.</summary>
@@ -241,7 +251,9 @@ public sealed record RefreshRunDto(
 /// <summary>
 /// What one transformation did in a refresh run. The rows its table held before and after
 /// are there for an execution that got as far as counting them, and whether the table was
-/// emptied first for one that published.
+/// emptied first for one that published. How its validations went is there once every one of
+/// them has been checked against what it published: how many there were, how many warnings
+/// and errors did not pass, and what that comes to.
 /// </summary>
 public sealed record RefreshExecutionDto(
     Guid Id,
@@ -260,7 +272,11 @@ public sealed record RefreshExecutionDto(
     long? RowsChanged,
     long? RowsBefore,
     long? RowsAfter,
-    bool? Reloaded)
+    bool? Reloaded,
+    int? Validations,
+    int? ValidationWarnings,
+    int? ValidationErrors,
+    DataValidationStatus? ValidationStatus)
 {
     public static RefreshExecutionDto? From(DataRefreshExecution? execution) => execution is null
         ? null
@@ -281,8 +297,12 @@ public sealed record RefreshExecutionDto(
             execution.RowsChanged,
             execution.RowsBefore,
             execution.RowsAfter,
-            execution.Reloaded);
+            execution.Reloaded,
+            execution.Validations,
+            execution.ValidationWarnings,
+            execution.ValidationErrors,
+            execution.ValidationStatus);
 }
 
-/// <summary>One page of runs or executions, the newest first.</summary>
+/// <summary>One page of runs, of executions, or of the checks of a validation, the newest first.</summary>
 public sealed record RefreshPageDto<T>(IReadOnlyList<T> Items, long TotalCount);

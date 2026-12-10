@@ -70,8 +70,15 @@ public abstract class IndexCommandContractTests(SqlEngineFixture engine) : SqlCo
         await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [1L, "Ada"], [2L, "Ada"]);
         var index = new SqlIndex { Name = Unique("ux"), KeyColumns = [new SqlSort(new("customer"))], IsUnique = true };
 
-        await Assert.ThrowsAnyAsync<DbException>(() => Controller.ExecuteAsync(new CreateIndexCommand(orders, index)));
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateIndexCommand(orders, index)));
 
+        // Every engine says it in the same words, and by the columns, not by the index's name.
+        Assert.Equal(
+            $"Cannot create a unique index on {orders.Schema}.{orders.Name} ordered by customer because some of its " +
+            "rows have the same customer as another row.",
+            refusal.Message);
+        Assert.IsAssignableFrom<DbException>(refusal.InnerException);
         Assert.Null(await Controller.QueryAsync(new GetIndexQuery(orders, index.Name)));
         // Nothing else about the table changed either: a third Ada is still accepted.
         await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [3L, "Ada"]);
@@ -265,12 +272,14 @@ public abstract class IndexCommandContractTests(SqlEngineFixture engine) : SqlCo
         ]));
 
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
+        // An index is described by what it is ordered by. Its name is in the statements only.
         Assert.Equal(
-            $"Create unique index {added.Name} on table {orders.Schema}.{orders.Name}, ordered by customer",
+            $"Create a unique index on table {orders.Schema}.{orders.Name}, ordered by customer",
             preview.Steps[0].Description);
-        Assert.Equal(
-            $"Drop index {kept} from table {orders.Schema}.{orders.Name} if it exists",
-            preview.Steps[1].Description);
+        Assert.Equal($"Drop an index from table {orders.Schema}.{orders.Name} if it exists", preview.Steps[1].Description);
+        // An engine can need a statement more to make a column ready, so the name is looked for in any of them.
+        Assert.Contains(preview.Steps[0].Statements, statement => statement.Contains(added.Name));
+        Assert.Contains(preview.Steps[1].Statements, statement => statement.Contains(kept));
         Assert.All(preview.Steps, step => Assert.NotEmpty(step.Statements));
         Assert.Null(await Controller.QueryAsync(new GetIndexQuery(orders, added.Name)));
         Assert.NotNull(await Controller.QueryAsync(new GetIndexQuery(orders, kept)));

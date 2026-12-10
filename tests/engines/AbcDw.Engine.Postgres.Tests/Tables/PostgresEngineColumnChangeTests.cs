@@ -70,7 +70,7 @@ public sealed class PostgresEngineColumnChangeTests(PostgresFixture postgres)
             () => ChangeAsync(table, "name", Text("name", SqlColumnRules.MaxIndexedLength)));
 
         Assert.Equal(
-            $"Column 'name' of {table.Schema}.{table.Name} is part of index '{index}', so it can only be " +
+            $"Column 'name' of {table.Schema}.{table.Name} is part of the index ordered by name, so it can only be " +
             "renamed or given a larger max length.",
             refusal.Message);
         var read = await Controller.QueryAsync(new GetIndexQuery(table, index));

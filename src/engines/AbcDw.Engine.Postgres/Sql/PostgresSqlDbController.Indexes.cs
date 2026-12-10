@@ -1,3 +1,4 @@
+using Npgsql;
 
 namespace AbcDw.Engine.Postgres;
 
@@ -18,6 +19,11 @@ public sealed partial class PostgresSqlDbController
         return $"CREATE {(index.IsUnique ? "UNIQUE " : "")}INDEX {Quote(index.Name)} ON {Quote(table)} " +
                $"({string.Join(", ", keys)}){include}{unique}";
     }
+
+    // PostgreSQL reports rows that repeat the key of an index it is building as it reports a
+    // row that repeats the key of one that is there.
+    protected override bool IsDuplicateInNewIndex(Exception exception) =>
+        IsError(exception, PostgresErrorCodes.UniqueViolation);
 
     // In PostgreSQL an index is named within its schema, not within its table.
     protected override string DropIndexSql(SqlObjectName table, string index) =>

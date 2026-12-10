@@ -740,7 +740,10 @@ public abstract class ReferenceDataImportContractTests(SqlEngineFixture engine) 
         Assert.False(result.Imported);
         var problem = Assert.Single(result.Problems);
         Assert.Equal((null, null), (problem.Line, problem.Column));
-        Assert.Contains(foreignKey, problem.Message);
+        Assert.Equal(
+            $"Cannot remove rows of reference.{countries.Id} because rows of {cities.Schema}.{cities.Name} refer to " +
+            "them through country.",
+            problem.Message);
         Assert.Equal((0, 0, 0, 0), (result.Added, result.Changed, result.Unchanged, result.Removed));
         Assert.Equal(new object?[][] { ["NO", "Norge", 1], ["SE", "Sweden", 2] }, await CountriesAsync(countries));
         Assert.Equal(new[] { "created NO", "created SE" }, await ChangesAsync(countries));

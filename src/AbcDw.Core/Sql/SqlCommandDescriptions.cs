@@ -11,14 +11,17 @@ public static class SqlCommandDescriptions
         CreateTableCommand c =>
             $"Create table {Name(c.Table.Name)} with columns {Columns(c.Table.Columns)}{Extras(c.Table)}",
         AlterTableCommand c => $"Alter table {Name(c.Table)}: {Changes(c)}",
+        // An index is told by what it is ordered by. Its name is for the database: where an
+        // index is named by AbcDw, nobody who reads this has seen the name.
         CreateIndexCommand c =>
-            $"Create {(c.Index.IsUnique ? "unique " : "")}index {c.Index.Name} on table {Name(c.Table)}, ordered by " +
-            string.Join(", ", c.Index.KeyColumns.Select(key => key.Column.Name)),
-        DropIndexCommand c => $"Drop index {c.Index} from table {Name(c.Table)} if it exists",
+            $"Create {(c.Index.IsUnique ? "a unique" : "an")} index on table {Name(c.Table)}, ordered by " +
+            OrderedBy(c.Index),
+        DropIndexCommand c => $"Drop an index from table {Name(c.Table)} if it exists",
+        // A foreign key is told by what refers to what, for the same reason.
         CreateForeignKeyCommand c =>
-            $"Create foreign key {c.ForeignKey.Name} from table {Name(c.Table)} to table " +
-            Name(c.ForeignKey.ReferencedTable),
-        DropForeignKeyCommand c => $"Drop foreign key {c.ForeignKey} from table {Name(c.Table)} if it exists",
+            $"Create a foreign key from {Between(c.Table, c.ForeignKey)}" +
+            (c.ForeignKey.OnDelete is SqlForeignKeyAction.Cascade ? ", which deletes rows with the rows they refer to" : ""),
+        DropForeignKeyCommand c => $"Drop a foreign key from table {Name(c.Table)} if it exists",
         InsertRowsCommand c => $"Insert {Rows(c.Rows.Count)} into table {Name(c.Table)}",
         UpsertRowsCommand c => $"Insert or update {Rows(c.Rows.Count)} in table {Name(c.Table)}, matched on its key",
         UpdateRowsCommand c =>
@@ -56,6 +59,22 @@ public static class SqlCommandDescriptions
     };
 
     private static string Name(SqlObjectName name) => $"{name.Schema}.{name.Name}";
+
+    /// <summary>
+    /// What an index is ordered by, as it is written in descriptions and messages: its key
+    /// columns in order, each marked when it runs from the largest value to the smallest.
+    /// </summary>
+    public static string OrderedBy(SqlIndex index) => string.Join(
+        ", ", index.KeyColumns.Select(key => key.Descending ? $"{key.Column.Name} descending" : key.Column.Name));
+
+    /// <summary>
+    /// What a foreign key of a table runs between, as it is written in descriptions and
+    /// messages: its columns and their table, then the columns they refer to and theirs.
+    /// </summary>
+    public static string Between(SqlObjectName table, SqlForeignKey foreignKey) =>
+        $"{string.Join(", ", foreignKey.Columns.Select(column => column.Name))} of table {Name(table)} to " +
+        $"{string.Join(", ", foreignKey.ReferencedColumns.Select(column => column.Name))} of table " +
+        Name(foreignKey.ReferencedTable);
 
     private static string Rows(int count) => count == 1 ? "1 row" : $"{count} rows";
 

@@ -1,0 +1,83 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace AbcDw;
+
+/// <summary>
+/// The one SQL object a validation is in the database, worked out from its definition: the
+/// view whose SELECT statement returns what fails the validation.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Nothing here is written by hand. The view's name follows from the validation's subject, its
+/// level, and its number, and what the view is follows from the <see cref="DataValidation"/>.
+/// </para>
+/// <para>
+/// The views have a schema of their own, so the name can be the subject's ID with something
+/// after it and still fit: PostgreSQL limits names to 63 characters, the ID of a
+/// transformation has at most <see cref="DataTransformation.MaxIdLength"/>, and what comes
+/// after it has 7.
+/// </para>
+/// </remarks>
+public static class DataValidationView
+{
+    /// <summary>The schema that holds the view of every validation.</summary>
+    public const string Schema = "validation";
+
+    /// <summary>The view that a validation is in the database.</summary>
+    /// <param name="validation">The definition, with the number it was given.</param>
+    public static SqlView Of(DataValidation validation)
+    {
+        ArgumentNullException.ThrowIfNull(validation);
+        return new SqlView
+        {
+            Name = NameOf(validation.Subject, validation.Level, validation.Number),
+            Definition = validation.Sql.Trim(),
+        };
+    }
+
+    /// <summary>
+    /// The name of the view of a validation: its subject's ID, two underscores, a letter for
+    /// its level, and its number in four digits, for example <c>validation.sales_orders__r0003</c>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The number is not from 1 to <see cref="DataValidation.MaxNumber"/>.</exception>
+    public static SqlObjectName NameOf(DataValidationSubject subject, DataValidationLevel level, int number)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        if (number is < 1 or > DataValidation.MaxNumber)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(number), number, $"A validation has a number from 1 to {DataValidation.MaxNumber}.");
+        }
+
+        return new SqlObjectName(
+            Schema, $"{subject.Id}__{LetterOf(level)}{number.ToString("D4", CultureInfo.InvariantCulture)}");
+    }
+
+    /// <summary>
+    /// Whose view a name is the name of: the subject and the number of the validation, or null
+    /// when the name is not written as the name of a validation's view. Whether there is such a
+    /// validation is not looked at.
+    /// </summary>
+    internal static (DataValidationSubject Subject, int Number)? Read(SqlObjectName view)
+    {
+        if (view.Schema != Schema || Regex.Match(view.Name, NamePattern) is not { Success: true } match)
+        {
+            return null;
+        }
+
+        // Transformations are the one kind there is. Another kind will need a way of its own to be told by.
+        var number = int.Parse(match.Groups["number"].Value, CultureInfo.InvariantCulture);
+        return number == 0 ? null : (DataValidationSubject.Transformation(match.Groups["id"].Value), number);
+    }
+
+    private static char LetterOf(DataValidationLevel level) => level switch
+    {
+        DataValidationLevel.Row => 'r',
+        _ => throw new ArgumentException("The validation has a level that does not exist."),
+    };
+
+    // The ID is everything before what the name ends with, so an ID that itself ends like the
+    // name of a view is read back as it is.
+    private const string NamePattern = @"^(?<id>.+)__r(?<number>\d{4})\z";
+}

@@ -4,7 +4,8 @@ namespace AbcDw;
 
 /// <summary>
 /// Creates, changes, drops, and reads references. Each reference is a table, its audit table,
-/// and the triggers between them, managed as one.
+/// and the triggers between them, managed as one. It also gives a reference's table indexes
+/// and foreign keys to other references, and takes them away.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -276,12 +277,446 @@ public sealed class ReferenceDataController(ISqlDbController sql)
             .ToArray();
     }
 
+    // Indexes
+
     /// <summary>
-    /// Drops the reference's table and its audit table, with everything they hold. Does nothing
-    /// when the reference does not exist. Fails while a foreign key of another table refers to it.
+    /// Gives the reference's table an index: an ordered copy of some of its columns, which
+    /// makes finding and sorting rows by them faster and, when it is unique, keeps two rows
+    /// from holding the same values in them.
+    /// </summary>
+    /// <param name="id">The reference's ID.</param>
+    /// <param name="columns">
+    /// The columns the index is ordered by, most significant first, each from the smallest
+    /// value to the largest or the other way round. At least one is needed.
+    /// </param>
+    /// <param name="isUnique">
+    /// True when no two rows may hold the same values in the columns. Null counts as a value:
+    /// two rows that both hold null in every one of them are the same there.
+    /// </param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <remarks>
+    /// <para>
+    /// The index is not given a name by the caller. It gets one made from the reference's ID
+    /// and the next number that is free, as <see cref="ReferenceData.Indexes"/> describes,
+    /// which <see cref="GetAsync"/> then reports with the index.
+    /// </para>
+    /// <para>
+    /// The audit table gets no such index: it holds every value a row ever had, so nothing
+    /// there is unique, and it is found by the key.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The reference does not exist, or it already has an index ordered by the same columns
+    /// in the same way.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// No column is given, or more than <see cref="SqlIndexRules.MaxColumns"/>, one is given
+    /// twice or is not a column of the reference, or one holds JSON, binary values, text of
+    /// any length, or text of more than <see cref="SqlColumnRules.MaxIndexedLength"/> characters.
+    /// </exception>
+    /// <exception cref="SqlBatchException">
+    /// The database refused. That includes a unique index over columns in which rows of the
+    /// reference already hold the same values.
+    /// </exception>
+    public async Task AddIndexAsync(
+        string id,
+        IReadOnlyList<SqlSort> columns,
+        bool isUnique = false,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanAddIndexAsync(id, columns, isUnique, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The command that gives the reference, as it is now, the index.</summary>
+    public async Task<BatchCommand> PlanAddIndexAsync(
+        string id,
+        IReadOnlyList<SqlSort> columns,
+        bool isUnique = false,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        var reference = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+
+        // Checked here, in the words of the reference: the index has a name that nobody who
+        // asked for it has seen, so the table's own refusals, which name it, would say little.
+        if (columns.Count == 0)
+        {
+            throw new ArgumentException($"An index of reference '{id}' needs at least one column to be ordered by.");
+        }
+
+        if (columns.Count > SqlIndexRules.MaxColumns)
+        {
+            throw new ArgumentException(
+                $"An index of reference '{id}' can be ordered by at most {SqlIndexRules.MaxColumns} columns, " +
+                $"not {columns.Count}.");
+        }
+
+        var known = reference.Columns.ToDictionary(column => column.Name);
+        var given = new HashSet<SqlColumnName>();
+        foreach (var sort in columns)
+        {
+            if (!known.TryGetValue(sort.Column, out var column))
+            {
+                throw new ArgumentException(
+                    $"Reference '{id}' has no column named '{sort.Column.Name}' to order an index by.");
+            }
+
+            if (!given.Add(sort.Column))
+            {
+                throw new ArgumentException(
+                    $"An index of reference '{id}' cannot be ordered by column '{sort.Column.Name}' more than once.");
+            }
+
+            if (WhyNotIndexed(column) is { } reason)
+            {
+                throw new ArgumentException(
+                    $"An index of reference '{id}' cannot be ordered by column '{sort.Column.Name}': {reason}");
+            }
+        }
+
+        var index = new SqlIndex
+        {
+            // The next number after the highest one in use, so a name is not given twice
+            // while the index that has it is there.
+            Name = ReferenceData.IndexNameOf(
+                id,
+                1 + reference.Indexes
+                    .Select(existing => ReferenceData.IndexNumberOf(id, existing.Name) ?? 0)
+                    .DefaultIfEmpty(0)
+                    .Max()),
+            KeyColumns = columns,
+            IsUnique = isUnique,
+        };
+
+        // A second index in the same order would serve nothing the first does not. One that
+        // is to differ only in being unique, or in no longer being, replaces the first.
+        if (reference.Indexes.Any(existing => existing.KeyColumns.SequenceEqual(columns)))
+        {
+            throw new InvalidOperationException(
+                $"Reference '{id}' already has an index ordered by {SqlCommandDescriptions.OrderedBy(index)}. " +
+                "Drop that one first to have another in its place.");
+        }
+
+        return new BatchCommand([new CreateIndexCommand(reference.Table, index)]);
+    }
+
+    /// <summary>
+    /// Why a column of a reference cannot be one that an index is ordered by, in a sentence,
+    /// or null when it can.
+    /// </summary>
+    /// <remarks>
+    /// Not every engine can order by a value of any size, and the one that cannot would cut
+    /// the column down to what it can. So a column has to say how much it holds before it is
+    /// indexed, which leaves both engines with the same column and the audit table with the
+    /// same copy of it.
+    /// </remarks>
+    public static string? WhyNotIndexed(SqlColumn column) => column switch
+    {
+        { DataKind: SqlDataKind.JSON } => "it holds JSON values, which have no order.",
+        { DataKind: SqlDataKind.Binary } => "it holds binary values, which can be of any length.",
+        { DataKind: SqlDataKind.String, MaxLength: null } =>
+            "it holds text of any length. Give the column a max length of at most " +
+            $"{SqlColumnRules.MaxIndexedLength} first.",
+        { DataKind: SqlDataKind.String, MaxLength: > SqlColumnRules.MaxIndexedLength } =>
+            $"it holds up to {column.MaxLength} characters, and a column an index is ordered by can hold at " +
+            $"most {SqlColumnRules.MaxIndexedLength}.",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Takes an index away from the reference's table. The rows and the columns are left as
+    /// they are, and so is the key.
+    /// </summary>
+    /// <param name="id">The reference's ID.</param>
+    /// <param name="index">The name of the index, as <see cref="GetAsync"/> reports it.</param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="InvalidOperationException">The reference does not exist, or has no index of that name.</exception>
+    public async Task DropIndexAsync(
+        string id, string index, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanDropIndexAsync(id, index, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The command that takes the index away from the reference as it is now.</summary>
+    public async Task<BatchCommand> PlanDropIndexAsync(
+        string id, string index, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var reference = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+        if (reference.Indexes.All(existing => existing.Name != index))
+        {
+            throw new InvalidOperationException($"Reference '{id}' has no index named '{index}'.");
+        }
+
+        return new BatchCommand([new DropIndexCommand(reference.Table, index)]);
+    }
+
+    // Foreign keys
+
+    /// <summary>
+    /// Gives the reference a foreign key to another reference: from then on, a row of this
+    /// reference that holds values in the columns must match a row of the other one by its
+    /// key, and a row of the other one cannot be removed, or given another key, while rows
+    /// here refer to it.
+    /// </summary>
+    /// <param name="id">The reference's ID.</param>
+    /// <param name="columns">
+    /// The columns of this reference that refer to the other one: one for each column of the
+    /// other one's key. A row that holds null in any of them refers to nothing.
+    /// </param>
+    /// <param name="referencedId">The ID of the reference referred to, which is another one than this.</param>
+    /// <param name="referencedColumns">
+    /// The key column of the other reference that each of <paramref name="columns"/> refers
+    /// to, in the same order. They are the columns of its key, all of them, in any order. Left
+    /// out, they are the columns of its key in key order.
+    /// </param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <remarks>
+    /// <para>
+    /// The foreign key is not given a name by the caller. It gets one made from the
+    /// reference's ID and the next number that is free, as <see cref="ReferenceData.ForeignKeys"/>
+    /// describes, which <see cref="GetAsync"/> then reports with it.
+    /// </para>
+    /// <para>
+    /// A column has to hold what the key column it refers to holds, as
+    /// <see cref="WhyNotReferring"/> tells. It is not made to: a column of another kind or
+    /// size is refused, and so is the change, until the column has been given that kind and size.
+    /// </para>
+    /// <para>
+    /// The audit table gets no such foreign key: it keeps what a row once held, also after
+    /// the row that was referred to has gone.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The reference or the one referred to does not exist, or the reference already has a
+    /// foreign key from the same columns to the same reference.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The reference is to refer to itself, the columns are not one for each column of the
+    /// other reference's key, one is given twice or is not a column of the reference, the
+    /// referenced columns are not the other reference's key, or a column does not hold what
+    /// the key column it refers to holds.
+    /// </exception>
+    /// <exception cref="SqlBatchException">
+    /// The database refused. That includes a foreign key that rows of the reference already
+    /// break, because they refer to a row that the other reference does not have.
+    /// </exception>
+    public async Task AddForeignKeyAsync(
+        string id,
+        IReadOnlyList<SqlColumnName> columns,
+        string referencedId,
+        IReadOnlyList<SqlColumnName>? referencedColumns = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanAddForeignKeyAsync(id, columns, referencedId, referencedColumns, context, cancellationToken),
+            context,
+            cancellationToken);
+
+    /// <summary>The command that gives the reference, as it is now, the foreign key.</summary>
+    public async Task<BatchCommand> PlanAddForeignKeyAsync(
+        string id,
+        IReadOnlyList<SqlColumnName> columns,
+        string referencedId,
+        IReadOnlyList<SqlColumnName>? referencedColumns = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        var reference = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+
+        // Checked here, in the words of the references: the foreign key has a name that nobody
+        // who asked for it has seen, so the table's own refusals, which name it, would say little.
+        if (string.IsNullOrEmpty(referencedId))
+        {
+            throw new ArgumentException($"A foreign key of reference '{id}' needs a reference to refer to.");
+        }
+
+        if (referencedId == id)
+        {
+            throw new ArgumentException(
+                $"Reference '{id}' cannot refer to itself. A foreign key refers to the key of another reference.");
+        }
+
+        var referenced = await GetAsync(referencedId, context, cancellationToken)
+            ?? throw new InvalidOperationException(
+                $"Reference '{referencedId}', which reference '{id}' is to refer to, does not exist.");
+        var key = referenced.KeyColumns;
+        var keyText = string.Join(", ", key.Select(column => column.Name));
+
+        if (columns.Count != key.Count)
+        {
+            throw new ArgumentException(
+                $"A foreign key to reference '{referencedId}' needs one column for each column of its key " +
+                $"({keyText}), not {(columns.Count == 1 ? "1 column" : $"{columns.Count} columns")}.");
+        }
+
+        // The whole key and nothing else, each column of it once.
+        var targets = referencedColumns ?? key;
+        if (targets.Count != key.Count || targets.Distinct().Count() != key.Count || targets.Any(target => !key.Contains(target)))
+        {
+            throw new ArgumentException(
+                $"A foreign key to reference '{referencedId}' refers to its key, which is {keyText}, and not to " +
+                $"{(targets.Count == 0 ? "no columns" : string.Join(", ", targets.Select(column => column.Name)))}.");
+        }
+
+        var known = reference.Columns.ToDictionary(column => column.Name);
+        var keyColumns = referenced.Columns.ToDictionary(column => column.Name);
+        var given = new HashSet<SqlColumnName>();
+        for (var i = 0; i < columns.Count; i++)
+        {
+            if (!known.TryGetValue(columns[i], out var column))
+            {
+                throw new ArgumentException(
+                    $"Reference '{id}' has no column named '{columns[i].Name}' to refer to reference '{referencedId}' with.");
+            }
+
+            if (!given.Add(columns[i]))
+            {
+                throw new ArgumentException(
+                    $"A foreign key of reference '{id}' cannot use column '{columns[i].Name}' more than once.");
+            }
+
+            if (WhyNotReferring(column, keyColumns[targets[i]]) is { } reason)
+            {
+                throw new ArgumentException(
+                    $"Column '{columns[i].Name}' of reference '{id}' cannot refer to '{targets[i].Name}' of " +
+                    $"reference '{referencedId}': {reason}");
+            }
+        }
+
+        // Kept in the order of the key that is referred to, whatever order it was asked for
+        // in, so that the same foreign key is always written, and told apart, the same way.
+        var referring = targets
+            .Select((target, i) => (Target: target, Column: columns[i]))
+            .ToDictionary(pair => pair.Target, pair => pair.Column);
+        var foreignKey = new SqlForeignKey
+        {
+            // The next number after the highest one in use, so a name is not given twice
+            // while the foreign key that has it is there.
+            Name = ReferenceData.ForeignKeyNameOf(
+                id,
+                1 + reference.ForeignKeys
+                    .Select(existing => ReferenceData.ForeignKeyNumberOf(id, existing.Name) ?? 0)
+                    .DefaultIfEmpty(0)
+                    .Max()),
+            Columns = key.Select(target => referring[target]).ToArray(),
+            ReferencedTable = referenced.Table,
+            ReferencedColumns = key,
+        };
+
+        // A second one between the same columns would keep nothing out that the first does not.
+        if (reference.ForeignKeys.Any(existing =>
+                existing.ReferencedTable == foreignKey.ReferencedTable
+                && existing.Columns.Zip(existing.ReferencedColumns).ToHashSet()
+                    .SetEquals(foreignKey.Columns.Zip(foreignKey.ReferencedColumns))))
+        {
+            throw new InvalidOperationException(
+                $"Reference '{id}' already has a foreign key from " +
+                $"{string.Join(", ", foreignKey.Columns.Select(column => column.Name))} to reference '{referencedId}'.");
+        }
+
+        return new BatchCommand([new CreateForeignKeyCommand(reference.Table, foreignKey)]);
+    }
+
+    /// <summary>
+    /// Why a column of a reference cannot refer to a key column of another reference, in a
+    /// sentence, or null when it can.
+    /// </summary>
+    /// <param name="column">The column that is to refer to the other.</param>
+    /// <param name="keyColumn">The column of the other reference's key.</param>
+    /// <remarks>
+    /// The two hold the same kind of value, in the same size: text of the same max length, and
+    /// decimal numbers of the same precision and scale. Not every engine needs the sizes to be
+    /// the same, and the one that does would give a column that says no size the size it
+    /// needs. So a column has to say how much it holds before it refers to another, which
+    /// leaves both engines with the same column and the audit table with the same copy of it.
+    /// Whether the column allows null does not matter.
+    /// </remarks>
+    public static string? WhyNotReferring(SqlColumn column, SqlColumn keyColumn)
+    {
+        var target = $"'{keyColumn.Name.Name}'";
+        if (column.DataKind != keyColumn.DataKind)
+        {
+            return $"it holds {column.DataKind} values and {target} holds {keyColumn.DataKind} values. " +
+                "Both must hold the same kind of value.";
+        }
+
+        switch (column.DataKind)
+        {
+            case SqlDataKind.JSON:
+                return "it holds JSON values, which cannot be compared.";
+
+            case SqlDataKind.Binary:
+                return "it holds binary values, which can be of any length.";
+
+            case SqlDataKind.String when column.MaxLength != keyColumn.MaxLength:
+                return (column.MaxLength, keyColumn.MaxLength) switch
+                {
+                    (null, { } length) =>
+                        $"it holds text of any length and {target} holds at most {length} characters. " +
+                        $"Give the column a max length of {length} first.",
+                    ({ } length, null) =>
+                        $"it holds at most {length} characters and {target} holds text of any length. " +
+                        "Both must hold text of the same length.",
+                    _ =>
+                        $"it holds at most {column.MaxLength} characters and {target} holds at most " +
+                        $"{keyColumn.MaxLength}. Both must hold text of the same length.",
+                };
+
+            case SqlDataKind.Decimal when Digits(column) != Digits(keyColumn):
+                return $"it holds numbers with {DescribeDigits(column)}, and {target} holds numbers with " +
+                    $"{DescribeDigits(keyColumn)}. Both must have the same precision and scale.";
+
+            default:
+                return null;
+        }
+
+        static (int Precision, int Scale) Digits(SqlColumn column) =>
+            (column.Precision ?? SqlColumnRules.DefaultPrecision, column.Scale ?? SqlColumnRules.DefaultScale);
+
+        static string DescribeDigits(SqlColumn column) =>
+            $"{Digits(column).Precision} digits, {Digits(column).Scale} of them after the decimal point";
+    }
+
+    /// <summary>
+    /// Takes a foreign key away from the reference's table. The rows and the columns are left
+    /// as they are, on both sides. Rows can then refer to rows that are not there.
+    /// </summary>
+    /// <param name="id">The reference's ID.</param>
+    /// <param name="foreignKey">The name of the foreign key, as <see cref="GetAsync"/> reports it.</param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="InvalidOperationException">The reference does not exist, or has no foreign key of that name.</exception>
+    public async Task DropForeignKeyAsync(
+        string id, string foreignKey, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanDropForeignKeyAsync(id, foreignKey, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The command that takes the foreign key away from the reference as it is now.</summary>
+    public async Task<BatchCommand> PlanDropForeignKeyAsync(
+        string id, string foreignKey, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var reference = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+        if (reference.ForeignKeys.All(existing => existing.Name != foreignKey))
+        {
+            throw new InvalidOperationException($"Reference '{id}' has no foreign key named '{foreignKey}'.");
+        }
+
+        return new BatchCommand([new DropForeignKeyCommand(reference.Table, foreignKey)]);
+    }
+
+    /// <summary>
+    /// Drops the reference's table and its audit table, with everything they hold, its own
+    /// foreign keys included. Does nothing when the reference does not exist.
     /// </summary>
     /// <exception cref="InvalidOperationException">
-    /// A view, such as the input of a transformation, reads the reference's table or its audit table.
+    /// A view, such as the input of a transformation, reads the reference's table or its audit
+    /// table, or a foreign key of another table, such as that of another reference, refers to
+    /// the reference's table.
     /// </exception>
     public async Task DropAsync(string id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(await PlanDropAsync(id, context, cancellationToken), context, cancellationToken);
@@ -307,6 +742,25 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 $"{string.Join(", ", views)} {(views.Count == 1 ? "reads" : "read")} it.");
         }
 
+        // Said here by who refers to it and through what. The database would refuse too, and
+        // name a foreign key that nobody has seen. A foreign key of its own goes with it.
+        var referring = (await sql.QueryAsync(
+                new GetReferencingForeignKeysQuery(ReferenceData.TableOf(id)), context, cancellationToken))
+            .Where(other => other.Table != ReferenceData.TableOf(id))
+            .Select(other =>
+                (ReferenceData.ReferenceOf(other.Table) is { } reference
+                    ? $"reference '{reference}'"
+                    : $"table {other.Table.Schema}.{other.Table.Name}") +
+                $" (through {string.Join(", ", other.ForeignKey.Columns.Select(column => column.Name))})")
+            .ToList();
+        if (referring.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Reference '{id}' cannot be dropped because {string.Join(" and ", referring)} " +
+                $"{(referring.Count == 1 ? "refers" : "refer")} to it. " +
+                $"Drop {(referring.Count == 1 ? "that foreign key" : "those foreign keys")} first.");
+        }
+
         return new BatchCommand(
         [
             // Dropping the table drops its triggers.
@@ -317,7 +771,10 @@ public sealed class ReferenceDataController(ISqlDbController sql)
 
     // Reading
 
-    /// <summary>Reads a reference as it is in the database, or null when it does not exist.</summary>
+    /// <summary>
+    /// Reads a reference as it is in the database, with its columns, its key, its indexes, and
+    /// its foreign keys, or null when it does not exist.
+    /// </summary>
     public async Task<ReferenceData?> GetAsync(
         string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
@@ -325,7 +782,23 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         var table = await sql.QueryAsync(new GetTableQuery(ReferenceData.TableOf(id)), context, cancellationToken);
         return table is null
             ? null
-            : new ReferenceData { Id = id, Columns = table.Columns, KeyColumns = table.KeyColumns };
+            : new ReferenceData
+            {
+                Id = id,
+                Columns = table.Columns,
+                KeyColumns = table.KeyColumns,
+
+                // The ones the reference was given come in the order they were given in, which
+                // is the order of their numbers and not of their names: 10 is after 9.
+                Indexes = table.Indexes
+                    .OrderBy(index => ReferenceData.IndexNumberOf(id, index.Name) ?? int.MaxValue)
+                    .ThenBy(index => index.Name, StringComparer.Ordinal)
+                    .ToArray(),
+                ForeignKeys = table.ForeignKeys
+                    .OrderBy(foreignKey => ReferenceData.ForeignKeyNumberOf(id, foreignKey.Name) ?? int.MaxValue)
+                    .ThenBy(foreignKey => foreignKey.Name, StringComparer.Ordinal)
+                    .ToArray(),
+            };
     }
 
     /// <summary>The IDs of the references in the database, in order.</summary>

@@ -13,6 +13,7 @@ import {
 } from '../../api/dataSources'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon, PlusIcon } from '../../components/icons'
+import { Section } from '../../components/Section'
 import { ConstraintsAndIndexes } from './ConstraintsAndIndexes'
 import { PagedRows } from './PagedRows'
 
@@ -155,58 +156,59 @@ function Definition({ source, relation }: { source: DataSource; relation: Relati
 
   return (
     <div className="detail-body">
-      <h3>Columns</h3>
-      {columns.isPending ? (
-        <Loading label="Reading its columns…" />
-      ) : columns.isError ? (
-        <ErrorNote error={columns.error} onRetry={() => columns.refetch()} />
-      ) : (
-        <>
-          <div className="panel">
-            <table className="grid plain">
-              <thead>
-                <tr>
-                  <th scope="col">
-                    <span className="th-label">Column</span>
-                  </th>
-                  <th scope="col">
-                    <span className="th-label">Type there</span>
-                  </th>
-                  <th scope="col">
-                    <span className="th-label">Kind of value</span>
-                  </th>
-                  <th scope="col">
-                    <span className="th-label">Allows null</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {columns.data.map((column) => (
-                  <tr key={column.name}>
-                    <td className="mono">{column.name}</td>
-                    <td className="mono muted">{column.typeName}</td>
-                    {column.dataKind === null ? (
-                      <td colSpan={2} className="muted">
-                        Cannot be part of a dataset. {column.unusable}
-                      </td>
-                    ) : (
-                      <>
-                        <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
-                        <td>{column.isNullable ? 'Yes' : 'No'}</td>
-                      </>
-                    )}
+      <Section title="Columns">
+        {columns.isPending ? (
+          <Loading label="Reading its columns…" />
+        ) : columns.isError ? (
+          <ErrorNote error={columns.error} onRetry={() => columns.refetch()} />
+        ) : (
+          <>
+            <div className="panel">
+              <table className="grid plain">
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      <span className="th-label">Column</span>
+                    </th>
+                    <th scope="col">
+                      <span className="th-label">Type there</span>
+                    </th>
+                    <th scope="col">
+                      <span className="th-label">Kind of value</span>
+                    </th>
+                    <th scope="col">
+                      <span className="th-label">Allows null</span>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="muted detail-note">
-            A column that cannot be part of a dataset is not among the rows shown here either. Registering
-            fixes the columns a dataset has and the kind of value of each, whatever happens to this table or
-            view later.
-          </p>
-        </>
-      )}
+                </thead>
+                <tbody>
+                  {columns.data.map((column) => (
+                    <tr key={column.name}>
+                      <td className="mono">{column.name}</td>
+                      <td className="mono muted">{column.typeName}</td>
+                      {column.dataKind === null ? (
+                        <td colSpan={2} className="muted">
+                          Cannot be part of a dataset. {column.unusable}
+                        </td>
+                      ) : (
+                        <>
+                          <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
+                          <td>{column.isNullable ? 'Yes' : 'No'}</td>
+                        </>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="muted detail-note">
+              A column that cannot be part of a dataset is not among the rows shown here either. Registering
+              fixes the columns a dataset has and the kind of value of each, whatever happens to this table or
+              view later.
+            </p>
+          </>
+        )}
+      </Section>
 
       <ConstraintsAndIndexes source={source} relation={relation}>
         <p className="muted detail-note">

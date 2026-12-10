@@ -16,6 +16,7 @@ import {
   type RelationName,
 } from '../../api/dataSources'
 import { ErrorNote } from '../../components/Feedback'
+import { Section } from '../../components/Section'
 
 const constraintKinds: Record<RelationConstraintKind, string> = {
   PrimaryKey: 'Primary key',
@@ -37,8 +38,9 @@ const writable = /^[A-Za-z_][A-Za-z0-9_]*$/
  * For a table on another server, reading them needs more of this database than a connection
  * does. While that is missing this says so, and where it is installed, and asks for nothing.
  *
- * What is given as its children is said under the two, about what they are, and is left out
- * while there is nothing of them to show.
+ * Each of the two is a part of its own that can be folded away. What is given as its children
+ * is said under the two, about what they are, and is left out while there is nothing of them
+ * to show.
  */
 export function ConstraintsAndIndexes({
   source,
@@ -94,18 +96,16 @@ export function ConstraintsAndIndexes({
 
   if (!known) {
     return (
-      <>
-        <h3>Constraints and indexes</h3>
+      <Section title="Constraints and indexes">
         <Reading />
-      </>
+      </Section>
     )
   }
 
   // A server that does not answer is said once, not once for each of the two.
   if (constraints.isError && indexes.isError && errorText(constraints.error) === errorText(indexes.error)) {
     return (
-      <>
-        <h3>Constraints and indexes</h3>
+      <Section title="Constraints and indexes">
         <ErrorNote
           error={constraints.error}
           onRetry={() => {
@@ -113,45 +113,47 @@ export function ConstraintsAndIndexes({
             void indexes.refetch()
           }}
         />
-      </>
+      </Section>
     )
   }
 
   return (
     <>
-      <h3>Constraints</h3>
-      {constraints.isPending ? (
-        <Reading />
-      ) : constraints.isError ? (
-        <ErrorNote error={constraints.error} onRetry={() => constraints.refetch()} />
-      ) : constraints.data.length === 0 ? (
-        <p className="muted">
-          {relationKind === 'View'
-            ? 'A view has no constraints of its own. What holds for its rows is decided by the tables it reads.'
-            : relationKind === 'Synonym'
-              ? 'A synonym has no constraints of its own, whatever it names.'
-              : `${text} has no constraints.`}
-        </p>
-      ) : (
-        <Constraints source={source} constraints={constraints.data} />
-      )}
+      <Section title="Constraints">
+        {constraints.isPending ? (
+          <Reading />
+        ) : constraints.isError ? (
+          <ErrorNote error={constraints.error} onRetry={() => constraints.refetch()} />
+        ) : constraints.data.length === 0 ? (
+          <p className="muted">
+            {relationKind === 'View'
+              ? 'A view has no constraints of its own. What holds for its rows is decided by the tables it reads.'
+              : relationKind === 'Synonym'
+                ? 'A synonym has no constraints of its own, whatever it names.'
+                : `${text} has no constraints.`}
+          </p>
+        ) : (
+          <Constraints source={source} constraints={constraints.data} />
+        )}
+      </Section>
 
-      <h3>Indexes</h3>
-      {indexes.isPending ? (
-        <Reading />
-      ) : indexes.isError ? (
-        <ErrorNote error={indexes.error} onRetry={() => indexes.refetch()} />
-      ) : indexes.data.length === 0 ? (
-        <p className="muted">
-          {relationKind === 'View'
-            ? 'This view has no indexes of its own. Reading it uses the indexes of the tables it reads.'
-            : relationKind === 'Synonym'
-              ? 'A synonym has no indexes of its own, whatever it names.'
-              : `${text} has no indexes.`}
-        </p>
-      ) : (
-        <Indexes indexes={indexes.data} />
-      )}
+      <Section title="Indexes">
+        {indexes.isPending ? (
+          <Reading />
+        ) : indexes.isError ? (
+          <ErrorNote error={indexes.error} onRetry={() => indexes.refetch()} />
+        ) : indexes.data.length === 0 ? (
+          <p className="muted">
+            {relationKind === 'View'
+              ? 'This view has no indexes of its own. Reading it uses the indexes of the tables it reads.'
+              : relationKind === 'Synonym'
+                ? 'A synonym has no indexes of its own, whatever it names.'
+                : `${text} has no indexes.`}
+          </p>
+        ) : (
+          <Indexes indexes={indexes.data} />
+        )}
+      </Section>
 
       {children}
     </>
@@ -169,8 +171,7 @@ function Reading() {
 /** Says that the database lacks what reading them on another server needs, and where that is put right. */
 function Lacking({ kind }: { kind: ConnectionKindState }) {
   return (
-    <>
-      <h3>Constraints and indexes</h3>
+    <Section title="Constraints and indexes">
       <div className="note" role="status">
         <p>
           The constraints and indexes of a table on a {kindLabels[kind.kind]} cannot be read yet. {kind.definitionsReason}
@@ -182,7 +183,7 @@ function Lacking({ kind }: { kind: ConnectionKindState }) {
           </p>
         )}
       </div>
-    </>
+    </Section>
   )
 }
 

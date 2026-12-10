@@ -59,6 +59,10 @@ public sealed class SqlServerReferenceDataTests(SqlServerFixture sqlServer) : Re
 
 public sealed class SqlServerReferenceColumnChangeTests(SqlServerFixture sqlServer) : ReferenceColumnChangeContractTests(sqlServer);
 
+public sealed class SqlServerReferenceIndexTests(SqlServerFixture sqlServer) : ReferenceIndexContractTests(sqlServer);
+
+public sealed class SqlServerReferenceForeignKeyTests(SqlServerFixture sqlServer) : ReferenceForeignKeyContractTests(sqlServer);
+
 public sealed class SqlServerReferenceDataImportTests(SqlServerFixture sqlServer) : ReferenceDataImportContractTests(sqlServer);
 
 public sealed class SqlServerConnectionTests(SqlServerFixture sqlServer) : ConnectionContractTests(sqlServer);
@@ -80,3 +84,7 @@ public sealed class SqlServerDataTransformationTests(SqlServerFixture sqlServer)
 public sealed class SqlServerDataRefreshTests(SqlServerFixture sqlServer) : DataRefreshContractTests(sqlServer);
 
 public sealed class SqlServerDataRefreshRunTests(SqlServerFixture sqlServer) : DataRefreshRunContractTests(sqlServer);
+
+public sealed class SqlServerDataValidationTests(SqlServerFixture sqlServer) : DataValidationContractTests(sqlServer);
+
+public sealed class SqlServerDataValidationRefreshTests(SqlServerFixture sqlServer) : DataValidationRefreshContractTests(sqlServer);
