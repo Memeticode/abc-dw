@@ -321,8 +321,15 @@ a {
   gap: 10px;
 }
 
-.admin-body > section > h2 {
+.admin-body > section > h2,
+.admin-body summary h2 {
   font-size: 15px;
+}
+
+/* What a part of the page holds under its heading, which is what folds away with it. */
+.admin-part {
+  display: grid;
+  gap: 10px;
 }
 
 .admin-intro {
@@ -407,11 +414,10 @@ a {
   gap: 8px;
 }
 
-/* The two groups of schemas sit side by side where there is room for both. */
+/* The two groups of schemas, one above the other. */
 .schema-groups {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 16px 28px;
+  gap: 18px;
 }
 
 .schema-groups h4 {
@@ -435,7 +441,7 @@ a {
 
 .schemas li {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1fr) auto;
+  grid-template-columns: 190px minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 12px;
   padding: 7px 0;
@@ -2026,6 +2032,7 @@ details.section > summary {
   cursor: pointer;
 }
 
+details.section > summary h2,
 details.section > summary h3 {
   display: inline;
 }
