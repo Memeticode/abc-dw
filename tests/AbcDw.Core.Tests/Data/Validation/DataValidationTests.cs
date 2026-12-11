@@ -156,4 +156,59 @@ public sealed class DataValidationTests
             "The validation has a severity that does not exist.",
             Refusal(new DataValidation { Subject = subject, Name = "n", Sql = "SELECT 1", Severity = (DataValidationSeverity)7 }));
     }
+
+    [Fact]
+    public void AnAggregateValidationIsADefinitionLikeAnyOther()
+    {
+        var newest = new DataValidation
+        {
+            Subject = DataValidationSubject.Transformation("sales_orders"),
+            Level = DataValidationLevel.Aggregate,
+            Name = "The newest order is of today",
+            Sql = "SELECT MAX(ordered_on) AS newest FROM warehouse.sales_orders HAVING MAX(ordered_on) <> CURRENT_DATE",
+        };
+
+        newest.Check();
+        Assert.Equal(DataValidationSeverity.Error, newest.Severity);
+    }
+
+    /// <summary>A dialect that quotes names with double quotes, which is all the definition of a validation asks of one.</summary>
+    private sealed class QuotingDialect : ISqlDialect
+    {
+        public string Quote(string identifier) => $"\"{identifier}\"";
+
+        public string Quote(SqlObjectName name) => $"{Quote(name.Schema)}.{Quote(name.Name)}";
+
+        public string Quote(SqlColumnName name) => Quote(name.Name);
+
+        public string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) => throw new NotSupportedException();
+
+        public string LoadSql(SqlObjectName from, SqlTable into) => throw new NotSupportedException();
+
+        public string CurrentTimestamp => throw new NotSupportedException();
+
+        public string ContextUser => throw new NotSupportedException();
+
+        public string ContextComment => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void TheValidationATransformationIsGivenSaysWhetherItsTableHasRows()
+    {
+        var subject = DataValidationSubject.Transformation("order");
+
+        var hasRows = DataValidation.HasRows(subject, new SqlObjectName("warehouse", "order"), new QuotingDialect());
+
+        // It is the first validation of its transformation, as it is registered: nothing is left to be given.
+        hasRows.Check();
+        Assert.Equal(
+            (subject, 1, 1, DataValidationLevel.Aggregate, DataValidationSeverity.Error),
+            (hasRows.Subject, hasRows.Number, hasRows.Revision, hasRows.Level, hasRows.Severity));
+        Assert.Equal(("Has rows", "The table holds at least one row."), (hasRows.Name, hasRows.Description));
+
+        // The table is named as the engine quotes it, so that an ID that is a word of SQL does no harm.
+        Assert.Equal("SELECT COUNT(*) AS row_count\nFROM \"warehouse\".\"order\"\nHAVING COUNT(*) = 0", hasRows.Sql);
+        Assert.Equal("validation 1 of transformation 'order'", hasRows.Label);
+        Assert.Equal(new SqlObjectName("validation", "order__a0001"), DataValidationView.Of(hasRows).Name);
+    }
 }

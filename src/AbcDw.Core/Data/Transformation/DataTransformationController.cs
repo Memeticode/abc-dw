@@ -24,8 +24,9 @@ namespace AbcDw;
 /// transformation's table is empty until the transformation is refreshed.
 /// </para>
 /// <para>
-/// A transformation can be given validations, which <see cref="DataValidationController"/>
-/// keeps. Their views read the transformation's table, so they are made again when the table
+/// A transformation has validations, which <see cref="DataValidationController"/> keeps.
+/// Registering gives it the first one, <see cref="DataValidation.HasRows"/>, and more can be
+/// added. Their views read the transformation's table, so they are made again when the table
 /// gets a column, and they go when the transformation is removed.
 /// </para>
 /// </remarks>
@@ -433,9 +434,10 @@ public sealed class DataTransformationController(ISqlDbController sql)
     // Registering and removing
 
     /// <summary>
-    /// Registers a transformation: records its definition and what its input reads, and
-    /// creates its input view, its three procedures, and its table, all of it or none. The
-    /// table is empty until the transformation is refreshed.
+    /// Registers a transformation: records its definition and what its input reads, creates
+    /// its input view, its three procedures, and its table, and gives it its first validation,
+    /// that the table has rows, all of it or none. The table is empty until the transformation
+    /// is refreshed, and the validation has yet to be checked until then.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// The definition breaks a rule that <see cref="DataTransformation.Check"/> checks, or its
@@ -487,7 +489,11 @@ public sealed class DataTransformationController(ISqlDbController sql)
             Revision = 1,
         };
 
-        await RequireNamesAreFreeAsync(id, objects, context, cancellationToken);
+        // Its first validation, which every transformation starts with.
+        var hasRows = DataValidation.HasRows(DataValidationSubject.Transformation(id), objects.OutputTable.Name, sql.Dialect);
+        var hasRowsView = DataValidationView.Of(hasRows);
+
+        await RequireNamesAreFreeAsync(id, objects, hasRowsView.Name, context, cancellationToken);
         var inspection = await InspectAsync(registered.InputSql, context, cancellationToken);
         CheckColumns(registered, inspection.Columns);
 
@@ -502,7 +508,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 $"in a circle: {DataTransformationGraph.DescribeCycle(circle)}.");
         }
 
-        // Nothing is registered while a refresh runs.
+        // Nothing is registered while a refresh runs. The validation comes last: its view
+        // reads the table, which is there once the procedure that creates it has run.
         return new BatchCommand(
         [
             DataRefreshRegistry.ShareLock(),
@@ -512,6 +519,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
             new CreateOrReplaceProcedureCommand(objects.LoadProcedure),
             new CreateOrReplaceProcedureCommand(objects.DeleteProcedure),
             new ExecuteProcedureCommand(objects.CreateProcedure.Name),
+            DataValidationRegistry.Insert(hasRows, DateTimeOffset.UtcNow, context),
+            new CreateOrReplaceViewCommand(hasRowsView),
         ]);
     }
 
@@ -1051,7 +1060,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
                     registered.Add(named.Subject.Id, known);
                 }
 
-                if (known.Any(validation => validation.Number == named.Number))
+                if (known.Any(validation => validation.Number == named.Number && validation.Level == named.Level))
                 {
                     validations.Add($"validation {named.Number} of {named.Subject.Label}");
                     continue;
@@ -1082,14 +1091,19 @@ public sealed class DataTransformationController(ISqlDbController sql)
         .ToArray();
 
     /// <summary>
-    /// Checks that nothing has a name one of the transformation's objects would have, so that
-    /// nothing that is not a transformation's is replaced or taken over.
+    /// Checks that nothing has a name one of the transformation's objects would have, or the
+    /// view of its first validation, so that nothing that is not a transformation's is
+    /// replaced or taken over.
     /// </summary>
     private async Task RequireNamesAreFreeAsync(
-        string id, DataTransformationInternalDefinition objects, SqlContext? context, CancellationToken cancellationToken)
+        string id,
+        DataTransformationInternalDefinition objects,
+        SqlObjectName validationView,
+        SqlContext? context,
+        CancellationToken cancellationToken)
     {
         SqlObjectName? taken = null;
-        foreach (var relation in new[] { objects.InputView.Name, objects.OutputTable.Name })
+        foreach (var relation in new[] { objects.InputView.Name, objects.OutputTable.Name, validationView })
         {
             if (await sql.QueryAsync(new GetRelationColumnsQuery(relation), context, cancellationToken) is not null)
             {

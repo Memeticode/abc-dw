@@ -15,6 +15,7 @@ import {
   validationKeys,
   type Validation,
   type ValidationCheck,
+  type ValidationLevel,
 } from '../../api/validations'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
@@ -25,19 +26,20 @@ import { changeValidationPathOf, validationsPathOf } from './paths'
 import { ReadLink } from './ReadLink'
 import { when } from './runText'
 import { useValidationsChanged } from './useValidationsChanged'
-import { SeverityBadge, StandingBadge } from './ValidationBadges'
-import { tookText } from './validationText'
+import { LevelBadge, SeverityBadge, StandingBadge } from './ValidationBadges'
+import { countedText, levelText, tookText } from './validationText'
 
-const views = [
-  { id: 'rows', label: 'Rows that fail' },
+type View = 'rows' | 'definition' | 'checks'
+
+/** What can be shown of a validation. What it returns is called by what its level makes of it. */
+const viewsOf = (level: ValidationLevel): { id: View; label: string }[] => [
+  { id: 'rows', label: levelText[level].returned },
   { id: 'definition', label: 'Definition' },
   { id: 'checks', label: 'Checks' },
-] as const
-
-type View = (typeof views)[number]['id']
+]
 
 /** What the check that holds for a validation found, in a sentence. */
-function resultText(check: ValidationCheck | null): string {
+function resultText(check: ValidationCheck | null, level: ValidationLevel): string {
   if (check === null) {
     return 'It has not been checked since its SQL or the rows of the transformation last changed.'
   }
@@ -49,15 +51,13 @@ function resultText(check: ValidationCheck | null): string {
     return `It could not be checked ${asked}. ${check.reason ?? ''}`
   }
 
-  const rows = check.failingRows ?? 0
-  const found = rows === 0 ? 'No row failed' : `${rows.toLocaleString()} ${rows === 1 ? 'row' : 'rows'} failed`
-  return `${found} when it was checked ${asked}. That took ${tookText(check.durationMs)}.`
+  return `${countedText(level, check.failingRows ?? 0)} when it was checked ${asked}. That took ${tookText(check.durationMs)}.`
 }
 
 /**
- * One validation of a transformation, inside the tab of its validations: how it stands, the
- * rows that fail it now, its definition, and the checks that were made of it. It can be
- * checked, changed, and removed from here.
+ * One validation of a transformation, inside the tab of its validations: how it stands, what
+ * it returns now, which is what fails it, its definition, and the checks that were made of
+ * it. It can be checked, changed, and removed from here.
  */
 export function ValidationDetail({ transformation, number }: { transformation: Transformation; number: number }) {
   const id = transformation.id
@@ -128,6 +128,7 @@ export function ValidationDetail({ transformation, number }: { transformation: T
             <h3>
               {data.number} · {data.name}
             </h3>
+            <LevelBadge level={data.level} />
             <SeverityBadge severity={data.severity} />
             {removed ? (
               <span className="badge">Removed</span>
@@ -141,7 +142,7 @@ export function ValidationDetail({ transformation, number }: { transformation: T
           <p className="muted">
             {removed
               ? `It was removed ${when(data.removedAt)}${data.removedBy ? ` by ${data.removedBy}` : ''}. Its view is gone, and its checks can still be read.`
-              : resultText(data.check)}
+              : resultText(data.check, data.level)}
           </p>
         </div>
         {!removed && (
@@ -181,7 +182,7 @@ export function ValidationDetail({ transformation, number }: { transformation: T
 
       <div className="validation-views">
         <div className="choice" role="group" aria-label="What to show of the validation">
-          {views.map((each) => (
+          {viewsOf(data.level).map((each) => (
             <button key={each.id} type="button" aria-pressed={view === each.id} onClick={() => setView(each.id)}>
               {each.label}
             </button>
@@ -198,7 +199,7 @@ export function ValidationDetail({ transformation, number }: { transformation: T
             keyOf={(request) => validationKeys.rows(id, number, request)}
             read={(request) => getValidationRows(id, number, request)}
             empty={
-              <EmptyState title="No row fails it now">
+              <EmptyState title={data.level === 'Row' ? 'No row fails it now' : 'It returns nothing now'}>
                 Its SQL returns no rows at the moment, which is what passing means.
               </EmptyState>
             }
@@ -207,7 +208,7 @@ export function ValidationDetail({ transformation, number }: { transformation: T
 
       {view === 'definition' && <Definition validation={data} />}
 
-      {view === 'checks' && <Checks id={id} number={number} />}
+      {view === 'checks' && <Checks id={id} number={number} level={data.level} />}
 
       {removing && (
         <ConfirmChangeDialog
@@ -236,7 +237,7 @@ export function ValidationDetail({ transformation, number }: { transformation: T
   )
 }
 
-/** What a validation is: its SQL, the view it is kept as, what each row that fails is shown with, and what it reads. */
+/** What a validation is: its SQL, the view it is kept as, the columns of each row it returns, and what it reads. */
 function Definition({ validation }: { validation: Validation }) {
   return (
     <div className="tab-content scroll">
@@ -296,7 +297,7 @@ function Definition({ validation }: { validation: Validation }) {
 }
 
 /** The checks that were made of a validation, the newest first, whatever they found. */
-function Checks({ id, number }: { id: string; number: number }) {
+function Checks({ id, number, level }: { id: string; number: number; level: ValidationLevel }) {
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(25)
   const checks = useQuery({
@@ -328,7 +329,7 @@ function Checks({ id, number }: { id: string; number: number }) {
             <tr>
               <th scope="col"><span className="th-label">Checked</span></th>
               <th scope="col"><span className="th-label">Found</span></th>
-              <th scope="col" className="num"><span className="th-label">Rows that fail</span></th>
+              <th scope="col" className="num"><span className="th-label">{levelText[level].counted}</span></th>
               <th scope="col"><span className="th-label">Revision</span></th>
               <th scope="col"><span className="th-label">Asked for</span></th>
               <th scope="col"><span className="th-label">Took</span></th>

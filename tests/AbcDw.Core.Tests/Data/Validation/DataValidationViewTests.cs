@@ -20,6 +20,24 @@ public sealed class DataValidationViewTests
     }
 
     [Theory]
+    [InlineData(1, "sales_orders__a0001")]
+    [InlineData(9999, "sales_orders__a9999")]
+    public void TheLetterInTheNameTellsAnAggregateValidationFromOneOfRows(int number, string name)
+    {
+        Assert.Equal(
+            new SqlObjectName("validation", name), DataValidationView.NameOf(SalesOrders, DataValidationLevel.Aggregate, number));
+        Assert.NotEqual(
+            DataValidationView.NameOf(SalesOrders, DataValidationLevel.Row, number),
+            DataValidationView.NameOf(SalesOrders, DataValidationLevel.Aggregate, number));
+    }
+
+    [Fact]
+    public void ALevelThereIsNotNamesNoView()
+    {
+        Assert.Throws<ArgumentException>(() => DataValidationView.NameOf(SalesOrders, (DataValidationLevel)7, 1));
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(-3)]
     [InlineData(10000)]
@@ -43,8 +61,10 @@ public sealed class DataValidationViewTests
         var longest = DataValidationSubject.Transformation(new string('a', DataTransformation.MaxIdLength));
 
         var name = DataValidationView.NameOf(longest, DataValidationLevel.Row, DataValidation.MaxNumber);
+        var aggregate = DataValidationView.NameOf(longest, DataValidationLevel.Aggregate, DataValidation.MaxNumber);
 
         Assert.Equal(58, name.Name.Length);
+        Assert.Equal(58, aggregate.Name.Length);
         Assert.True(name.Name.Length <= 63);
     }
 
@@ -78,5 +98,23 @@ public sealed class DataValidationViewTests
 
         Assert.Equal(new SqlObjectName("validation", "sales_orders__r0007"), view.Name);
         Assert.Equal("SELECT order_id FROM warehouse.sales_orders WHERE paid > amount", view.Definition);
+    }
+
+    [Fact]
+    public void TheViewOfAnAggregateValidationIsItsSqlUnderTheNameOfItsLevel()
+    {
+        var view = DataValidationView.Of(new DataValidation
+        {
+            Subject = SalesOrders,
+            Number = 8,
+            Level = DataValidationLevel.Aggregate,
+            Name = "The newest order is of today",
+            Sql = "SELECT MAX(ordered_on) AS newest FROM warehouse.sales_orders HAVING MAX(ordered_on) <> CURRENT_DATE",
+        });
+
+        Assert.Equal(new SqlObjectName("validation", "sales_orders__a0008"), view.Name);
+        Assert.Equal(
+            "SELECT MAX(ordered_on) AS newest FROM warehouse.sales_orders HAVING MAX(ordered_on) <> CURRENT_DATE",
+            view.Definition);
     }
 }

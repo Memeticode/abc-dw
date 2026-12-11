@@ -56,11 +56,18 @@ public static class SqlRowRules
         return ConvertValue(filter.Value, column);
     }
 
+    /// <summary>Whether rows can be sorted on the column: they can unless it holds JSON or binary values.</summary>
+    public static bool CanSort(SqlColumn column)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        return column.DataKind is not (SqlDataKind.JSON or SqlDataKind.Binary);
+    }
+
     /// <summary>Checks that rows can be sorted on the column.</summary>
     /// <exception cref="ArgumentException">The column holds JSON or binary values.</exception>
     public static void CheckSort(SqlColumn column)
     {
-        if (column.DataKind is SqlDataKind.JSON or SqlDataKind.Binary)
+        if (!CanSort(column))
         {
             throw new ArgumentException(
                 $"Column '{column.Name.Name}' cannot be sorted because it holds {column.DataKind} values.");

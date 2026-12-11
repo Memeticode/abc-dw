@@ -6,15 +6,16 @@ namespace AbcDw;
 /// <summary>
 /// Adds, changes, removes, and checks validations, reads what is registered of them and what
 /// checking them found, says what the database makes of a SELECT statement that is to be a
-/// validation, reads the rows that fail one, and compares a registered validation with the
+/// validation, reads what fails one, and compares a registered validation with the
 /// database.
 /// </summary>
 /// <remarks>
 /// <para>
 /// A validation is a record and one view, in the <c>validation</c> schema, whose statement
-/// returns what fails it. Every change is one <see cref="BatchCommand"/>, so a validation is
-/// never left half made. The <c>Plan</c> methods return that batch without running it, for
-/// use with <see cref="PreviewBatchQuery"/>.
+/// returns what fails it: rows of its subject's data, or, for an aggregate validation, what is
+/// wrong with those rows taken together. Every change is one <see cref="BatchCommand"/>, so a
+/// validation is never left half made. The <c>Plan</c> methods return that batch without
+/// running it, for use with <see cref="PreviewBatchQuery"/>.
 /// </para>
 /// <para>
 /// A check counts the rows the view returns and records what it found: the validation passed
@@ -37,7 +38,7 @@ namespace AbcDw;
 public sealed class DataValidationController(ISqlDbController sql)
 {
     /// <summary>
-    /// How long the database is given to count the rows that fail one validation. A
+    /// How long the database is given to count the rows one validation returns. A
     /// validation that takes longer is recorded as broken, with that as the reason.
     /// </summary>
     public static TimeSpan CheckStatementTimeout { get; } = TimeSpan.FromMinutes(5);
@@ -162,26 +163,35 @@ public sealed class DataValidationController(ISqlDbController sql)
     /// it for its rows, and refuses a statement that cannot be a validation of the subject.
     /// </summary>
     /// <param name="subject">What the statement is to check the data of.</param>
+    /// <param name="level">What a row the statement returns is to stand for.</param>
     /// <param name="validationSql">One SELECT statement in the database engine's own SQL.</param>
     /// <param name="context">Who is asking and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
-    /// <exception cref="ArgumentException">No SQL was given.</exception>
+    /// <exception cref="ArgumentException">No SQL was given, or the level is not one there is.</exception>
     /// <exception cref="InvalidOperationException">
     /// There is no such subject, the statement is not one the input of a transformation could
     /// be, as <see cref="DataTransformationController.InspectAsync(string, SqlContext, CancellationToken)"/>
-    /// tells, it does not read the subject's own data, or it does not return the columns that
-    /// tell one row of that data from another. When the fault has a place in the statement,
-    /// the exception is a <see cref="SqlStatementException"/> that tells it.
+    /// tells, it does not read the subject's own data, or it is to be a validation of rows and
+    /// does not return the columns that tell one row of that data from another. When the fault
+    /// has a place in the statement, the exception is a <see cref="SqlStatementException"/>
+    /// that tells it.
     /// </exception>
     /// <exception cref="NotSupportedException">A column's type has no data kind.</exception>
     /// <remarks>
-    /// A validation of a transformation reads that transformation's table and returns its ID
-    /// columns, under their names. What else it returns is up to whoever writes it: every
-    /// column is shown with each row that fails. Beside the table it may read registered
-    /// datasets, references, and the tables of other transformations.
+    /// <para>
+    /// A validation of a transformation reads that transformation's table. Beside the table it
+    /// may read registered datasets, references, and the tables of other transformations.
+    /// </para>
+    /// <para>
+    /// A validation of rows returns the table's ID columns, under their names. What else it
+    /// returns is up to whoever writes it: every column is shown with each row that fails. An
+    /// aggregate validation returns what it likes, such as the number it found wanting and
+    /// what it grouped by. Whether its statement aggregates is not looked at.
+    /// </para>
     /// </remarks>
     public async Task<DataValidationInspection> InspectAsync(
         DataValidationSubject subject,
+        DataValidationLevel level,
         string validationSql,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
@@ -191,16 +201,22 @@ public sealed class DataValidationController(ISqlDbController sql)
             throw new ArgumentException("There is no SQL to look at.");
         }
 
+        if (!Enum.IsDefined(level))
+        {
+            throw new ArgumentException("The validation has a level that does not exist.");
+        }
+
         var target = await RequireSubjectAsync(subject, context, cancellationToken);
-        return await InspectAsync(target, validationSql, context, cancellationToken);
+        return await InspectAsync(target, level, validationSql, context, cancellationToken);
     }
 
     /// <summary>
     /// Runs a SELECT statement that could be a validation of the subject and returns the first
-    /// rows it returns, which are rows that fail it now, with how many there are in all.
-    /// Nothing is registered or kept.
+    /// rows it returns, which are what fails it now, with how many there are in all. Nothing
+    /// is registered or kept.
     /// </summary>
     /// <param name="subject">What the statement is to check the data of.</param>
+    /// <param name="level">What a row the statement returns is to stand for.</param>
     /// <param name="validationSql">One SELECT statement in the database engine's own SQL.</param>
     /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
     /// <param name="context">Who is asking and why, or null when that is not known.</param>
@@ -214,12 +230,13 @@ public sealed class DataValidationController(ISqlDbController sql)
     /// </exception>
     public async Task<SqlRowSet> PreviewRowsAsync(
         DataValidationSubject subject,
+        DataValidationLevel level,
         string validationSql,
         int limit,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
-        await InspectAsync(subject, validationSql, context, cancellationToken);
+        await InspectAsync(subject, level, validationSql, context, cancellationToken);
         return await Transformations.ReadAsViewAsync(validationSql, limit, context, cancellationToken);
     }
 
@@ -261,7 +278,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         validation.Check();
         var subject = validation.Subject;
         var target = await RequireSubjectAsync(subject, context, cancellationToken);
-        await InspectAsync(target, validation.Sql, context, cancellationToken);
+        await InspectAsync(target, validation.Level, validation.Sql, context, cancellationToken);
 
         // The validations that were removed are counted for the number, and not for how many there are.
         var numbered = await RegistryRow.ReadAllAsync(
@@ -358,7 +375,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         var isNewRevision = validation.Sql.Trim() != current.Sql;
         if (isNewRevision)
         {
-            await InspectAsync(target, validation.Sql, context, cancellationToken);
+            await InspectAsync(target, current.Level, validation.Sql, context, cancellationToken);
         }
 
         var changed = new DataValidation
@@ -527,8 +544,13 @@ public sealed class DataValidationController(ISqlDbController sql)
                 (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
 
-        // One row is asked for, and with it comes how many there are in all.
-        var count = new GetRowsQuery(DataValidationView.Of(validation).Name, 1) { Columns = [target.IdColumns[0]] };
+        // One row is asked for, and with it comes how many there are in all. Of a row of the
+        // subject's data, a column that tells it from the others is enough. What an aggregate
+        // returns has no such column, so its first row is read as it is.
+        var count = new GetRowsQuery(DataValidationView.Of(validation).Name, 1)
+        {
+            Columns = validation.Level == DataValidationLevel.Row ? [target.IdColumns[0]] : [],
+        };
         string? reason;
 
         // Disposing the batch without committing it lets the share of the lock go.
@@ -554,7 +576,7 @@ public sealed class DataValidationController(ISqlDbController sql)
             catch (TimeoutException)
             {
                 reason =
-                    $"Counting the rows that fail it took longer than the {CheckStatementTimeout.TotalMinutes:0} minutes a " +
+                    $"Counting the rows it returns took longer than the {CheckStatementTimeout.TotalMinutes:0} minutes a " +
                     "check is given.";
             }
             catch (Exception refused)
@@ -589,17 +611,21 @@ public sealed class DataValidationController(ISqlDbController sql)
         return broken;
     }
 
-    // Reading the rows that fail
+    // Reading what fails
 
     /// <summary>
-    /// Reads a page of the rows that fail a validation now: what its view returns at this
-    /// moment, which need not be what its last check counted.
+    /// Reads a page of what fails a validation now: the rows its view returns at this moment,
+    /// which need not be what its last check counted.
     /// </summary>
     /// <param name="subject">What the validation checks the data of.</param>
     /// <param name="number">The validation's number.</param>
     /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
     /// <param name="offset">How many rows to skip before the first one returned.</param>
-    /// <param name="sorts">The order of the rows. When none is given, the order of the subject's ID.</param>
+    /// <param name="sorts">
+    /// The order of the rows. When none is given, rows of the subject's data come in the order
+    /// of its ID, and what an aggregate validation returns in the order of its columns, the
+    /// first column first.
+    /// </param>
     /// <param name="filters">
     /// What a row has to meet to be among the rows, every one of them. With none, all rows
     /// are. The total the answer gives is of the rows that meet them.
@@ -628,7 +654,9 @@ public sealed class DataValidationController(ISqlDbController sql)
         var target = await RequireSubjectAsync(subject, context, cancellationToken);
         var validation = (await RequireValidationAsync(subject, number, context, cancellationToken)).Validation;
         var name = DataValidationView.Of(validation).Name;
-        var unreadable = $"The rows that fail {validation.Label} could not be read.";
+        var unreadable = validation.Level == DataValidationLevel.Row
+            ? $"The rows that fail {validation.Label} could not be read."
+            : $"What {validation.Label} returns could not be read.";
 
         // The columns are asked of the view as it is now, which a change to what it reads can have changed.
         SqlView? view;
@@ -664,12 +692,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         {
             Columns = view.Columns.Select(column => column.Name).ToArray(),
             Filters = filters ?? [],
-            Sorts = sorts is { Count: > 0 }
-                ? sorts
-                : target.IdColumns
-                    .Where(id => view.Columns.Any(column => column.Name == id))
-                    .Select(id => new SqlSort(id))
-                    .ToArray(),
+            Sorts = sorts is { Count: > 0 } ? sorts : DefaultOrder(validation, target, view),
         };
         try
         {
@@ -685,7 +708,7 @@ public sealed class DataValidationController(ISqlDbController sql)
 
     /// <summary>
     /// Asks the database what the view of a registered validation returns and reads now: the
-    /// columns of each row that fails, and what the view reads, in name order. Null when the
+    /// columns of each row it returns, and what the view reads, in name order. Null when the
     /// view is not there, which it is not for a validation that was removed.
     /// </summary>
     /// <exception cref="InvalidOperationException">There is no such subject, or it never had a validation of that number.</exception>
@@ -727,10 +750,10 @@ public sealed class DataValidationController(ISqlDbController sql)
     /// </summary>
     /// <remarks>
     /// What is looked at: that the view is there, that it can be read, that it still reads its
-    /// subject's data and nothing a validation may not read, and that it still returns the
-    /// columns that tell one row of that data from another. Whether the view is the one the
-    /// registered SQL defines is not looked at, and neither are its rows: a view that no
-    /// longer works says so when the validation is checked.
+    /// subject's data and nothing a validation may not read, and, for a validation of rows,
+    /// that it still returns the columns that tell one row of that data from another. Whether
+    /// the view is the one the registered SQL defines is not looked at, and neither are its
+    /// rows: a view that no longer works says so when the validation is checked.
     /// </remarks>
     /// <exception cref="InvalidOperationException">There is no such subject, or it never had a validation of that number.</exception>
     public async Task<IReadOnlyList<string>> GetProblemsAsync(
@@ -778,10 +801,12 @@ public sealed class DataValidationController(ISqlDbController sql)
             problems.Add($"What its view, {Label(name)}, reads can no longer be told. {unfollowed.Message}");
         }
 
-        var missing = target.IdColumns
-            .Where(id => view.Columns.All(column => column.Name != id))
-            .Select(id => id.Name)
-            .ToArray();
+        var missing = state.Validation.Level == DataValidationLevel.Row
+            ? target.IdColumns
+                .Where(id => view.Columns.All(column => column.Name != id))
+                .Select(id => id.Name)
+                .ToArray()
+            : [];
         if (missing.Length > 0)
         {
             problems.Add($"Its view, {Label(name)}, no longer returns {string.Join(", ", missing)}.");
@@ -795,7 +820,7 @@ public sealed class DataValidationController(ISqlDbController sql)
     /// <summary>What a subject is in the database, as far as validating it goes.</summary>
     /// <param name="Subject">The subject.</param>
     /// <param name="Relation">Where its data is: what each of its validations has to read.</param>
-    /// <param name="IdColumns">The columns that tell one row of its data from another, which each of its validations has to return.</param>
+    /// <param name="IdColumns">The columns that tell one row of its data from another, which each of its validations of rows has to return.</param>
     private sealed record Target(DataValidationSubject Subject, SqlObjectName Relation, IReadOnlyList<SqlColumnName> IdColumns);
 
     /// <summary>
@@ -832,17 +857,32 @@ public sealed class DataValidationController(ISqlDbController sql)
             : state;
     }
 
-    /// <summary>What the database makes of a statement that is to be a validation of a subject, with every rule applied.</summary>
+    /// <summary>
+    /// What the database makes of a statement that is to be a validation of a subject at one
+    /// level, with every rule of that level applied.
+    /// </summary>
     private async Task<DataValidationInspection> InspectAsync(
-        Target target, string validationSql, SqlContext? context, CancellationToken cancellationToken)
+        Target target,
+        DataValidationLevel level,
+        string validationSql,
+        SqlContext? context,
+        CancellationToken cancellationToken)
     {
         var inspection = await Transformations.InspectAsync(validationSql, "validation", context, cancellationToken);
         var label = target.Subject.Label;
         if (inspection.Dependencies.All(dependency => dependency.Relation != target.Relation))
         {
             throw new InvalidOperationException(
-                $"A validation of {label} must read its table, {Label(target.Relation)}: each row the validation " +
-                "returns stands for a row of that table that fails the check.");
+                $"A validation of {label} must read its table, {Label(target.Relation)}: " +
+                (level == DataValidationLevel.Row
+                    ? "each row the validation returns stands for a row of that table that fails the check."
+                    : "what the validation returns says what is wrong with the rows of that table."));
+        }
+
+        // What an aggregate returns are not rows of the table, so nothing has to tell them to be.
+        if (level != DataValidationLevel.Row)
+        {
+            return new DataValidationInspection(inspection.Columns, inspection.Dependencies);
         }
 
         var missing = target.IdColumns
@@ -931,6 +971,23 @@ public sealed class DataValidationController(ISqlDbController sql)
                         ? DataValidationRegistry.OutcomeOf(result)
                         : (DataValidationOutcome?)null))));
     }
+
+    /// <summary>
+    /// The order the rows of a validation's view are read in when none is asked for, so that a
+    /// page of them is the same each time it is read.
+    /// </summary>
+    /// <remarks>
+    /// Rows of the subject's data come in the order of its ID, as far as the view returns it.
+    /// What an aggregate returns has no ID, so it comes in the order of every column it can be
+    /// sorted by, the first column first.
+    /// </remarks>
+    private static SqlSort[] DefaultOrder(DataValidation validation, Target target, SqlView view) =>
+        validation.Level == DataValidationLevel.Row
+            ? target.IdColumns
+                .Where(id => view.Columns.Any(column => column.Name == id))
+                .Select(id => new SqlSort(id))
+                .ToArray()
+            : view.Columns.Where(SqlRowRules.CanSort).Select(column => new SqlSort(column.Name)).ToArray();
 
     /// <summary>Text that says something, or null for text that is missing or only spaces.</summary>
     private static string? Given(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();

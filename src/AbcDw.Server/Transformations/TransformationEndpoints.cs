@@ -11,7 +11,7 @@ namespace AbcDw.Server;
 /// <item><term>POST /transformations/inspect</term><description>Says what a SELECT statement returns and reads, without registering anything.</description></item>
 /// <item><term>POST /transformations/inspect/rows</term><description>Runs such a statement and answers with the first rows it returns, <c>limit</c> of them (50 unless given), and how many it returns in all.</description></item>
 /// <item><term>GET /transformations/inspect/readable</term><description>Lists everything such a statement may read, each with its columns: what is offered while SQL is written.</description></item>
-/// <item><term>POST /transformations</term><description>Registers a transformation. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /transformations</term><description>Registers a transformation, which starts with one validation, that its table has rows. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /transformations/{id}</term><description>Reads a transformation: its definition, what it reads, what reads it, how it stands, how its validations stand, and what no longer agrees with the database.</description></item>
 /// <item><term>PUT /transformations/{id}</term><description>Changes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>

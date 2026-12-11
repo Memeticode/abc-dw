@@ -11,9 +11,16 @@ namespace AbcDw.Server.Tests;
 /// says of them.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Changing and checking a validation shares the lock that a refresh run holds, and the tests
 /// of transformations refresh in the shared database. So each test here has an API over a
 /// database of its own, where nothing else refreshes.
+/// </para>
+/// <para>
+/// A transformation is given a validation when it is registered, number 1. Unless a test is
+/// about that one, it is removed first, so that what the test finds is of the validations it
+/// adds, the first of which is number 2.
+/// </para>
 /// </remarks>
 public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
 {
@@ -34,7 +41,11 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
     /// True to put the three orders in the table of the transformation, as a refresh would
     /// have left them. False to leave the table empty until the transformation is refreshed.
     /// </param>
-    private async Task<TestApi> StartApiWithSalesAsync(bool loaded = true)
+    /// <param name="given">
+    /// True to leave the transformation the validation it was given when it was registered.
+    /// False to remove it, so that the transformation has no validations.
+    /// </param>
+    private async Task<TestApi> StartApiWithSalesAsync(bool loaded = true, bool given = false)
     {
         var own = await Api.StartApiAsync(await Api.CreateDatabaseAsync());
         try
@@ -78,6 +89,11 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
                     DataTransformationInternalDefinition.OutputTableOf("sales"), OrderColumns, rows));
             }
 
+            if (!given)
+            {
+                Assert.Equal(HttpStatusCode.NoContent, (await own.Client.DeleteAsync($"{Validations}/1")).StatusCode);
+            }
+
             return own;
         }
         catch
@@ -87,8 +103,9 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         }
     }
 
-    private static object Validation(string name, string sql, string? severity = null, string? description = null) =>
-        new { name, description, severity, sql };
+    private static object Validation(
+        string name, string sql, string? severity = null, string? description = null, string? level = null) =>
+        new { name, description, severity, sql, level };
 
     private static async Task<JsonNode> AddAsync(HttpClient client, string name, string sql, string? severity = null) =>
         await ReadAsync(await client.PostAsJsonAsync(Validations, Validation(name, sql, severity)), HttpStatusCode.Created);
@@ -162,7 +179,7 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
             [
                 "Share lock abcdw_refresh until the batch ends",
                 "Insert 1 row into table validation_registry.validation",
-                "Create or replace view validation.sales__r0001",
+                "Create or replace view validation.sales__r0002",
             ],
             preview["steps"]!.AsArray().Select(step => Text(step!["description"])));
         Assert.Empty(none["items"]!.AsArray());
@@ -172,16 +189,16 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         var response = await client.PostAsJsonAsync(
             Validations, Validation("Every order has an amount", NoAmount, description: "An order without one cannot be invoiced."));
         var created = await ReadAsync(response, HttpStatusCode.Created);
-        var read = await GetAsync(client, $"{Validations}/1");
+        var read = await GetAsync(client, $"{Validations}/2");
         var listed = await GetAsync(client, Validations);
 
-        Assert.EndsWith($"{Validations}/1", response.Headers.Location!.ToString());
+        Assert.EndsWith($"{Validations}/2", response.Headers.Location!.ToString());
         Assert.Equal(
-            ("sales", 1, "Every order has an amount", "An order without one cannot be invoiced.", NoAmount, 1),
+            ("sales", 2, "Every order has an amount", "An order without one cannot be invoiced.", NoAmount, 1),
             (Text(created["transformationId"]), created["number"]!.GetValue<int>(), Text(created["name"]),
                 Text(created["description"]), Text(created["sql"]), created["revision"]!.GetValue<int>()));
         Assert.Equal(("Row", "Error"), (Text(created["level"]), Text(created["severity"])));
-        Assert.Equal(("validation", "sales__r0001"), (Text(created["view"]!["schema"]), Text(created["view"]!["name"])));
+        Assert.Equal(("validation", "sales__r0002"), (Text(created["view"]!["schema"]), Text(created["view"]!["name"])));
         Assert.Equal((NoUser, NoUser), (Text(created["createdBy"]), Text(created["changedBy"])));
         Assert.Null(created["removedAt"]);
         Assert.Null(created["check"]);
@@ -192,13 +209,13 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
 
         // The list says what each is called and how it stands, without its SQL.
         var item = Assert.Single(listed["items"]!.AsArray())!;
-        Assert.Equal((1, "Every order has an amount", "Error"), (item["number"]!.GetValue<int>(), Text(item["name"]), Text(item["severity"])));
+        Assert.Equal((2, "Every order has an amount", "Error"), (item["number"]!.GetValue<int>(), Text(item["name"]), Text(item["severity"])));
         Assert.Null(item["check"]);
         Assert.Null(item["sql"]);
         Assert.Equal((null, 1, 0, 0, 0, 1), Summary(listed["summary"]));
 
         // A check counts the rows that fail, and says who asked.
-        var check = await PostAsync(client, $"{Validations}/1/check");
+        var check = await PostAsync(client, $"{Validations}/2/check");
         var checkedList = await GetAsync(client, Validations);
         var transformation = await GetAsync(client, "/api/transformations/sales");
         var transformations = await GetAsync(client, "/api/transformations");
@@ -214,8 +231,8 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(("Invalid", 1, 0, 0, 1, 0), Summary(Assert.Single(transformations.AsArray())!["validations"]));
 
         // The rows that fail, and the checks that were made.
-        var rows = await GetAsync(client, $"{Validations}/1/rows");
-        var checks = await GetAsync(client, $"{Validations}/1/checks");
+        var rows = await GetAsync(client, $"{Validations}/2/rows");
+        var checks = await GetAsync(client, $"{Validations}/2/checks");
         Assert.Equal(1, rows["totalRowCount"]!.GetValue<long>());
         Assert.Equal(["order_id", "customer"], Names(rows["columns"]));
         Assert.Equal(["3"], Column(rows, "order_id"));
@@ -245,11 +262,11 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         await using var own = await StartApiWithSalesAsync();
         var client = own.Client;
         await AddAsync(client, "Every order has an amount", NoAmount);
-        var found = await PostAsync(client, $"{Validations}/1/check");
+        var found = await PostAsync(client, $"{Validations}/2/check");
 
         // How much it matters and what it is called change nothing about what was found.
         var warned = await ReadAsync(
-            await client.PutAsJsonAsync($"{Validations}/1", Validation("An amount is worth having", NoAmount, "Warning")),
+            await client.PutAsJsonAsync($"{Validations}/2", Validation("An amount is worth having", NoAmount, "Warning")),
             HttpStatusCode.OK);
         var asWarning = await GetAsync(client, Validations);
 
@@ -262,12 +279,12 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         // Other SQL makes a revision, and what was found no longer holds. A request that does not say is an error again.
         var over15 = "SELECT order_id FROM warehouse.sales WHERE amount > 15";
         var preview = await ReadAsync(
-            await client.PutAsJsonAsync($"{Validations}/1?preview=true", Validation("No order over 15", over15)), HttpStatusCode.OK);
+            await client.PutAsJsonAsync($"{Validations}/2?preview=true", Validation("No order over 15", over15)), HttpStatusCode.OK);
         var changed = await ReadAsync(
-            await client.PutAsJsonAsync($"{Validations}/1", Validation("No order over 15", over15)), HttpStatusCode.OK);
+            await client.PutAsJsonAsync($"{Validations}/2", Validation("No order over 15", over15)), HttpStatusCode.OK);
         var afterChange = await GetAsync(client, Validations);
         var refused = await client.PutAsJsonAsync(
-            $"{Validations}/1", Validation("No customer", "SELECT customer FROM warehouse.sales"));
+            $"{Validations}/2", Validation("No customer", "SELECT customer FROM warehouse.sales"));
 
         Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
         Assert.Equal(("No order over 15", "Error", 2, over15), (
@@ -276,37 +293,38 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["order_id"], Names(changed["columns"]));
         Assert.Equal((null, 1, 0, 0, 0, 1), Summary(afterChange["summary"]));
         await AssertProblemAsync(refused, HttpStatusCode.Conflict, "must return its ID column");
-        Assert.Equal(2, (await GetAsync(client, $"{Validations}/1"))["revision"]!.GetValue<int>());
+        Assert.Equal(2, (await GetAsync(client, $"{Validations}/2"))["revision"]!.GetValue<int>());
 
         // Removing drops its view and keeps its record.
-        var removal = await ReadAsync(await client.DeleteAsync($"{Validations}/1?preview=true"), HttpStatusCode.OK);
-        var removed = await client.DeleteAsync($"{Validations}/1");
+        var removal = await ReadAsync(await client.DeleteAsync($"{Validations}/2?preview=true"), HttpStatusCode.OK);
+        var removed = await client.DeleteAsync($"{Validations}/2");
         var listed = await GetAsync(client, Validations);
         var withRemoved = await GetAsync(client, $"{Validations}?removed=true");
-        var read = await GetAsync(client, $"{Validations}/1");
+        var read = await GetAsync(client, $"{Validations}/2");
 
         Assert.True(removal["wouldSucceed"]!.GetValue<bool>());
-        Assert.Contains("Drop view validation.sales__r0001 if it exists", removal["steps"]!.AsArray().Select(step => Text(step!["description"])));
+        Assert.Contains("Drop view validation.sales__r0002 if it exists", removal["steps"]!.AsArray().Select(step => Text(step!["description"])));
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
         Assert.Empty(listed["items"]!.AsArray());
         Assert.Equal((null, 0, 0, 0, 0, 0), Summary(listed["summary"]));
-        Assert.NotNull(Assert.Single(withRemoved["items"]!.AsArray())!["removedAt"]);
+        Assert.Equal([1, 2], withRemoved["items"]!.AsArray().Select(each => each!["number"]!.GetValue<int>()));
+        Assert.All(withRemoved["items"]!.AsArray(), each => Assert.NotNull(each!["removedAt"]));
         Assert.NotNull(read["removedAt"]);
         Assert.Equal(NoUser, Text(read["removedBy"]));
         Assert.Empty(read["columns"]!.AsArray());
         Assert.Empty(read["problems"]!.AsArray());
-        Assert.False(await own.Sql.QueryAsync(new ObjectExistsQuery(new("validation", "sales__r0001"), SqlObjectKind.View)));
+        Assert.False(await own.Sql.QueryAsync(new ObjectExistsQuery(new("validation", "sales__r0002"), SqlObjectKind.View)));
 
         // Nothing more can be done with it, its checks can still be read, and the next one gets a number of its own.
         await AssertProblemAsync(
-            await client.PutAsJsonAsync($"{Validations}/1", Validation("No order over 15", over15)),
+            await client.PutAsJsonAsync($"{Validations}/2", Validation("No order over 15", over15)),
             HttpStatusCode.Conflict,
-            "Validation 1 of transformation 'sales' was removed.");
-        await AssertProblemAsync(await client.DeleteAsync($"{Validations}/1"), HttpStatusCode.Conflict, "was removed");
-        await AssertProblemAsync(await client.PostAsync($"{Validations}/1/check", null), HttpStatusCode.Conflict, "was removed");
-        await AssertProblemAsync(await client.GetAsync($"{Validations}/1/rows"), HttpStatusCode.Conflict, "was removed");
-        Assert.Equal(1, (await GetAsync(client, $"{Validations}/1/checks"))["totalCount"]!.GetValue<long>());
-        Assert.Equal(2, (await AddAsync(client, "Every order has an amount", NoAmount))["number"]!.GetValue<int>());
+            "Validation 2 of transformation 'sales' was removed.");
+        await AssertProblemAsync(await client.DeleteAsync($"{Validations}/2"), HttpStatusCode.Conflict, "was removed");
+        await AssertProblemAsync(await client.PostAsync($"{Validations}/2/check", null), HttpStatusCode.Conflict, "was removed");
+        await AssertProblemAsync(await client.GetAsync($"{Validations}/2/rows"), HttpStatusCode.Conflict, "was removed");
+        Assert.Equal(1, (await GetAsync(client, $"{Validations}/2/checks"))["totalCount"]!.GetValue<long>());
+        Assert.Equal(3, (await AddAsync(client, "Every order has an amount", NoAmount))["number"]!.GetValue<int>());
     }
 
     [Fact]
@@ -326,10 +344,10 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(all.ToJsonString(), (await GetAsync(client, Validations)).ToJsonString());
 
         // The rows that fail, a page at a time, in an order that is chosen, and only those that meet a filter.
-        var rows = await GetAsync(client, $"{Validations}/2/rows?limit=1&sort=-order_id");
-        var next = await GetAsync(client, $"{Validations}/2/rows?limit=1&offset=1&sort=-order_id");
-        var withAmount = await GetAsync(client, $"{Validations}/2/rows?filter=amount:IsNotNull");
-        var cheap = await GetAsync(client, $"{Validations}/2/rows?filter=amount:LessThan:11.5&filter=customer:Contains:cm");
+        var rows = await GetAsync(client, $"{Validations}/3/rows?limit=1&sort=-order_id");
+        var next = await GetAsync(client, $"{Validations}/3/rows?limit=1&offset=1&sort=-order_id");
+        var withAmount = await GetAsync(client, $"{Validations}/3/rows?filter=amount:IsNotNull");
+        var cheap = await GetAsync(client, $"{Validations}/3/rows?filter=amount:LessThan:11.5&filter=customer:Contains:cm");
 
         Assert.Equal(["order_id", "customer", "amount"], Names(rows["columns"]));
         Assert.Equal((2L, "3"), (rows["totalRowCount"]!.GetValue<long>(), Assert.Single(Column(rows, "order_id"))));
@@ -338,12 +356,12 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal((1L, "1"), (cheap["totalRowCount"]!.GetValue<long>(), Assert.Single(Column(cheap, "order_id"))));
 
         await AssertProblemAsync(
-            await client.GetAsync($"{Validations}/2/rows?filter=nothing:Equal:1"),
+            await client.GetAsync($"{Validations}/3/rows?filter=nothing:Equal:1"),
             HttpStatusCode.BadRequest,
-            "Validation 2 of transformation 'sales' returns no column named 'nothing'.");
+            "Validation 3 of transformation 'sales' returns no column named 'nothing'.");
         await AssertProblemAsync(
-            await client.GetAsync($"{Validations}/2/rows?sort=nothing"), HttpStatusCode.BadRequest, "returns no column named 'nothing'");
-        await AssertProblemAsync(await client.GetAsync($"{Validations}/2/rows?limit=many"), HttpStatusCode.BadRequest);
+            await client.GetAsync($"{Validations}/3/rows?sort=nothing"), HttpStatusCode.BadRequest, "returns no column named 'nothing'");
+        await AssertProblemAsync(await client.GetAsync($"{Validations}/3/rows?limit=many"), HttpStatusCode.BadRequest);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/api/transformations/missing/validations/check", null)).StatusCode);
     }
 
@@ -375,9 +393,9 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         var found = await GetAsync(client, $"/api/transformations/sales/executions/{executionId}/validations");
         Assert.Equal(
             [
-                (1, "Every order has an amount", "Failed", 1L),
-                (2, "No order over 15", "Failed", 1L),
-                (3, "No order of a negative amount", "Passed", 0L),
+                (2, "Every order has an amount", "Failed", 1L),
+                (3, "No order over 15", "Failed", 1L),
+                (4, "No order of a negative amount", "Passed", 0L),
             ],
             found.AsArray().Select(each => (
                 each!["number"]!.GetValue<int>(), Text(each["name"]), Text(each["check"]!["outcome"]),
@@ -417,20 +435,20 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
             await AssertProblemAsync(
                 await client.PostAsJsonAsync(Validations, Validation("No order over 15", NoAmount)), HttpStatusCode.Conflict, busy);
             await AssertProblemAsync(
-                await client.PutAsJsonAsync($"{Validations}/1", Validation("Renamed", NoAmount)), HttpStatusCode.Conflict, busy);
-            await AssertProblemAsync(await client.DeleteAsync($"{Validations}/1"), HttpStatusCode.Conflict, busy);
-            await AssertProblemAsync(await client.PostAsync($"{Validations}/1/check", null), HttpStatusCode.Conflict, busy);
+                await client.PutAsJsonAsync($"{Validations}/2", Validation("Renamed", NoAmount)), HttpStatusCode.Conflict, busy);
+            await AssertProblemAsync(await client.DeleteAsync($"{Validations}/2"), HttpStatusCode.Conflict, busy);
+            await AssertProblemAsync(await client.PostAsync($"{Validations}/2/check", null), HttpStatusCode.Conflict, busy);
             await AssertProblemAsync(await client.PostAsync($"{Validations}/check", null), HttpStatusCode.Conflict, busy);
 
             // A preview says that it would be refused, and reading is not held up.
-            var preview = await ReadAsync(await client.DeleteAsync($"{Validations}/1?preview=true"), HttpStatusCode.OK);
+            var preview = await ReadAsync(await client.DeleteAsync($"{Validations}/2?preview=true"), HttpStatusCode.OK);
             Assert.False(preview["wouldSucceed"]!.GetValue<bool>());
             Assert.Equal(busy, Text(preview["failureReason"]));
-            Assert.Equal("Every order has an amount", Text((await GetAsync(client, $"{Validations}/1"))["name"]));
-            Assert.Equal(1, (await GetAsync(client, $"{Validations}/1/rows"))["totalRowCount"]!.GetValue<long>());
+            Assert.Equal("Every order has an amount", Text((await GetAsync(client, $"{Validations}/2"))["name"]));
+            Assert.Equal(1, (await GetAsync(client, $"{Validations}/2/rows"))["totalRowCount"]!.GetValue<long>());
         }
 
-        Assert.Equal("Failed", Text((await PostAsync(client, $"{Validations}/1/check"))["outcome"]));
+        Assert.Equal("Failed", Text((await PostAsync(client, $"{Validations}/2/check"))["outcome"]));
     }
 
     [Fact]
@@ -439,17 +457,17 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         await using var own = await StartApiWithSalesAsync();
         var client = own.Client;
         await AddAsync(client, "Every order has an amount", NoAmount);
-        await own.Sql.ExecuteAsync(new DropObjectCommand(new("validation", "sales__r0001"), SqlObjectKind.View));
-        const string missing = "Its view, validation.sales__r0001, is missing. Saving the validation again makes it again.";
+        await own.Sql.ExecuteAsync(new DropObjectCommand(new("validation", "sales__r0002"), SqlObjectKind.View));
+        const string missing = "Its view, validation.sales__r0002, is missing. Saving the validation again makes it again.";
 
-        var read = await GetAsync(client, $"{Validations}/1");
-        var check = await PostAsync(client, $"{Validations}/1/check");
+        var read = await GetAsync(client, $"{Validations}/2");
+        var check = await PostAsync(client, $"{Validations}/2/check");
         var listed = await GetAsync(client, Validations);
 
         Assert.Equal([missing], read["problems"]!.AsArray().Select(Text));
         Assert.Empty(read["columns"]!.AsArray());
         Assert.Empty(read["reads"]!.AsArray());
-        await AssertProblemAsync(await client.GetAsync($"{Validations}/1/rows?filter=customer:Equal:acme"), HttpStatusCode.Conflict, missing);
+        await AssertProblemAsync(await client.GetAsync($"{Validations}/2/rows?filter=customer:Equal:acme"), HttpStatusCode.Conflict, missing);
 
         // A validation that cannot be checked is an answer, which says why, and counts as not passing.
         Assert.Equal("Broken", Text(check["outcome"]));
@@ -458,10 +476,105 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(("Invalid", 1, 0, 0, 1, 0), Summary(listed["summary"]));
 
         var saved = await ReadAsync(
-            await client.PutAsJsonAsync($"{Validations}/1", Validation("Every order has an amount", NoAmount)), HttpStatusCode.OK);
+            await client.PutAsJsonAsync($"{Validations}/2", Validation("Every order has an amount", NoAmount)), HttpStatusCode.OK);
         Assert.Empty(saved["problems"]!.AsArray());
         Assert.Equal(["order_id", "customer"], Names(saved["columns"]));
-        Assert.Equal("Failed", Text((await PostAsync(client, $"{Validations}/1/check"))["outcome"]));
+        Assert.Equal("Failed", Text((await PostAsync(client, $"{Validations}/2/check"))["outcome"]));
+    }
+
+    [Fact]
+    public async Task ATransformationStartsWithAValidationThatItHasRowsAndOthersCanBeAggregateToo()
+    {
+        await using var own = await StartApiWithSalesAsync(loaded: false, given: true);
+        var client = own.Client;
+
+        // Registered and not refreshed yet: it has the validation it was given, which has yet to be checked.
+        var listed = await GetAsync(client, Validations);
+        var given = await GetAsync(client, $"{Validations}/1");
+        var transformation = await GetAsync(client, "/api/transformations/sales");
+
+        var item = Assert.Single(listed["items"]!.AsArray())!;
+        Assert.Equal(
+            (1, "Has rows", "Aggregate", "Error"),
+            (item["number"]!.GetValue<int>(), Text(item["name"]), Text(item["level"]), Text(item["severity"])));
+        Assert.Null(item["check"]);
+        Assert.Equal((null, 1, 0, 0, 0, 1), Summary(listed["summary"]));
+        Assert.Equal((null, 1, 0, 0, 0, 1), Summary(transformation["validations"]));
+        Assert.Equal(("validation", "sales__a0001"), (Text(given["view"]!["schema"]), Text(given["view"]!["name"])));
+        Assert.Equal(["row_count"], Names(given["columns"]));
+        Assert.Equal(NoUser, Text(given["createdBy"]));
+        Assert.Contains("HAVING COUNT(*) = 0", Text(given["sql"]));
+        Assert.Empty(given["problems"]!.AsArray());
+
+        // SQL that returns no ID column can be a validation at the level of aggregates, and at no other.
+        var twice = "SELECT customer, COUNT(*) AS orders FROM warehouse.sales GROUP BY customer HAVING COUNT(*) > 1";
+        var asRows = await ReadAsync(
+            await client.PostAsJsonAsync($"{Validations}/inspect", new { sql = twice }), HttpStatusCode.Conflict);
+        var inspection = await ReadAsync(
+            await client.PostAsJsonAsync($"{Validations}/inspect", new { sql = twice, level = "Aggregate" }), HttpStatusCode.OK);
+        var looked = await ReadAsync(
+            await client.PostAsJsonAsync($"{Validations}/inspect/rows", new { sql = twice, level = "Aggregate" }),
+            HttpStatusCode.OK);
+        var preview = await ReadAsync(
+            await client.PostAsJsonAsync(
+                $"{Validations}?preview=true", Validation("No customer orders twice", twice, "Warning", level: "Aggregate")),
+            HttpStatusCode.OK);
+        await AssertProblemAsync(
+            await client.PostAsJsonAsync(Validations, Validation("No customer orders twice", twice, "Warning")),
+            HttpStatusCode.Conflict,
+            "must return its ID column");
+        var added = await ReadAsync(
+            await client.PostAsJsonAsync(Validations, Validation("No customer orders twice", twice, "Warning", level: "Aggregate")),
+            HttpStatusCode.Created);
+
+        Assert.Contains("must return its ID column, order_id", Detail(asRows));
+        Assert.Equal(["customer", "orders"], Names(inspection["columns"]));
+        Assert.Equal(0, looked["totalRowCount"]!.GetValue<long>());
+        Assert.Equal(
+            "Create or replace view validation.sales__a0002",
+            Text(preview["steps"]!.AsArray()[^1]!["description"]));
+        Assert.Equal(
+            (2, "Aggregate", "Warning", "sales__a0002"),
+            (added["number"]!.GetValue<int>(), Text(added["level"]), Text(added["severity"]), Text(added["view"]!["name"])));
+        Assert.Empty(added["problems"]!.AsArray());
+
+        // A refresh publishes three orders, two of them of one customer: the table has rows, and that customer is found.
+        var started = await ReadAsync(
+            await client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { "sales" } }), HttpStatusCode.Accepted);
+        var execution = Assert.Single((await ReadOnceEndedAsync(client, Text(started["id"])))["executions"]!.AsArray())!;
+        var found = await GetAsync(client, Validations);
+        var rows = await GetAsync(client, $"{Validations}/2/rows");
+
+        Assert.Equal(
+            (2, 1, 0, "Warnings"),
+            (execution["validations"]!.GetValue<int>(), execution["validationWarnings"]!.GetValue<int>(),
+                execution["validationErrors"]!.GetValue<int>(), Text(execution["validationStatus"])));
+        Assert.Equal(
+            [("Has rows", "Passed", 0L), ("No customer orders twice", "Failed", 1L)],
+            found["items"]!.AsArray().Select(each => (
+                Text(each!["name"]), Text(each["check"]!["outcome"]), each["check"]!["failingRows"]!.GetValue<long>())));
+        Assert.Equal(["customer", "orders"], Names(rows["columns"]));
+        Assert.Equal((1L, "acme"), (rows["totalRowCount"]!.GetValue<long>(), Assert.Single(Column(rows, "customer"))));
+
+        // A change that names no level keeps the one it has. One that names the other is refused.
+        var often = "SELECT customer FROM warehouse.sales GROUP BY customer HAVING COUNT(*) > 5";
+        var changed = await ReadAsync(
+            await client.PutAsJsonAsync($"{Validations}/2", Validation("No customer orders often", often, "Warning")),
+            HttpStatusCode.OK);
+        Assert.Equal(("Aggregate", 2), (Text(changed["level"]), changed["revision"]!.GetValue<int>()));
+        Assert.Equal(["customer"], Names(changed["columns"]));
+        await AssertProblemAsync(
+            await client.PutAsJsonAsync($"{Validations}/2", Validation("No customer orders often", often, level: "Row")),
+            HttpStatusCode.Conflict,
+            "The level of validation 2 of transformation 'sales' cannot be changed.");
+        await AssertProblemAsync(
+            await client.PutAsJsonAsync($"{Validations}/1", Validation("Has rows", Text(given["sql"]), level: "Row")),
+            HttpStatusCode.Conflict,
+            "The level of validation 1 of transformation 'sales' cannot be changed.");
+
+        // The one it was given is removed like any other, and then the transformation has it no more.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{Validations}/1")).StatusCode);
+        Assert.Equal(["No customer orders often"], Names((await GetAsync(client, Validations))["items"]));
     }
 
     [Fact]
@@ -472,9 +585,9 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         foreach (var response in new[]
                  {
                      await notSetUp.Client.GetAsync(Validations),
-                     await notSetUp.Client.GetAsync($"{Validations}/1"),
+                     await notSetUp.Client.GetAsync($"{Validations}/2"),
                      await notSetUp.Client.PostAsJsonAsync(Validations, Validation("Every order has an amount", NoAmount)),
-                     await notSetUp.Client.PostAsync($"{Validations}/1/check", null),
+                     await notSetUp.Client.PostAsync($"{Validations}/2/check", null),
                  })
         {
             var problem = await ReadAsync(response, HttpStatusCode.Conflict);

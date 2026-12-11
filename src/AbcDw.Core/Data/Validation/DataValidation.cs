@@ -9,8 +9,9 @@ namespace AbcDw;
 /// <para>
 /// A validation belongs to its <see cref="Subject"/>, the thing whose data it checks, and has a
 /// number of its own among that subject's validations. For now a subject is a transformation,
-/// and a validation looks at the rows of its table: each row the statement returns is a row of
-/// that table that fails the check.
+/// and a validation looks at the rows of its table. Its <see cref="Level"/> says what a row
+/// the statement returns stands for: a row of that table that fails the check, or something
+/// that is wrong with the rows taken together, such as that there are none.
 /// </para>
 /// <para>
 /// This is the definition as it is written, and the only one that is written.
@@ -50,7 +51,10 @@ public sealed class DataValidation
     /// </summary>
     public int Number { get; init; }
 
-    /// <summary>What one row its statement returns stands for.</summary>
+    /// <summary>
+    /// What one row its statement returns stands for. It is set when the validation is added
+    /// and cannot be changed afterwards, since the name of the validation's view tells it.
+    /// </summary>
     public DataValidationLevel Level { get; init; } = DataValidationLevel.Row;
 
     /// <summary>How much it matters when the validation fails.</summary>
@@ -64,9 +68,10 @@ public sealed class DataValidation
 
     /// <summary>
     /// One SELECT statement that returns what fails the check. For a validation of a
-    /// transformation it reads that transformation's table and returns its ID columns, so that
-    /// each row it returns can be told to be a row of the table. Beside that table it may read
-    /// what the input of a transformation may read, and nothing else.
+    /// transformation it reads that transformation's table. At the level of rows it also
+    /// returns the table's ID columns, so that each row it returns can be told to be a row of
+    /// the table. Beside that table it may read what the input of a transformation may read,
+    /// and nothing else.
     /// </summary>
     public required string Sql { get; init; }
 
@@ -78,6 +83,37 @@ public sealed class DataValidation
 
     /// <summary>How the validation is written in messages, for example <c>validation 3 of transformation 'sales_orders'</c>.</summary>
     public string Label => $"validation {Number} of {Subject.Label}";
+
+    /// <summary>
+    /// The validation a transformation is given when it is registered: that its table has
+    /// rows. It is the transformation's first validation, an aggregate one, and an error while
+    /// it fails. From then on it is a validation like any other, which can be changed and
+    /// removed.
+    /// </summary>
+    /// <param name="subject">The transformation.</param>
+    /// <param name="table">The transformation's table.</param>
+    /// <param name="dialect">The SQL of the database engine the table is in.</param>
+    /// <remarks>
+    /// A count without GROUP BY returns one row also for a table without rows, and HAVING
+    /// keeps that row only then. So the statement returns one row, which says 0, while the
+    /// table is empty, and none once it holds something.
+    /// </remarks>
+    public static DataValidation HasRows(DataValidationSubject subject, SqlObjectName table, ISqlDialect dialect)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(dialect);
+        return new DataValidation
+        {
+            Subject = subject,
+            Number = 1,
+            Level = DataValidationLevel.Aggregate,
+            Severity = DataValidationSeverity.Error,
+            Name = "Has rows",
+            Description = "The table holds at least one row.",
+            Sql = $"SELECT COUNT(*) AS row_count\nFROM {dialect.Quote(table)}\nHAVING COUNT(*) = 0",
+            Revision = 1,
+        };
+    }
 
     /// <summary>Checks that the definition can be registered, as far as it can be told without the database.</summary>
     /// <exception cref="ArgumentException">
@@ -180,9 +216,23 @@ public enum DataValidationLevel
 {
     /// <summary>
     /// One row of the subject's data that fails the check, for example an order that was paid
-    /// more than its amount. The validation fails when there is such a row.
+    /// more than its amount. The statement returns the columns that tell such a row from the
+    /// others. The validation fails when there is such a row.
     /// </summary>
     Row,
+
+    /// <summary>
+    /// Something that is wrong with the subject's rows taken together, for example that there
+    /// are none, that the newest is not of today, or a customer with more orders than there
+    /// can be. The statement aggregates the rows and keeps what fails the check, which is what
+    /// HAVING is for, so what it returns are not rows of the subject's data and need not tell
+    /// one from another. The validation fails when the statement returns anything.
+    /// </summary>
+    /// <remarks>
+    /// Whether a statement aggregates is not looked at. What the level decides is that the
+    /// statement does not have to return the columns that tell one row of the data from another.
+    /// </remarks>
+    Aggregate,
 }
 
 /// <summary>How much it matters when a validation fails.</summary>
@@ -196,7 +246,7 @@ public enum DataValidationSeverity
 }
 
 /// <summary>What the database says about a SELECT statement that is to be a validation.</summary>
-/// <param name="Columns">The columns the statement returns, in order: what is shown of each row that fails.</param>
+/// <param name="Columns">The columns the statement returns, in order: what is shown of each row it returns.</param>
 /// <param name="Dependencies">What the statement reads, in name order. The subject's own data is among it.</param>
 public sealed record DataValidationInspection(
     IReadOnlyList<SqlColumn> Columns, IReadOnlyList<DataTransformationDependency> Dependencies);

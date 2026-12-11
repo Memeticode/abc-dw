@@ -15,7 +15,7 @@ import { useValidationsChanged } from './useValidationsChanged'
 import { SeverityBadge, StandingBadge } from './ValidationBadges'
 import { ValidationDetail } from './ValidationDetail'
 import { ChangeValidation, NewValidation } from './ValidationEditor'
-import { summaryText, tookText } from './validationText'
+import { levelText, summaryText, tookText } from './validationText'
 
 /**
  * The validations of a transformation, inside their tab: the list of them, or the one the
@@ -84,8 +84,9 @@ function ValidationList({ transformation }: { transformation: Transformation }) 
     return (
       <EmptyState title="It has no validations yet">
         <p>
-          A validation is a check on its rows, written as SQL that returns the rows that fail. Each one is checked
-          every time the transformation is refreshed.
+          A validation is a check on its rows, written as SQL that returns what fails: the rows of the table that fail,
+          or what is wrong with them taken together, such as that there are none. Each one is checked every time the
+          transformation is refreshed.
         </p>
         <Link className="button primary" to={newValidationPathOf(id)}>
           <PlusIcon />
@@ -117,9 +118,10 @@ function ValidationList({ transformation }: { transformation: Transformation }) 
             <tr>
               <th scope="col"><span className="th-label">#</span></th>
               <th scope="col"><span className="th-label">Validation</span></th>
+              <th scope="col"><span className="th-label">Level</span></th>
               <th scope="col"><span className="th-label">Severity</span></th>
               <th scope="col"><span className="th-label">Standing</span></th>
-              <th scope="col" className="num"><span className="th-label">Rows that fail</span></th>
+              <th scope="col" className="num"><span className="th-label">Rows returned</span></th>
               <th scope="col"><span className="th-label">Checked</span></th>
               <th scope="col"><span className="th-label">Took</span></th>
             </tr>
@@ -135,6 +137,7 @@ function ValidationList({ transformation }: { transformation: Transformation }) 
                       {item.name}
                     </Link>
                   </td>
+                  <td title={levelText[item.level].title}>{levelText[item.level].label}</td>
                   <td>
                     <SeverityBadge severity={item.severity} />
                   </td>
@@ -150,9 +153,10 @@ function ValidationList({ transformation }: { transformation: Transformation }) 
         </table>
       </div>
       <p className="muted detail-note">
-        Each validation is SQL that returns the rows of the table that fail it, so it passes when it returns none. They
-        are checked each time the transformation is refreshed, once its rows are published, and nothing they find stops
-        the refresh. A validation that could not be checked counts as not passing.
+        Each validation is SQL that returns what fails it, so it passes when it returns no rows. One of rows returns the
+        rows of the table that fail. An aggregate one returns what is wrong with the rows taken together, such as that
+        there are none. They are checked each time the transformation is refreshed, once its rows are published, and
+        nothing they find stops the refresh. A validation that could not be checked counts as not passing.
       </p>
     </div>
   )

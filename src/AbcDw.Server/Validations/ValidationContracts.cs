@@ -3,10 +3,12 @@ namespace AbcDw.Server;
 // The JSON documents of the validation endpoints.
 
 /// <summary>The SQL of a validation to look at before it is saved.</summary>
-public sealed record InspectValidationRequest(string? Sql);
+/// <param name="Sql">One SELECT statement that returns what fails.</param>
+/// <param name="Level">What a row the statement returns is to stand for. A row of the table when the request does not say.</param>
+public sealed record InspectValidationRequest(string? Sql, DataValidationLevel? Level = null);
 
 /// <summary>What the database says a SELECT statement that is to be a validation returns and reads.</summary>
-/// <param name="Columns">The columns of each row that fails, in order.</param>
+/// <param name="Columns">The columns of each row the statement returns, in order.</param>
 /// <param name="Reads">What the statement reads. The table of the transformation is among it.</param>
 public sealed record ValidationInspectionDto(IReadOnlyList<ColumnDto> Columns, IReadOnlyList<TransformationReadDto> Reads)
 {
@@ -21,13 +23,25 @@ public sealed record ValidationInspectionDto(IReadOnlyList<ColumnDto> Columns, I
 /// <param name="Name">What the validation is called: what it checks, in a few words.</param>
 /// <param name="Description">What it is for.</param>
 /// <param name="Severity">How much it matters when it fails. An error when the request does not say.</param>
-/// <param name="Sql">One SELECT statement that returns the rows that fail.</param>
-public sealed record ValidationRequest(string? Name, string? Description, DataValidationSeverity? Severity, string? Sql)
+/// <param name="Sql">One SELECT statement that returns what fails.</param>
+/// <param name="Level">
+/// What a row the statement returns stands for: Row for a row of the table that fails, which
+/// then has to return the table's ID columns, or Aggregate for what is wrong with the rows
+/// taken together. When the request does not say, a validation is added as one of rows, and one
+/// that is changed keeps the level it has, which cannot be changed.
+/// </param>
+public sealed record ValidationRequest(
+    string? Name, string? Description, DataValidationSeverity? Severity, string? Sql, DataValidationLevel? Level = null)
 {
-    public DataValidation ToValidation(string transformationId, int number = 0) => new()
+    /// <param name="transformationId">The transformation in the path.</param>
+    /// <param name="number">The number in the path, or 0 for a validation that is added.</param>
+    /// <param name="level">The level to take when the request names none.</param>
+    public DataValidation ToValidation(
+        string transformationId, int number = 0, DataValidationLevel level = DataValidationLevel.Row) => new()
     {
         Subject = DataValidationSubject.Transformation(transformationId),
         Number = number,
+        Level = Level ?? level,
         Severity = Severity ?? DataValidationSeverity.Error,
         Name = Name ?? "",
         Description = Description,
@@ -57,7 +71,7 @@ public sealed record ValidationSummaryDto(
 /// <param name="Revision">The revision of the validation's SQL that was checked.</param>
 /// <param name="Severity">How much it mattered that the validation failed, as it was set then.</param>
 /// <param name="Outcome">Passed, Failed, or Broken when the rows could not be counted.</param>
-/// <param name="FailingRows">How many rows failed. Null when they could not be counted.</param>
+/// <param name="FailingRows">How many rows the validation returned, which is how many failed. Null when they could not be counted.</param>
 /// <param name="Reason">Why they could not be counted. Null when they were.</param>
 /// <param name="CheckedAt">When the check ended.</param>
 /// <param name="CheckedBy">Who asked for it, or for the refresh it followed.</param>
@@ -94,7 +108,7 @@ public sealed record ValidationCheckDto(
 /// <param name="Number">Its number among the validations of its transformation.</param>
 /// <param name="Name">What it is called.</param>
 /// <param name="Description">What it is for.</param>
-/// <param name="Level">What a row it returns stands for.</param>
+/// <param name="Level">What a row it returns stands for: Row for a row of the table that fails, Aggregate for what is wrong with the rows taken together.</param>
 /// <param name="Severity">How much it matters when it fails, as it is set now.</param>
 /// <param name="Revision">The revision its SQL is at.</param>
 /// <param name="ChangedAt">When it was last changed, or added.</param>
@@ -151,7 +165,7 @@ public sealed record ValidationListDto(ValidationSummaryDto Summary, IReadOnlyLi
 /// <param name="Description">What it is for.</param>
 /// <param name="Level">What a row it returns stands for.</param>
 /// <param name="Severity">How much it matters when it fails.</param>
-/// <param name="Sql">The SELECT statement that returns the rows that fail.</param>
+/// <param name="Sql">The SELECT statement that returns what fails.</param>
 /// <param name="Revision">The revision its SQL is at.</param>
 /// <param name="View">The view the validation is in the database.</param>
 /// <param name="CreatedAt">When it was added.</param>

@@ -31,7 +31,7 @@ public sealed class AbcDwDatabase
             "Persisted transformation outputs."),
         new(ReferenceData.Schema, AbcDwSchemaGroup.Warehouse, "Shared, managed reference tables, such as currencies."),
         new(DataValidationView.Schema, AbcDwSchemaGroup.Warehouse,
-            "The views of the validations: each returns the rows that fail one check."),
+            "The views of the validations: each returns what fails one check."),
         new("ontology", AbcDwSchemaGroup.Catalog, "Business populations, relations, and rules."),
         new("mapping", AbcDwSchemaGroup.Catalog, "The bindings from those definitions to warehouse data."),
         new(DataSourceRegistry.Schema, AbcDwSchemaGroup.Catalog,

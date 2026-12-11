@@ -1,9 +1,57 @@
 import type { RefreshExecution } from '../../api/transformations'
-import type { ValidationSummary } from '../../api/validations'
+import type { ValidationLevel, ValidationSummary } from '../../api/validations'
 
-// How validations stand, and how long a check took, in words.
+// How validations stand, what they return, and how long a check took, in words.
 
 const plural = (count: number, one: string, many: string) => `${count.toLocaleString()} ${count === 1 ? one : many}`
+
+/**
+ * How a level is spoken of. What a validation of rows returns are rows of the table that
+ * fail. What an aggregate one returns is what is wrong with the rows taken together, so it
+ * is not called rows that fail.
+ */
+export const levelText: Record<
+  ValidationLevel,
+  {
+    /** What the level is called where one is chosen or shown. */
+    label: string
+    /** What a validation of the level is, in a sentence. */
+    title: string
+    /** What it returns, as a heading. */
+    returned: string
+    /** What it returns, in the middle of a sentence. */
+    returns: string
+    /** How many rows a check counted, as the heading of a column. */
+    counted: string
+    /** SQL to start one from, for a table. */
+    starter: (table: string) => string
+    /** SQL that shows what one looks like, for a table. */
+    example: (table: string) => string
+    /** A name that shows what one is called. */
+    exampleName: string
+  }
+> = {
+  Row: {
+    label: 'Rows',
+    title: 'Each row it returns is a row of the table that fails.',
+    returned: 'Rows that fail',
+    returns: 'the rows that fail',
+    counted: 'Rows that fail',
+    starter: (table) => `SELECT *\nFROM ${table}\nWHERE `,
+    example: (table) => `SELECT * FROM ${table} WHERE amount < 0`,
+    exampleName: 'Every order has an amount',
+  },
+  Aggregate: {
+    label: 'Aggregate',
+    title: 'It aggregates the rows of the table, and what it returns is what is wrong with them taken together.',
+    returned: 'What it returns',
+    returns: 'what it returns',
+    counted: 'Rows returned',
+    starter: (table) => `SELECT COUNT(*) AS row_count\nFROM ${table}\nHAVING `,
+    example: (table) => `SELECT COUNT(*) AS row_count FROM ${table} HAVING COUNT(*) = 0`,
+    exampleName: 'The newest order is of today',
+  },
+}
 
 /**
  * How the validations of a transformation stand, in words: how many there are, and how many
@@ -38,9 +86,16 @@ export function summaryOfExecution(execution: RefreshExecution): ValidationSumma
   }
 }
 
-/** How many rows fail, in words. */
-export function failingText(rows: number): string {
-  return rows === 0 ? 'No row fails' : `${plural(rows, 'row fails', 'rows fail')}`
+/** How many rows a validation returns now, in words. */
+export function returnedText(level: ValidationLevel, rows: number): string {
+  if (level === 'Row') return rows === 0 ? 'No row fails' : plural(rows, 'row fails', 'rows fail')
+  return rows === 0 ? 'It returns no rows' : `It returns ${plural(rows, 'row', 'rows')}`
+}
+
+/** How many rows a check of a validation counted, in words. */
+export function countedText(level: ValidationLevel, rows: number): string {
+  if (level === 'Row') return rows === 0 ? 'No row failed' : plural(rows, 'row failed', 'rows failed')
+  return rows === 0 ? 'It returned no rows' : `It returned ${plural(rows, 'row', 'rows')}`
 }
 
 /** How long a check took, in words. */

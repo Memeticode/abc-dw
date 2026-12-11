@@ -2193,6 +2193,16 @@ details.section[open] > summary {
   outline-offset: -2px;
 }
 
+/* A choice that can no longer be made: what was chosen stays as it is, and the rest is dimmed. */
+.choice button:disabled {
+  cursor: not-allowed;
+}
+
+.choice button:disabled:not([aria-pressed='true']) {
+  background: var(--surface);
+  opacity: 0.5;
+}
+
 /* What is said of a graph, with the choice of its layout at the end of the line. */
 .graph-bar {
   display: flex;

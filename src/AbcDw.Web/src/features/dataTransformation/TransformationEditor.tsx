@@ -435,7 +435,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
           <p>
             {existing
               ? 'The table keeps the rows it holds. If the SQL or the columns changed, the next refresh empties the table and loads it from the new definition.'
-              : 'Registering creates the view, the table, and the procedures of the transformation. It copies no rows: the table is empty until the transformation is refreshed.'}
+              : 'Registering creates the view, the table, and the procedures of the transformation, and gives it its first validation, Has rows. It copies no rows: the table is empty until the transformation is refreshed.'}
           </p>
         </ConfirmChangeDialog>
       )}

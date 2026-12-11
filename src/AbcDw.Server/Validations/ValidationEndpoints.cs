@@ -8,18 +8,22 @@ namespace AbcDw.Server;
 /// <remarks>
 /// <list type="table">
 /// <item><term>GET /transformations/{id}/validations</term><description>Lists its validations, each with the check that holds for it, and how they stand taken together. <c>?removed=true</c> lists the ones that were removed as well.</description></item>
-/// <item><term>POST /transformations/{id}/validations/inspect</term><description>Says what a SELECT statement returns and reads, and whether it can be a validation of the transformation, without saving anything.</description></item>
-/// <item><term>POST /transformations/{id}/validations/inspect/rows</term><description>Runs such a statement and answers with the first rows it returns, <c>limit</c> of them (50 unless given), which are rows that fail now, and how many there are in all.</description></item>
-/// <item><term>POST /transformations/{id}/validations</term><description>Adds a validation, which gets the next number. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /transformations/{id}/validations/inspect</term><description>Says what a SELECT statement returns and reads, and whether it can be a validation of the transformation at the <c>level</c> the request names, without saving anything.</description></item>
+/// <item><term>POST /transformations/{id}/validations/inspect/rows</term><description>Runs such a statement and answers with the first rows it returns, <c>limit</c> of them (50 unless given), which are what fails now, and how many there are in all.</description></item>
+/// <item><term>POST /transformations/{id}/validations</term><description>Adds a validation, which gets the next number. Its <c>level</c> is Row unless the request says Aggregate. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /transformations/{id}/validations/check</term><description>Checks every validation now, and answers with the list as it stands then.</description></item>
 /// <item><term>GET /transformations/{id}/validations/{number}</term><description>Reads a validation: its definition, what its view returns and reads, how it stands, and what no longer agrees with the database.</description></item>
 /// <item><term>PUT /transformations/{id}/validations/{number}</term><description>Changes a validation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>DELETE /transformations/{id}/validations/{number}</term><description>Removes a validation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /transformations/{id}/validations/{number}/check</term><description>Checks a validation now, and answers with what was found.</description></item>
-/// <item><term>GET /transformations/{id}/validations/{number}/rows</term><description>Reads a page of the rows that fail it now, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c> as for a dataset's rows.</description></item>
+/// <item><term>GET /transformations/{id}/validations/{number}/rows</term><description>Reads a page of the rows it returns now, which are what fails it, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c> as for a dataset's rows.</description></item>
 /// <item><term>GET /transformations/{id}/validations/{number}/checks</term><description>Reads a page of the checks that were made of it, the newest first, with <c>limit</c> (50 unless given) and <c>offset</c>.</description></item>
 /// <item><term>GET /transformations/{id}/executions/{executionId}/validations</term><description>Lists the validations that were checked when an execution of a refresh run had published the transformation's rows, each with what was found then.</description></item>
 /// </list>
+/// <para>
+/// A transformation has a validation from the moment it is registered: number 1, an aggregate
+/// one that says whether its table has rows. It can be changed and removed like the others.
+/// </para>
 /// <para>
 /// A check answers when the rows have been counted, which a validation is given five minutes
 /// for. A validation that fails or could not be checked is an answer and not an error. Nothing
@@ -78,7 +82,7 @@ internal static class ValidationEndpoints
         }
 
         return Results.Ok(ValidationInspectionDto.From(await new DataValidationController(sql).InspectAsync(
-            SubjectOf(id), request.Sql ?? "", context, cancellationToken)));
+            SubjectOf(id), request.Level ?? DataValidationLevel.Row, request.Sql ?? "", context, cancellationToken)));
     }
 
     private static async Task<IResult> PreviewRowsAsync(
@@ -92,7 +96,7 @@ internal static class ValidationEndpoints
 
         var (limit, _) = RowRequests.ReadPage(http.Request);
         return Results.Ok(RowSetDto.From(await new DataValidationController(sql).PreviewRowsAsync(
-            SubjectOf(id), request.Sql ?? "", limit, context, cancellationToken)));
+            SubjectOf(id), request.Level ?? DataValidationLevel.Row, request.Sql ?? "", limit, context, cancellationToken)));
     }
 
     private static async Task<IResult> AddAsync(
@@ -168,7 +172,10 @@ internal static class ValidationEndpoints
             return missing;
         }
 
-        var validation = request.ToValidation(id, number);
+        // A request that names no level means the one the validation has. One that names
+        // another is refused where the change is planned, with the reason.
+        var current = await validations.GetAsync(SubjectOf(id), number, context, cancellationToken);
+        var validation = request.ToValidation(id, number, current?.Validation.Level ?? DataValidationLevel.Row);
         if (preview == true)
         {
             var plan = await validations.PlanChangeAsync(validation, context, cancellationToken);

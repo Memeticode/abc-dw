@@ -6,6 +6,12 @@ import type { Page, TransformationColumn, TransformationRead } from './transform
 
 // The validation endpoints of the API, with the shapes they take and return.
 
+/**
+ * What a row that a validation returns stands for: a row of the table that fails, or, for an
+ * aggregate validation, what is wrong with the rows of the table taken together.
+ */
+export type ValidationLevel = 'Row' | 'Aggregate'
+
 /** How much it matters when a validation fails. */
 export type ValidationSeverity = 'Error' | 'Warning'
 
@@ -37,7 +43,7 @@ export interface ValidationCheck {
   /** How much it mattered that the validation failed, as it was set then. */
   severity: ValidationSeverity
   outcome: ValidationOutcome
-  /** How many rows failed. Null when they could not be counted. */
+  /** How many rows the validation returned, which is how many failed. Null when they could not be counted. */
   failingRows: number | null
   /** Why they could not be counted. */
   reason: string | null
@@ -53,7 +59,7 @@ export interface ValidationListItem {
   number: number
   name: string
   description: string | null
-  level: 'Row'
+  level: ValidationLevel
   severity: ValidationSeverity
   revision: number
   changedAt: string
@@ -78,7 +84,7 @@ export interface Validation extends ValidationListItem {
   createdBy: string | null
   changedBy: string | null
   removedBy: string | null
-  /** The columns of each row that fails. Empty when the view is not there. */
+  /** The columns of each row the view returns. Empty when the view is not there. */
   columns: TransformationColumn[]
   /** What the view reads. Empty when the view is not there. */
   reads: TransformationRead[]
@@ -89,6 +95,8 @@ export interface Validation extends ValidationListItem {
 export interface ValidationDraft {
   name: string
   description: string | null
+  /** The level of one that is there cannot be changed, so a change sends the level it has. */
+  level: ValidationLevel
   severity: ValidationSeverity
   sql: string
 }
@@ -104,13 +112,13 @@ const path = (id: string) => `/transformations/${encodeURIComponent(id)}/validat
 export const listValidations = (id: string) => api.get<ValidationList>(path(id))
 export const getValidation = (id: string, number: number) => api.get<Validation>(`${path(id)}/${number}`)
 
-/** What SQL returns and reads, and whether it can be a validation of the transformation. Nothing is saved. */
-export const inspectValidationSql = (id: string, sql: string) =>
-  api.post<ValidationInspection>(`${path(id)}/inspect`, { sql })
+/** What SQL returns and reads, and whether it can be a validation of the transformation at a level. Nothing is saved. */
+export const inspectValidationSql = (id: string, level: ValidationLevel, sql: string) =>
+  api.post<ValidationInspection>(`${path(id)}/inspect`, { sql, level })
 
-/** The first rows the SQL returns, which are rows that fail now, and how many there are in all. */
-export const previewValidationRows = (id: string, sql: string, limit: number) =>
-  api.post<RowSet>(`${path(id)}/inspect/rows?limit=${limit}`, { sql })
+/** The first rows the SQL returns, which are what fails now, and how many there are in all. */
+export const previewValidationRows = (id: string, level: ValidationLevel, sql: string, limit: number) =>
+  api.post<RowSet>(`${path(id)}/inspect/rows?limit=${limit}`, { sql, level })
 
 export const addValidation = (id: string, draft: ValidationDraft) => api.post<Validation>(path(id), draft)
 export const previewAddValidation = (id: string, draft: ValidationDraft) =>
@@ -129,7 +137,7 @@ export const checkValidation = (id: string, number: number) => api.post<Validati
 /** Checks every validation of a transformation now, and answers with the list as it stands then. */
 export const checkAllValidations = (id: string) => api.post<ValidationList>(`${path(id)}/check`)
 
-/** A page of the rows that fail a validation now. */
+/** A page of the rows a validation returns now, which are what fails it. */
 export const getValidationRows = (id: string, number: number, request: RowsPageRequest) =>
   api.get<RowSet>(`${path(id)}/${number}/rows?${rowsQuery(request)}`)
 

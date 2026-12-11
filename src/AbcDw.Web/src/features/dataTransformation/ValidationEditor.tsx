@@ -24,6 +24,7 @@ import {
   validationKeys,
   type Validation,
   type ValidationDraft,
+  type ValidationLevel,
   type ValidationSeverity,
 } from '../../api/validations'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
@@ -33,13 +34,15 @@ import { ChevronLeftIcon } from '../../components/icons'
 import { ValueCell } from '../referenceData/ValueField'
 import { validationPathOf, validationsPathOf } from './paths'
 import { useValidationsChanged } from './useValidationsChanged'
-import { failingText } from './validationText'
+import { levelText, returnedText } from './validationText'
 
 // The SQL box is fetched when a form that has one opens, so the pages without one do not carry it.
 const SqlEditor = lazy(() => import('../../components/SqlEditor').then((module) => ({ default: module.SqlEditor })))
 
-/** How many of the rows that fail are shown when the SQL has been looked at. */
+/** How many of the rows the SQL returns are shown when it has been looked at. */
 const previewRows = 25
+
+const levels: ValidationLevel[] = ['Row', 'Aggregate']
 
 const severities: { id: ValidationSeverity; title: string }[] = [
   { id: 'Error', title: 'While it fails, the transformation is invalid.' },
@@ -81,8 +84,8 @@ export function ChangeValidation({ transformation, number }: { transformation: T
 /**
  * Defines a validation of a transformation, or changes one, inside the tab of its
  * validations. The database looks at the SQL first: it says what the SQL returns and reads,
- * and whether it can be a validation, and runs it for the rows that fail now. Nothing is
- * saved until the steps have been shown and confirmed.
+ * and whether it can be a validation of the level that was chosen, and runs it for what
+ * fails now. Nothing is saved until the steps have been shown and confirmed.
  */
 function Editor({ transformation, existing }: { transformation: Transformation; existing: Validation | null }) {
   const formId = useId()
@@ -93,8 +96,10 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
   const table = relationText(transformation.table)
   const [name, setName] = useState(existing?.name ?? '')
   const [description, setDescription] = useState(existing?.description ?? '')
+  const [level, setLevel] = useState<ValidationLevel>(existing?.level ?? 'Row')
   const [severity, setSeverity] = useState<ValidationSeverity>(existing?.severity ?? 'Error')
-  const [sql, setSql] = useState(existing?.sql ?? `SELECT *\nFROM ${table}\nWHERE `)
+  const [sql, setSql] = useState(existing?.sql ?? levelText.Row.starter(table))
+  const text = levelText[level]
 
   // The engine decides which keywords and functions the SQL box offers. Until it is known, standard SQL is offered.
   const database = useQuery({ queryKey: administrationKeys.database, queryFn: getDatabase, staleTime: Infinity })
@@ -118,11 +123,11 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
   const [confirming, setConfirming] = useState(false)
   const saved = useRef<Validation | null>(null)
 
-  // The rows that fail now, which the database runs the SQL for. They are asked for once the
-  // SQL has passed, and what goes wrong with them does not stand in the way of saving it.
-  const rows = useMutation({ mutationFn: (looked: string) => previewValidationRows(id, looked, previewRows) })
+  // What fails now, which the database runs the SQL for. It is asked for once the SQL has
+  // passed, and what goes wrong with it does not stand in the way of saving the SQL.
+  const rows = useMutation({ mutationFn: (looked: string) => previewValidationRows(id, level, looked, previewRows) })
   const look = useMutation({
-    mutationFn: (asked: string) => inspectValidationSql(id, asked),
+    mutationFn: (asked: string) => inspectValidationSql(id, level, asked),
     onSuccess: (inspection, asked) => {
       setColumns(inspection.columns)
       setReads(inspection.reads)
@@ -139,10 +144,23 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
     [place, faultMessage],
   )
 
+  // The level decides what the SQL has to return, so what the database said of it at the
+  // other level no longer holds. SQL that is still the start of the other level is swapped
+  // for the start of this one, and SQL that was written is left as it is.
+  const chooseLevel = (chosen: ValidationLevel) => {
+    if (chosen === level) return
+    if (sql === text.starter(table)) setSql(levelText[chosen].starter(table))
+    setLevel(chosen)
+    setLookedAt(null)
+    look.reset()
+    rows.reset()
+  }
+
   const current = lookedAt !== null && lookedAt.trim() === sql.trim()
   const draft: ValidationDraft = {
     name: name.trim(),
     description: description.trim() === '' ? null : description.trim(),
+    level,
     severity,
     sql,
   }
@@ -160,12 +178,21 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
           <div className="detail-title">
             <h3>{existing ? `Change validation ${existing.number}` : 'New validation'}</h3>
           </div>
-          <p className="muted">
-            One SELECT statement that returns the rows of <span className="mono">{table}</span> that fail the check. It
-            passes when it returns none. It has to return {transformation.idColumns.length === 1 ? 'the ID column' : 'the ID columns'}{' '}
-            <span className="mono">{transformation.idColumns.join(', ')}</span>, and can read datasets, references, and
-            the tables of other transformations beside that table.
-          </p>
+          {level === 'Row' ? (
+            <p className="muted">
+              One SELECT statement that returns the rows of <span className="mono">{table}</span> that fail the check.
+              It passes when it returns none. It has to return{' '}
+              {transformation.idColumns.length === 1 ? 'the ID column' : 'the ID columns'}{' '}
+              <span className="mono">{transformation.idColumns.join(', ')}</span>, and can read datasets, references,
+              and the tables of other transformations beside that table.
+            </p>
+          ) : (
+            <p className="muted">
+              One SELECT statement that aggregates the rows of <span className="mono">{table}</span> and keeps what
+              fails the check, which is what HAVING is for. It passes when it returns no rows. It can read datasets,
+              references, and the tables of other transformations beside that table.
+            </p>
+          )}
         </div>
       </div>
 
@@ -177,7 +204,7 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
               id={`${formId}-name`}
               type="text"
               value={name}
-              placeholder="Every order has an amount"
+              placeholder={text.exampleName}
               onChange={(event) => setName(event.target.value)}
             />
             <p className="field-hint">What it checks, in a few words. It is what the validation is listed as.</p>
@@ -194,27 +221,55 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
           </div>
         </div>
 
-        <div className="field">
-          <span className="field-label" id={`${formId}-severity`}>
-            Severity
-          </span>
-          <div className="choice" role="group" aria-labelledby={`${formId}-severity`}>
-            {severities.map((each) => (
-              <button
-                key={each.id}
-                type="button"
-                title={each.title}
-                aria-pressed={severity === each.id}
-                onClick={() => setSeverity(each.id)}
-              >
-                {each.id}
-              </button>
-            ))}
+        <div className="field-row even">
+          <div className="field">
+            <span className="field-label" id={`${formId}-level`}>
+              Level
+            </span>
+            <div className="choice" role="group" aria-labelledby={`${formId}-level`}>
+              {levels.map((each) => (
+                <button
+                  key={each}
+                  type="button"
+                  title={levelText[each].title}
+                  aria-pressed={level === each}
+                  disabled={existing !== null}
+                  onClick={() => chooseLevel(each)}
+                >
+                  {levelText[each].label}
+                </button>
+              ))}
+            </div>
+            <p className="field-hint">
+              {existing !== null
+                ? 'The level of a validation cannot be changed. For the other one, remove it and add another.'
+                : level === 'Row'
+                  ? 'Each row the SQL returns is a row of the table that fails.'
+                  : 'The SQL aggregates the rows, and what it returns is what is wrong with them taken together.'}
+            </p>
           </div>
-          <p className="field-hint">
-            While an error fails, the transformation is Invalid. While only warnings fail, it has Warnings. Neither
-            stops a refresh.
-          </p>
+          <div className="field">
+            <span className="field-label" id={`${formId}-severity`}>
+              Severity
+            </span>
+            <div className="choice" role="group" aria-labelledby={`${formId}-severity`}>
+              {severities.map((each) => (
+                <button
+                  key={each.id}
+                  type="button"
+                  title={each.title}
+                  aria-pressed={severity === each.id}
+                  onClick={() => setSeverity(each.id)}
+                >
+                  {each.id}
+                </button>
+              ))}
+            </div>
+            <p className="field-hint">
+              While an error fails, the transformation is Invalid. While only warnings fail, it has Warnings. Neither
+              stops a refresh.
+            </p>
+          </div>
         </div>
 
         <div className="field">
@@ -226,7 +281,7 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
               engine={database.data?.engine}
               tables={tables}
               fault={fault}
-              placeholder={`SELECT * FROM ${table} WHERE amount < 0`}
+              placeholder={text.example(table)}
               onChange={setSql}
             />
           </Suspense>
@@ -240,9 +295,16 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
               {look.isPending ? 'Asking the database…' : current ? 'Looked at' : 'Look at the SQL'}
             </button>
             <span className="field-hint">
-              The database says what the SQL returns and reads, and runs it for the rows that fail now. Nothing is kept.
+              The database says what the SQL returns and reads, and runs it for {text.returns} now. Nothing is kept.
             </span>
           </div>
+          {level === 'Aggregate' && (
+            <p className="field-hint">
+              A condition on an aggregate of no rows is not met. While the table is empty,{' '}
+              <span className="mono">HAVING MAX(ordered_on) &lt;&gt; CURRENT_DATE</span> returns nothing, so the
+              validation passes unless the SQL adds <span className="mono">OR MAX(ordered_on) IS NULL</span>.
+            </p>
+          )}
           {look.isError && <ErrorNote error={look.error} />}
         </div>
 
@@ -254,19 +316,19 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
               </div>
             )}
 
-            <h3>Rows that fail now</h3>
+            <h3>{text.returned} now</h3>
             {!current ? (
-              <p className="muted">Look at the SQL again to see the rows that fail.</p>
+              <p className="muted">Look at the SQL again to see {text.returns}.</p>
             ) : rows.isPending ? (
-              <Loading label="Running the SQL for the rows that fail…" />
+              <Loading label={`Running the SQL for ${text.returns}…`} />
             ) : rows.isError ? (
               <ErrorNote error={rows.error} onRetry={() => rows.mutate(sql)} />
             ) : rows.data === undefined ? (
               <button type="button" className="button small" onClick={() => rows.mutate(sql)}>
-                Run the SQL for the rows that fail
+                Run the SQL for {text.returns}
               </button>
             ) : rows.data.rows.length === 0 ? (
-              <p className="muted">No row fails it at the moment, so it would pass.</p>
+              <p className="muted">{returnedText(level, 0)} at the moment, so it would pass.</p>
             ) : (
               <>
                 <div className="panel preview-rows">
@@ -292,7 +354,7 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
                   </table>
                 </div>
                 <p className="field-hint">
-                  {failingText(rows.data.totalRowCount)} now
+                  {returnedText(level, rows.data.totalRowCount)} now
                   {rows.data.rows.length < rows.data.totalRowCount && `, of which the first ${rows.data.rows.length} are shown`}
                   .
                 </p>
@@ -358,7 +420,7 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
           <p>
             {existing
               ? 'Its view is made again from the SQL. If the SQL changed, what was found of it no longer holds, and it is checked again right away.'
-              : 'Adding creates a view that returns the rows that fail, and records the validation under the next number. It is checked right away, and then each time the transformation is refreshed.'}
+              : `Adding creates a view that returns ${level === 'Row' ? 'the rows that fail' : 'what fails'}, and records the validation under the next number. It is checked right away, and then each time the transformation is refreshed.`}
           </p>
         </ConfirmChangeDialog>
       )}

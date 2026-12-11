@@ -39,6 +39,7 @@ public static class DataValidationView
     /// <summary>
     /// The name of the view of a validation: its subject's ID, two underscores, a letter for
     /// its level, and its number in four digits, for example <c>validation.sales_orders__r0003</c>.
+    /// The letter is <c>r</c> for a validation of rows and <c>a</c> for an aggregate one.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The number is not from 1 to <see cref="DataValidation.MaxNumber"/>.</exception>
     public static SqlObjectName NameOf(DataValidationSubject subject, DataValidationLevel level, int number)
@@ -55,11 +56,11 @@ public static class DataValidationView
     }
 
     /// <summary>
-    /// Whose view a name is the name of: the subject and the number of the validation, or null
-    /// when the name is not written as the name of a validation's view. Whether there is such a
-    /// validation is not looked at.
+    /// Whose view a name is the name of: the subject, the level, and the number of the
+    /// validation, or null when the name is not written as the name of a validation's view.
+    /// Whether there is such a validation is not looked at.
     /// </summary>
-    internal static (DataValidationSubject Subject, int Number)? Read(SqlObjectName view)
+    internal static (DataValidationSubject Subject, DataValidationLevel Level, int Number)? Read(SqlObjectName view)
     {
         if (view.Schema != Schema || Regex.Match(view.Name, NamePattern) is not { Success: true } match)
         {
@@ -67,17 +68,19 @@ public static class DataValidationView
         }
 
         // Transformations are the one kind there is. Another kind will need a way of its own to be told by.
+        var level = match.Groups["level"].Value == "r" ? DataValidationLevel.Row : DataValidationLevel.Aggregate;
         var number = int.Parse(match.Groups["number"].Value, CultureInfo.InvariantCulture);
-        return number == 0 ? null : (DataValidationSubject.Transformation(match.Groups["id"].Value), number);
+        return number == 0 ? null : (DataValidationSubject.Transformation(match.Groups["id"].Value), level, number);
     }
 
     private static char LetterOf(DataValidationLevel level) => level switch
     {
         DataValidationLevel.Row => 'r',
+        DataValidationLevel.Aggregate => 'a',
         _ => throw new ArgumentException("The validation has a level that does not exist."),
     };
 
     // The ID is everything before what the name ends with, so an ID that itself ends like the
     // name of a view is read back as it is.
-    private const string NamePattern = @"^(?<id>.+)__r(?<number>\d{4})\z";
+    private const string NamePattern = @"^(?<id>.+)__(?<level>[ra])(?<number>\d{4})\z";
 }

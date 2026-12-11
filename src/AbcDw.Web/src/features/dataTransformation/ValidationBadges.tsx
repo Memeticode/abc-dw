@@ -1,10 +1,11 @@
 import type {
   ValidationCheck,
+  ValidationLevel,
   ValidationSeverity,
   ValidationStatus,
   ValidationSummary,
 } from '../../api/validations'
-import { summaryText } from './validationText'
+import { levelText, summaryText } from './validationText'
 
 // How validations stand, as badges: one validation by the check that holds for it, and the
 // validations of a transformation taken together.
@@ -34,6 +35,15 @@ export function ValidationStatusBadge({ summary, quiet = false }: { summary: Val
   return (
     <span className={`badge ${classOfStatus[summary.status]}`} title={summaryText(summary)}>
       {summary.status}
+    </span>
+  )
+}
+
+/** What a row a validation returns stands for, as it is written beside its name. */
+export function LevelBadge({ level }: { level: ValidationLevel }) {
+  return (
+    <span className="badge" title={levelText[level].title}>
+      {levelText[level].label}
     </span>
   )
 }

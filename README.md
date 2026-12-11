@@ -52,7 +52,7 @@ flowchart TD
 | `transform` | Native SQL input views and supporting procedures for creating, loading, and deleting transformation outputs. |
 | `warehouse` | Persisted transformation outputs. |
 | `reference` | Shared, managed reference tables, such as currencies and other controlled lookup values. |
-| `validation` | The views of the validations, one for each: a view returns the rows that fail one check. |
+| `validation` | The views of the validations, one for each: a view returns what fails one check. |
 
 ### Catalog schemas
 
@@ -64,7 +64,7 @@ The `data_source_registry` schema records the connections, the sources, the data
 
 The `transformation_registry` schema records the transformations: what each is called, the SQL of each revision of its definition, the columns of its table, and what its input reads. It also records what refreshing them did: each run, the execution of each transformation in a run, and what the table of each transformation holds now.
 
-The `validation_registry` schema records the validations: what each one checks the data of, its number, how much it matters when it fails, and its SQL. It also records what checking them found: the check of each validation that holds now, and every check that was made.
+The `validation_registry` schema records the validations: what each one checks the data of, its number, its level, how much it matters when it fails, and its SQL. It also records what checking them found: the check of each validation that holds now, and every check that was made.
 
 ## Data source abstraction
 
@@ -216,7 +216,7 @@ The columns are the ones the SQL returns, in the same order and of the same kind
 
 An input may read registered datasets, references, and the tables of other transformations, and nothing else. What it reads is not worked out from the text of the SQL: the statement is made into a view inside a transaction that is then undone, and the database says what the view reads. A statement that reads anything else is refused with the list, and so is text that holds more than one statement, none of which is run. What the engine itself provides, such as its own functions and its catalog, is not recorded by the database as read and can be used.
 
-Registration records the definition and what its input reads in `transformation_registry` and creates the five objects, all in one transaction. It copies no rows: the table is empty until the transformation is refreshed. A definition has a revision number, which is 1 when it is registered and is to go up each time what produces its rows is changed, so that it can be told which definition produced the published data.
+Registration records the definition and what its input reads in `transformation_registry`, creates the five objects, and gives the transformation its first validation, Has rows, which is described under Validations, all in one transaction. It copies no rows: the table is empty until the transformation is refreshed. A definition has a revision number, which is 1 when it is registered and is to go up each time what produces its rows is changed, so that it can be told which definition produced the published data.
 
 A definition can be checked before it is registered. Planning a registration makes every check that registering makes and creates nothing, and the plan can then be tried in a transaction that is undone, which shows what the database makes of each step. A definition that would make transformations read each other in a circle is refused there, and the transformations of the circle are named.
 
@@ -288,16 +288,35 @@ Source freshness should be reported as live access or as of the most recent succ
 
 ### Validations
 
-A validation is a check that a person writes on the rows of a transformation: one SELECT statement, in the engine's own SQL, that returns the rows that fail it. It passes when the statement returns no rows. For example, `sales_orders` could have:
+A validation is a check that a person writes on the rows of a transformation: one SELECT statement, in the engine's own SQL, that returns what fails it. It passes when the statement returns no rows. A validation has one of two levels, which says what a row it returns stands for:
+
+| Level | A row it returns is |
+| --- | --- |
+| Row | A row of the transformation's table that fails the check. |
+| Aggregate | Something that is wrong with the rows of the table taken together. |
+
+For example, `sales_orders` could have these validations of rows:
 
 | Validation | SQL |
 | --- | --- |
-| 1: Paid is not more than the amount | `SELECT order_id, amount, paid FROM warehouse.sales_orders WHERE paid > amount` |
-| 2: Every order has a customer | `SELECT o.* FROM warehouse.sales_orders o LEFT JOIN warehouse.customers c ON c.customer_id = o.customer_id WHERE c.customer_id IS NULL` |
+| 2: Paid is not more than the amount | `SELECT order_id, amount, paid FROM warehouse.sales_orders WHERE paid > amount` |
+| 3: Every order has a customer | `SELECT o.* FROM warehouse.sales_orders o LEFT JOIN warehouse.customers c ON c.customer_id = o.customer_id WHERE c.customer_id IS NULL` |
 
-Each validation is kept as a view in the `validation` schema, named after the transformation and the validation's number: `validation.sales_orders__r0001`. The `r` says that each row it returns is a row that fails. A transformation can have up to 1,000 validations at a time. A number is given once: a validation that is removed keeps its record and its number, and the next one gets a number of its own, up to 9999.
+An aggregate validation aggregates the rows and keeps what fails, which is what `HAVING` is for. So it follows the same rule: what it returns is what fails. With `GROUP BY` it returns the groups that fail. For example:
 
-A validation reads the table of its transformation and returns that table's ID columns, so that each row that fails can be told from the others. Whatever else it returns is shown with the row. Beside the table it may read what an input may read: registered datasets, references, and the tables of other transformations. Before it is saved, the database is asked what the SQL returns and what it reads, as it is of an input.
+| Validation | SQL |
+| --- | --- |
+| 1: Has rows | `SELECT COUNT(*) AS row_count FROM warehouse.sales_orders HAVING COUNT(*) = 0` |
+| 4: The newest order is of today | `SELECT MAX(ordered_on) AS newest FROM warehouse.sales_orders HAVING MAX(ordered_on) <> CURRENT_DATE` |
+| 5: No customer has more than 100 orders | `SELECT customer_id, COUNT(*) AS orders FROM warehouse.sales_orders GROUP BY customer_id HAVING COUNT(*) > 100` |
+
+A condition on an aggregate of no rows is not met. While the table is empty, the newest order is not known, `MAX(ordered_on) <> CURRENT_DATE` returns nothing, and validation 4 passes. Has rows is what finds the empty table. A validation that is to find it by itself adds `OR MAX(ordered_on) IS NULL`. A validation that compares with the clock says what was so when it was last checked.
+
+Every transformation is given Has rows when it is registered, as validation 1 and as an error. Its table is empty until the first refresh, which is when the validation is first checked. From then on it is a validation like any other: it can be made a warning, given other SQL, or removed, and one that is removed does not come back.
+
+Each validation is kept as a view in the `validation` schema, named after the transformation, the validation's level, and its number: `validation.sales_orders__r0002` for a validation of rows, and `validation.sales_orders__a0001` for an aggregate one. The two levels share one run of numbers. A transformation can have up to 1,000 validations at a time. A number is given once: a validation that is removed keeps its record and its number, and the next one gets a number of its own, up to 9999. The level is chosen when a validation is added and cannot be changed afterwards.
+
+A validation reads the table of its transformation. One of rows also returns that table's ID columns, so that each row that fails can be told from the others, and whatever else it returns is shown with the row. An aggregate one returns what it likes, such as the number it found wanting and what it grouped by. Whether its SQL aggregates is not looked at: the level decides only that the ID columns need not be returned. Beside the table a validation may read what an input may read: registered datasets, references, and the tables of other transformations. Before it is saved, the database is asked what the SQL returns and what it reads, as it is of an input.
 
 A validation is an error unless it is said to be a warning. Checking a validation counts the rows its view returns: it passed when there are none and failed when there are some. One whose rows could not be counted, because the database refused the statement or it took more than five minutes, is recorded as broken, with the reason, and counts as not passing. Taken together, the validations of a transformation give it a status:
 
@@ -307,7 +326,7 @@ A validation is an error unless it is said to be a warning. Checking a validatio
 | Warnings | A warning did not pass, and no error is known not to. |
 | Invalid | An error did not pass. |
 
-A transformation without validations has no status, and neither has one where nothing is known to fail while a validation has yet to be checked.
+A transformation without validations has no status, and neither has one where nothing is known to fail while a validation has yet to be checked, which is how a transformation stands from when it is registered until it is first refreshed.
 
 A refresh checks the validations of each transformation once it has published its rows, one after another, and records with the execution how many there were and how many warnings and errors did not pass. A validation that fails stops nothing: the rows stay published, the execution stays succeeded, and the transformations that read the table are refreshed. A check can also be asked for by itself, though not while a refresh runs, and adding or changing a validation does not check it. Every check is kept, with what it found and the execution it followed.
 
@@ -315,26 +334,26 @@ A run that is cancelled while it checks validations has published the rows of th
 
 What a check found holds for the rows as they were. It no longer holds once the SQL of the validation is changed, or once the rows of its transformation are published again, and from then until it is checked again the validation counts as not checked. A validation that also reads the table of another transformation is not checked again when that other table is refreshed.
 
-A validation can be compared with the database, like a transformation: it says in words when its view is missing, no longer reads the transformation's table, reads something a validation cannot read, or no longer returns the ID columns. Saving a validation again makes its view again.
+A validation can be compared with the database, like a transformation: it says in words when its view is missing, no longer reads the transformation's table, reads something a validation cannot read, or, for a validation of rows, no longer returns the ID columns. Saving a validation again makes its view again.
 
 The API has the validations of a transformation under `/api/transformations/{id}/validations`:
 
 | Request | What it does |
 | --- | --- |
 | `GET` | Lists the validations, each with the check that holds for it, and how they stand taken together. `?removed=true` lists the removed ones as well. |
-| `POST /inspect`, `POST /inspect/rows` | Says what SQL returns and reads and whether it can be a validation, and runs it for the first rows that fail now, without saving anything. |
-| `POST` | Adds a validation, which gets the next number. `?preview=true` shows what that would do. |
+| `POST /inspect`, `POST /inspect/rows` | Says what SQL returns and reads and whether it can be a validation at the `level` the request names, and runs it for the first rows it returns now, without saving anything. |
+| `POST` | Adds a validation, which gets the next number. Its `level` is `Row` unless the request says `Aggregate`. `?preview=true` shows what that would do. |
 | `GET /{number}` | Reads a validation: its definition, what its view returns and reads, how it stands, and what no longer agrees with the database. |
 | `PUT /{number}`, `DELETE /{number}` | Changes or removes a validation. `?preview=true` shows what that would do. |
 | `POST /{number}/check`, `POST /check` | Checks one validation, or all of them, now, and answers with what was found. |
-| `GET /{number}/rows` | Reads a page of the rows that fail now, sorted and filtered as the rows of a transformation are. |
+| `GET /{number}/rows` | Reads a page of the rows it returns now, which are what fails, sorted and filtered as the rows of a transformation are. |
 | `GET /{number}/checks` | Reads a page of the checks that were made, the newest first. |
 
 A transformation says how its validations stand at `GET /api/transformations` and `GET /api/transformations/{id}`. An execution of a refresh run says how they went when it had published the rows, and `GET /api/transformations/{id}/executions/{executionId}/validations` lists what was found of each of them then.
 
-On the Data Transformation page the validations of a transformation are a tab of it, and everything about them happens inside that tab, with the transformation in view above. The tab lists them, the ones that do not pass first, each with its severity, how it stands, how many rows fail it, and when it was last checked, and all of them can be checked at once. A validation opens there to the rows that fail it now, a page at a time, sorted and filtered like the rows of the transformation, and to its definition and the checks that were made of it. From there it is checked, changed, and removed. The form for a validation has its name, what it is for, whether it is an error or a warning, and the SQL box of a transformation, which starts with a statement over the transformation's table. The database looks at the SQL before it can be saved, and shows what it returns, what it reads, and the rows that fail now. Saving shows its steps first, and a validation that was saved with other SQL is checked right away. The transformation says Healthy, Warnings, or Invalid beside its name, and the tab says how many validations do not pass. Each execution of a refresh run says what the validations came to and how many did not pass, and leads to them.
+On the Data Transformation page the validations of a transformation are a tab of it, and everything about them happens inside that tab, with the transformation in view above. The tab lists them, the ones that do not pass first, each with its level, its severity, how it stands, how many rows it returned, and when it was last checked, and all of them can be checked at once. A validation opens there to what it returns now, a page at a time, sorted and filtered like the rows of the transformation, and to its definition and the checks that were made of it. From there it is checked, changed, and removed. The form for a validation has its name, what it is for, its level, whether it is an error or a warning, and the SQL box of a transformation, which starts with a statement over the transformation's table that suits the level. The database looks at the SQL before it can be saved, and shows what it returns, what it reads, and what fails now. Saving shows its steps first, and a validation that was saved with other SQL is checked right away. The transformation says Healthy, Warnings, or Invalid beside its name, and the tab says how many validations do not pass. Each execution of a refresh run says what the validations came to and how many did not pass, and leads to them.
 
-Validations are implemented in the core, on both engines, in the API, and on the Data Transformation page. Validations of a transformation as a whole, such as that it has rows at all, and validations of datasets and references, are planned: a validation is recorded by the kind and the ID of what it checks, so they need no change to the record.
+Validations of both levels are implemented in the core, on both engines, in the API, and on the Data Transformation page. Validations of datasets and references are planned: a validation is recorded by the kind and the ID of what it checks, so they need no change to the record.
 
 ## Business ontology and semantic mappings
 
@@ -418,7 +437,7 @@ A value is written in one way wherever it is typed, in a file, in a row, or in a
 
 Transformations can be registered, changed, and removed through the UI and the API, on both engines: a definition is checked against what the database says its SQL returns and reads, its five objects are generated, and a registered transformation can be compared with the database. What the transformations read is held as a graph, which gives the order to refresh them in and what a change would reach. Transformations can be refreshed one at a time, with what they read, or all together, also by emptying each table first: the rows of each are published in one transaction, one that fails leaves its table and the record of what it holds as they were and is skipped by the ones that read it, only one run runs at a time, and each run is kept with what it did.
 
-Validations of a transformation are implemented in the core, on both engines, in the API, and in the UI: checks that a person writes in SQL on the rows of a transformation, each kept as a view that returns the rows that fail it, as an error or a warning. A refresh checks them once it has published the rows and records how they went, and nothing they find stops it. On the Data Transformation page they are a tab of their transformation, where they are added, changed, removed, and checked, and where the rows that fail one are read.
+Validations of a transformation are implemented in the core, on both engines, in the API, and in the UI: checks that a person writes in SQL on the rows of a transformation, each kept as a view that returns what fails it, as an error or a warning. A validation of rows returns the rows that fail, and an aggregate one what is wrong with the rows taken together. Every transformation starts with one, Has rows. A refresh checks them once it has published the rows and records how they went, and nothing they find stops it. On the Data Transformation page they are a tab of their transformation, where they are added, changed, removed, and checked, and where the rows that fail one are read.
 
 Every view of the web application has an address of its own, and the browser's tab says what the address opens: what is open, then the feature it belongs to, then the application, such as `sales · Rows · Data Transformation · AbcDw`. So tabs, the browser's history, and bookmarks tell the views apart.
 

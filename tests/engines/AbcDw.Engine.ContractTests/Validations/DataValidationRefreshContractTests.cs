@@ -6,6 +6,12 @@ namespace AbcDw.Engine.ContractTests;
 /// Validations and refreshing: a refresh checks the validations of each transformation once
 /// it has published its rows, records how they went, and is stopped by none of them.
 /// </summary>
+/// <remarks>
+/// A transformation is given a validation when it is registered, and what a refresh makes of
+/// that one is in <see cref="DataValidationAggregateContractTests"/>. The transformations
+/// whose validations are counted here have it removed first, so that the counts are of the
+/// validations a test adds. Its number stays taken: the first one a test adds is number 2.
+/// </remarks>
 public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine) : RefreshContractTests(engine)
 {
     private const DataValidationSeverity Warning = DataValidationSeverity.Warning;
@@ -25,6 +31,9 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
         Sql = $"SELECT * FROM {Published(sales)} WHERE {where}",
     };
 
+    /// <summary>Removes the validation a transformation was given when it was registered.</summary>
+    private Task RemoveGivenAsync(DataTransformation transformation) => Validations.RemoveAsync(SubjectOf(transformation), 1);
+
     /// <summary>What an execution says of the validations: how many there were, and how many of each severity did not pass.</summary>
     private static (int?, int?, int?) ValidationsOf(DataRefreshExecution execution) =>
         (execution.Validations, execution.ValidationWarnings, execution.ValidationErrors);
@@ -37,6 +46,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
     private async Task<(Orders Orders, DataTransformation Sales)> RegisterSalesWithValidationsAsync()
     {
         var (orders, sales) = await RegisterSalesAsync();
+        await RemoveGivenAsync(sales);
         await Validations.AddAsync(Failing(sales, "amount IS NULL"));
         await Validations.AddAsync(Failing(sales, "amount > 15", Warning));
         await Validations.AddAsync(Failing(sales, "amount < 0"));
@@ -65,7 +75,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
 
         // Each validation was checked for that execution, in the order of their numbers.
         var checks = await Validations.ListChecksOfExecutionAsync(execution.Id);
-        Assert.Equal([1, 2, 3], checks.Select(check => check.Number));
+        Assert.Equal([2, 3, 4], checks.Select(check => check.Number));
         Assert.Equal(
             [DataValidationOutcome.Failed, DataValidationOutcome.Failed, DataValidationOutcome.Passed],
             checks.Select(check => check.Outcome));
@@ -118,7 +128,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
         Assert.Equal(
             [DataValidationOutcome.Failed, DataValidationOutcome.Failed, DataValidationOutcome.Passed],
             (await Validations.ListChecksOfExecutionAsync(first.Id)).Select(check => check.Outcome));
-        var ofTheFirst = await Validations.ListChecksAsync(subject, 1, 10);
+        var ofTheFirst = await Validations.ListChecksAsync(subject, 2, 10);
         Assert.Equal(3, ofTheFirst.TotalCount);
         Assert.Equal([third.Id, second.Id, first.Id], ofTheFirst.Items.Select(check => check.ExecutionId!.Value));
         Assert.Equal(
@@ -144,7 +154,9 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
         Assert.Equal([sales.Id, activity.Id], run.Executions.Select(execution => execution.TransformationId));
         Assert.All(run.Executions, execution => Assert.Equal(DataRefreshStatus.Succeeded, execution.Status));
         Assert.Equal((3, 1, 1), ValidationsOf(run.Executions[0]));
-        Assert.Equal((1, 0, 0), ValidationsOf(run.Executions[1]));
+
+        // The second has the validation it was given beside the one that was added, and both pass.
+        Assert.Equal((2, 0, 0), ValidationsOf(run.Executions[1]));
         Assert.Equal(DataValidationStatus.Healthy, run.Executions[1].ValidationStatus);
         Assert.Equal(2, (await RowsAsync(TableOf(activity), "customer")).Length);
 
@@ -157,6 +169,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
     public async Task ATransformationWithoutValidationsRecordsThatItHasNone()
     {
         var (_, sales) = await RegisterSalesAsync();
+        await RemoveGivenAsync(sales);
 
         var execution = ExecutionOf(await Refreshes.RefreshAsync(sales.Id));
 
@@ -171,9 +184,10 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
     {
         var (orders, sales) = await RegisterSalesThatNeedAnAmountAsync();
         var subject = SubjectOf(sales);
+        await RemoveGivenAsync(sales);
         await Validations.AddAsync(Failing(sales, "amount > 15", Warning));
         var published = ExecutionOf(await Refreshes.RefreshAsync(sales.Id));
-        var found = (await Validations.GetAsync(subject, 1))!.Check!;
+        var found = (await Validations.GetAsync(subject, 2))!.Check!;
 
         // An order without an amount is refused by the table, so nothing is published.
         await SetAmountAsync(orders, 2, null);
@@ -187,7 +201,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
         Assert.Empty(await Validations.ListChecksOfExecutionAsync(failed.Id));
 
         // The table holds what it held, so what was found of it is as it was.
-        Assert.Equal(found.Id, (await Validations.GetAsync(subject, 1))!.Check!.Id);
+        Assert.Equal(found.Id, (await Validations.GetAsync(subject, 2))!.Check!.Id);
         Assert.Equal(DataValidationStatus.Warnings, (await Validations.GetSummaryAsync(subject)).Status);
     }
 
@@ -196,10 +210,11 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
     {
         var (_, sales) = await RegisterSalesAsync();
         var subject = SubjectOf(sales);
+        await RemoveGivenAsync(sales);
         await Validations.AddAsync(Failing(sales, "amount < 0"));
         await Validations.AddAsync(Failing(sales, "amount > 15", Warning));
         await Controller.ExecuteAsync(new DropObjectCommand(
-            DataValidationView.NameOf(subject, DataValidationLevel.Row, 2), SqlObjectKind.View));
+            DataValidationView.NameOf(subject, DataValidationLevel.Row, 3), SqlObjectKind.View));
 
         var run = await Refreshes.RefreshAsync(sales.Id);
 
@@ -221,13 +236,13 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
         var (_, sales) = await RegisterSalesWithValidationsAsync();
         var subject = SubjectOf(sales);
         await Refreshes.RefreshAsync(sales.Id);
-        var second = (await Validations.GetAsync(subject, 2))!.Validation;
+        var second = (await Validations.GetAsync(subject, 3))!.Validation;
 
-        await Validations.RemoveAsync(subject, 1);
+        await Validations.RemoveAsync(subject, 2);
         await Validations.ChangeAsync(new DataValidation
         {
             Subject = subject,
-            Number = 2,
+            Number = 3,
             Severity = DataValidationSeverity.Error,
             Name = second.Name,
             Sql = $"SELECT * FROM {Published(sales)} WHERE amount > 100",
@@ -236,7 +251,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
 
         Assert.Equal((2, 0, 0), ValidationsOf(execution));
         var checks = await Validations.ListChecksOfExecutionAsync(execution.Id);
-        Assert.Equal([(2, 2), (3, 1)], checks.Select(check => (check.Number, check.Revision)));
+        Assert.Equal([(3, 2), (4, 1)], checks.Select(check => (check.Number, check.Revision)));
         Assert.Equal(DataValidationStatus.Healthy, (await Validations.GetSummaryAsync(subject)).Status);
     }
 
@@ -245,6 +260,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
     {
         var (_, sales) = await RegisterSalesAsync();
         var subject = SubjectOf(sales);
+        await RemoveGivenAsync(sales);
         var added = await Validations.AddAsync(Failing(sales, "amount IS NULL"));
         const string busy =
             "A refresh is running. No validation can be added, changed, removed, or checked on request until it has ended.";
@@ -263,8 +279,8 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
             Assert.NotNull(held);
             adding = await Assert.ThrowsAsync<SqlBatchException>(() => Validations.AddAsync(Failing(sales, "amount > 15")));
             changing = await Assert.ThrowsAsync<SqlBatchException>(() => Validations.ChangeAsync(added));
-            removing = await Assert.ThrowsAsync<SqlBatchException>(() => Validations.RemoveAsync(subject, 1));
-            checking = await Assert.ThrowsAsync<InvalidOperationException>(() => Validations.CheckAsync(subject, 1));
+            removing = await Assert.ThrowsAsync<SqlBatchException>(() => Validations.RemoveAsync(subject, 2));
+            checking = await Assert.ThrowsAsync<InvalidOperationException>(() => Validations.CheckAsync(subject, 2));
             checkingAll = await Assert.ThrowsAsync<InvalidOperationException>(() => Validations.CheckAllAsync(subject));
             preview = await Controller.QueryAsync(
                 new PreviewBatchQuery((await Validations.PlanAddAsync(Failing(sales, "amount > 15"))).Commands.Commands));
@@ -281,12 +297,12 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
 
         // Reading is not held up, and nothing was done: one validation, not checked.
         Assert.Null(Assert.Single(listed).Check);
-        Assert.Empty((await Validations.ListChecksAsync(subject, 1, 10)).Items);
+        Assert.Empty((await Validations.ListChecksAsync(subject, 2, 10)).Items);
 
         // Once the run has ended, what was refused can be done.
-        Assert.Equal(DataValidationOutcome.Passed, (await Validations.CheckAsync(subject, 1)).Outcome);
-        Assert.Equal(2, (await Validations.AddAsync(Failing(sales, "amount > 15"))).Number);
-        await Validations.RemoveAsync(subject, 1);
+        Assert.Equal(DataValidationOutcome.Passed, (await Validations.CheckAsync(subject, 2)).Outcome);
+        Assert.Equal(3, (await Validations.AddAsync(Failing(sales, "amount > 15"))).Number);
+        await Validations.RemoveAsync(subject, 2);
     }
 
     // A run that is stopped while it checks validations
@@ -306,6 +322,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
         await Transformations.RegisterAsync(sales);
         await Transformations.RegisterAsync(other);
         var activity = await RegisterActivityAsync(sales);
+        await RemoveGivenAsync(sales);
         await Validations.AddAsync(Failing(sales, "amount < 0"));
         await Validations.AddAsync(new DataValidation
         {
@@ -410,7 +427,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
         // The check that was made stays. The one that was stopped and the one whose turn had
         // not come were not made, and what was found before the rows were published no longer holds.
         var made = Assert.Single(await Validations.ListChecksOfExecutionAsync(execution.Id));
-        Assert.Equal((1, DataValidationOutcome.Passed), (made.Number, made.Outcome));
+        Assert.Equal((2, DataValidationOutcome.Passed), (made.Number, made.Outcome));
         var listed = await Validations.ListAsync(subject);
         Assert.Equal(made.Id, listed[0].Check!.Id);
         Assert.Null(listed[1].Check);
@@ -470,7 +487,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
         Assert.Equal(DataRefreshStatus.Succeeded, execution.Status);
         Assert.Equal((0L, 3L, false), Table(execution));
         Assert.Equal((null, null, null), ValidationsOf(execution));
-        Assert.Equal([1], (await Validations.ListChecksOfExecutionAsync(execution.Id)).Select(check => check.Number));
+        Assert.Equal([2], (await Validations.ListChecksOfExecutionAsync(execution.Id)).Select(check => check.Number));
         Assert.Equal(
             new DataValidationSummary(Total: 3, Passed: 1, Warnings: 0, Errors: 0, NotChecked: 2),
             await Validations.GetSummaryAsync(subject));

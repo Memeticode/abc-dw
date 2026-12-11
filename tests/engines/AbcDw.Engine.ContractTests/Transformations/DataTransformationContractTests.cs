@@ -30,6 +30,13 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         return exist.ToArray();
     }
 
+    /// <summary>
+    /// The view of the validation a transformation is given when it is registered, which reads
+    /// its table. What is tested of that validation is in <see cref="DataValidationAggregateContractTests"/>.
+    /// </summary>
+    private static SqlObjectName GivenValidationViewOf(string id) =>
+        DataValidationView.NameOf(DataValidationSubject.Transformation(id), DataValidationLevel.Aggregate, 1);
+
     private static readonly bool[] AllFive = [true, true, true, true, true];
 
     private static readonly bool[] NoneOfTheFive = [false, false, false, false, false];
@@ -448,7 +455,8 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         var steps = await DescribeAsync(await Transformations.PlanRegisterAsync(sales));
 
         // The first step keeps a refresh from starting until the transformation is registered,
-        // and fails while one runs.
+        // and fails while one runs. The last two give it its first validation, that its table
+        // has rows, once the table is there for the view of the validation to read.
         Assert.Equal(
             [
                 "Share lock abcdw_refresh until the batch ends",
@@ -462,9 +470,12 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"Create or replace procedure transform.up_load_{sales.Id}",
                 $"Create or replace procedure transform.up_delete_{sales.Id}",
                 $"Run procedure transform.up_create_{sales.Id}",
+                "Insert 1 row into table validation_registry.validation",
+                $"Create or replace view validation.{sales.Id}__a0001",
             ],
             steps);
         Assert.Equal(NoneOfTheFive, await ExistAsync(sales.Id));
+        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(GivenValidationViewOf(sales.Id), SqlObjectKind.View)));
         Assert.Null(await Transformations.GetAsync(sales.Id));
         Assert.DoesNotContain(await Transformations.ListAsync(), each => each.Id == sales.Id);
     }
@@ -1189,9 +1200,11 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         var steps = await DescribeAsync(await Transformations.PlanRemoveAsync(sales.Id));
 
+        // The view of the validation it was given reads its table, so it goes before the table does.
         Assert.Equal(
             [
                 "Share lock abcdw_refresh until the batch ends",
+                $"Drop view validation.{sales.Id}__a0001 if it exists",
                 "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_result",
                 "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_check",
                 "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation",
@@ -1319,6 +1332,8 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             await Controller.ExecuteAsync(new DropObjectCommand(name, kind));
         }
 
+        // Not every engine lets a table go while a view reads it, and the view of its validation does.
+        await Controller.ExecuteAsync(new DropObjectCommand(GivenValidationViewOf(id), SqlObjectKind.View));
         await Controller.ExecuteAsync(new DropObjectCommand(
             DataTransformationInternalDefinition.OutputTableOf(id), SqlObjectKind.Table));
 
@@ -1431,6 +1446,9 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
     {
         var (_, sales) = await RegisterSalesAsync();
         var table = DataTransformationInternalDefinition.OutputTableOf(sales.Id);
+
+        // Not every engine lets a table go while a view reads it, and the view of its validation does.
+        await Controller.ExecuteAsync(new DropObjectCommand(GivenValidationViewOf(sales.Id), SqlObjectKind.View));
         await Controller.ExecuteAsync(new DropObjectCommand(table, SqlObjectKind.Table));
         await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
         {
