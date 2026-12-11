@@ -18,8 +18,9 @@ interface PagedRowsProps {
   empty: ReactNode
   /**
    * The columns the rows can be filtered by. With them, a bar above the rows builds the
-   * conditions a row must meet to be shown, as for the rows of a reference. They are left out
-   * where what supplies the rows cannot filter them.
+   * conditions a row must meet to be shown, as for the rows of a reference, once there is more
+   * than one row to choose among. They are left out where what supplies the rows cannot filter
+   * them.
    */
   columns?: FilterColumn[]
 }
@@ -27,7 +28,8 @@ interface PagedRowsProps {
 /**
  * Rows that are only shown, such as those of a dataset, of a transformation, or of a table
  * that is not registered: a page at a time, in an order that can be chosen, and filtered
- * where their columns are given. The rows belong to whatever supplies them.
+ * where their columns are given and there is more than one row. The rows belong to whatever
+ * supplies them.
  */
 export function PagedRows({ keyOf, read, empty, columns }: PagedRowsProps) {
   const [pageSize, setPageSize] = useState(50)
@@ -52,6 +54,11 @@ export function PagedRows({ keyOf, read, empty, columns }: PagedRowsProps) {
     setPage(Math.max(0, Math.ceil(total / pageSize) - 1))
   }
 
+  // There is nothing to choose among in no row or one, so the filters are offered once there
+  // are more. Filters that are set stay in sight whatever they leave, so that they can be taken away.
+  const offerFilters =
+    columns !== undefined && columns.length > 0 && (filters.length > 0 || (total !== undefined && total > 1))
+
   const toggleSort = (column: string) => {
     // Ascending, then descending, then back to the order the rows come in.
     setSort((current) =>
@@ -66,7 +73,7 @@ export function PagedRows({ keyOf, read, empty, columns }: PagedRowsProps) {
 
   return (
     <div className="tab-content">
-      {columns !== undefined && columns.length > 0 && (
+      {offerFilters && (
         <div className="toolbar">
           <FilterBar
             columns={columns}

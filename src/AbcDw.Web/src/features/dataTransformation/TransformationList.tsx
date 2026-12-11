@@ -4,14 +4,27 @@ import { Link, NavLink, useLocation } from 'react-router'
 import { isSettling, listTransformations, transformationKeys } from '../../api/transformations'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronRightIcon, HierarchyIcon, HistoryIcon, PlusIcon, SearchIcon } from '../../components/icons'
-import { StatusBadge } from './StatusBadge'
+import {
+  refreshDotLabel,
+  refreshStandingOf,
+  refreshStandings,
+  refreshText,
+  refreshTone,
+  validationStandingOf,
+  validationStandings,
+  validationText,
+  type RefreshStanding,
+  type ValidationStanding,
+} from './standings'
+import { StatusDot } from './StatusDot'
 import { ValidationStatusBadge } from './ValidationBadges'
 
 /**
  * What the feature holds, under three headings. Transformations opens and closes the list of
- * them, each with how its latest refresh ended and what its validations come to, with a way
- * to find one and to define a new one. Graph and Refresh show nothing here: each opens its
- * view beside the list.
+ * them, each with a dot before its ID for how its latest refresh ended and a badge after it
+ * for what its validations come to, with a way to find one by its name, to show only those
+ * that stand a certain way, and to define a new one. Graph and Refresh show nothing here: each
+ * opens its view beside the list.
  */
 export function TransformationList() {
   const listId = useId()
@@ -24,11 +37,31 @@ export function TransformationList() {
   })
   const [open, setOpen] = useState(true)
   const [search, setSearch] = useState('')
+  const [refreshWanted, setRefreshWanted] = useState<RefreshStanding | null>(null)
+  const [validationWanted, setValidationWanted] = useState<ValidationStanding | null>(null)
 
+  const all = transformations.data ?? []
   const wanted = search.trim().toLowerCase()
-  const shown = (transformations.data ?? []).filter(
-    (each) => each.id.toLowerCase().includes(wanted) || (each.name ?? '').toLowerCase().includes(wanted),
+  const filtering = refreshWanted !== null || validationWanted !== null
+  const shown = all.filter(
+    (each) =>
+      (each.id.toLowerCase().includes(wanted) || (each.name ?? '').toLowerCase().includes(wanted)) &&
+      (refreshWanted === null || refreshStandingOf(each) === refreshWanted) &&
+      (validationWanted === null || validationStandingOf(each) === validationWanted),
   )
+
+  // A way of standing is offered when a transformation stands that way, and when it is the one
+  // that is chosen, so that what is chosen can still be seen once nothing stands that way.
+  const refreshChoices = refreshStandings
+    .map((standing) => ({ standing, count: all.filter((each) => refreshStandingOf(each) === standing).length }))
+    .filter((choice) => choice.count > 0 || choice.standing === refreshWanted)
+  const validationChoices = validationStandings
+    .map((standing) => ({ standing, count: all.filter((each) => validationStandingOf(each) === standing).length }))
+    .filter((choice) => choice.count > 0 || choice.standing === validationWanted)
+  const showEveryOne = () => {
+    setRefreshWanted(null)
+    setValidationWanted(null)
+  }
 
   // The refresh history is the runs and each run, which is also what the feature opens on.
   const inHistory = /^\/data-transformation(\/runs\/.*)?\/?$/.test(location.pathname)
@@ -68,6 +101,40 @@ export function TransformationList() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </label>
+          {all.length > 0 && (
+            <div className="list-filters">
+              <select
+                aria-label="Show only the transformations whose last refresh went one way"
+                className={refreshWanted === null ? undefined : 'chosen'}
+                value={refreshWanted ?? ''}
+                onChange={(event) =>
+                  setRefreshWanted(event.target.value === '' ? null : (event.target.value as RefreshStanding))
+                }
+              >
+                <option value="">Any refresh status</option>
+                {refreshChoices.map((choice) => (
+                  <option key={choice.standing} value={choice.standing}>
+                    {refreshText(choice.standing)} ({choice.count})
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Show only the transformations whose validations come to one thing"
+                className={validationWanted === null ? undefined : 'chosen'}
+                value={validationWanted ?? ''}
+                onChange={(event) =>
+                  setValidationWanted(event.target.value === '' ? null : (event.target.value as ValidationStanding))
+                }
+              >
+                <option value="">Any validation status</option>
+                {validationChoices.map((choice) => (
+                  <option key={choice.standing} value={choice.standing}>
+                    {validationText(choice.standing)} ({choice.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {transformations.isPending ? (
             <Loading label="Loading transformations…" />
@@ -76,11 +143,22 @@ export function TransformationList() {
               <ErrorNote error={transformations.error} onRetry={() => transformations.refetch()} />
             </div>
           ) : shown.length === 0 ? (
-            <p className="list-pane-empty">
-              {transformations.data.length === 0
-                ? 'There are no transformations yet.'
-                : 'No transformation has that in its name.'}
-            </p>
+            <div className="list-pane-empty">
+              <p>
+                {transformations.data.length === 0
+                  ? 'There are no transformations yet.'
+                  : !filtering
+                    ? 'No transformation has that in its name.'
+                    : wanted === ''
+                      ? 'No transformation stands that way.'
+                      : 'No transformation that stands that way has that in its name.'}
+              </p>
+              {filtering && (
+                <button type="button" className="button small" onClick={showEveryOne}>
+                  Show every one
+                </button>
+              )}
+            </div>
           ) : (
             <ul className="pane-list">
               {shown.map((each) => (
@@ -90,13 +168,9 @@ export function TransformationList() {
                     className={({ isActive }) => (isActive ? 'active transformation-item' : 'transformation-item')}
                     title={each.name ?? undefined}
                   >
-                    <span className="mono">{each.id}</span>
-                    <span className="item-badges">
-                      {each.latestExecution ? (
-                        <StatusBadge status={each.latestExecution.status} />
-                      ) : (
-                        <span className="badge">Never refreshed</span>
-                      )}
+                    <StatusDot tone={refreshTone[refreshStandingOf(each)]} label={refreshDotLabel(each)} />
+                    <span className="item-body">
+                      <span className="mono">{each.id}</span>
                       <ValidationStatusBadge summary={each.validations} quiet />
                     </span>
                   </NavLink>

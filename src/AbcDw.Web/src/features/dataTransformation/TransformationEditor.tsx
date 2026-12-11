@@ -55,7 +55,7 @@ const draftOf = (column: TransformationColumn, isId: boolean, fixed: boolean): C
   fixed,
 })
 
-/** How many rows of the SQL are shown when it has been looked at. */
+/** How many rows of the SQL are shown when it has been previewed. */
 const previewRows = 25
 
 /** The size of a column that cannot be changed, as text. */
@@ -129,7 +129,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
     [readable.data, existing?.id],
   )
 
-  // The SQL the columns below belong to. Other SQL has to be looked at before it can be registered.
+  // The SQL that was last previewed, which the columns below belong to. Other SQL has to be previewed before it can be registered.
   const [lookedAt, setLookedAt] = useState<string | null>(existing?.sql ?? null)
   const [columns, setColumns] = useState<ColumnDraft[]>(
     existing?.columns.map((column) => draftOf(column, existing.idColumns.includes(column.name), true)) ?? [],
@@ -266,13 +266,14 @@ function Editor({ existing }: { existing: Transformation | null }) {
             />
           </Suspense>
           <div className="editor-actions">
+            {/* It can be asked again whenever the SQL is edited, and also when it is not, for rows that may have changed since. */}
             <button
               type="button"
               className="button"
-              disabled={sql.trim() === '' || look.isPending || current}
+              disabled={sql.trim() === '' || look.isPending}
               onClick={() => look.mutate(sql)}
             >
-              {look.isPending ? 'Asking the database…' : current ? 'Looked at' : 'Look at the SQL'}
+              {look.isPending ? 'Previewing…' : 'Preview'}
             </button>
             <span className="field-hint">
               The database says what the SQL returns and reads, and runs it for its first rows. Nothing is kept.
@@ -285,7 +286,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
           <>
             {!current && (
               <div className="note warning" role="status">
-                <p>The SQL has changed since the database looked at it. Look at it again before going on.</p>
+                <p>The SQL has changed since it was previewed. Preview it again before going on.</p>
               </div>
             )}
 
@@ -350,7 +351,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
 
             <h3>Rows</h3>
             {!current ? (
-              <p className="muted">Look at the SQL again to see its rows.</p>
+              <p className="muted">Preview the SQL again to see its rows.</p>
             ) : rows.isPending ? (
               <Loading label="Running the SQL for its first rows…" />
             ) : rows.isError ? (

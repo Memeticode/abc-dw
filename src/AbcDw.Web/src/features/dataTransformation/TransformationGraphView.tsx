@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { getWholeGraph, isUnderWay, listTransformations, transformationKeys } from '../../api/transformations'
+import { getWholeGraph, isSettling, listTransformations, transformationKeys } from '../../api/transformations'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { DependencyGraph } from './DependencyGraph'
 import { useGraphLayout } from './graphLayout'
@@ -7,15 +7,15 @@ import { GraphLayoutChoice } from './GraphLayoutChoice'
 import { pathOf, readPath } from './paths'
 
 /**
- * Every transformation with what it reads, drawn, each saying how its last refresh went. It
- * keeps up with a run that is going on, as the list of transformations does.
+ * Every transformation with what it reads, drawn, each saying how its last refresh went and
+ * what its validations come to. It keeps up with a run that is going on, and with the checks
+ * that follow it, as the list of transformations does.
  */
 export function TransformationGraphView() {
   const transformations = useQuery({
     queryKey: transformationKeys.all,
     queryFn: listTransformations,
-    refetchInterval: (query) =>
-      query.state.data?.some((each) => each.latestExecution && isUnderWay(each.latestExecution.status)) ? 2000 : false,
+    refetchInterval: (query) => (query.state.data?.some((each) => isSettling(each.latestExecution)) ? 2000 : false),
   })
   const registered = (transformations.data ?? []).map((each) => `${each.id}/${each.revision}`).join(' ')
   const graph = useQuery({
@@ -25,6 +25,7 @@ export function TransformationGraphView() {
   })
   const [layout, chooseLayout] = useGraphLayout()
   const statuses = new Map((transformations.data ?? []).map((each) => [each.id, each.latestExecution?.status ?? null]))
+  const validations = new Map((transformations.data ?? []).map((each) => [each.id, each.validations]))
 
   return (
     <div className="detail">
@@ -35,7 +36,8 @@ export function TransformationGraphView() {
           </div>
           <p className="muted">
             Every transformation with what it reads. An arrow points from what is read to what reads it. Each
-            transformation says how its last refresh went, and leads to its page.
+            transformation says how its last refresh went and, beside that, what its validations come to, and leads
+            to its page.
           </p>
         </div>
         <GraphLayoutChoice layout={layout} onChoose={chooseLayout} />
@@ -58,9 +60,10 @@ export function TransformationGraphView() {
         <div className="detail-body">
           <DependencyGraph
             graph={graph.data}
-            label="Every transformation, what it reads, and how its last refresh went"
+            label="Every transformation, what it reads, how its last refresh went, and what its validations come to"
             layout={layout}
             statusOf={(id) => statuses.get(id) ?? null}
+            validationsOf={(id) => validations.get(id) ?? null}
             pathOf={(node) => (node.kind === 'Transformation' ? pathOf(node.id) : readPath(node))}
           />
         </div>

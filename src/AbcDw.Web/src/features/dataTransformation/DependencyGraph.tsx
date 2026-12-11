@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { relationText } from '../../api/dataSources'
 import type { RefreshStatus, TransformationGraph, TransformationRead } from '../../api/transformations'
+import type { ValidationSummary } from '../../api/validations'
 import { readPath } from './paths'
+import { summaryText } from './validationText'
 
 // Transformations and what they read, drawn: a box for each thing, a line from each to what reads it.
 
@@ -29,6 +31,13 @@ const besideGap = 18
 const margin = 12
 const letterWidth = 7.3
 const longestLabel = 34
+/**
+ * How wide the box of a transformation is at least when it says how its validations stand
+ * beside how its last refresh went: room for the longest of each, Never refreshed and Warnings,
+ * with their dots and some air between them. Every such box has it, whatever it says now, so
+ * that the drawing stays as it is when what a box says changes.
+ */
+const twoStandingsWidth = 184
 
 interface Box {
   key: string
@@ -53,7 +62,7 @@ const shortened = (label: string) => (label.length > longestLabel ? `${label.sli
  * way, and just before the nearest of what reads it. Within a column the boxes are put in the order that keeps them near
  * what they are joined to in the columns beside it, which leaves few lines crossing.
  */
-function layOut(graph: TransformationGraph, layout: GraphLayout) {
+function layOut(graph: TransformationGraph, layout: GraphLayout, twoStandings: boolean) {
   const nodes = new Map(graph.nodes.map((node) => [relationText(node.relation), node]))
   const edges = graph.edges
     .map((edge) => ({ read: relationText(edge.read), reader: relationText(edge.reader) }))
@@ -113,7 +122,11 @@ function layOut(graph: TransformationGraph, layout: GraphLayout) {
     for (let index = columnCount - 2; index >= 0; index--) settle(index, readersOf)
   }
 
-  const widthOf = (key: string) => Math.max(shortened(labelOf(nodes.get(key)!)).length, 14) * letterWidth + 24
+  const widthOf = (key: string) => {
+    const node = nodes.get(key)!
+    const forItsWords = Math.max(shortened(labelOf(node)).length, 14) * letterWidth + 24
+    return twoStandings && node.kind === 'Transformation' ? Math.max(forItsWords, twoStandingsWidth) : forItsWords
+  }
   const lines = (boxes: Map<string, Box>) => edges.map((edge) => ({ from: boxes.get(edge.read)!, to: boxes.get(edge.reader)! }))
   const boxes = new Map<string, Box>()
 
@@ -203,6 +216,14 @@ interface DependencyGraphProps {
    * that status has elsewhere.
    */
   statusOf?: (transformationId: string) => RefreshStatus | null
+  /**
+   * How the validations of a transformation stand. When given, a transformation whose
+   * validations come to Healthy, Warnings, or Invalid says so at the end of the line its
+   * refresh is on, in that word and with a dot of the colour it has elsewhere. One without
+   * validations says nothing there, and neither does one where nothing is known to fail while
+   * some have yet to be checked. What is pointed at says how many there are and how they went.
+   */
+  validationsOf?: (transformationId: string) => ValidationSummary | null
   /** How the drawing is laid out. Across, unless told otherwise. */
   layout?: GraphLayout
   /** Where a box leads. As it is, another transformation leads to its dependencies, and a dataset or reference to its page. */
@@ -238,11 +259,13 @@ export function DependencyGraph({
   label,
   transformationId,
   statusOf,
+  validationsOf,
   layout = 'horizontal',
   pathOf = readPath,
 }: DependencyGraphProps) {
   const navigate = useNavigate()
-  const { boxes, lines, width, height } = useMemo(() => layOut(graph, layout), [graph, layout])
+  const twoStandings = validationsOf !== undefined
+  const { boxes, lines, width, height } = useMemo(() => layOut(graph, layout, twoStandings), [graph, layout, twoStandings])
   const isOwn = (box: Box) => box.node.kind === 'Transformation' && box.node.id === transformationId
   const own = boxes.find(isOwn)
 
@@ -318,10 +341,13 @@ export function DependencyGraph({
         {boxes.map((box) => {
           const to = pathOf(box.node)
           const status = statusOf && box.node.kind === 'Transformation' ? { is: statusOf(box.node.id) } : null
+          const validations = validationsOf && box.node.kind === 'Transformation' ? validationsOf(box.node.id) : null
+          const standing = validations?.status ?? null
           const drawn = (
             <>
               <title>
-                {`${kindText(box.node)} ${relationText(box.node.relation)}${status ? `: ${statusText(status.is).toLowerCase()}` : ''}`}
+                {`${kindText(box.node)} ${relationText(box.node.relation)}${status ? `: ${statusText(status.is).toLowerCase()}` : ''}` +
+                  (validations !== null && validations.total > 0 ? `. ${summaryText(validations)}` : '')}
               </title>
               <rect x={box.x} y={box.y} width={box.width} height={boxHeight} rx={6} />
               {status === null ? (
@@ -334,6 +360,14 @@ export function DependencyGraph({
                   <text className="dependency-kind" x={box.x + 25} y={box.y + 16}>
                     {statusText(status.is)}
                   </text>
+                </>
+              )}
+              {standing !== null && (
+                <>
+                  <text className="dependency-kind" textAnchor="end" x={box.x + box.width - 25} y={box.y + 16}>
+                    {standing}
+                  </text>
+                  <circle className={`dependency-status ${standing.toLowerCase()}`} cx={box.x + box.width - 16} cy={box.y + 12.5} r={4} />
                 </>
               )}
               <text className="dependency-label" x={box.x + 12} y={box.y + 32}>

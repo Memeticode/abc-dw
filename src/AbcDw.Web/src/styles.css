@@ -554,6 +554,10 @@ a {
 }
 
 .list-pane-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   padding: 8px 14px;
   color: var(--muted);
 }
@@ -2038,17 +2042,109 @@ textarea:disabled {
 
 /* Data Transformation */
 
-/* A transformation in the list, with how its latest refresh ended beside its ID. */
+/*
+ * A transformation in the list: before its ID a dot for how its latest refresh ended, level
+ * with the first line of an ID that takes two, and after it a badge for what its validations
+ * come to. Where the badge has no room beside the ID, it goes under it, so that the ID stays
+ * whole.
+ */
 .pane-list a.transformation-item {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 6px;
 }
 
-.pane-list a.transformation-item .mono {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.pane-list a.transformation-item > .status-dot {
+  /* The middle of the first line of a name: its height, 13px at 1.45, less the dot's square, halved. */
+  margin-top: 2.5px;
+}
+
+.pane-list .item-body {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.pane-list .item-body .mono {
+  min-width: 0;
+}
+
+.pane-list .item-body .badge {
+  flex: none;
+  margin-left: auto;
+}
+
+/*
+ * How something stands, as a dot in the colour its badge has. The dot is small, and what is
+ * pointed at to read what it stands for is the square around it.
+ */
+.status-dot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+}
+
+.status-dot::before {
+  content: '';
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.status-dot.ok::before {
+  background: var(--ok);
+}
+
+.status-dot.warn::before {
+  background: var(--warn);
+}
+
+.status-dot.danger::before {
+  background: var(--danger);
+}
+
+.status-dot.running::before {
+  background: var(--accent);
+}
+
+/* What has yet to be found out: a ring with nothing in it. */
+.status-dot.unknown::before {
+  border: 1.25px solid var(--muted);
+  background: none;
+}
+
+/*
+ * The choice of which transformations the list shows, by how they stand, under the field that
+ * finds one by its name. The two sit side by side where each has room for its longest choice,
+ * and one above the other where they do not, so that what is chosen is never cut off.
+ */
+.list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 14px 8px;
+}
+
+.list-filters select {
+  flex: 1 1 150px;
+  padding: 4px 6px;
+  font-size: 12.5px;
+}
+
+/* A choice that is in force says so, so that a list with some left out is not taken for all of them. */
+.list-filters select.chosen {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* What to refresh and how, with the button that starts it. */
@@ -2312,22 +2408,28 @@ a.dependency-box:focus-visible {
   font-size: 10.5px;
 }
 
-/* How a transformation's last refresh went: a dot in the colour its badge has, beside the word. */
+/*
+ * How a transformation's last refresh went, and what its validations come to: for each a dot
+ * in the colour its badge has, beside the word.
+ */
 .dependency-status {
   fill: var(--muted);
 }
 
-.dependency-status.succeeded {
+.dependency-status.succeeded,
+.dependency-status.healthy {
   fill: var(--ok);
 }
 
 .dependency-status.failed,
-.dependency-status.interrupted {
+.dependency-status.interrupted,
+.dependency-status.invalid {
   fill: var(--danger);
 }
 
 .dependency-status.skipped,
-.dependency-status.cancelled {
+.dependency-status.cancelled,
+.dependency-status.warnings {
   fill: var(--warn);
 }
 
@@ -2916,21 +3018,6 @@ a.list-pane-heading.active .tree-toggle {
 
 .tabs a .badge {
   margin-left: 2px;
-}
-
-/*
-  The badges of a transformation in the list: how its refresh ended, and what its validations
-  come to. Where they have no room beside its ID, they go under it, so that the ID stays whole.
-*/
-.pane-list a.transformation-item {
-  flex-wrap: wrap;
-}
-
-.pane-list .item-badges {
-  display: flex;
-  flex: none;
-  gap: 4px;
-  margin-left: auto;
 }
 
 /* A table inside a tab that is wider than the window is scrolled, not cut off. */

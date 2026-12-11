@@ -27,8 +27,10 @@ services:
       POSTGRES_USER: abcdw
       POSTGRES_PASSWORD: abcdw_dev_only
     ports:
-      # Bound to this machine only, on a port that a local PostgreSQL is unlikely to use.
-      - "127.0.0.1:54329:5432"
+      # Bound to this machine only, on a port that a local PostgreSQL is unlikely to use. It is
+      # below 49152 on purpose: Windows hands out the ports from there up to itself, in ranges
+      # that change with every restart, and a port inside one cannot be bound.
+      - "127.0.0.1:15432:5432"
     volumes:
       - abcdw-data:/var/lib/postgresql/data
     healthcheck:
@@ -67,7 +69,7 @@ services:
       POSTGRES_DB: postgres
     ports:
       # For looking at it with a tool on this machine. AbcDw does not use this port.
-      - "127.0.0.1:54330:5432"
+      - "127.0.0.1:15433:5432"
     volumes:
       - source-data:/var/lib/postgresql/data
       - ./seed/source-server:/docker-entrypoint-initdb.d:ro
