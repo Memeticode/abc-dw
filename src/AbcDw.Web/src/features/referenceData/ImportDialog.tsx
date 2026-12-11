@@ -271,7 +271,7 @@ export function ImportDialog({ reference, from, onClose }: ImportDialogProps) {
 
   return (
     <Dialog
-      title={from === 'grid' ? `Paste rows into ${reference.id}` : `Import a file into ${reference.id}`}
+      title={from === 'grid' ? `Add rows to ${reference.id}` : `Import a file into ${reference.id}`}
       wide
       onClose={onClose}
     >

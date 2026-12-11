@@ -30,8 +30,17 @@ public sealed record ValidationInspectionDto(IReadOnlyList<ColumnDto> Columns, I
 /// taken together. When the request does not say, a validation is added as one of rows, and one
 /// that is changed keeps the level it has, which cannot be changed.
 /// </param>
+/// <param name="Comment">
+/// Why the validation is added or changed. It is kept with the entry that the record of the
+/// validation's changes gets, and is no part of the validation.
+/// </param>
 public sealed record ValidationRequest(
-    string? Name, string? Description, DataValidationSeverity? Severity, string? Sql, DataValidationLevel? Level = null)
+    string? Name,
+    string? Description,
+    DataValidationSeverity? Severity,
+    string? Sql,
+    DataValidationLevel? Level = null,
+    string? Comment = null)
 {
     /// <param name="transformationId">The transformation in the path.</param>
     /// <param name="number">The number in the path, or 0 for a validation that is added.</param>
@@ -102,6 +111,51 @@ public sealed record ValidationCheckDto(
             check.CheckedBy,
             check.ExecutionId,
             check.DurationMs);
+}
+
+/// <summary>
+/// One entry in the record of what was done to a validation, with the validation as it was
+/// from then on. What a change did is told by setting its entry against the one before it.
+/// </summary>
+/// <param name="Sequence">Which entry of the validation it is: 1 for its first.</param>
+/// <param name="Kind">
+/// Added, Changed, or Removed. Existing for the first entry of a validation that was there
+/// before changes were kept: it says what the validation was then, and nothing was done.
+/// </param>
+/// <param name="Name">What the validation was called from then on.</param>
+/// <param name="Description">What it was said to be for from then on.</param>
+/// <param name="Severity">How much it mattered when it failed, from then on.</param>
+/// <param name="Sql">Its SQL from then on.</param>
+/// <param name="Revision">
+/// The revision its SQL was at from then on. It is higher than in the entry before when the
+/// SQL was changed, and the same when it was not.
+/// </param>
+/// <param name="ChangedAt">When it was done.</param>
+/// <param name="ChangedBy">Who did it.</param>
+/// <param name="Comment">Why, when whoever did it said so.</param>
+public sealed record ValidationChangeDto(
+    int Sequence,
+    DataValidationChangeKind Kind,
+    string Name,
+    string? Description,
+    DataValidationSeverity Severity,
+    string Sql,
+    int Revision,
+    DateTimeOffset ChangedAt,
+    string? ChangedBy,
+    string? Comment)
+{
+    public static ValidationChangeDto From(DataValidationChange change) => new(
+        change.Sequence,
+        change.Kind,
+        change.Name,
+        change.Description,
+        change.Severity,
+        change.Sql,
+        change.Revision,
+        change.ChangedAt,
+        change.ChangedBy,
+        change.Comment);
 }
 
 /// <summary>A validation as it is listed: what it is called and how it stands, without its SQL.</summary>

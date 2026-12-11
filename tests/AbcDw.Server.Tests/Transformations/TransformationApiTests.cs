@@ -247,6 +247,49 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task ARefreshCanTakeWhatReadsTheNamedTransformationsAlong()
+    {
+        var (sales, _) = await RegisterSalesAsync();
+        var totals = Unique("totals");
+        await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations", new
+            {
+                id = totals,
+                sql = $"SELECT customer, COUNT(*) AS orders FROM warehouse.{sales} GROUP BY customer",
+                columns = new object[]
+                {
+                    new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
+                    new { name = "orders", dataKind = "Int64" },
+                },
+                idColumns = new[] { "customer" },
+            }),
+            HttpStatusCode.Created);
+
+        var started = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { sales }, withDownstream = true }),
+            HttpStatusCode.Accepted);
+        var ended = await ReadOnceEndedAsync(Client, started["id"]!.GetValue<string>());
+        var both = await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/refreshes", new { transformationIds = new[] { totals }, withUpstream = true, withDownstream = true }),
+            HttpStatusCode.Accepted);
+        await ReadOnceEndedAsync(Client, both["id"]!.GetValue<string>());
+
+        Assert.Equal(
+            ("Partial", "SelectedWithDownstream"), (started["type"]!.GetValue<string>(), started["scope"]!.GetValue<string>()));
+        Assert.Equal("Succeeded", StatusOf(ended));
+        Assert.Equal(
+            [(sales, true), (totals, false)],
+            ended["executions"]!.AsArray().Select(each => (
+                each!["transformationId"]!.GetValue<string>(), each["requested"]!.GetValue<bool>())));
+        Assert.Equal("SelectedWithUpstreamAndDownstream", both["scope"]!.GetValue<string>());
+        Assert.Equal(
+            [(sales, false), (totals, true)],
+            both["executions"]!.AsArray().Select(each => (
+                each!["transformationId"]!.GetValue<string>(), each["requested"]!.GetValue<bool>())));
+    }
+
+    [Fact]
     public async Task ARefreshIsOfEverythingOrOfTheTransformationsThatAreNamedAndSaysWhichKindItIs()
     {
         var (first, _) = await RegisterSalesAsync();
@@ -402,6 +445,60 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.True(removal["wouldSucceed"]!.GetValue<bool>());
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+    }
+
+    [Fact]
+    public async Task WhatIsDoneToATransformationIsKeptWithWhoDidItAndWhy()
+    {
+        var dataset = await CreateOrdersAsync();
+        var id = Unique("sales");
+        var path = $"/api/transformations/{id}";
+
+        // A definition with the reason for registering it or changing to it, which is no part of it.
+        JsonNode Because(object definition, string comment)
+        {
+            var body = System.Text.Json.JsonSerializer.SerializeToNode(definition)!;
+            body["comment"] = comment;
+            return body;
+        }
+
+        // Registered with a reason, renamed with one, given other SQL without one, and saved as it is.
+        await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations", Because(Sales(id, dataset), "The first of the sales tables")),
+            HttpStatusCode.Created);
+        await ReadAsync(
+            await Client.PutAsJsonAsync(path, Because(Sales(id, dataset, name: "Sales by order"), "Said what it is")),
+            HttpStatusCode.OK);
+        var narrowed = Sales(id, dataset, name: "Sales by order", where: " WHERE order_id <> 2");
+        await ReadAsync(await Client.PutAsJsonAsync(path, narrowed), HttpStatusCode.OK);
+        await ReadAsync(await Client.PutAsJsonAsync(path, Because(narrowed, "Nothing, really")), HttpStatusCode.OK);
+
+        var changes = await ReadAsync(await Client.GetAsync($"{path}/changes"), HttpStatusCode.OK);
+        var revisions = await ReadAsync(await Client.GetAsync($"{path}/revisions"), HttpStatusCode.OK);
+
+        // The latest first. The new name made no revision and is an entry all the same, and
+        // saving the transformation as it was is none.
+        Assert.Equal(
+            [("Changed", 2, null), ("Changed", 1, "Said what it is"), ("Registered", 1, "The first of the sales tables")],
+            changes.AsArray().Select(change => (
+                change!["kind"]!.GetValue<string>(),
+                change["revision"]!.GetValue<int>(),
+                change["comment"]?.GetValue<string>())));
+        Assert.Equal([3, 2, 1], changes.AsArray().Select(change => change!["sequence"]!.GetValue<int>()));
+        Assert.Equal(
+            ["Sales by order", "Sales by order", null],
+            changes.AsArray().Select(change => change!["name"]?.GetValue<string>()));
+        Assert.All(changes.AsArray(), change => Assert.Equal(NoUser, change!["changedBy"]!.GetValue<string>()));
+
+        // An entry that brought a revision was made when the revision was.
+        Assert.Equal([2, 1], revisions.AsArray().Select(revision => revision!["revision"]!.GetValue<int>()));
+        Assert.Equal(revisions[0]!["createdAt"]!.GetValue<string>(), changes[0]!["changedAt"]!.GetValue<string>());
+        Assert.Equal(revisions[1]!["createdAt"]!.GetValue<string>(), changes[2]!["changedAt"]!.GetValue<string>());
+
+        // What is not there has no changes to read, and neither has what was removed.
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/transformations/{Unique("missing")}/changes")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"{path}/changes")).StatusCode);
     }
 
     // What the host does by itself as it starts and stops

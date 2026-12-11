@@ -17,11 +17,12 @@ namespace AbcDw.Server;
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /transformations/{id}/graph</term><description>Reads the chains a transformation is part of: everything it is built on, every transformation built on it, and which reads which.</description></item>
 /// <item><term>GET /transformations/{id}/revisions</term><description>Lists its revisions, the newest first: the SQL of each, who made it, when and why, and its columns where they were kept.</description></item>
+/// <item><term>GET /transformations/{id}/changes</term><description>Lists what was done to it, the latest first: that it was registered and each change, also one to the name or the description alone, each with who, when, and why, what it was called from then on, and the revision it was at.</description></item>
 /// <item><term>GET /transformations/{id}/rows</term><description>Reads a page of the rows its table holds, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c> as for a dataset's rows.</description></item>
 /// <item><term>GET /transformations/{id}/executions</term><description>Reads a page of its executions, the newest first, with <c>limit</c> (50 unless given) and <c>offset</c>.</description></item>
 /// <item><term>GET /transformation-graph</term><description>Reads every transformation with everything any of them reads, and which reads which.</description></item>
 /// <item><term>GET /refreshes</term><description>Reads a page of the refresh runs, the newest first, with <c>limit</c> and <c>offset</c>.</description></item>
-/// <item><term>POST /refreshes</term><description>Starts a refresh run, of everything or of the transformations the request names, and answers 202 with the run as it was recorded. The run goes on in the host.</description></item>
+/// <item><term>POST /refreshes</term><description>Starts a refresh run, of everything or of the transformations the request names, with what they read (<c>withUpstream</c>) and what reads them (<c>withDownstream</c>) where it asks, and answers 202 with the run as it was recorded. The run goes on in the host.</description></item>
 /// <item><term>GET /refreshes/{id}</term><description>Reads a run as it stands.</description></item>
 /// <item><term>POST /refreshes/{id}/cancel</term><description>Asks for a run to be cancelled, whichever process runs it, and answers 202 with the run.</description></item>
 /// </list>
@@ -52,6 +53,7 @@ internal static class TransformationEndpoints
         transformations.MapDelete("/{id}", RemoveAsync);
         transformations.MapGet("/{id}/graph", GetGraphAsync);
         transformations.MapGet("/{id}/revisions", ListRevisionsAsync);
+        transformations.MapGet("/{id}/changes", ListChangesAsync);
         transformations.MapGet("/{id}/rows", GetRowsAsync);
         transformations.MapGet("/{id}/executions", ListExecutionsAsync);
 
@@ -178,6 +180,15 @@ internal static class TransformationEndpoints
             : NoSuchTransformation(id);
     }
 
+    private static async Task<IResult> ListChangesAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var changes = await new DataTransformationController(sql).GetChangesAsync(id, ApiUser.Context(http), cancellationToken);
+        return changes.Count > 0
+            ? Results.Ok(changes.Select(TransformationChangeDto.From).ToArray())
+            : NoSuchTransformation(id);
+    }
+
     private static async Task<IResult> ChangeAsync(
         string id,
         TransformationRequest request,
@@ -299,7 +310,12 @@ internal static class TransformationEndpoints
         var run = await runs.StartAsync(refreshes => all
             ? refreshes.StartAllAsync(reload, context: context, cancellationToken: cancellationToken)
             : refreshes.StartManyAsync(
-                named, reload, request.WithUpstream == true, context: context, cancellationToken: cancellationToken));
+                named,
+                reload,
+                request.WithUpstream == true,
+                request.WithDownstream == true,
+                context: context,
+                cancellationToken: cancellationToken));
         return Results.Accepted($"{AbcDwApi.BasePath}/refreshes/{run.Id}", RefreshRunDto.From(run));
     }
 

@@ -91,6 +91,33 @@ export interface Validation extends ValidationListItem {
   problems: string[]
 }
 
+/**
+ * What an entry in the record of a validation's changes says was done. Existing says that
+ * nothing was: the validation was there before changes were kept, and the entry is what it
+ * was then.
+ */
+export type ValidationChangeKind = 'Existing' | 'Added' | 'Changed' | 'Removed'
+
+/**
+ * One entry in the record of what was done to a validation, with the validation as it was
+ * from then on. What a change did is told by setting its entry against the one before it.
+ */
+export interface ValidationChange {
+  /** Which entry of the validation it is: 1 for its first. */
+  sequence: number
+  kind: ValidationChangeKind
+  name: string
+  description: string | null
+  severity: ValidationSeverity
+  sql: string
+  /** The revision its SQL was at from then on: higher than in the entry before when the SQL was changed. */
+  revision: number
+  changedAt: string
+  changedBy: string | null
+  /** Why, when whoever did it said so. */
+  comment: string | null
+}
+
 /** A validation to add, or what one that is there is to become. */
 export interface ValidationDraft {
   name: string
@@ -109,7 +136,9 @@ export interface ValidationInspection {
 
 const path = (id: string) => `/transformations/${encodeURIComponent(id)}/validations`
 
-export const listValidations = (id: string) => api.get<ValidationList>(path(id))
+/** The validations of a transformation, and with `removed` the ones that were removed as well. */
+export const listValidations = (id: string, removed = false) =>
+  api.get<ValidationList>(removed ? `${path(id)}?removed=true` : path(id))
 export const getValidation = (id: string, number: number) => api.get<Validation>(`${path(id)}/${number}`)
 
 /** What SQL returns and reads, and whether it can be a validation of the transformation at a level. Nothing is saved. */
@@ -145,6 +174,10 @@ export const getValidationRows = (id: string, number: number, request: RowsPageR
 export const listValidationChecks = (id: string, number: number, limit: number, offset: number) =>
   api.get<Page<ValidationCheck>>(`${path(id)}/${number}/checks?limit=${limit}&offset=${offset}`)
 
+/** What was done to a validation, the latest first: that it was added, each change, and that it was removed. */
+export const listValidationChanges = (id: string, number: number) =>
+  api.get<ValidationChange[]>(`${path(id)}/${number}/changes`)
+
 /** How many validations did not pass, of either severity. */
 export const failing = (summary: ValidationSummary) => summary.warnings + summary.errors
 
@@ -154,9 +187,12 @@ export const failing = (summary: ValidationSummary) => summary.warnings + summar
  */
 export const validationKeys = {
   list: (id: string) => ['transformations', id, 'validations', 'list'] as const,
+  /** Every validation a transformation has or had, as its history lists them. */
+  history: (id: string) => ['transformations', id, 'validations', 'history'] as const,
   one: (id: string, number: number) => ['transformations', id, 'validations', number] as const,
   rows: (id: string, number: number, request: RowsPageRequest) =>
     ['transformations', id, 'validations', number, 'rows', request] as const,
   checks: (id: string, number: number, limit: number, offset: number) =>
     ['transformations', id, 'validations', number, 'checks', limit, offset] as const,
+  changes: (id: string, number: number) => ['transformations', id, 'validations', number, 'changes'] as const,
 }

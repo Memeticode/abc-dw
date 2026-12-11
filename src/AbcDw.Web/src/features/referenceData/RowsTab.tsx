@@ -78,16 +78,13 @@ export function RowsTab({ reference }: { reference: Reference }) {
 
   return (
     <div className="tab-content">
-      <div className="toolbar wrapping">
-        <FilterBar
-          columns={reference.columns}
-          filters={filters}
-          onChange={(next) => {
-            setFilters(next)
-            setPage(0)
-          }}
-        />
+      {/* The ways to change the rows first, and under them the filters of what is shown. */}
+      <div className="toolbar stacked">
         <div className="toolbar-actions">
+          <button type="button" className="button primary" onClick={() => setEditing({ row: null })}>
+            <PlusIcon />
+            Add row
+          </button>
           <button
             type="button"
             className="button"
@@ -95,7 +92,7 @@ export function RowsTab({ reference }: { reference: Reference }) {
             onClick={() => setImportingFrom('grid')}
           >
             <RowsIcon />
-            Paste rows
+            Add rows
           </button>
           <button
             type="button"
@@ -106,11 +103,15 @@ export function RowsTab({ reference }: { reference: Reference }) {
             <UploadIcon />
             Import file
           </button>
-          <button type="button" className="button primary" onClick={() => setEditing({ row: null })}>
-            <PlusIcon />
-            Add row
-          </button>
         </div>
+        <FilterBar
+          columns={reference.columns}
+          filters={filters}
+          onChange={(next) => {
+            setFilters(next)
+            setPage(0)
+          }}
+        />
       </div>
 
       {rows.isPending ? (
@@ -133,7 +134,7 @@ export function RowsTab({ reference }: { reference: Reference }) {
               </button>
               <button type="button" className="button" onClick={() => setImportingFrom('grid')}>
                 <RowsIcon />
-                Paste rows
+                Add rows
               </button>
               <button type="button" className="button" onClick={() => setImportingFrom('file')}>
                 <UploadIcon />

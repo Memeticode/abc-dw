@@ -90,3 +90,7 @@ public sealed class SqlServerDataValidationTests(SqlServerFixture sqlServer) : D
 public sealed class SqlServerDataValidationRefreshTests(SqlServerFixture sqlServer) : DataValidationRefreshContractTests(sqlServer);
 
 public sealed class SqlServerDataValidationAggregateTests(SqlServerFixture sqlServer) : DataValidationAggregateContractTests(sqlServer);
+
+public sealed class SqlServerDataValidationChangeTests(SqlServerFixture sqlServer) : DataValidationChangeContractTests(sqlServer);
+
+public sealed class SqlServerDataTransformationChangeTests(SqlServerFixture sqlServer) : DataTransformationChangeContractTests(sqlServer);

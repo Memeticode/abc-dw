@@ -79,6 +79,7 @@ public sealed class AbcDwDatabaseTests
                 "data_source_registry.dataset",
                 "data_source_registry.dataset_column",
                 "transformation_registry.transformation",
+                "transformation_registry.transformation_change",
                 "transformation_registry.transformation_revision",
                 "transformation_registry.transformation_revision_column",
                 "transformation_registry.transformation_column",
@@ -88,6 +89,7 @@ public sealed class AbcDwDatabaseTests
                 "transformation_registry.transformation_publication",
                 "transformation_registry.refresh_cancel_request",
                 "validation_registry.validation",
+                "validation_registry.validation_change",
                 "validation_registry.validation_result",
                 "validation_registry.validation_check",
             ],
@@ -141,6 +143,11 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(DataTransformation.MaxNameLength, MaxLength("transformation", "name"));
         Assert.Equal(DataTransformation.MaxDescriptionLength, MaxLength("transformation", "description"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("transformation", "created_by"));
+        Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation_change", "transformation_id"));
+        Assert.Equal(DataTransformation.MaxNameLength, MaxLength("transformation_change", "name"));
+        Assert.Equal(DataTransformation.MaxDescriptionLength, MaxLength("transformation_change", "description"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("transformation_change", "changed_by"));
+        Assert.Equal(SqlContext.MaxCommentLength, MaxLength("transformation_change", "comment"));
         Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation_revision", "transformation_id"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("transformation_revision", "created_by"));
         Assert.Equal(SqlContext.MaxCommentLength, MaxLength("transformation_revision", "comment"));
@@ -153,15 +160,21 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(SqlContext.MaxCommentLength, MaxLength("refresh_run", "comment"));
         Assert.Equal(DataTransformation.MaxIdLength, MaxLength("refresh_execution", "transformation_id"));
         Assert.Equal(DataTransformation.MaxIdLength, MaxLength("transformation_publication", "transformation_id"));
-        foreach (var table in new[] { "validation", "validation_result", "validation_check" })
+        foreach (var table in new[] { "validation", "validation_change", "validation_result", "validation_check" })
         {
             Assert.Equal(DataValidationSubject.MaxIdLength, MaxLength(table, "subject_id"));
         }
 
-        Assert.Equal(DataValidation.MaxNameLength, MaxLength("validation", "name"));
-        Assert.Equal(DataValidation.MaxDescriptionLength, MaxLength("validation", "description"));
+        // An entry of a validation's changes holds the validation whole, so its columns are as long.
+        foreach (var table in new[] { "validation", "validation_change" })
+        {
+            Assert.Equal(DataValidation.MaxNameLength, MaxLength(table, "name"));
+            Assert.Equal(DataValidation.MaxDescriptionLength, MaxLength(table, "description"));
+            Assert.Equal(SqlContext.MaxUserLength, MaxLength(table, "changed_by"));
+        }
+
+        Assert.Equal(SqlContext.MaxCommentLength, MaxLength("validation_change", "comment"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation", "created_by"));
-        Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation", "changed_by"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation", "removed_by"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation_check", "checked_by"));
     }
@@ -176,6 +189,8 @@ public sealed class AbcDwDatabaseTests
 
         Assert.Null(Column("validation", "sql").MaxLength);
         Assert.False(Column("validation", "sql").IsNullable);
+        Assert.Null(Column("validation_change", "sql").MaxLength);
+        Assert.False(Column("validation_change", "sql").IsNullable);
         Assert.Null(Column("validation_check", "reason").MaxLength);
         Assert.Null(Column("validation_result", "reason").MaxLength);
     }

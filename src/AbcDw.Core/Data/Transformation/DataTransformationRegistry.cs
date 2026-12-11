@@ -2,8 +2,9 @@ namespace AbcDw;
 
 /// <summary>
 /// The tables that record the transformations, in the <see cref="Schema"/> schema: each
-/// transformation, the SQL of each revision of its definition, the columns of its table, and
-/// what its input reads. And how a row of each is written and read.
+/// transformation, every change that was made to it, the SQL of each revision of its
+/// definition, the columns of its table, and what its input reads. And how a row of each is
+/// written and read.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,6 +21,7 @@ internal static class DataTransformationRegistry
     public const string Schema = "transformation_registry";
 
     public static readonly SqlObjectName Transformations = new(Schema, "transformation");
+    public static readonly SqlObjectName Changes = new(Schema, "transformation_change");
     public static readonly SqlObjectName Revisions = new(Schema, "transformation_revision");
     public static readonly SqlObjectName RevisionColumns = new(Schema, "transformation_revision_column");
     public static readonly SqlObjectName Columns = new(Schema, "transformation_column");
@@ -45,6 +47,13 @@ internal static class DataTransformationRegistry
     private static readonly SqlColumnName RelationSchema = new("relation_schema");
     private static readonly SqlColumnName RelationName = new("relation_name");
     private static readonly SqlColumnName Kind = new("kind");
+    private static readonly SqlColumnName Sequence = new("sequence");
+    private static readonly SqlColumnName ChangedAt = new("changed_at");
+    private static readonly SqlColumnName ChangedBy = new("changed_by");
+
+    /// <summary>The columns of an entry in the record of a transformation's changes, in order.</summary>
+    private static readonly SqlColumnName[] ChangeColumns =
+        [TransformationId, Sequence, Kind, Name, Description, Revision, ChangedAt, ChangedBy, Comment];
 
     /// <summary>The tables, each after the ones its foreign keys refer to.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
@@ -64,6 +73,28 @@ internal static class DataTransformationRegistry
                 Text(CreatedBy, SqlContext.MaxUserLength, isNullable: true),
             ],
             KeyColumns = [Id],
+        },
+
+        // What was done to a transformation, an entry for each time: that it was registered
+        // or changed, by whom, when, and why, with what it was called and which revision it
+        // was at from then on. The SQL and the columns of that revision are with the revision.
+        new SqlTable
+        {
+            Name = Changes,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                new SqlColumn { Name = Sequence, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Kind, 40),
+                Text(Name, DataTransformation.MaxNameLength, isNullable: true),
+                Text(Description, DataTransformation.MaxDescriptionLength, isNullable: true),
+                new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
+                Text(Comment, SqlContext.MaxCommentLength, isNullable: true),
+            ],
+            KeyColumns = [TransformationId, Sequence],
+            ForeignKeys = [ToTransformation("fk_transformation_change_transformation")],
         },
 
         // The SQL of each revision, with who wrote it, when, and why. A revision is never
@@ -159,8 +190,9 @@ internal static class DataTransformationRegistry
     // Writing rows
 
     /// <summary>
-    /// The commands that record a transformation: the transformation, the SQL of its
-    /// revision, its columns, and what its input reads.
+    /// The commands that record a transformation: the transformation, that it was
+    /// registered, as the first entry of its changes, the SQL of its revision, its columns,
+    /// and what its input reads.
     /// </summary>
     /// <param name="transformation">The definition, with the revision it is recorded as.</param>
     /// <param name="dependencies">What its input reads.</param>
@@ -181,6 +213,8 @@ internal static class DataTransformationRegistry
                 now,
                 context?.User,
             ]]);
+        yield return Record(DataTransformationChange.Of(
+            transformation, 1, DataTransformationChangeKind.Registered, now, context));
 
         foreach (var command in InsertRevision(transformation, dependencies, now, context))
         {
@@ -196,11 +230,13 @@ internal static class DataTransformationRegistry
     /// <param name="transformation">The definition as it is to be, with the revision it is then at.</param>
     /// <param name="dependencies">What its input reads. Not used when the revision stays.</param>
     /// <param name="isNewRevision">Whether the revision is one that was not recorded before.</param>
+    /// <param name="at">When it is changed, which is when a new revision is made.</param>
     /// <param name="context">Who is changing it and why.</param>
     public static IEnumerable<ISqlCommand> Change(
         DataTransformation transformation,
         IReadOnlyList<DataTransformationDependency> dependencies,
         bool isNewRevision,
+        DateTimeOffset at,
         SqlContext? context)
     {
         yield return new UpdateRowsCommand(
@@ -221,11 +257,31 @@ internal static class DataTransformationRegistry
 
         yield return new DeleteRowsCommand(Dependencies) { Filters = OfTransformation(transformation.Id) };
         yield return new DeleteRowsCommand(Columns) { Filters = OfTransformation(transformation.Id) };
-        foreach (var command in InsertRevision(transformation, dependencies, DateTimeOffset.UtcNow, context))
+        foreach (var command in InsertRevision(transformation, dependencies, at, context))
         {
             yield return command;
         }
     }
+
+    /// <summary>
+    /// The command that adds an entry to the record of a transformation's changes. It fails
+    /// when the transformation has an entry of that sequence already, which is what keeps two
+    /// changes that are made at the same moment from both being recorded as the next.
+    /// </summary>
+    public static InsertRowsCommand Record(DataTransformationChange change) => new(
+        Changes,
+        ChangeColumns,
+        [[
+            change.TransformationId,
+            change.Sequence,
+            change.Kind.ToString(),
+            change.Name,
+            change.Description,
+            change.Revision,
+            change.ChangedAt,
+            change.ChangedBy,
+            change.Comment,
+        ]]);
 
     /// <summary>The commands that record the SQL of a revision, the columns, and what the input reads.</summary>
     private static IEnumerable<ISqlCommand> InsertRevision(
@@ -290,10 +346,11 @@ internal static class DataTransformationRegistry
 
     /// <summary>
     /// The commands that remove the record of a transformation: what its input reads, its
-    /// columns, and the SQL of its revisions first.
+    /// columns, the SQL of its revisions, and its changes first.
     /// </summary>
     public static IEnumerable<ISqlCommand> Delete(string id)
     {
+        yield return new DeleteRowsCommand(Changes) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Dependencies) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Columns) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(RevisionColumns) { Filters = OfTransformation(id) };
@@ -325,6 +382,27 @@ internal static class DataTransformationRegistry
     /// <summary>The filter that finds the records of the inputs that read one relation.</summary>
     public static SqlFilter[] Reading(SqlObjectName relation) =>
         [Is(RelationSchema, relation.Schema), Is(RelationName, relation.Name)];
+
+    /// <summary>The order the changes of a transformation are listed in: the latest first.</summary>
+    public static SqlSort[] LatestChangeFirst { get; } = [new(Sequence, Descending: true)];
+
+    /// <summary>The one column of the change table that tells which entries a transformation has, without what they hold.</summary>
+    public static SqlColumnName[] SequenceColumns { get; } = [Sequence];
+
+    /// <summary>Which entry of its transformation a row of the change table is.</summary>
+    public static int SequenceOf(RegistryRow row) => (int)row[Sequence]!;
+
+    /// <summary>The entry a row of the change table records.</summary>
+    public static DataTransformationChange ToChange(RegistryRow row) => new(
+        row.Text(TransformationId),
+        SequenceOf(row),
+        Enum.Parse<DataTransformationChangeKind>(row.Text(Kind)),
+        (string?)row[Name],
+        (string?)row[Description],
+        (int)row[Revision]!,
+        (DateTimeOffset)row[ChangedAt]!,
+        (string?)row[ChangedBy],
+        (string?)row[Comment]);
 
     /// <summary>The order the columns of a transformation are read in: as its table has them.</summary>
     public static SqlSort[] ColumnOrder { get; } = [new(Position)];

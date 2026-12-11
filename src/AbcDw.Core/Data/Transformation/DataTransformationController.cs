@@ -100,7 +100,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// </summary>
     /// <remarks>
     /// The first is the current one. The table holds what the revision it was last refreshed
-    /// at produced, which is the current one only once it has been refreshed since.
+    /// at produced, which is the current one only once it has been refreshed since. What the
+    /// transformation was called at each revision, and the changes that made no revision, are
+    /// what <see cref="GetChangesAsync"/> reads.
     /// </remarks>
     public async Task<IReadOnlyList<DataTransformationRevision>> GetRevisionsAsync(
         string id, SqlContext? context = null, CancellationToken cancellationToken = default)
@@ -519,9 +521,128 @@ public sealed class DataTransformationController(ISqlDbController sql)
             new CreateOrReplaceProcedureCommand(objects.LoadProcedure),
             new CreateOrReplaceProcedureCommand(objects.DeleteProcedure),
             new ExecuteProcedureCommand(objects.CreateProcedure.Name),
-            DataValidationRegistry.Insert(hasRows, DateTimeOffset.UtcNow, context),
+            .. DataValidationRegistry.Insert(hasRows, DateTimeOffset.UtcNow, context),
             new CreateOrReplaceViewCommand(hasRowsView),
         ]);
+    }
+
+    /// <summary>
+    /// Reads what was done to a registered transformation, the latest first: that it was
+    /// registered, and each change to it, each with who did it, when, and why, and with what
+    /// it was called and which revision of its definition it was at from then on. Empty when
+    /// there is no such transformation.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The SQL and the columns of the revision an entry names are read with
+    /// <see cref="GetRevisionsAsync"/>. A change to the name or the description is an entry
+    /// that leaves the revision as it was.
+    /// </para>
+    /// <para>
+    /// A transformation that was registered before changes were kept, and that was not
+    /// changed since, has no entries. What is returned for it is the one entry that
+    /// <see cref="DataTransformationChange.Unrecorded"/> makes of the transformation itself,
+    /// of the kind <see cref="DataTransformationChangeKind.Existing"/>. Its revisions from
+    /// before are kept, and are older than the revision that entry names.
+    /// </para>
+    /// </remarks>
+    public async Task<IReadOnlyList<DataTransformationChange>> GetChangesAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataTransformation.CheckId(id);
+        await RequireRegistryAsync(context, cancellationToken);
+        var rows = await ReadAllAsync(
+            DataTransformationRegistry.Changes,
+            DataTransformationRegistry.OfTransformation(id),
+            DataTransformationRegistry.LatestChangeFirst,
+            context,
+            cancellationToken);
+        if (rows.Count > 0)
+        {
+            return rows.Select(DataTransformationRegistry.ToChange).ToArray();
+        }
+
+        return await ReadUnrecordedAsync(id, context, cancellationToken) is { } existing ? [existing] : [];
+    }
+
+    /// <summary>
+    /// What a transformation none of whose changes were recorded is now, as the entry that
+    /// stands for it. Null when there is no such transformation.
+    /// </summary>
+    private async Task<DataTransformationChange?> ReadUnrecordedAsync(
+        string id, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var rows = await ReadAllAsync(
+            DataTransformationRegistry.Transformations,
+            DataTransformationRegistry.TransformationIs(id),
+            [],
+            context,
+            cancellationToken);
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+
+        var summary = DataTransformationRegistry.ToSummary(rows[0]);
+        var revisions = await ReadAllAsync(
+            DataTransformationRegistry.Revisions,
+            DataTransformationRegistry.RevisionIs(id, summary.Revision),
+            [],
+            context,
+            cancellationToken);
+        return revisions.Count == 0
+            ? throw new InvalidOperationException(
+                $"The SQL of revision {summary.Revision} of transformation '{id}' is not recorded.")
+            : DataTransformationChange.Unrecorded(summary, DataTransformationRegistry.ToRevision(revisions[0], []));
+    }
+
+    /// <summary>
+    /// The commands that add a change to a transformation to the record of its changes, as
+    /// its next entry. None when the change leaves its name, its description, and its
+    /// revision as they are.
+    /// </summary>
+    /// <param name="current">The transformation as it is registered now.</param>
+    /// <param name="changed">The transformation as it is from then on.</param>
+    /// <param name="at">When the change is made.</param>
+    /// <param name="context">Who makes the change and why.</param>
+    /// <param name="cancellationToken">Cancels the read of the entries there are.</param>
+    /// <remarks>
+    /// A transformation that was registered before changes were kept has no entries yet. It
+    /// is given one first that says what it was until now, so that what this change did can
+    /// be told.
+    /// </remarks>
+    private async Task<IReadOnlyList<ISqlCommand>> RecordChangeAsync(
+        DataTransformation current,
+        DataTransformation changed,
+        DateTimeOffset at,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        if (!DataTransformationChange.Differ(current, changed))
+        {
+            return [];
+        }
+
+        var recorded = await RegistryRow.ReadAllAsync(
+            sql,
+            DataTransformationRegistry.Changes,
+            DataTransformationRegistry.SequenceColumns,
+            DataTransformationRegistry.OfTransformation(current.Id),
+            [],
+            context,
+            cancellationToken);
+
+        var commands = new List<ISqlCommand>();
+        var last = recorded.Count == 0 ? 0 : recorded.Max(DataTransformationRegistry.SequenceOf);
+        if (last == 0 && await ReadUnrecordedAsync(current.Id, context, cancellationToken) is { } existing)
+        {
+            commands.Add(DataTransformationRegistry.Record(existing));
+            last = existing.Sequence;
+        }
+
+        commands.Add(DataTransformationRegistry.Record(DataTransformationChange.Of(
+            changed, last + 1, DataTransformationChangeKind.Changed, at, context)));
+        return commands;
     }
 
     /// <summary>
@@ -551,6 +672,11 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// A change to the SQL or the columns makes a new revision, and a change to the name or
     /// the description alone does not. The ID cannot be changed: it is what the table is
     /// called, and what the transformations that read the table name.
+    /// </para>
+    /// <para>
+    /// Either kind of change is added to the record of the transformation's changes, which
+    /// <see cref="GetChangesAsync"/> reads, with who made it and why. A definition that is
+    /// what the transformation already is changes nothing and is not recorded.
     /// </para>
     /// <para>
     /// After a new revision the table still holds what the revision before it produced, with
@@ -637,10 +763,17 @@ public sealed class DataTransformationController(ISqlDbController sql)
         };
 
         // Nothing is changed while a refresh runs.
+        // One moment for the change: the revision it makes and the entry that records it say the same.
+        var now = DateTimeOffset.UtcNow;
+        var entries = await RecordChangeAsync(current, changed, now, context, cancellationToken);
         if (!isNewRevision)
         {
             return new BatchCommand(
-                [DataRefreshRegistry.ShareLock(), .. DataTransformationRegistry.Change(changed, [], isNewRevision, context)]);
+            [
+                DataRefreshRegistry.ShareLock(),
+                .. DataTransformationRegistry.Change(changed, [], isNewRevision, now, context),
+                .. entries,
+            ]);
         }
 
         var inspection = await InspectAsync(changed.InputSql, context, cancellationToken);
@@ -666,7 +799,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
             new CreateOrReplaceViewCommand(objects.InputView),
             .. AddColumns(objects.OutputTable.Name, added),
             .. validationViews.Select(view => new CreateOrReplaceViewCommand(view)),
-            .. DataTransformationRegistry.Change(changed, inspection.Dependencies, isNewRevision, context),
+            .. DataTransformationRegistry.Change(changed, inspection.Dependencies, isNewRevision, now, context),
+            .. entries,
             new CreateOrReplaceProcedureCommand(objects.CreateProcedure),
             new CreateOrReplaceProcedureCommand(objects.LoadProcedure),
             new CreateOrReplaceProcedureCommand(objects.DeleteProcedure),

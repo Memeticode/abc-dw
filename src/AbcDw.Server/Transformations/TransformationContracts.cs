@@ -134,6 +134,47 @@ public sealed record TransformationRevisionDto(
         revision.IdColumns.Select(column => column.Name).ToArray());
 }
 
+/// <summary>
+/// One entry in the record of what was done to a transformation, with what it was called and
+/// which revision it was at from then on. What a change did is told by setting its entry
+/// against the one before it.
+/// </summary>
+/// <param name="Sequence">Which entry of the transformation it is: 1 for its first.</param>
+/// <param name="Kind">
+/// Registered or Changed. Existing for the first entry of a transformation that was there
+/// before changes were kept: it says what the transformation was then, and nothing was done.
+/// </param>
+/// <param name="Name">What the transformation was called from then on. Null when it had no name but its ID.</param>
+/// <param name="Description">What it was said to be for from then on.</param>
+/// <param name="Revision">
+/// The revision its definition was at from then on, whose SQL and columns the revisions give.
+/// It is higher than in the entry before when the SQL or the columns were changed, and the
+/// same when they were not.
+/// </param>
+/// <param name="ChangedAt">When it was done.</param>
+/// <param name="ChangedBy">Who did it.</param>
+/// <param name="Comment">Why, when whoever did it said so.</param>
+public sealed record TransformationChangeDto(
+    int Sequence,
+    DataTransformationChangeKind Kind,
+    string? Name,
+    string? Description,
+    int Revision,
+    DateTimeOffset ChangedAt,
+    string? ChangedBy,
+    string? Comment)
+{
+    public static TransformationChangeDto From(DataTransformationChange change) => new(
+        change.Sequence,
+        change.Kind,
+        change.Name,
+        change.Description,
+        change.Revision,
+        change.ChangedAt,
+        change.ChangedBy,
+        change.Comment);
+}
+
 /// <summary>Something an input may read, with the columns it has: what is offered while SQL is written.</summary>
 public sealed record TransformationReadableDto(
     DataTransformationDependencyKind Kind, string Id, string? SourceId, RelationNameDto Relation, IReadOnlyList<ColumnDto> Columns)
@@ -212,10 +253,16 @@ public sealed record PublicationDto(int Revision, Guid ExecutionId, DateTimeOffs
 /// <param name="All">True to refresh every registered transformation.</param>
 /// <param name="TransformationIds">The transformations to refresh, when not all of them.</param>
 /// <param name="WithUpstream">True to refresh, before the ones that are named, every transformation they read.</param>
+/// <param name="WithDownstream">True to refresh, after the ones that are named, every transformation that reads them.</param>
 /// <param name="Reload">True to empty each table before it is loaded.</param>
 /// <param name="Comment">Why the refresh is asked for.</param>
 public sealed record StartRefreshRequest(
-    bool? All, IReadOnlyList<string>? TransformationIds, bool? WithUpstream, bool? Reload, string? Comment);
+    bool? All,
+    IReadOnlyList<string>? TransformationIds,
+    bool? WithUpstream,
+    bool? WithDownstream,
+    bool? Reload,
+    string? Comment);
 
 /// <summary>
 /// A refresh run with its executions: what was asked, and what came of it for each

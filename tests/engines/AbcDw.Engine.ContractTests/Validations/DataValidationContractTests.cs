@@ -133,6 +133,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(
                 () => validations.GetSummariesAsync(DataValidationSubjectKind.Transformation)),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => validations.ListChecksAsync(subject, 2, 10)),
+            await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => validations.ListChangesAsync(subject, 2)),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => validations.ListChecksOfExecutionAsync(Guid.NewGuid())),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(
                 () => validations.InspectAsync(subject, DataValidationLevel.Row, validation.Sql)),
@@ -385,6 +386,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
             [
                 "Share lock abcdw_refresh until the batch ends",
                 "Insert 1 row into table validation_registry.validation",
+                "Insert 1 row into table validation_registry.validation_change",
                 $"Create or replace view validation.{sales.Id}__r0002",
             ],
             steps);
@@ -820,6 +822,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
                 "Share lock abcdw_refresh until the batch ends",
                 "Update severity, name, description, sql, revision, changed_at, changed_by in the rows filtered on " +
                 "subject_kind, subject_id, number, removed_at of table validation_registry.validation",
+                "Insert 1 row into table validation_registry.validation_change",
                 $"Create or replace view validation.{sales.Id}__r0002",
                 "Delete the rows filtered on subject_kind, subject_id, number of table validation_registry.validation_result",
             ],
@@ -902,6 +905,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
                 $"Drop view validation.{sales.Id}__r0002 if it exists",
                 "Update removed_at, removed_by in the rows filtered on subject_kind, subject_id, number, removed_at of " +
                 "table validation_registry.validation",
+                "Insert 1 row into table validation_registry.validation_change",
                 "Delete the rows filtered on subject_kind, subject_id, number of table validation_registry.validation_result",
             ],
             steps);
@@ -954,10 +958,11 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
                 $"Drop view validation.{sales.Id}__r0003 if it exists",
                 "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_result",
                 "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_check",
+                "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_change",
                 "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation",
                 $"Run procedure transform.up_delete_{sales.Id}",
             ],
-            steps.Take(7));
+            steps.Take(8));
         Assert.False(await ViewExistsAsync(sales, 2));
         Assert.False(await ViewExistsAsync(sales, 3));
         Assert.Equal(

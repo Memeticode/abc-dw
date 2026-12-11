@@ -179,6 +179,7 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
             [
                 "Share lock abcdw_refresh until the batch ends",
                 "Insert 1 row into table validation_registry.validation",
+                "Insert 1 row into table validation_registry.validation_change",
                 "Create or replace view validation.sales__r0002",
             ],
             preview["steps"]!.AsArray().Select(step => Text(step!["description"])));
@@ -577,6 +578,86 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["No customer orders often"], Names((await GetAsync(client, Validations))["items"]));
     }
 
+    /// <summary>What the entries of a validation's changes say was done: the kind of each, the revision from then on, and why.</summary>
+    private static (string Kind, int Revision, string? Comment)[] Done(JsonNode changes) => changes.AsArray()
+        .Select(change => (Text(change!["kind"]), change["revision"]!.GetValue<int>(), change["comment"]?.GetValue<string>()))
+        .ToArray();
+
+    /// <summary>What an entry says the validation was from then on: its name, its severity, and its SQL.</summary>
+    private static (string Name, string Severity, string Sql) Held(JsonNode? change) =>
+        (Text(change!["name"]), Text(change["severity"]), Text(change["sql"]));
+
+    [Fact]
+    public async Task WhatIsDoneToAValidationIsKeptWithWhoDidItAndWhy()
+    {
+        await using var own = await StartApiWithSalesAsync();
+        var client = own.Client;
+        const string Wider = "SELECT order_id, customer FROM warehouse.sales WHERE amount IS NULL OR amount = 0";
+        const string Renamed = "No order lacks an amount";
+
+        // Added with a reason, renamed and eased without one, and given other SQL with one.
+        var added = await ReadAsync(
+            await client.PostAsJsonAsync(
+                Validations, new { name = "Every order has an amount", sql = NoAmount, comment = "Finance asked for it" }),
+            HttpStatusCode.Created);
+        var path = $"{Validations}/{added["number"]!.GetValue<int>()}";
+        await ReadAsync(
+            await client.PutAsJsonAsync(path, new { name = Renamed, severity = "Warning", sql = NoAmount }), HttpStatusCode.OK);
+        await ReadAsync(
+            await client.PutAsJsonAsync(path, new { name = Renamed, severity = "Warning", sql = Wider, comment = "Nothing is free" }),
+            HttpStatusCode.OK);
+
+        // Looking at what a change would do keeps nothing, and neither does saving the validation as it is.
+        var preview = await ReadAsync(
+            await client.PutAsJsonAsync($"{path}?preview=true", new { name = "Another name", severity = "Warning", sql = Wider }),
+            HttpStatusCode.OK);
+        Assert.Contains(
+            "Insert 1 row into table validation_registry.validation_change",
+            preview["steps"]!.AsArray().Select(step => Text(step!["description"])));
+        await ReadAsync(
+            await client.PutAsJsonAsync(path, new { name = Renamed, severity = "Warning", sql = Wider, comment = "Nothing, really" }),
+            HttpStatusCode.OK);
+
+        var changes = await GetAsync(client, $"{path}/changes");
+
+        // The latest first. Only the change to the SQL made a revision.
+        Assert.Equal(
+            [("Changed", 2, "Nothing is free"), ("Changed", 1, null), ("Added", 1, "Finance asked for it")], Done(changes));
+        Assert.Equal([3, 2, 1], changes.AsArray().Select(change => change!["sequence"]!.GetValue<int>()));
+
+        // Each holds the validation as it was from then on, and who did it is the user of the request.
+        Assert.Equal((Renamed, "Warning", Wider), Held(changes[0]));
+        Assert.Equal((Renamed, "Warning", NoAmount), Held(changes[1]));
+        Assert.Equal(("Every order has an amount", "Error", NoAmount), Held(changes[2]));
+        Assert.All(changes.AsArray(), change => Assert.Equal(NoUser, Text(change!["changedBy"])));
+        Assert.Equal(Text((await GetAsync(client, path))["changedAt"]), Text(changes[0]!["changedAt"]));
+
+        // Why a validation is removed is said in the address, and its changes are read as before once it is gone.
+        Assert.Equal(
+            HttpStatusCode.NoContent,
+            (await client.DeleteAsync($"{path}?comment=The%20source%20fills%20it%20in%20now")).StatusCode);
+        var afterwards = await GetAsync(client, $"{path}/changes");
+        Assert.Equal(4, afterwards.AsArray().Count);
+        Assert.Equal(("Removed", 2, "The source fills it in now"), Done(afterwards)[0]);
+        Assert.Equal(Held(afterwards[1]), Held(afterwards[0]));
+
+        // The one the transformation was given, which was removed without a word.
+        Assert.Equal([("Removed", 1, null), ("Added", 1, null)], Done(await GetAsync(client, $"{Validations}/1/changes")));
+
+        // What is not there has no changes to read, and a reason has its limit.
+        await AssertProblemAsync(
+            await client.GetAsync($"{Validations}/9/changes"), HttpStatusCode.NotFound, "Transformation 'sales' has no validation 9.");
+        await AssertProblemAsync(
+            await client.GetAsync("/api/transformations/nowhere/validations/1/changes"),
+            HttpStatusCode.NotFound,
+            "There is no transformation 'nowhere'.");
+        await AssertProblemAsync(
+            await client.PostAsJsonAsync(
+                Validations, new { name = "Every order has a customer", sql = NoAmount, comment = new string('x', 2001) }),
+            HttpStatusCode.BadRequest);
+        Assert.Empty((await GetAsync(client, Validations))["items"]!.AsArray());
+    }
+
     [Fact]
     public async Task NothingOfValidationsIsAnsweredUntilTheDatabaseIsSetUp()
     {
@@ -586,6 +667,7 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
                  {
                      await notSetUp.Client.GetAsync(Validations),
                      await notSetUp.Client.GetAsync($"{Validations}/2"),
+                     await notSetUp.Client.GetAsync($"{Validations}/2/changes"),
                      await notSetUp.Client.PostAsJsonAsync(Validations, Validation("Every order has an amount", NoAmount)),
                      await notSetUp.Client.PostAsync($"{Validations}/2/check", null),
                  })

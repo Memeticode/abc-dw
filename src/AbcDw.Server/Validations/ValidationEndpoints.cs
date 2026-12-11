@@ -10,14 +10,15 @@ namespace AbcDw.Server;
 /// <item><term>GET /transformations/{id}/validations</term><description>Lists its validations, each with the check that holds for it, and how they stand taken together. <c>?removed=true</c> lists the ones that were removed as well.</description></item>
 /// <item><term>POST /transformations/{id}/validations/inspect</term><description>Says what a SELECT statement returns and reads, and whether it can be a validation of the transformation at the <c>level</c> the request names, without saving anything.</description></item>
 /// <item><term>POST /transformations/{id}/validations/inspect/rows</term><description>Runs such a statement and answers with the first rows it returns, <c>limit</c> of them (50 unless given), which are what fails now, and how many there are in all.</description></item>
-/// <item><term>POST /transformations/{id}/validations</term><description>Adds a validation, which gets the next number. Its <c>level</c> is Row unless the request says Aggregate. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /transformations/{id}/validations</term><description>Adds a validation, which gets the next number. Its <c>level</c> is Row unless the request says Aggregate. A <c>comment</c> says why. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /transformations/{id}/validations/check</term><description>Checks every validation now, and answers with the list as it stands then.</description></item>
 /// <item><term>GET /transformations/{id}/validations/{number}</term><description>Reads a validation: its definition, what its view returns and reads, how it stands, and what no longer agrees with the database.</description></item>
-/// <item><term>PUT /transformations/{id}/validations/{number}</term><description>Changes a validation. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>DELETE /transformations/{id}/validations/{number}</term><description>Removes a validation. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>PUT /transformations/{id}/validations/{number}</term><description>Changes a validation. A <c>comment</c> says why. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>DELETE /transformations/{id}/validations/{number}</term><description>Removes a validation. <c>?comment=</c> says why. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /transformations/{id}/validations/{number}/check</term><description>Checks a validation now, and answers with what was found.</description></item>
 /// <item><term>GET /transformations/{id}/validations/{number}/rows</term><description>Reads a page of the rows it returns now, which are what fails it, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c> as for a dataset's rows.</description></item>
 /// <item><term>GET /transformations/{id}/validations/{number}/checks</term><description>Reads a page of the checks that were made of it, the newest first, with <c>limit</c> (50 unless given) and <c>offset</c>.</description></item>
+/// <item><term>GET /transformations/{id}/validations/{number}/changes</term><description>Reads what was done to it, the latest first: that it was added, each change, and that it was removed, each with who, when, and why, and with the validation as it was from then on.</description></item>
 /// <item><term>GET /transformations/{id}/executions/{executionId}/validations</term><description>Lists the validations that were checked when an execution of a refresh run had published the transformation's rows, each with what was found then.</description></item>
 /// </list>
 /// <para>
@@ -32,7 +33,10 @@ namespace AbcDw.Server;
 /// </para>
 /// <para>
 /// Who added, changed, removed, or checked is the user of the request as the server knows it,
-/// never something the request says.
+/// never something the request says. Why is what the request says in its comment, and is
+/// kept with the change. A validation that is removed keeps its changes, and so they are
+/// read by its number as before. A change to the name, the description, or the severity is
+/// kept like a change to the SQL, and saving a validation as it already is keeps nothing.
 /// </para>
 /// </remarks>
 internal static class ValidationEndpoints
@@ -53,6 +57,7 @@ internal static class ValidationEndpoints
         validations.MapPost("/{number:int}/check", CheckAsync);
         validations.MapGet("/{number:int}/rows", GetRowsAsync);
         validations.MapGet("/{number:int}/checks", ListChecksAsync);
+        validations.MapGet("/{number:int}/changes", ListChangesAsync);
 
         api.MapGet("/transformations/{id}/executions/{executionId:guid}/validations", ListOfExecutionAsync);
     }
@@ -107,7 +112,7 @@ internal static class ValidationEndpoints
         ISqlDbController sql,
         CancellationToken cancellationToken)
     {
-        var context = ApiUser.Context(http);
+        var context = ApiUser.Context(http, request.Comment);
         if (!await IsRegisteredAsync(sql, id, context, cancellationToken))
         {
             return NoSuchTransformation(id);
@@ -165,7 +170,7 @@ internal static class ValidationEndpoints
         ISqlDbController sql,
         CancellationToken cancellationToken)
     {
-        var context = ApiUser.Context(http);
+        var context = ApiUser.Context(http, request.Comment);
         var validations = new DataValidationController(sql);
         if (await FindAsync(validations, sql, id, number, context, cancellationToken) is { } missing)
         {
@@ -187,9 +192,15 @@ internal static class ValidationEndpoints
     }
 
     private static async Task<IResult> RemoveAsync(
-        string id, int number, bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+        string id,
+        int number,
+        bool? preview,
+        string? comment,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
     {
-        var context = ApiUser.Context(http);
+        var context = ApiUser.Context(http, comment);
         var validations = new DataValidationController(sql);
         if (await FindAsync(validations, sql, id, number, context, cancellationToken) is { } missing)
         {
@@ -272,6 +283,21 @@ internal static class ValidationEndpoints
             SubjectOf(id), number, limit ?? DefaultLimit, offset ?? 0, context, cancellationToken);
         return Results.Ok(new RefreshPageDto<ValidationCheckDto>(
             page.Items.Select(check => ValidationCheckDto.From(check)!).ToArray(), page.TotalCount));
+    }
+
+    private static async Task<IResult> ListChangesAsync(
+        string id, int number, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http);
+        var validations = new DataValidationController(sql);
+        if (await FindAsync(validations, sql, id, number, context, cancellationToken) is { } missing)
+        {
+            return missing;
+        }
+
+        return Results.Ok((await validations.ListChangesAsync(SubjectOf(id), number, context, cancellationToken))
+            .Select(ValidationChangeDto.From)
+            .ToArray());
     }
 
     private static async Task<IResult> ListOfExecutionAsync(

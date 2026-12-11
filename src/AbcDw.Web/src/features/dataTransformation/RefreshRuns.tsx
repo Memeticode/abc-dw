@@ -190,7 +190,7 @@ export function RefreshRuns() {
                       {open && (
                         <tr id={childrenId} className="run-children">
                           <td colSpan={8}>
-                            <ExecutionsTable executions={run.executions} by="transformation" />
+                            <ExecutionsTable executions={run.executions} by="transformation" scope={run.scope} />
                           </td>
                         </tr>
                       )}

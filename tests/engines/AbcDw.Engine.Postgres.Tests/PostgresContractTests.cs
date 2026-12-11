@@ -90,3 +90,7 @@ public sealed class PostgresDataValidationTests(PostgresFixture postgres) : Data
 public sealed class PostgresDataValidationRefreshTests(PostgresFixture postgres) : DataValidationRefreshContractTests(postgres);
 
 public sealed class PostgresDataValidationAggregateTests(PostgresFixture postgres) : DataValidationAggregateContractTests(postgres);
+
+public sealed class PostgresDataValidationChangeTests(PostgresFixture postgres) : DataValidationChangeContractTests(postgres);
+
+public sealed class PostgresDataTransformationChangeTests(PostgresFixture postgres) : DataTransformationChangeContractTests(postgres);

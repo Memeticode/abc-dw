@@ -2147,7 +2147,7 @@ textarea:disabled {
   color: var(--accent);
 }
 
-/* What to refresh and how, with the button that starts it. */
+/* The button that asks for a refresh, which opens the dialog that says what to refresh and how. */
 .refresh-controls {
   display: flex;
   flex: none;
@@ -2156,17 +2156,17 @@ textarea:disabled {
   gap: 8px;
 }
 
-.refresh-options {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.refresh-options label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
+/* What a refresh that is to be started covers, in the order it takes them. */
+.refresh-plan {
+  display: grid;
+  gap: 2px;
+  max-height: min(200px, 25vh);
+  margin: 0 0 6px;
+  padding: 6px 10px 6px 34px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 13px;
 }
 
 /* The SQL of a transformation, as it is registered and as it is typed. */
@@ -2498,6 +2498,35 @@ a.dependency-box:focus-visible {
   margin-left: 8px;
 }
 
+/* What was done to one validation, under the line that says which validation it is: the way
+   to the validation, and then each time something was done to it. */
+.change-log-link {
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.revision-body .timeline h4 {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+
+/* What a thing is called takes little room in a history, so that what it was and what it is start near it. */
+.revision-body .values > div {
+  grid-template-columns: 110px minmax(0, 1fr);
+}
+
+.revision-body .timeline .sql-text {
+  margin-top: 6px;
+}
+
+.revision-body .timeline .revision-heading {
+  margin-top: 10px;
+}
+
+.revision-body .timeline .revision-heading h4 {
+  margin: 0;
+}
+
 /* SQL set against the SQL before it. What went and what came are told apart by more than colour. */
 .sql-diff del,
 del.sql-diff-key {
@@ -2601,6 +2630,12 @@ ins.sql-diff-key {
   margin-bottom: 8px;
   font-weight: 400;
   cursor: pointer;
+}
+
+/* An option whose words take more than one line has its box level with the first of them. */
+.check-field.choose-option input {
+  align-self: flex-start;
+  margin-top: 3px;
 }
 
 /* Why an execution did not succeed: long text that wraps inside its cell. */
@@ -2719,15 +2754,17 @@ a.list-pane-heading.active .tree-toggle {
 /* Bringing in many rows at once: the buttons that start it, the grid rows are typed into, a file and how it is read, and what a check says. */
 
 /*
-  A toolbar with filters and, after them, buttons. Where one line has no room for both, the
-  buttons take the next line, so that the fields of the filters stay side by side.
+  A toolbar with buttons and, under them, filters: the buttons at the start of their line, and
+  the fields of the filters on a line of their own, side by side.
 */
-.toolbar.wrapping {
-  flex-wrap: wrap;
+.toolbar.stacked {
+  flex-direction: column;
+  align-items: stretch;
 }
 
-.toolbar.wrapping .filter-bar {
-  flex: 1 1 440px;
+.toolbar.stacked .toolbar-actions {
+  justify-content: flex-start;
+  margin-left: 0;
 }
 
 /* The buttons of a toolbar, side by side at its end, also when they are on a line of their own. */

@@ -54,6 +54,33 @@ export interface TransformationRevision {
   idColumns: string[]
 }
 
+/**
+ * What an entry in the record of a transformation's changes says was done. Existing says
+ * that nothing was: the transformation was there before changes were kept, and the entry is
+ * what it was then.
+ */
+export type TransformationChangeKind = 'Existing' | 'Registered' | 'Changed'
+
+/**
+ * One entry in the record of what was done to a transformation, with what it was called and
+ * which revision it was at from then on. The SQL and the columns of that revision are with
+ * the revision.
+ */
+export interface TransformationChange {
+  /** Which entry of the transformation it is: 1 for its first. */
+  sequence: number
+  kind: TransformationChangeKind
+  /** What it was called from then on. Null when it had no name but its ID. */
+  name: string | null
+  description: string | null
+  /** The revision it was at from then on: higher than in the entry before when the SQL or the columns were changed. */
+  revision: number
+  changedAt: string
+  changedBy: string | null
+  /** Why, when whoever did it said so. */
+  comment: string | null
+}
+
 /** What the database says a SELECT statement returns and reads. */
 export interface TransformationInspection {
   columns: TransformationColumn[]
@@ -101,6 +128,18 @@ export interface RefreshExecution {
 }
 
 /**
+ * What a run was asked to refresh: the transformations that were chosen, with what they read
+ * (upstream), what reads them (downstream), or both, each directly or through others, or
+ * every transformation there is.
+ */
+export type RefreshScope =
+  | 'Selected'
+  | 'SelectedWithUpstream'
+  | 'SelectedWithDownstream'
+  | 'SelectedWithUpstreamAndDownstream'
+  | 'All'
+
+/**
  * What kind of run one is: Full when it covers every transformation there was, whether
  * everything was asked for or the several that were named came to all of them, Single when
  * it covers one transformation that was asked for, and Partial when it covers several but
@@ -112,7 +151,7 @@ export type RefreshType = 'Full' | 'Partial' | 'Single'
 export interface RefreshRun {
   id: string
   type: RefreshType
-  scope: 'Selected' | 'SelectedWithUpstream' | 'All'
+  scope: RefreshScope
   reload: boolean
   requestedBy: string | null
   comment: string | null
@@ -173,9 +212,13 @@ export interface Page<T> {
 
 /**
  * What to refresh: everything, or the transformations that are named, with or without every
- * transformation they depend on. A request has to say one of the two.
+ * transformation they depend on and every transformation that depends on them. A request has
+ * to say one of the two.
  */
-export type RefreshRequest = ({ all: true } | { transformationIds: string[]; withUpstream?: boolean }) & {
+export type RefreshRequest = (
+  | { all: true }
+  | { transformationIds: string[]; withUpstream?: boolean; withDownstream?: boolean }
+) & {
   /** True to empty each table before it is loaded. */
   reload?: boolean
 }
@@ -202,6 +245,10 @@ export const getTransformationGraph = (id: string) =>
 /** The revisions of a transformation, the newest first. */
 export const listRevisions = (id: string) =>
   api.get<TransformationRevision[]>(`/transformations/${encodeURIComponent(id)}/revisions`)
+
+/** What was done to a transformation, the latest first: that it was registered, and each change to it. */
+export const listChanges = (id: string) =>
+  api.get<TransformationChange[]>(`/transformations/${encodeURIComponent(id)}/changes`)
 
 /** A page of the rows the table of a transformation holds. */
 export const getTransformationRows = (id: string, request: RowsPageRequest) =>
@@ -261,7 +308,10 @@ export const transformationKeys = {
    * the key, so the graph is read again when a transformation is added, changed or removed.
    */
   wholeGraph: (registered: string) => ['transformation-graph', registered] as const,
+  /** The whole graph as it is now, for working out what a refresh covers. */
+  graphNow: ['transformation-graph', 'now'] as const,
   revisions: (id: string, revision: number) => ['transformations', id, 'revisions', revision] as const,
+  changes: (id: string) => ['transformations', id, 'changes'] as const,
   rows: (id: string, request: RowsPageRequest) => ['transformations', id, 'rows', request] as const,
   executions: (id: string, limit: number, offset: number) => ['transformations', id, 'executions', limit, offset] as const,
   runs: ['refreshes'] as const,

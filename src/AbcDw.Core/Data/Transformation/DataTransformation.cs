@@ -241,8 +241,8 @@ public sealed record DataTransformationInspection(
 /// </param>
 /// <param name="IdColumns">The columns that tell one row from another, in order. Empty when <paramref name="Columns"/> is null.</param>
 /// <remarks>
-/// A change to the name or the description of a transformation makes no revision, and is not
-/// kept anywhere once it is changed again.
+/// A change to the name or the description of a transformation makes no revision. It is kept
+/// as a <see cref="DataTransformationChange"/>, as a change that makes one is.
 /// </remarks>
 public sealed record DataTransformationRevision(
     int Revision,

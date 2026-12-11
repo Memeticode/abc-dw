@@ -84,9 +84,10 @@ public abstract class DataValidationAggregateContractTests(SqlEngineFixture engi
             [
                 $"Run procedure transform.up_create_{sales.Id}",
                 "Insert 1 row into table validation_registry.validation",
+                "Insert 1 row into table validation_registry.validation_change",
                 $"Create or replace view validation.{sales.Id}__a0001",
             ],
-            steps.TakeLast(3));
+            steps.TakeLast(4));
 
         var given = Assert.Single(await Validations.ListAsync(subject));
         Assert.Equal(

@@ -18,6 +18,11 @@ namespace AbcDw;
 /// running it, for use with <see cref="PreviewBatchQuery"/>.
 /// </para>
 /// <para>
+/// What is done to a validation is kept in the same batch, an entry for each time it is
+/// added, changed, or removed, as <see cref="DataValidationChange"/> describes, with who did
+/// it and why as the <see cref="SqlContext"/> given with the change says.
+/// </para>
+/// <para>
 /// A check counts the rows the view returns and records what it found: the validation passed
 /// when there are none, failed when there are some, and is broken when they could not be
 /// counted. A check is made when it is asked for, and <see cref="DataRefreshController"/> has
@@ -135,6 +140,45 @@ public sealed class DataValidationController(ISqlDbController sql)
         return new DataRefreshPage<DataValidationCheck>(
             page.Rows.Select(values => DataValidationRegistry.ToCheck(new RegistryRow(page.Columns, values))).ToArray(),
             page.TotalRowCount);
+    }
+
+    /// <summary>
+    /// Reads what was done to one validation, the latest first: that it was added, each change
+    /// to it, and that it was removed, each with who did it, when, and why, and with the
+    /// validation as it was from then on.
+    /// </summary>
+    /// <param name="subject">What the validation checks the data of.</param>
+    /// <param name="number">The validation's number. One that was removed has its changes still.</param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The entries. None when the subject never had a validation of that number.</returns>
+    /// <exception cref="InvalidOperationException">There is no such subject.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The tables that record the validations do not exist.</exception>
+    /// <remarks>
+    /// A validation that was added before changes were kept, and that was not changed since,
+    /// has no entries. What is returned for it is what
+    /// <see cref="DataValidationChange.Unrecorded"/> makes of the validation itself: one entry
+    /// of the kind <see cref="DataValidationChangeKind.Existing"/>, and a second when it was
+    /// removed.
+    /// </remarks>
+    public async Task<IReadOnlyList<DataValidationChange>> ListChangesAsync(
+        DataValidationSubject subject, int number, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await RequireSubjectAsync(subject, context, cancellationToken);
+        var rows = await ReadAllAsync(
+            DataValidationRegistry.Changes,
+            DataValidationRegistry.ValidationIs(subject, number),
+            DataValidationRegistry.LatestChangeFirst,
+            context,
+            cancellationToken);
+        if (rows.Count > 0)
+        {
+            return rows.Select(DataValidationRegistry.ToChange).ToArray();
+        }
+
+        return await ReadStateAsync(subject, number, context, cancellationToken) is { } state
+            ? DataValidationChange.Unrecorded(state).Reverse().ToArray()
+            : [];
     }
 
     /// <summary>
@@ -328,7 +372,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         return (registered, new BatchCommand(
         [
             DataValidationRegistry.ShareRefreshLock(),
-            DataValidationRegistry.Insert(registered, DateTimeOffset.UtcNow, context),
+            .. DataValidationRegistry.Insert(registered, DateTimeOffset.UtcNow, context),
             new CreateOrReplaceViewCommand(view),
         ]));
     }
@@ -347,10 +391,18 @@ public sealed class DataValidationController(ISqlDbController sql)
     /// </exception>
     /// <exception cref="SqlBatchException">The database refused a step, or a refresh is running.</exception>
     /// <remarks>
+    /// <para>
     /// A change to the SQL makes a new revision, and what checking the validation found no
     /// longer holds: it counts as not checked until it is checked again. A change to the rest
     /// alone leaves the revision and what was found as they are, also a change to the
     /// severity, which says how much what was found matters.
+    /// </para>
+    /// <para>
+    /// Either kind of change is added to the record of the validation's changes, which
+    /// <see cref="ListChangesAsync"/> reads, with who made it and why. A definition that is
+    /// what the validation already is changes nothing and is not recorded: its view is made
+    /// again, and that is all.
+    /// </para>
     /// </remarks>
     public async Task ChangeAsync(
         DataValidation validation, SqlContext? context = null, CancellationToken cancellationToken = default) =>
@@ -365,7 +417,8 @@ public sealed class DataValidationController(ISqlDbController sql)
         validation.Check();
         var subject = validation.Subject;
         var target = await RequireSubjectAsync(subject, context, cancellationToken);
-        var current = (await RequireValidationAsync(subject, validation.Number, context, cancellationToken)).Validation;
+        var state = await RequireValidationAsync(subject, validation.Number, context, cancellationToken);
+        var current = state.Validation;
         if (validation.Level != current.Level)
         {
             throw new InvalidOperationException(
@@ -390,14 +443,20 @@ public sealed class DataValidationController(ISqlDbController sql)
             Revision = current.Revision + (isNewRevision ? 1 : 0),
         };
 
-        // Nothing is changed while a refresh runs. The view is made again either way, so that
-        // one that was lost is there again once its validation is saved.
-        var commands = new List<ISqlCommand>
+        // Nothing is changed while a refresh runs. What is saved as it already is leaves the
+        // record alone, so that when it was last changed stays true.
+        var commands = new List<ISqlCommand> { DataValidationRegistry.ShareRefreshLock() };
+        if (DataValidationChange.Differ(current, changed))
         {
-            DataValidationRegistry.ShareRefreshLock(),
-            DataValidationRegistry.Change(changed, DateTimeOffset.UtcNow, context),
-            new CreateOrReplaceViewCommand(DataValidationView.Of(changed)),
-        };
+            var now = DateTimeOffset.UtcNow;
+            commands.Add(DataValidationRegistry.Change(changed, now, context));
+            commands.AddRange(await RecordAsync(
+                state, changed, DataValidationChangeKind.Changed, now, context, cancellationToken));
+        }
+
+        // The view is made again either way, so that one that was lost is there again once
+        // its validation is saved.
+        commands.Add(new CreateOrReplaceViewCommand(DataValidationView.Of(changed)));
         if (isNewRevision)
         {
             commands.Add(DataValidationRegistry.DeleteResult(subject, current.Number));
@@ -407,8 +466,9 @@ public sealed class DataValidationController(ISqlDbController sql)
     }
 
     /// <summary>
-    /// Removes a validation: drops its view, and records that it was removed. The record of
-    /// it stays, with the checks that were made of it, and its number is not given to another.
+    /// Removes a validation: drops its view, and records that it was removed, by whom, and
+    /// why. The record of it stays, with its changes and the checks that were made of it, and
+    /// its number is not given to another.
     /// </summary>
     /// <exception cref="InvalidOperationException">There is no such subject or no such validation, or it was removed already.</exception>
     /// <exception cref="SqlBatchException">The database refused a step, or a refresh is running.</exception>
@@ -421,16 +481,64 @@ public sealed class DataValidationController(ISqlDbController sql)
         DataValidationSubject subject, int number, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         await RequireSubjectAsync(subject, context, cancellationToken);
-        var current = (await RequireValidationAsync(subject, number, context, cancellationToken)).Validation;
+        var state = await RequireValidationAsync(subject, number, context, cancellationToken);
+        var current = state.Validation;
+        var now = DateTimeOffset.UtcNow;
 
         // Nothing is removed while a refresh runs.
         return new BatchCommand(
         [
             DataValidationRegistry.ShareRefreshLock(),
             new DropObjectCommand(DataValidationView.Of(current).Name, SqlObjectKind.View),
-            DataValidationRegistry.Remove(subject, number, DateTimeOffset.UtcNow, context),
+            DataValidationRegistry.Remove(subject, number, now, context),
+            .. await RecordAsync(state, current, DataValidationChangeKind.Removed, now, context, cancellationToken),
             DataValidationRegistry.DeleteResult(subject, number),
         ]);
+    }
+
+    /// <summary>
+    /// The commands that add what is done to a validation to the record of its changes, as
+    /// its next entry.
+    /// </summary>
+    /// <param name="state">The validation as it is registered now.</param>
+    /// <param name="after">The validation as it is from then on. For one that is removed, as it is now.</param>
+    /// <param name="kind">What is done.</param>
+    /// <param name="at">When it is done.</param>
+    /// <param name="context">Who does it and why.</param>
+    /// <param name="cancellationToken">Cancels the read of the entries there are.</param>
+    /// <remarks>
+    /// A validation that was added before changes were kept has no entries yet. It is given
+    /// one first that says what it was until now, so that what this change did can be told.
+    /// </remarks>
+    private async Task<IReadOnlyList<ISqlCommand>> RecordAsync(
+        DataValidationState state,
+        DataValidation after,
+        DataValidationChangeKind kind,
+        DateTimeOffset at,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var validation = state.Validation;
+        var recorded = await RegistryRow.ReadAllAsync(
+            sql,
+            DataValidationRegistry.Changes,
+            DataValidationRegistry.SequenceColumns,
+            DataValidationRegistry.ValidationIs(validation.Subject, validation.Number),
+            [],
+            context,
+            cancellationToken);
+
+        var commands = new List<ISqlCommand>();
+        var last = recorded.Count == 0 ? 0 : recorded.Max(DataValidationRegistry.SequenceOf);
+        if (last == 0)
+        {
+            var existing = DataValidationChange.Unrecorded(state)[0];
+            commands.Add(DataValidationRegistry.Record(existing));
+            last = existing.Sequence;
+        }
+
+        commands.Add(DataValidationRegistry.Record(DataValidationChange.Of(after, last + 1, kind, at, context)));
+        return commands;
     }
 
     // Checking

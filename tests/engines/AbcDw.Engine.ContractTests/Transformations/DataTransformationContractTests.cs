@@ -66,6 +66,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         {
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.ListAsync()),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.GetAsync("sales")),
+            await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.GetChangesAsync("sales")),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.GetDependenciesAsync("sales")),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.GetGraphAsync()),
             await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => transformations.InspectAsync(sales.InputSql)),
@@ -455,13 +456,14 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         var steps = await DescribeAsync(await Transformations.PlanRegisterAsync(sales));
 
         // The first step keeps a refresh from starting until the transformation is registered,
-        // and fails while one runs. The last two give it its first validation, that its table
-        // has rows, once the table is there for the view of the validation to read.
+        // and fails while one runs. The last three give it its first validation, that its
+        // table has rows, once the table is there for the view of the validation to read.
         Assert.Equal(
             [
                 "Share lock abcdw_refresh until the batch ends",
                 $"Create or replace view transform.v_input_{sales.Id}",
                 "Insert 1 row into table transformation_registry.transformation",
+                "Insert 1 row into table transformation_registry.transformation_change",
                 "Insert 1 row into table transformation_registry.transformation_revision",
                 "Insert 3 rows into table transformation_registry.transformation_column",
                 "Insert 3 rows into table transformation_registry.transformation_revision_column",
@@ -471,6 +473,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"Create or replace procedure transform.up_delete_{sales.Id}",
                 $"Run procedure transform.up_create_{sales.Id}",
                 "Insert 1 row into table validation_registry.validation",
+                "Insert 1 row into table validation_registry.validation_change",
                 $"Create or replace view validation.{sales.Id}__a0001",
             ],
             steps);
@@ -1019,9 +1022,10 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         var steps = await DescribeAsync(await Transformations.PlanChangeAsync(renamed));
         await Transformations.ChangeAsync(renamed);
 
-        // The lock is shared and one row is changed. No object is.
-        Assert.Equal(2, steps.Length);
+        // The lock is shared, one row is changed, and that it was is recorded. No object is changed.
+        Assert.Equal(3, steps.Length);
         Assert.Equal("Share lock abcdw_refresh until the batch ends", steps[0]);
+        Assert.Equal("Insert 1 row into table transformation_registry.transformation_change", steps[2]);
         var read = (await Transformations.GetAsync(sales.Id))!;
         Assert.Equal(("Sales by order", "One row for each order.", 1), (read.Name, read.Description, read.Revision));
         Assert.Equal(1, await RevisionsOfAsync(sales.Id));
@@ -1207,6 +1211,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"Drop view validation.{sales.Id}__a0001 if it exists",
                 "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_result",
                 "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_check",
+                "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation_change",
                 "Delete the rows filtered on subject_kind, subject_id of table validation_registry.validation",
                 $"Run procedure transform.up_delete_{sales.Id}",
                 $"Drop procedure transform.up_create_{sales.Id} if it exists",
@@ -1214,6 +1219,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"Drop procedure transform.up_delete_{sales.Id} if it exists",
                 $"Drop view transform.v_input_{sales.Id} if it exists",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_publication",
+                "Delete the rows filtered on transformation_id of table transformation_registry.transformation_change",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_dependency",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_column",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_revision_column",

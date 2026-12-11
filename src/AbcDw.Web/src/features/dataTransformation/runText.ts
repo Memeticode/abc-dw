@@ -1,4 +1,4 @@
-import type { RefreshExecution } from '../../api/transformations'
+import type { RefreshExecution, RefreshScope } from '../../api/transformations'
 
 // How moments, durations, counts of rows, and what a run was asked for are put in words.
 
@@ -17,11 +17,20 @@ export function took(startedAt: string | null, completedAt: string | null): stri
 }
 
 /** What a run was asked to refresh, in words. */
-export function scopeText(scope: 'Selected' | 'SelectedWithUpstream' | 'All', requested: string[]): string {
+export function scopeText(scope: RefreshScope, requested: string[]): string {
   if (scope === 'All') return 'Everything'
   const what = requested.join(', ')
-  if (scope !== 'SelectedWithUpstream') return what
-  return `${what}, with ${requested.length === 1 ? 'its' : 'their'} dependencies`
+  const one = requested.length === 1
+  switch (scope) {
+    case 'SelectedWithUpstream':
+      return `${what}, with ${one ? 'its' : 'their'} dependencies`
+    case 'SelectedWithDownstream':
+      return `${what}, with what depends on ${one ? 'it' : 'them'}`
+    case 'SelectedWithUpstreamAndDownstream':
+      return `${what}, with ${one ? 'its' : 'their'} dependencies and what depends on ${one ? 'it' : 'them'}`
+    default:
+      return what
+  }
 }
 
 /** A count of rows as it is shown, or a dash for one that was not taken. */

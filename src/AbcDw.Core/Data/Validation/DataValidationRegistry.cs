@@ -2,8 +2,8 @@ namespace AbcDw;
 
 /// <summary>
 /// The tables that record the validations, in the <see cref="Schema"/> schema: each
-/// validation, the check of each that holds now, and every check that was made. And how a row
-/// of each is written and read.
+/// validation, every change that was made to it, the check of each that holds now, and every
+/// check that was made. And how a row of each is written and read.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -12,8 +12,9 @@ namespace AbcDw;
 /// Whoever removes a subject removes its validations with it.
 /// </para>
 /// <para>
-/// What a validation is meant to be is one table, and what checking found is the other two,
-/// which change with every check and are kept apart from the definition.
+/// What a validation is meant to be is one table, with what it was before in a second, and
+/// what checking found is the other two, which change with every check and are kept apart
+/// from the definition.
 /// </para>
 /// <para>
 /// The tables are AbcDw's own. They are created when the database is set up, as
@@ -25,6 +26,7 @@ internal static class DataValidationRegistry
     public const string Schema = "validation_registry";
 
     public static readonly SqlObjectName Validations = new(Schema, "validation");
+    public static readonly SqlObjectName Changes = new(Schema, "validation_change");
     public static readonly SqlObjectName Results = new(Schema, "validation_result");
     public static readonly SqlObjectName Checks = new(Schema, "validation_check");
 
@@ -43,6 +45,9 @@ internal static class DataValidationRegistry
     private static readonly SqlColumnName ChangedBy = new("changed_by");
     private static readonly SqlColumnName RemovedAt = new("removed_at");
     private static readonly SqlColumnName RemovedBy = new("removed_by");
+    private static readonly SqlColumnName Sequence = new("sequence");
+    private static readonly SqlColumnName Kind = new("kind");
+    private static readonly SqlColumnName Comment = new("comment");
     private static readonly SqlColumnName CheckId = new("check_id");
     private static readonly SqlColumnName Outcome = new("outcome");
     private static readonly SqlColumnName FailingRows = new("failing_rows");
@@ -54,6 +59,13 @@ internal static class DataValidationRegistry
 
     /// <summary>The columns that say which validation a row is of, which are the key of two of the tables.</summary>
     private static readonly SqlColumnName[] ValidationKey = [SubjectKind, SubjectId, Number];
+
+    /// <summary>The columns of an entry in the record of a validation's changes, in order.</summary>
+    private static readonly SqlColumnName[] ChangeColumns =
+    [
+        SubjectKind, SubjectId, Number, Sequence, Kind, Severity, Name, Description, Sql, Revision, ChangedAt, ChangedBy,
+        Comment,
+    ];
 
     /// <summary>The columns of a check, as both tables that hold checks have them, in order.</summary>
     private static readonly SqlColumnName[] CheckColumns =
@@ -89,6 +101,32 @@ internal static class DataValidationRegistry
                 Text(RemovedBy, SqlContext.MaxUserLength, isNullable: true),
             ],
             KeyColumns = ValidationKey,
+        },
+
+        // What was done to a validation, an entry for each time: that it was added, changed,
+        // or removed, by whom, when, and why, with the whole validation as it was from then
+        // on. An entry is never changed, so what a validation was at any time can be read again.
+        new SqlTable
+        {
+            Name = Changes,
+            Columns =
+            [
+                Text(SubjectKind, 40),
+                Text(SubjectId, DataValidationSubject.MaxIdLength),
+                new SqlColumn { Name = Number, DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = Sequence, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Kind, 40),
+                Text(Severity, 40),
+                Text(Name, DataValidation.MaxNameLength),
+                Text(Description, DataValidation.MaxDescriptionLength, isNullable: true),
+                new SqlColumn { Name = Sql, DataKind = SqlDataKind.String, IsNullable = false },
+                new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
+                Text(Comment, SqlContext.MaxCommentLength, isNullable: true),
+            ],
+            KeyColumns = [.. ValidationKey, Sequence],
+            ForeignKeys = [ToValidation("fk_validation_change_validation")],
         },
 
         // At most one row for a validation: the check that holds now. There is none for a
@@ -171,32 +209,63 @@ internal static class DataValidationRegistry
         DataRefreshRegistry.Lock,
         "A refresh is running. No validation can be added, changed, removed, or checked on request until it has ended.");
 
-    /// <summary>The command that records a validation that is added.</summary>
+    /// <summary>
+    /// The commands that record a validation that is added: the validation, and that it was
+    /// added, as the first entry of its changes.
+    /// </summary>
     /// <param name="validation">The definition, with the number and the revision it is recorded as.</param>
     /// <param name="at">When it is added.</param>
-    /// <param name="context">Who is adding it.</param>
-    public static InsertRowsCommand Insert(DataValidation validation, DateTimeOffset at, SqlContext? context) => new(
-        Validations,
-        [
-            SubjectKind, SubjectId, Number, Level, Severity, Name, Description, Sql, Revision, CreatedAt, CreatedBy,
-            ChangedAt, ChangedBy, RemovedAt, RemovedBy,
-        ],
+    /// <param name="context">Who is adding it and why.</param>
+    public static IEnumerable<ISqlCommand> Insert(DataValidation validation, DateTimeOffset at, SqlContext? context)
+    {
+        yield return new InsertRowsCommand(
+            Validations,
+            [
+                SubjectKind, SubjectId, Number, Level, Severity, Name, Description, Sql, Revision, CreatedAt, CreatedBy,
+                ChangedAt, ChangedBy, RemovedAt, RemovedBy,
+            ],
+            [[
+                validation.Subject.Kind.ToString(),
+                validation.Subject.Id,
+                validation.Number,
+                validation.Level.ToString(),
+                validation.Severity.ToString(),
+                validation.Name,
+                validation.Description,
+                validation.Sql,
+                validation.Revision,
+                at,
+                context?.User,
+                at,
+                context?.User,
+                null,
+                null,
+            ]]);
+        yield return Record(DataValidationChange.Of(validation, 1, DataValidationChangeKind.Added, at, context));
+    }
+
+    /// <summary>
+    /// The command that adds an entry to the record of a validation's changes. It fails when
+    /// the validation has an entry of that sequence already, which is what keeps two changes
+    /// that are made at the same moment from both being recorded as the next.
+    /// </summary>
+    public static InsertRowsCommand Record(DataValidationChange change) => new(
+        Changes,
+        ChangeColumns,
         [[
-            validation.Subject.Kind.ToString(),
-            validation.Subject.Id,
-            validation.Number,
-            validation.Level.ToString(),
-            validation.Severity.ToString(),
-            validation.Name,
-            validation.Description,
-            validation.Sql,
-            validation.Revision,
-            at,
-            context?.User,
-            at,
-            context?.User,
-            null,
-            null,
+            change.Subject.Kind.ToString(),
+            change.Subject.Id,
+            change.Number,
+            change.Sequence,
+            change.Kind.ToString(),
+            change.Severity.ToString(),
+            change.Name,
+            change.Description,
+            change.Sql,
+            change.Revision,
+            change.ChangedAt,
+            change.ChangedBy,
+            change.Comment,
         ]]);
 
     /// <summary>
@@ -275,13 +344,14 @@ internal static class DataValidationRegistry
 
     /// <summary>
     /// The commands that remove everything that is recorded of the validations of one subject,
-    /// for a subject that is removed: the checks first, then the validations themselves, with
-    /// the ones that were removed before.
+    /// for a subject that is removed: the checks and the changes first, then the validations
+    /// themselves, with the ones that were removed before.
     /// </summary>
     public static IEnumerable<ISqlCommand> Delete(DataValidationSubject subject)
     {
         yield return new DeleteRowsCommand(Results) { Filters = OfSubject(subject) };
         yield return new DeleteRowsCommand(Checks) { Filters = OfSubject(subject) };
+        yield return new DeleteRowsCommand(Changes) { Filters = OfSubject(subject) };
         yield return new DeleteRowsCommand(Validations) { Filters = OfSubject(subject) };
     }
 
@@ -314,6 +384,15 @@ internal static class DataValidationRegistry
 
     /// <summary>The order the checks of a validation are listed in: the newest first.</summary>
     public static SqlSort[] NewestCheckFirst { get; } = [new(CheckedAt, Descending: true)];
+
+    /// <summary>The order the changes of a validation are listed in: the latest first.</summary>
+    public static SqlSort[] LatestChangeFirst { get; } = [new(Sequence, Descending: true)];
+
+    /// <summary>The one column of the change table that tells which entries a validation has, without what they hold.</summary>
+    public static SqlColumnName[] SequenceColumns { get; } = [Sequence];
+
+    /// <summary>Which entry of its validation a row of the change table is.</summary>
+    public static int SequenceOf(RegistryRow row) => (int)row[Sequence]!;
 
     /// <summary>
     /// The columns of the validation table that tell how a validation counts, without its
@@ -368,6 +447,21 @@ internal static class DataValidationRegistry
             (string?)row[RemovedBy],
             result is not null && row[RemovedAt] is null && RevisionOf(result) == revision ? ToCheck(result) : null);
     }
+
+    /// <summary>The entry a row of the change table records.</summary>
+    public static DataValidationChange ToChange(RegistryRow row) => new(
+        SubjectOf(row),
+        NumberOf(row),
+        SequenceOf(row),
+        Enum.Parse<DataValidationChangeKind>(row.Text(Kind)),
+        SeverityOf(row),
+        row.Text(Name),
+        (string?)row[Description],
+        row.Text(Sql),
+        RevisionOf(row),
+        (DateTimeOffset)row[ChangedAt]!,
+        (string?)row[ChangedBy],
+        (string?)row[Comment]);
 
     /// <summary>The check a row of either table of checks records.</summary>
     public static DataValidationCheck ToCheck(RegistryRow row) => new(

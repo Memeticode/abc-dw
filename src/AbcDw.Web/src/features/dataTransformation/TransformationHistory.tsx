@@ -2,164 +2,352 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { kindAndSize } from '../../api/dataKinds'
 import {
+  listChanges,
   listRevisions,
   transformationKeys,
   type Transformation,
+  type TransformationChange,
+  type TransformationChangeKind,
+  type TransformationColumn,
   type TransformationRevision,
 } from '../../api/transformations'
 import { ErrorNote, Loading } from '../../components/Feedback'
+import { Section } from '../../components/Section'
+import { listed } from './changeText'
 import { when } from './runText'
 import { diffSql } from './sqlDiff'
+import { ValidationHistory } from './ValidationHistory'
 
 /**
- * How the transformation came to be what it is: its revisions, the newest first, each with
- * the SQL and the columns it had. A revision can be set against the one before it, which
- * shows what was taken out and what was put in.
+ * How the transformation came to be what it is, in two parts that fold away: what was done
+ * to its definition, and what was done to its validations.
  */
 export function TransformationHistory({ transformation }: { transformation: Transformation }) {
+  return (
+    <div className="detail-body">
+      <Section title="Definition">
+        <DefinitionHistory transformation={transformation} />
+      </Section>
+      <Section title="Validation">
+        <ValidationHistory transformation={transformation} />
+      </Section>
+    </div>
+  )
+}
+
+/** One time something was done to a transformation, with what is known of it. */
+interface Entry {
+  key: string
+  kind: TransformationChangeKind
+  /**
+   * What the transformation was called from then on. Null for a revision that was made
+   * before changes were kept: what it was called then is not known.
+   */
+  called: { name: string | null; description: string | null } | null
+  /** The revision it brought, with its SQL and its columns. Null for an entry that left the revision as it was. */
+  revision: TransformationRevision | null
+  /** The revision the transformation was at from then on. */
+  revisionNumber: number
+  at: string
+  by: string | null
+  comment: string | null
+}
+
+/**
+ * What was done to a transformation, the latest first, from what is kept of it: its changes,
+ * each of which says which revision it was at from then on, and its revisions, which hold
+ * the SQL and the columns.
+ *
+ * A transformation that was registered before changes were kept has revisions that are
+ * older than its first entry. Each of those is an entry too: it was registered with the
+ * first and changed to the others, by whoever made the revision and for the reason they gave.
+ */
+function entriesOf(changes: TransformationChange[], revisions: TransformationRevision[]): Entry[] {
+  const byNumber = new Map(revisions.map((revision) => [revision.revision, revision]))
+  const recorded = [...changes].reverse()
+  const firstRecorded = recorded[0]?.revision ?? Number.POSITIVE_INFINITY
+
+  const entries: Entry[] = revisions
+    .filter((revision) => revision.revision < firstRecorded)
+    .sort((one, other) => one.revision - other.revision)
+    .map((revision) => ({
+      key: `revision-${revision.revision}`,
+      kind: revision.revision === 1 ? 'Registered' : 'Changed',
+      called: null,
+      revision,
+      revisionNumber: revision.revision,
+      at: revision.createdAt,
+      by: revision.createdBy,
+      comment: revision.comment,
+    }))
+
+  for (const change of recorded) {
+    // The first entry of all brought the revision it names, and so did one that names another than the entry before.
+    const before = entries[entries.length - 1]
+    const brought = before === undefined || before.revisionNumber !== change.revision
+    entries.push({
+      key: `change-${change.sequence}`,
+      kind: change.kind,
+      called: { name: change.name, description: change.description },
+      revision: brought ? (byNumber.get(change.revision) ?? null) : null,
+      revisionNumber: change.revision,
+      at: change.changedAt,
+      by: change.changedBy,
+      comment: change.comment,
+    })
+  }
+
+  return entries.reverse()
+}
+
+/**
+ * What was done to the transformation's definition, the latest first: that it was
+ * registered, and each change to it. A change that brought a revision shows the SQL and the
+ * columns of it, and can set the SQL against what it was. A change to the name or the
+ * description shows what it was called and what it is called.
+ */
+function DefinitionHistory({ transformation }: { transformation: Transformation }) {
   const { id, publication } = transformation
   const revisions = useQuery({
     // The revision is part of the key, so a change to the transformation is followed by its history.
     queryKey: transformationKeys.revisions(id, transformation.revision),
     queryFn: () => listRevisions(id),
   })
+  const changes = useQuery({ queryKey: transformationKeys.changes(id), queryFn: () => listChanges(id) })
+  const entries = useMemo(
+    () => (revisions.data && changes.data ? entriesOf(changes.data, revisions.data) : []),
+    [revisions.data, changes.data],
+  )
 
-  if (revisions.isPending) {
+  if (revisions.isPending || changes.isPending) {
     return <Loading label="Loading its history…" />
   }
 
   if (revisions.isError) {
-    return (
-      <div className="pad">
-        <ErrorNote error={revisions.error} onRetry={() => revisions.refetch()} />
-      </div>
-    )
+    return <ErrorNote error={revisions.error} onRetry={() => revisions.refetch()} />
   }
 
+  if (changes.isError) {
+    return <ErrorNote error={changes.error} onRetry={() => changes.refetch()} />
+  }
+
+  const revisionOf = (number: number) => revisions.data.find((revision) => revision.revision === number) ?? null
+
   return (
-    <div className="detail-body">
+    <>
       <p className="field-hint">
-        Each change to the SQL or the columns makes a revision, and every revision is kept. A change to the name or
-        the description makes none and is not kept.
+        Each time the transformation is registered or changed is kept, with who did it and why when that was said. A
+        change to the SQL or the columns makes a revision, and every revision is kept. A change to the name or the
+        description is kept as well and makes none.
       </p>
-      {revisions.data.map((revision, index) => (
-        <Revision
-          key={revision.revision}
-          revision={revision}
-          // The list is the newest first, so the one before a revision comes after it.
-          previous={revisions.data[index + 1] ?? null}
-          isCurrent={revision.revision === transformation.revision}
-          isPublished={publication !== null && publication.revision === revision.revision}
-          startsOpen={index === 0}
-        />
-      ))}
-    </div>
+      {entries.map((entry, index) => {
+        // The list is the latest first, so the entry before one comes after it.
+        const before = entries[index + 1] ?? null
+        return (
+          <ChangeEntry
+            key={entry.key}
+            entry={entry}
+            before={before}
+            revisionBefore={before === null ? null : revisionOf(before.revisionNumber)}
+            isCurrent={entry.revision !== null && entry.revisionNumber === transformation.revision}
+            isPublished={entry.revision !== null && publication !== null && publication.revision === entry.revisionNumber}
+            startsOpen={index === 0}
+          />
+        )
+      })}
+    </>
   )
 }
 
-interface RevisionProps {
-  revision: TransformationRevision
-  /** The revision before it, or null for the first. */
-  previous: TransformationRevision | null
+const kindLabels: Record<TransformationChangeKind, string> = {
+  Existing: 'Already there',
+  Registered: 'Registered',
+  Changed: 'Changed',
+}
+
+const kindClasses: Record<TransformationChangeKind, string> = {
+  Existing: '',
+  Registered: 'event-created',
+  Changed: 'event-updated',
+}
+
+/** Whether two sets of columns are the same columns, in the same order and of the same kinds. */
+const sameColumns = (one: TransformationColumn[], other: TransformationColumn[]) =>
+  JSON.stringify(one) === JSON.stringify(other)
+
+interface ChangeEntryProps {
+  entry: Entry
+  /** The entry before it, or null for the first. */
+  before: Entry | null
+  /** The revision the transformation was at before it, when that is kept. */
+  revisionBefore: TransformationRevision | null
+  /** Whether it brought the revision the transformation is at. */
   isCurrent: boolean
-  /** Whether the table holds what this revision produced. */
+  /** Whether the table holds what the revision it brought produced. */
   isPublished: boolean
   startsOpen: boolean
 }
 
-function Revision({ revision, previous, isCurrent, isPublished, startsOpen }: RevisionProps) {
-  const [comparing, setComparing] = useState(false)
-  const sqlChanged = previous !== null && previous.sql !== revision.sql
+function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, startsOpen }: ChangeEntryProps) {
+  // The SQL of a change is set against what it was to begin with, since what changed is what the entry is about.
+  const [comparing, setComparing] = useState(true)
+  const { revision, called } = entry
+  const sqlBefore = revision !== null && revisionBefore !== null ? revisionBefore.sql : null
+  const sqlChanged = revision !== null && sqlBefore !== null && sqlBefore !== revision.sql
   const parts = useMemo(
-    () => (comparing && previous !== null ? diffSql(previous.sql, revision.sql) : null),
-    [comparing, previous, revision.sql],
+    () => (comparing && revision !== null && sqlBefore !== null && sqlBefore !== revision.sql ? diffSql(sqlBefore, revision.sql) : null),
+    [comparing, revision, sqlBefore],
   )
-  const before = previous?.columns ?? null
-  const added = (name: string) => before !== null && !before.some((column) => column.name === name)
+
+  const columnsBefore = revision !== null ? (revisionBefore?.columns ?? null) : null
+  const columnsChanged =
+    revision !== null && revision.columns !== null && columnsBefore !== null && !sameColumns(columnsBefore, revision.columns)
+  const added = (name: string) => columnsBefore !== null && !columnsBefore.some((column) => column.name === name)
+
+  // What it was called is set against the entry before only when both say what it was called.
+  const calledBefore = before?.called ?? null
+  const fields =
+    called === null
+      ? []
+      : [
+          { label: 'Name', said: 'the name', was: calledBefore?.name ?? null, is: called.name },
+          { label: 'Description', said: 'the description', was: calledBefore?.description ?? null, is: called.description },
+        ]
+  const renamed = calledBefore === null ? [] : fields.filter((field) => field.was !== field.is)
+
+  // The first that says what it was called says what it had of a name and a description, and nothing of what it had none of.
+  const first = calledBefore === null ? fields.filter((field) => field.is !== null) : []
+  const changed = [...renamed.map((field) => field.said), sqlChanged ? 'the SQL' : '', columnsChanged ? 'the columns' : ''].filter(
+    (each) => each !== '',
+  )
 
   return (
     <details className="panel revision" open={startsOpen}>
       <summary>
         <span className="revision-title">
-          <strong>Revision {revision.revision}</strong>
+          <span className={`badge ${kindClasses[entry.kind]}`}>{kindLabels[entry.kind]}</span>
+          {entry.kind === 'Changed' && changed.length > 0 && <span>{listed(changed)}</span>}
+          {revision !== null && <strong>Revision {entry.revisionNumber}</strong>}
           {isCurrent && <span className="badge ok">Current</span>}
           {isPublished && <span className="badge">In the table</span>}
         </span>
         <span className="muted">
-          {when(revision.createdAt)}
-          {revision.createdBy && <> · {revision.createdBy}</>}
-          {previous === null && <> · registered</>}
+          {when(entry.at)}
+          {entry.by && <> · {entry.by}</>}
         </span>
       </summary>
 
       <div className="revision-body">
-        {revision.comment && <p className="revision-comment">{revision.comment}</p>}
+        {entry.comment && <p className="revision-comment">{entry.comment}</p>}
 
-        <div className="revision-heading">
-          <h3>SQL</h3>
-          {previous !== null &&
-            (sqlChanged ? (
-              <label className="revision-compare">
-                <input type="checkbox" checked={comparing} onChange={(event) => setComparing(event.target.checked)} />
-                Compare with revision {previous.revision}
-              </label>
-            ) : (
-              <span className="muted">The same as in revision {previous.revision}</span>
-            ))}
-        </div>
-        {parts === null ? (
-          <pre className="sql-text">{revision.sql}</pre>
-        ) : (
-          <>
-            <pre className="sql-text sql-diff">
-              {parts.map((part, index) =>
-                part.kind === 'same' ? (
-                  part.text
-                ) : part.kind === 'removed' ? (
-                  <del key={index}>{part.text}</del>
-                ) : (
-                  <ins key={index}>{part.text}</ins>
-                ),
-              )}
-            </pre>
-            <p className="field-hint">
-              <del className="sql-diff-key">Struck through</del> was in revision {previous?.revision} and is gone.{' '}
-              <ins className="sql-diff-key">Underlined</ins> is new in revision {revision.revision}.
-            </p>
-          </>
+        {entry.kind === 'Existing' && (
+          <p className="muted">
+            It was registered before changes were kept, so what it was called until then is not known. This is what it
+            was called when they began to be kept, at the revision it was at.
+          </p>
         )}
 
-        <h3>Columns</h3>
-        {revision.columns === null ? (
-          <p className="muted">
-            The columns of this revision were not recorded: it was made before the columns of each revision were kept.
-          </p>
+        {calledBefore !== null ? (
+          renamed.length > 0 && (
+            <dl className="values">
+              {renamed.map((field) => (
+                <div key={field.label}>
+                  <dt>{field.label}</dt>
+                  <dd>
+                    <span className={`old${field.was === null ? ' null' : ''}`}>{field.was ?? 'none'}</span>
+                    <span aria-label="changed to"> → </span>
+                    <span className={field.is === null ? 'null' : undefined}>{field.is ?? 'none'}</span>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )
         ) : (
-          <div className="panel">
-            <table className="grid plain">
-              <thead>
-                <tr>
-                  <th scope="col"><span className="th-label">Column</span></th>
-                  <th scope="col"><span className="th-label">Kind of value</span></th>
-                  <th scope="col"><span className="th-label">Must have a value</span></th>
-                  <th scope="col"><span className="th-label">Part of the ID</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {revision.columns.map((column) => (
-                  <tr key={column.name}>
-                    <td className="mono">
-                      {column.name}
-                      {added(column.name) && <span className="badge ok revision-added">Added</span>}
-                    </td>
-                    <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
-                    <td>{column.isNullable ? 'No' : 'Yes'}</td>
-                    <td>{revision.idColumns.includes(column.name) ? 'Yes' : ''}</td>
-                  </tr>
+          first.length > 0 && (
+            <dl className="values">
+              {first.map((field) => (
+                <div key={field.label}>
+                  <dt>{field.label}</dt>
+                  <dd>{field.is}</dd>
+                </div>
+              ))}
+            </dl>
+          )
+        )}
+
+        {entry.kind === 'Changed' && calledBefore !== null && revision === null && renamed.length === 0 && (
+          <p className="muted">Nothing of it was changed.</p>
+        )}
+
+        {revision !== null && (
+          <>
+            <div className="revision-heading">
+              <h3>SQL</h3>
+              {revisionBefore !== null &&
+                (sqlChanged ? (
+                  <label className="revision-compare">
+                    <input type="checkbox" checked={comparing} onChange={(event) => setComparing(event.target.checked)} />
+                    Compare with revision {revisionBefore.revision}
+                  </label>
+                ) : (
+                  <span className="muted">The same as in revision {revisionBefore.revision}</span>
                 ))}
-              </tbody>
-            </table>
-          </div>
+            </div>
+            {parts === null ? (
+              <pre className="sql-text">{revision.sql}</pre>
+            ) : (
+              <>
+                <pre className="sql-text sql-diff">
+                  {parts.map((part, index) =>
+                    part.kind === 'same' ? (
+                      part.text
+                    ) : part.kind === 'removed' ? (
+                      <del key={index}>{part.text}</del>
+                    ) : (
+                      <ins key={index}>{part.text}</ins>
+                    ),
+                  )}
+                </pre>
+                <p className="field-hint">
+                  <del className="sql-diff-key">Struck through</del> was in revision {revisionBefore?.revision} and is gone.{' '}
+                  <ins className="sql-diff-key">Underlined</ins> is new in revision {revision.revision}.
+                </p>
+              </>
+            )}
+
+            <h3>Columns</h3>
+            {revision.columns === null ? (
+              <p className="muted">
+                The columns of this revision were not recorded: it was made before the columns of each revision were kept.
+              </p>
+            ) : (
+              <div className="panel">
+                <table className="grid plain">
+                  <thead>
+                    <tr>
+                      <th scope="col"><span className="th-label">Column</span></th>
+                      <th scope="col"><span className="th-label">Kind of value</span></th>
+                      <th scope="col"><span className="th-label">Must have a value</span></th>
+                      <th scope="col"><span className="th-label">Part of the ID</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {revision.columns.map((column) => (
+                      <tr key={column.name}>
+                        <td className="mono">
+                          {column.name}
+                          {added(column.name) && <span className="badge ok revision-added">Added</span>}
+                        </td>
+                        <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
+                        <td>{column.isNullable ? 'No' : 'Yes'}</td>
+                        <td>{revision.idColumns.includes(column.name) ? 'Yes' : ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )}
       </div>
     </details>

@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
-import type { RefreshExecution } from '../../api/transformations'
+import type { RefreshExecution, RefreshScope } from '../../api/transformations'
 import { pathOf, validationsPathOf } from './paths'
+import { useInclusionOf, type Inclusion } from './refreshPlan'
 import { StatusBadge } from './StatusBadge'
 import { rowCount, took, when } from './runText'
 import { ValidationStatusBadge } from './ValidationBadges'
@@ -14,6 +15,24 @@ interface ExecutionsTableProps {
    * the transformation was at.
    */
   by: 'transformation' | 'run'
+  /** In a run, what it was asked to refresh, which says why a transformation that was not asked for is part of it. */
+  scope?: RefreshScope
+}
+
+/** How a transformation that was not asked for is marked in a run, and what is said of it when that is pointed at. */
+const inclusionText: Record<Exclude<Inclusion, 'chosen'>, { label: string; title: string }> = {
+  upstream: {
+    label: 'upstream',
+    title: 'It is part of the run because a transformation that was asked for reads it, directly or through others.',
+  },
+  downstream: {
+    label: 'downstream',
+    title: 'It is part of the run because it reads a transformation that was asked for, directly or through others.',
+  },
+  included: {
+    label: 'not asked for',
+    title: 'It is part of the run because of a transformation that was asked for, which reads it or which it reads.',
+  },
 }
 
 /**
@@ -22,7 +41,8 @@ interface ExecutionsTableProps {
  * and after, how many rows the load read, added and changed, how long it took, and why when
  * it did not succeed.
  */
-export function ExecutionsTable({ executions, by }: ExecutionsTableProps) {
+export function ExecutionsTable({ executions, by, scope }: ExecutionsTableProps) {
+  const inclusionOf = useInclusionOf(scope, executions)
   return (
     <div className="panel">
       <table className="grid plain">
@@ -56,15 +76,7 @@ export function ExecutionsTable({ executions, by }: ExecutionsTableProps) {
                   <td>{execution.position + 1}</td>
                   <td className="mono">
                     <Link to={pathOf(execution.transformationId)}>{execution.transformationId}</Link>
-                    {!execution.requested && (
-                      <span
-                        className="muted"
-                        title="It is part of the run because a transformation that was asked for depends on it."
-                      >
-                        {' '}
-                        · a dependency
-                      </span>
-                    )}
+                    <InclusionNote inclusion={inclusionOf(execution)} />
                   </td>
                 </>
               ) : (
@@ -98,6 +110,18 @@ export function ExecutionsTable({ executions, by }: ExecutionsTableProps) {
         </tbody>
       </table>
     </div>
+  )
+}
+
+/** Why a transformation that was not asked for is part of the run. Nothing for one that was. */
+function InclusionNote({ inclusion }: { inclusion: Inclusion }) {
+  if (inclusion === 'chosen') return null
+  const { label, title } = inclusionText[inclusion]
+  return (
+    <span className="muted" title={title}>
+      {' '}
+      · {label}
+    </span>
   )
 }
 

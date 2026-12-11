@@ -243,10 +243,22 @@ public enum DataRefreshScope
 
     /// <summary>
     /// Every registered transformation. A run is recorded so when everything was asked for,
-    /// and also when several transformations were named and they, with what they read where
-    /// that was asked, were all there were.
+    /// and also when several transformations were named and they, with what they read or what
+    /// reads them where that was asked, were all there were.
     /// </summary>
     All,
+
+    /// <summary>
+    /// The transformations that were asked for and, after them, every transformation that
+    /// reads them, directly or through others. What those read beside them is read as it is.
+    /// </summary>
+    SelectedWithDownstream,
+
+    /// <summary>
+    /// The transformations that were asked for, every transformation they read before them, and
+    /// every transformation that reads them after them, each directly or through others.
+    /// </summary>
+    SelectedWithUpstreamAndDownstream,
 }
 
 /// <summary>

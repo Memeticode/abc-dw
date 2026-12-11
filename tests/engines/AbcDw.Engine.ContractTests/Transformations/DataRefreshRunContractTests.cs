@@ -49,6 +49,98 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
     }
 
     [Fact]
+    public async Task ARefreshWithWhatReadsItRefreshesThoseAfterItAndSaysWhichWasAskedFor()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        var activity = await RegisterActivityAsync(sales);
+        var report = await RegisterOverAsync("report", $"SELECT customer, total FROM {Published(activity)}", "customer");
+
+        var downstream = await Refreshes.RefreshAsync(sales.Id, withDownstream: true);
+        var both = await Refreshes.RefreshAsync(activity.Id, withUpstream: true, withDownstream: true);
+        var nothingReadsIt = await Refreshes.RefreshAsync(report.Id, withDownstream: true);
+
+        // What reads the sales, and what reads that, comes after them, and says that it was not asked for.
+        Assert.Equal(
+            (DataRefreshScope.SelectedWithDownstream, DataRefreshType.Partial, DataRefreshStatus.Succeeded),
+            (downstream.Scope, downstream.Type, downstream.Status));
+        Assert.Equal(
+            [
+                (sales.Id, 0, true, DataRefreshStatus.Succeeded),
+                (activity.Id, 1, false, DataRefreshStatus.Succeeded),
+                (report.Id, 2, false, DataRefreshStatus.Succeeded),
+            ],
+            Outline(downstream));
+        Assert.Equal(2, (await Refreshes.GetStateAsync(report.Id)).Publication!.RowCount);
+
+        // Both ways at once: what it reads before it, and what reads it after it.
+        Assert.Equal(
+            (DataRefreshScope.SelectedWithUpstreamAndDownstream, DataRefreshType.Partial, DataRefreshStatus.Succeeded),
+            (both.Scope, both.Type, both.Status));
+        Assert.Equal(
+            [
+                (sales.Id, 0, false, DataRefreshStatus.Succeeded),
+                (activity.Id, 1, true, DataRefreshStatus.Succeeded),
+                (report.Id, 2, false, DataRefreshStatus.Succeeded),
+            ],
+            Outline(both));
+
+        // A transformation that nothing reads is refreshed by itself, and the run is a single one.
+        Assert.Equal(
+            (DataRefreshScope.SelectedWithDownstream, DataRefreshType.Single), (nothingReadsIt.Scope, nothingReadsIt.Type));
+        Assert.Equal([(report.Id, 0, true, DataRefreshStatus.Succeeded)], Outline(nothingReadsIt));
+
+        // The record says how each run was asked for, also in the longest of its words.
+        Assert.Equal(
+            [DataRefreshScope.SelectedWithDownstream, DataRefreshScope.SelectedWithUpstreamAndDownstream],
+            [(await Refreshes.GetRunAsync(downstream.Id))!.Scope, (await Refreshes.GetRunAsync(both.Id))!.Scope]);
+    }
+
+    [Fact]
+    public async Task WhatReadsATransformationIsRefreshedFromWhatItReadsBesideItAsThatIs()
+    {
+        // Two transformations that have nothing to do with each other, one that reads both,
+        // and one that reads that one.
+        var (northOrders, north) = await RegisterSalesThatNeedAnAmountAsync();
+        var (_, south) = await RegisterSalesThatNeedAnAmountAsync();
+        var totals = await RegisterOverAsync(
+            "totals",
+            $"SELECT n.order_id, n.amount AS north, s.amount AS south FROM {Published(north)} n " +
+            $"JOIN {Published(south)} s ON s.order_id = n.order_id",
+            "order_id");
+        var report = await RegisterOverAsync("report", $"SELECT order_id, north FROM {Published(totals)}", "order_id");
+
+        var fromNorth = await Refreshes.RefreshAsync(north.Id, withDownstream: true);
+
+        // The south is read by the totals and is not downstream of the north, so it is not
+        // refreshed: the totals are joined to its table as it is, which holds nothing yet.
+        Assert.Equal(
+            [
+                (north.Id, 0, true, DataRefreshStatus.Succeeded),
+                (totals.Id, 1, false, DataRefreshStatus.Succeeded),
+                (report.Id, 2, false, DataRefreshStatus.Succeeded),
+            ],
+            Outline(fromNorth));
+        Assert.Null((await Refreshes.GetStateAsync(south.Id)).LatestExecution);
+        Assert.Equal((0L, 0L, false), Table(ExecutionOf(fromNorth, totals)));
+
+        // Once the south has rows, the next refresh from the north joins them.
+        await Refreshes.RefreshAsync(south.Id);
+        var again = await Refreshes.RefreshAsync(north.Id, withDownstream: true);
+        Assert.Equal(3, (await Refreshes.GetStateAsync(report.Id)).Publication!.RowCount);
+        Assert.Equal(DataRefreshStatus.Succeeded, again.Status);
+
+        // When what was asked for fails, what reads it is skipped, as in any run.
+        await SetAmountAsync(northOrders, 1, null);
+        var broken = await Refreshes.RefreshAsync(north.Id, withDownstream: true);
+        Assert.Equal(DataRefreshStatus.Failed, broken.Status);
+        Assert.Equal(
+            [DataRefreshStatus.Failed, DataRefreshStatus.Skipped, DataRefreshStatus.Skipped],
+            broken.Executions.Select(execution => execution.Status));
+        Assert.Equal($"{north.Id}, which it reads, failed in this run.", ExecutionOf(broken, totals).Reason);
+        Assert.Equal(3, (await Refreshes.GetStateAsync(report.Id)).Publication!.RowCount);
+    }
+
+    [Fact]
     public async Task AReloadEmptiesEveryTableOfTheRun()
     {
         var (orders, sales) = await RegisterSalesAsync();
@@ -167,6 +259,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         var run = await Refreshes.RefreshAllAsync(context: new SqlContext { User = "ada" });
         var named = await Refreshes.RefreshManyAsync([sales.Id, activity.Id, stock.Id]);
         var withWhatTheyRead = await Refreshes.RefreshManyAsync([stock.Id, activity.Id], withUpstream: true);
+        var withWhatReadsThem = await Refreshes.RefreshManyAsync([stock.Id, sales.Id], withDownstream: true);
         var twoOfThree = await Refreshes.RefreshManyAsync([stock.Id, activity.Id]);
 
         // With nothing registered there is nothing to do, which is no failure.
@@ -180,12 +273,13 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
             new[] { nothing, one, run }.Select(each => each.Type));
         Assert.Single(one.Executions);
 
-        // So is one that names them all, or names some whose dependencies are the rest: it
-        // covers everything, and is recorded as a run of everything, each one asked for.
+        // So is one that names them all, or names some whose dependencies, or what reads them,
+        // are the rest: it covers everything, and is recorded as a run of everything, each one
+        // asked for.
         Assert.All(
-            new[] { named, withWhatTheyRead },
+            new[] { named, withWhatTheyRead, withWhatReadsThem },
             each => Assert.Equal((DataRefreshType.Full, DataRefreshScope.All), (each.Type, each.Scope)));
-        Assert.All(new[] { named, withWhatTheyRead }, each => Assert.Equal(Outline(run), Outline(each)));
+        Assert.All(new[] { named, withWhatTheyRead, withWhatReadsThem }, each => Assert.Equal(Outline(run), Outline(each)));
 
         // Two of the three are a partial run. The one that was the only one there was, and was
         // asked for by its name, is a single run all the same.

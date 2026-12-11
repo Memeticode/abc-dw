@@ -16,7 +16,8 @@ namespace AbcDw;
 /// <para>
 /// This is the definition as it is written, and the only one that is written.
 /// <see cref="DataValidationView"/> is the view that is made from it, and what checking it
-/// found is recorded apart from both, as a <see cref="DataValidationCheck"/>.
+/// found is recorded apart from both, as a <see cref="DataValidationCheck"/>. What it was
+/// before, each time it was changed, is a <see cref="DataValidationChange"/>.
 /// </para>
 /// <para>
 /// <see cref="DataValidationController"/> adds, changes, removes, and checks validations. What

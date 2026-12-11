@@ -96,7 +96,7 @@ export function RunDetail() {
         {data.executions.length === 0 ? (
           <p className="muted">There was nothing to refresh: no transformation was registered.</p>
         ) : (
-          <ExecutionsTable executions={data.executions} by="transformation" />
+          <ExecutionsTable executions={data.executions} by="transformation" scope={data.scope} />
         )}
         <p className="muted detail-note">
           Each transformation is published in a transaction of its own. One that fails leaves its table as it was,

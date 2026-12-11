@@ -80,6 +80,12 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// False to refresh the transformation alone, from what the tables it reads hold now.
     /// True to refresh, before it, every transformation it reads, directly or through others.
     /// </param>
+    /// <param name="withDownstream">
+    /// True to refresh, after it, every transformation that reads it, directly or through
+    /// others. Each of those is loaded from what the other tables it reads hold at that
+    /// moment: what they read beside it is not refreshed unless it is upstream of what was
+    /// asked for and that was asked too.
+    /// </param>
     /// <param name="statementTimeout">
     /// How long the database is given for one statement of the refresh, or null for
     /// <see cref="DefaultStatementTimeout"/>. A load that takes longer fails.
@@ -112,12 +118,13 @@ public sealed class DataRefreshController(ISqlDbController sql)
         string transformationId,
         bool reload = false,
         bool withUpstream = false,
+        bool withDownstream = false,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
         await using var started = await StartAsync(
-            transformationId, reload, withUpstream, statementTimeout, context, cancellationToken);
+            transformationId, reload, withUpstream, withDownstream, statementTimeout, context, cancellationToken);
         return await started.CompleteAsync(cancellationToken);
     }
 
@@ -131,12 +138,14 @@ public sealed class DataRefreshController(ISqlDbController sql)
         string transformationId,
         bool reload = false,
         bool withUpstream = false,
+        bool withDownstream = false,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
         DataTransformation.CheckId(transformationId);
-        return StartManyAsync([transformationId], reload, withUpstream, statementTimeout, context, cancellationToken);
+        return StartManyAsync(
+            [transformationId], reload, withUpstream, withDownstream, statementTimeout, context, cancellationToken);
     }
 
     /// <summary>
@@ -148,6 +157,10 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// <param name="withUpstream">
     /// False to refresh the transformations that are named and no others. True to refresh,
     /// before them, every transformation any of them reads, directly or through others.
+    /// </param>
+    /// <param name="withDownstream">
+    /// True to refresh, after them, every transformation that reads any of them, directly or
+    /// through others, as for <see cref="RefreshAsync"/>.
     /// </param>
     /// <param name="statementTimeout">How long the database is given for one statement, or null for <see cref="DefaultStatementTimeout"/>.</param>
     /// <param name="context">Who asked for the refresh and why, which the run records, or null when that is not known.</param>
@@ -164,22 +177,23 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// that table holds at that moment, unless <paramref name="withUpstream"/> is true.
     /// </para>
     /// <para>
-    /// When the transformations that are named, with what they read where that was asked, are
-    /// several and are every transformation there is, the run is one of everything: it is
-    /// recorded as <see cref="DataRefreshScope.All"/>, and is a full run like one that
-    /// <see cref="RefreshAllAsync"/> starts.
+    /// When the transformations that are named, with what they read and what reads them where
+    /// that was asked, are several and are every transformation there is, the run is one of
+    /// everything: it is recorded as <see cref="DataRefreshScope.All"/>, and is a full run like
+    /// one that <see cref="RefreshAllAsync"/> starts.
     /// </para>
     /// </remarks>
     public async Task<DataRefreshRun> RefreshManyAsync(
         IReadOnlyList<string> transformationIds,
         bool reload = false,
         bool withUpstream = false,
+        bool withDownstream = false,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
         await using var started = await StartManyAsync(
-            transformationIds, reload, withUpstream, statementTimeout, context, cancellationToken);
+            transformationIds, reload, withUpstream, withDownstream, statementTimeout, context, cancellationToken);
         return await started.CompleteAsync(cancellationToken);
     }
 
@@ -191,6 +205,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
         IReadOnlyList<string> transformationIds,
         bool reload = false,
         bool withUpstream = false,
+        bool withDownstream = false,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
@@ -208,7 +223,13 @@ public sealed class DataRefreshController(ISqlDbController sql)
         }
 
         return StartAsync(
-            withUpstream ? DataRefreshScope.SelectedWithUpstream : DataRefreshScope.Selected,
+            (withUpstream, withDownstream) switch
+            {
+                (true, true) => DataRefreshScope.SelectedWithUpstreamAndDownstream,
+                (true, false) => DataRefreshScope.SelectedWithUpstream,
+                (false, true) => DataRefreshScope.SelectedWithDownstream,
+                _ => DataRefreshScope.Selected,
+            },
             requested,
             reload,
             statementTimeout ?? DefaultStatementTimeout,
@@ -343,16 +364,22 @@ public sealed class DataRefreshController(ISqlDbController sql)
                 throw new InvalidOperationException($"Transformation '{unregistered}' is not registered.");
             }
 
-            var covered = scope switch
+            var covered = scope is DataRefreshScope.All
+                ? graph.TransformationIds.ToHashSet(StringComparer.Ordinal)
+                : requested.ToHashSet(StringComparer.Ordinal);
+            if (scope is DataRefreshScope.SelectedWithUpstream or DataRefreshScope.SelectedWithUpstreamAndDownstream)
             {
-                DataRefreshScope.All => graph.TransformationIds.ToHashSet(StringComparer.Ordinal),
-                DataRefreshScope.SelectedWithUpstream => requested
-                    .Concat(requested.SelectMany(id => graph.GetUpstream(id, transitive: true))
-                        .Where(read => read.Kind is DataTransformationDependencyKind.Transformation && graph.Contains(read.Id))
-                        .Select(read => read.Id))
-                    .ToHashSet(StringComparer.Ordinal),
-                _ => requested.ToHashSet(StringComparer.Ordinal),
-            };
+                covered.UnionWith(requested
+                    .SelectMany(id => graph.GetUpstream(id, transitive: true))
+                    .Where(read => read.Kind is DataTransformationDependencyKind.Transformation && graph.Contains(read.Id))
+                    .Select(read => read.Id));
+            }
+
+            // What reads what was asked for, and not what that reads beside it.
+            if (scope is DataRefreshScope.SelectedWithDownstream or DataRefreshScope.SelectedWithUpstreamAndDownstream)
+            {
+                covered.UnionWith(requested.SelectMany(id => graph.GetDownstream(id, transitive: true)));
+            }
 
             // Several transformations that were named, and that are all there are, make a run
             // of everything, and it is recorded as one. One that was named alone is a run of

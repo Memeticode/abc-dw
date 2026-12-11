@@ -133,10 +133,7 @@ function Loaded({ transformation }: { transformation: Transformation }) {
             </>
           )}
         </p>
-        <RefreshControls
-          transformationId={id}
-          hasUpstream={transformation.reads.some((read) => read.kind === 'Transformation')}
-        />
+        <RefreshControls transformationId={id} />
       </div>
 
       <nav className="tabs" aria-label="Views of the transformation">
