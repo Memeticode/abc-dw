@@ -69,7 +69,7 @@ public sealed class AbcDwDatabaseTests
         .MaxLength ?? throw new InvalidOperationException($"Column {table}.{column} has no length.");
 
     [Fact]
-    public void TheTablesOfItsOwnAreThoseOfTheThreeRegistries()
+    public void TheTablesOfItsOwnAreThoseOfTheRegistriesAndOfTheOntology()
     {
         Assert.Equal(
             [
@@ -92,6 +92,17 @@ public sealed class AbcDwDatabaseTests
                 "validation_registry.validation_change",
                 "validation_registry.validation_result",
                 "validation_registry.validation_check",
+                "ontology.object",
+                "ontology.population",
+                "ontology.population_parent",
+                "ontology.relation",
+                "ontology.rule",
+                "ontology.rule_reference",
+                "ontology.domain",
+                "ontology.object_domain",
+                "ontology.object_tag",
+                "ontology.object_revision",
+                "ontology.state",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -280,6 +291,115 @@ public sealed class AbcDwDatabaseTests
             });
         Assert.All(
             Enum.GetNames<DataRefreshScope>(), name => Assert.InRange(name.Length, 1, MaxLength("refresh_run", "scope")));
+    }
+
+    // The ontology
+
+    private static SqlTable OntologyTable(string name) =>
+        AbcDwDatabase.OwnTables.Single(table => table.Name.Schema == "ontology" && table.Name.Name == name);
+
+    // A column and the column it refers to have one size on every engine, so every column that
+    // holds the ID of an object has room for the longest, which is one of a relation.
+    [Fact]
+    public void EveryColumnThatHoldsAnIdOfTheOntologyHasRoomForTheLongest()
+    {
+        (string Table, string Column)[] ids =
+        [
+            ("object", "id"), ("population", "id"), ("population_parent", "population_id"), ("population_parent", "parent_id"),
+            ("relation", "id"), ("relation", "source_id"), ("relation", "target_id"), ("rule", "id"), ("rule", "subject_id"),
+            ("rule_reference", "rule_id"), ("rule_reference", "referenced_id"), ("object_domain", "object_id"),
+            ("object_tag", "object_id"), ("object_revision", "object_id"),
+        ];
+
+        Assert.All(ids, id => Assert.Equal(OntologyId.MaxLength, MaxLength(id.Table, id.Column)));
+        Assert.Equal(OntologyId.MaxPlainLength, MaxLength("domain", "id"));
+        Assert.Equal(OntologyId.MaxPlainLength, MaxLength("object_domain", "domain_id"));
+        Assert.Equal(OntologyObjectDefinition.MaxTagLength, MaxLength("object_tag", "tag"));
+    }
+
+    [Fact]
+    public void TheOntologyHasRoomForTheLongestNamesAndStatements()
+    {
+        Assert.Equal(OntologyObjectDefinition.MaxNameLength, MaxLength("object", "name"));
+        Assert.Equal(OntologyRuleDefinition.MaxStatementLength, MaxLength("rule", "statement"));
+        Assert.Equal(OntologyDomain.MaxNameLength, MaxLength("domain", "name"));
+        Assert.Equal(OntologyDomain.MaxDescriptionLength, MaxLength("domain", "description"));
+        Assert.Equal(SqlContext.MaxCommentLength, MaxLength("object_revision", "comment"));
+        foreach (var (table, column) in new[]
+                 {
+                     ("object", "created_by"), ("object", "changed_by"), ("object", "removed_by"), ("domain", "created_by"),
+                     ("domain", "changed_by"), ("object_revision", "changed_by"), ("state", "changed_by"),
+                 })
+        {
+            Assert.Equal(SqlContext.MaxUserLength, MaxLength(table, column));
+        }
+
+        Assert.All(Enum.GetNames<OntologyObjectKind>(), name => Assert.InRange(name.Length, 1, MaxLength("object", "kind")));
+        Assert.All(
+            Enum.GetNames<OntologyMembershipKind>(), name => Assert.InRange(name.Length, 1, MaxLength("population", "membership")));
+        Assert.All(
+            Enum.GetNames<OntologyRevisionKind>(), name => Assert.InRange(name.Length, 1, MaxLength("object_revision", "kind")));
+    }
+
+    // SQL Server keeps a key in at most 900 bytes, which is 450 characters of text.
+    [Fact]
+    public void TheKeyOfEveryTableOfTheOntologyIsOneEveryEngineCanKeep()
+    {
+        foreach (var table in AbcDwDatabase.OwnTables.Where(table => table.Name.Schema == "ontology"))
+        {
+            var characters = table.KeyColumns.Sum(key => table.Columns.Single(column => column.Name == key).MaxLength ?? 0);
+
+            Assert.InRange(characters, 0, SqlColumnRules.MaxIndexedLength);
+        }
+
+        Assert.Equal(["rule_id", "referenced_id"], OntologyTable("rule_reference").KeyColumns.Select(key => key.Name));
+        Assert.Equal(2 * OntologyId.MaxLength, 440);
+    }
+
+    // Documentation is as long as it takes, and a revision holds a whole definition with it.
+    [Fact]
+    public void TheDocumentationOfAnObjectAndTheDefinitionOfARevisionHaveNoMaxLength()
+    {
+        var documentation = OntologyTable("object").Columns.Single(column => column.Name.Name == "documentation");
+        var definition = OntologyTable("object_revision").Columns.Single(column => column.Name.Name == "definition");
+
+        Assert.Equal(SqlDataKind.String, documentation.DataKind);
+        Assert.Null(documentation.MaxLength);
+        Assert.True(documentation.IsNullable);
+
+        // Text the core writes itself, and not the engine's JSON, which PostgreSQL would put in an order of its own.
+        Assert.Equal(SqlDataKind.String, definition.DataKind);
+        Assert.Null(definition.MaxLength);
+        Assert.False(definition.IsNullable);
+    }
+
+    // The database itself holds that a parent and the two ends of a relation are populations. What a
+    // rule is about and refers to can be of more than one kind, so those refer to the objects.
+    [Fact]
+    public void WhatADefinitionNamesRefersToTheTableOfTheKindItHasToBe()
+    {
+        string[] Referenced(string table) => OntologyTable(table).ForeignKeys.Select(key => key.ReferencedTable.Name).ToArray();
+
+        Assert.Equal(["object"], Referenced("population"));
+        Assert.Equal(["population", "population"], Referenced("population_parent"));
+        Assert.Equal(["object", "population", "population"], Referenced("relation"));
+        Assert.Equal(["object", "object"], Referenced("rule"));
+        Assert.Equal(["rule", "object"], Referenced("rule_reference"));
+        Assert.Equal(["object", "domain"], Referenced("object_domain"));
+        Assert.Equal(["object"], Referenced("object_tag"));
+        Assert.Equal(["object"], Referenced("object_revision"));
+        Assert.Empty(Referenced("object"));
+        Assert.Empty(Referenced("state"));
+    }
+
+    // An object that is removed keeps its row, and nothing is removed along with something else.
+    [Fact]
+    public void NoForeignKeyOfTheOntologyRemovesRowsWithTheRowsTheyReferTo()
+    {
+        Assert.All(
+            AbcDwDatabase.OwnTables.Where(table => table.Name.Schema == "ontology").SelectMany(table => table.ForeignKeys),
+            foreignKey => Assert.Equal(SqlForeignKeyAction.NoAction, foreignKey.OnDelete));
+        Assert.Contains(OntologyTable("object").Columns, column => column.Name.Name == "removed_at");
     }
 
     // The database keeps a connection's password with its link. AbcDw's own tables have no place for one.

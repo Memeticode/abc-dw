@@ -94,3 +94,9 @@ public sealed class SqlServerDataValidationAggregateTests(SqlServerFixture sqlSe
 public sealed class SqlServerDataValidationChangeTests(SqlServerFixture sqlServer) : DataValidationChangeContractTests(sqlServer);
 
 public sealed class SqlServerDataTransformationChangeTests(SqlServerFixture sqlServer) : DataTransformationChangeContractTests(sqlServer);
+
+public sealed class SqlServerOntologyObjectTests(SqlServerFixture sqlServer) : OntologyObjectContractTests(sqlServer);
+
+public sealed class SqlServerOntologyRevisionTests(SqlServerFixture sqlServer) : OntologyRevisionContractTests(sqlServer);
+
+public sealed class SqlServerOntologyDomainTests(SqlServerFixture sqlServer) : OntologyDomainContractTests(sqlServer);

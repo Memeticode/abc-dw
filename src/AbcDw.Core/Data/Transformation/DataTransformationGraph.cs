@@ -85,24 +85,14 @@ public sealed class DataTransformationGraph
     /// <exception cref="InvalidOperationException">The graph has no transformation of that ID.</exception>
     public IReadOnlyList<DataTransformationDependency> GetUpstream(string transformationId, bool transitive = false)
     {
-        IReadOnlyList<DataTransformationDependency> level = ReadsOf(transformationId);
-        if (!transitive)
-        {
-            return level;
-        }
-
-        var found = new List<DataTransformationDependency>();
-        var seen = new HashSet<SqlObjectName>();
-        while (level.Count > 0)
-        {
-            var reached = level.Where(read => seen.Add(read.Relation)).ToList();
-            found.AddRange(reached);
-            level = InNameOrder(reached
-                .Where(read => read.Kind is DataTransformationDependencyKind.Transformation && Contains(read.Id))
-                .SelectMany(read => _reads[read.Id])).ToList();
-        }
-
-        return found;
+        var reads = ReadsOf(transformationId);
+        return transitive
+            ? GraphWalk.Reach(
+                reads,
+                read => read.Kind is DataTransformationDependencyKind.Transformation && Contains(read.Id) ? _reads[read.Id] : [],
+                InNameOrder,
+                read => read.Relation)
+            : reads;
     }
 
     /// <summary>
@@ -119,26 +109,14 @@ public sealed class DataTransformationGraph
     /// <returns>The IDs of the transformations. Empty when nothing reads the relation.</returns>
     public IReadOnlyList<string> GetDownstream(SqlObjectName relation, bool transitive = false)
     {
-        IReadOnlyList<string> level = ReadersOf(relation);
-        if (!transitive)
-        {
-            return level;
-        }
-
-        var found = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        while (level.Count > 0)
-        {
-            var reached = level.Where(seen.Add).ToList();
-            found.AddRange(reached);
-            level = reached
-                .SelectMany(id => ReadersOf(DataTransformationInternalDefinition.OutputTableOf(id)))
-                .Distinct()
-                .Order(StringComparer.Ordinal)
-                .ToList();
-        }
-
-        return found;
+        var readers = ReadersOf(relation);
+        return transitive
+            ? GraphWalk.Reach(
+                readers,
+                id => ReadersOf(DataTransformationInternalDefinition.OutputTableOf(id)),
+                ids => ids.Distinct().Order(StringComparer.Ordinal),
+                id => id)
+            : readers;
     }
 
     /// <summary>The transformations that read the table of a transformation: what is downstream of it.</summary>
@@ -223,34 +201,8 @@ public sealed class DataTransformationGraph
     {
         Require(transformationId);
 
-        // Outwards from the transformation, a step at a time, along what each reads. The
-        // first way back to it is a shortest one.
-        var reachedFrom = new Dictionary<string, string>(StringComparer.Ordinal);
-        var toFollow = new Queue<string>([transformationId]);
-        while (toFollow.TryDequeue(out var at))
-        {
-            foreach (var read in UpstreamOf(at))
-            {
-                if (read == transformationId)
-                {
-                    var back = new List<string> { at };
-                    while (back[^1] != transformationId)
-                    {
-                        back.Add(reachedFrom[back[^1]]);
-                    }
-
-                    back.Reverse();
-                    return back;
-                }
-
-                if (reachedFrom.TryAdd(read, at))
-                {
-                    toFollow.Enqueue(read);
-                }
-            }
-        }
-
-        return [];
+        // Outwards from the transformation, along what each reads, to the first way back to it.
+        return GraphWalk.ShortestCircle(transformationId, UpstreamOf);
     }
 
     /// <summary>

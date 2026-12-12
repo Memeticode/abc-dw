@@ -30,12 +30,20 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     private static readonly string[] ValidationTables =
         ["validation", "validation_change", "validation_result", "validation_check"];
 
+    /// <summary>The tables of its own that AbcDw keeps the ontology in.</summary>
+    private static readonly string[] OntologyTables =
+    [
+        "object", "population", "population_parent", "relation", "rule", "rule_reference", "domain", "object_domain",
+        "object_tag", "object_revision", "state",
+    ];
+
     /// <summary>Every table of its own that AbcDw keeps, as <c>schema.name</c>, in the order they are created.</summary>
     private static readonly string[] Tables =
     [
         .. SourceTables.Select(table => $"data_source_registry.{table}"),
         .. TransformationTables.Select(table => $"transformation_registry.{table}"),
         .. ValidationTables.Select(table => $"validation_registry.{table}"),
+        .. OntologyTables.Select(table => $"ontology.{table}"),
     ];
 
     private static async Task<JsonNode> GetAsync(HttpClient client, string path) =>
@@ -80,11 +88,13 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
             schemas.Select(schema => schema!["group"]!.GetValue<string>()));
         Assert.All(schemas, schema => Assert.False(string.IsNullOrWhiteSpace(schema!["holds"]!.GetValue<string>())));
 
-        // Only the three registries have tables of AbcDw's own so far.
+        // The ontology and the three registries have tables of AbcDw's own. The other schemas hold what users define.
+        Assert.Equal(OntologyTables, Texts(schemas[4]!["tables"]));
         Assert.Equal(SourceTables, Texts(schemas[6]!["tables"]));
         Assert.Equal(TransformationTables, Texts(schemas[7]!["tables"]));
         Assert.Equal(ValidationTables, Texts(schemas[8]!["tables"]));
-        Assert.All(schemas.Take(6), schema => Assert.Empty(schema!["tables"]!.AsArray()));
+        Assert.All(
+            schemas.Where((_, index) => index is < 4 or 5), schema => Assert.Empty(schema!["tables"]!.AsArray()));
     }
 
     [Fact]
