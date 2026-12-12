@@ -14,7 +14,8 @@ namespace AbcDw;
 /// its size: its <see cref="SqlColumn.MaxLength"/>, or its <see cref="SqlColumn.Precision"/>
 /// and <see cref="SqlColumn.Scale"/>;
 /// </item>
-/// <item>its kind, to one of those <see cref="KindsFrom"/> lists.</item>
+/// <item>its kind, to one of those <see cref="KindsFrom"/> lists;</item>
+/// <item>its <see cref="SqlColumn.Comment"/>, which nothing a column is used for stops.</item>
 /// </list>
 /// <para>
 /// What a column is used for limits this, because that is where the engines disagree on what
@@ -28,6 +29,7 @@ namespace AbcDw;
 /// given a larger max length.
 /// </item>
 /// <item>An identity column can only be renamed.</item>
+/// <item>A column whose comment is all that changes is never stopped.</item>
 /// </list>
 /// <para>
 /// A trigger, procedure, or function that names a column is not looked at. One that names a

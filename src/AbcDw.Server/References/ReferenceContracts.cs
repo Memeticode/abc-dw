@@ -29,6 +29,11 @@ namespace AbcDw.Server;
 /// or not at all, in which case the column holds 38 digits, 10 of them after the decimal point.
 /// </param>
 /// <param name="Scale">How many of a Decimal column's digits are after the decimal point.</param>
+/// <param name="Comment">
+/// What the column holds, in the words of whoever made it, kept in the database with the
+/// column. At most 2,000 characters. Text that is empty or only spaces counts as none. In a
+/// change, leaving it out takes the column's comment away.
+/// </param>
 public sealed record ColumnDto(
     string Name,
     [property: JsonRequired] SqlDataKind DataKind,
@@ -38,7 +43,8 @@ public sealed record ColumnDto(
     [property: JsonNumberHandling(ColumnDto.DigitsAsText)] long? IdentityIncrement = null,
     int? MaxLength = null,
     int? Precision = null,
-    int? Scale = null)
+    int? Scale = null,
+    string? Comment = null)
 {
     /// <summary>A whole number that is written as a string of digits, and read from a string or a number.</summary>
     private const JsonNumberHandling DigitsAsText =
@@ -53,7 +59,8 @@ public sealed record ColumnDto(
         column.IdentityIncrement,
         column.MaxLength,
         column.Precision,
-        column.Scale);
+        column.Scale,
+        column.Comment);
 
     public SqlColumn ToColumn() => new()
     {
@@ -66,6 +73,7 @@ public sealed record ColumnDto(
         MaxLength = MaxLength,
         Precision = Precision,
         Scale = Scale,
+        Comment = string.IsNullOrWhiteSpace(Comment) ? null : Comment,
     };
 }
 
@@ -85,12 +93,17 @@ public sealed record ColumnDto(
 /// The foreign keys of its table, in the order they were given to it. Like indexes, they are
 /// added once the reference exists, and a request to create one that lists some is refused.
 /// </param>
+/// <param name="Comment">
+/// Why the reference is created, on a request to create one: recorded with the first entry of
+/// its definition. Null in a response.
+/// </param>
 public sealed record ReferenceDto(
     string Id,
     IReadOnlyList<ColumnDto> Columns,
     IReadOnlyList<string> KeyColumns,
     IReadOnlyList<ReferenceIndexDto>? Indexes = null,
-    IReadOnlyList<ReferenceForeignKeyDto>? ForeignKeys = null)
+    IReadOnlyList<ReferenceForeignKeyDto>? ForeignKeys = null,
+    string? Comment = null)
 {
     public static ReferenceDto From(ReferenceData reference) => new(
         reference.Id,
@@ -156,7 +169,9 @@ public sealed record ReferenceIndexColumnDto([property: JsonRequired] string Nam
 /// <param name="IsUnique">
 /// True when no two rows may hold the same values in those columns. Null counts as a value.
 /// </param>
-public sealed record AddReferenceIndexRequest(IReadOnlyList<ReferenceIndexColumnDto>? Columns, bool IsUnique = false);
+/// <param name="Comment">Why the index is added. Recorded in the history of the reference's definition.</param>
+public sealed record AddReferenceIndexRequest(
+    IReadOnlyList<ReferenceIndexColumnDto>? Columns, bool IsUnique = false, string? Comment = null);
 
 /// <summary>A foreign key of a reference's table.</summary>
 /// <param name="Name">
@@ -215,8 +230,61 @@ public sealed record ReferenceForeignKeyDto(
 /// The key column of the other reference that each of <paramref name="Columns"/> is to refer
 /// to, in the same order. Left out, they are the columns of its key in key order.
 /// </param>
+/// <param name="Comment">Why the foreign key is added. Recorded in the history of the reference's definition.</param>
 public sealed record AddReferenceForeignKeyRequest(
-    IReadOnlyList<string>? Columns, string? ReferencedReference, IReadOnlyList<string>? ReferencedColumns = null);
+    IReadOnlyList<string>? Columns,
+    string? ReferencedReference,
+    IReadOnlyList<string>? ReferencedColumns = null,
+    string? Comment = null);
+
+/// <summary>
+/// One entry in the history of a reference's definition: what was done, by whom, when, and
+/// why, with the columns the reference had from then on.
+/// </summary>
+/// <param name="Sequence">Which entry of the reference this is: 1 for its first, and one more for each that followed.</param>
+/// <param name="Kind">
+/// What was done: <c>Existing</c> for a reference that was there before its definition was
+/// kept, <c>Created</c>, <c>ColumnsChanged</c>, <c>IndexAdded</c>, <c>IndexDropped</c>,
+/// <c>ForeignKeyAdded</c>, or <c>ForeignKeyDropped</c>.
+/// </param>
+/// <param name="Detail">
+/// Which index or foreign key was added or dropped, in words, told by its columns. Null for
+/// the other kinds.
+/// </param>
+/// <param name="Columns">The columns of the reference from then on, in table order.</param>
+/// <param name="ChangedAt">When it was done. Null for <c>Existing</c>, which was not done at a known time.</param>
+/// <param name="ChangedBy">Who did it, when that was known.</param>
+/// <param name="Comment">Why, when whoever did it said so.</param>
+public sealed record ReferenceDefinitionChangeDto(
+    int Sequence,
+    string Kind,
+    string? Detail,
+    IReadOnlyList<ReferenceDefinitionColumnDto> Columns,
+    DateTimeOffset? ChangedAt,
+    string? ChangedBy,
+    string? Comment)
+{
+    public static ReferenceDefinitionChangeDto From(ReferenceDataChange change) => new(
+        change.Sequence,
+        change.Kind.ToString(),
+        change.Detail,
+        change.Columns
+            .Select(column => new ReferenceDefinitionColumnDto(
+                ColumnDto.From(column.Column), column.PreviousName?.Name, column.KeyPosition))
+            .ToArray(),
+        change.ChangedAt,
+        change.ChangedBy,
+        change.Comment);
+}
+
+/// <summary>A column of a reference as an entry of its definition's history has it.</summary>
+/// <param name="Column">The column. An identity column's seed and increment are not kept.</param>
+/// <param name="PreviousName">
+/// The name the column had in the entry before, which differs when it was renamed. Null when
+/// it was not there before: in the first entry, and for a column that the entry added.
+/// </param>
+/// <param name="KeyPosition">The column's place in the key, counted from 0, or null when it is not a key column.</param>
+public sealed record ReferenceDefinitionColumnDto(ColumnDto Column, string? PreviousName, int? KeyPosition);
 
 /// <summary>One entry in the list of references.</summary>
 public sealed record ReferenceSummaryDto(string Id);
@@ -224,17 +292,22 @@ public sealed record ReferenceSummaryDto(string Id);
 /// <summary>Columns to add to a reference, columns to drop from it, and columns to change.</summary>
 /// <param name="Add">Columns to add, after the existing ones.</param>
 /// <param name="Drop">The names of the columns to drop.</param>
-/// <param name="Change">Columns to rename, to give another kind or size, or to make allow null or stop allowing it.</param>
+/// <param name="Change">
+/// Columns to rename, to give another kind or size, to make allow null or stop allowing it, or
+/// to give another comment.
+/// </param>
 /// <param name="LoseHistory">
 /// True to make a change that the rows of the reference allow but its history does not. The
 /// values in the history that the changed column could not hold are then cleared. Without it,
 /// such a change is refused.
 /// </param>
+/// <param name="Comment">Why the change is made. Recorded in the history of the reference's definition.</param>
 public sealed record AlterReferenceRequest(
     IReadOnlyList<ColumnDto>? Add,
     IReadOnlyList<string>? Drop,
     IReadOnlyList<ColumnChangeDto>? Change = null,
-    bool LoseHistory = false);
+    bool LoseHistory = false,
+    string? Comment = null);
 
 /// <summary>A change to one column of a reference.</summary>
 /// <param name="Column">The name the column has now.</param>

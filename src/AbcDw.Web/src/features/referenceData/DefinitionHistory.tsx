@@ -1,0 +1,211 @@
+import { useQuery } from '@tanstack/react-query'
+import { kindAndSize } from '../../api/dataKinds'
+import {
+  getDefinitionChanges,
+  queryKeys,
+  type DefinitionChange,
+  type DefinitionChangeKind,
+  type DefinitionColumn,
+  type Reference,
+} from '../../api/references'
+import { ErrorNote, Loading } from '../../components/Feedback'
+import { KeyIcon } from '../../components/icons'
+import { listed } from '../dataTransformation/changeText'
+import { formatMoment } from './values'
+
+const kindLabels: Record<DefinitionChangeKind, string> = {
+  Existing: 'Already there',
+  Created: 'Created',
+  ColumnsChanged: 'Columns changed',
+  IndexAdded: 'Index added',
+  IndexDropped: 'Index dropped',
+  ForeignKeyAdded: 'Foreign key added',
+  ForeignKeyDropped: 'Foreign key dropped',
+}
+
+const kindClasses: Record<DefinitionChangeKind, string> = {
+  Existing: '',
+  Created: 'event-created',
+  ColumnsChanged: 'event-updated',
+  IndexAdded: 'event-created',
+  IndexDropped: 'event-deleted',
+  ForeignKeyAdded: 'event-created',
+  ForeignKeyDropped: 'event-deleted',
+}
+
+/**
+ * What was done to the definition of a reference, the latest first: its creation, and each
+ * time columns were added, dropped, or changed, or an index or a foreign key came or went,
+ * with who did it, when, and why.
+ */
+export function DefinitionHistory({ reference }: { reference: Reference }) {
+  const changes = useQuery({
+    queryKey: queryKeys.definitionChanges(reference.id),
+    queryFn: () => getDefinitionChanges(reference.id),
+  })
+
+  if (changes.isPending) {
+    return <Loading label="Loading what was done to the definition…" />
+  }
+
+  if (changes.isError) {
+    return <ErrorNote error={changes.error} onRetry={() => changes.refetch()} />
+  }
+
+  return (
+    <ol className="timeline">
+      {changes.data.map((change, index) => (
+        // The list is the latest first, so the entry before one comes after it.
+        <li key={change.sequence}>
+          <Entry change={change} before={changes.data[index + 1] ?? null} />
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/**
+ * One time something was done to the definition: what, when, by whom, and why, and then what
+ * it did. A change to the columns says what it changed, set against the entry before it. The
+ * first entry shows the columns as they were then.
+ */
+function Entry({ change, before }: { change: DefinitionChange; before: DefinitionChange | null }) {
+  return (
+    <>
+      <div className="timeline-head">
+        <span className={`badge ${kindClasses[change.kind]}`}>{kindLabels[change.kind]}</span>
+        {change.detail && <span>{change.detail}</span>}
+        {change.changedAt && (
+          <time dateTime={change.changedAt} title={change.changedAt}>
+            {formatMoment(change.changedAt)}
+          </time>
+        )}
+        {change.kind !== 'Existing' && <span className="muted">by {change.changedBy ?? 'someone unknown'}</span>}
+      </div>
+      {change.comment && <p className="timeline-comment">{change.comment}</p>}
+
+      {change.kind === 'Existing' && (
+        <p className="muted">
+          The reference was made before changes to its definition were kept, so what was done to it until then is not
+          known. These are the columns it had when they began to be kept.
+        </p>
+      )}
+
+      {change.kind === 'Created' || change.kind === 'Existing' || before === null ? (
+        <Columns columns={change.columns} />
+      ) : change.kind === 'ColumnsChanged' ? (
+        <>
+          <ul className="changes">
+            {differences(before.columns, change.columns).map((sentence) => (
+              <li key={sentence}>{sentence}</li>
+            ))}
+          </ul>
+          <details className="definition-columns">
+            <summary>The columns after this change</summary>
+            <Columns columns={change.columns} />
+          </details>
+        </>
+      ) : null}
+    </>
+  )
+}
+
+/** The columns of an entry, as a table: name, kind, whether it allows null, and comment. */
+function Columns({ columns }: { columns: DefinitionColumn[] }) {
+  return (
+    <div className="panel">
+      <table className="grid plain">
+        <thead>
+          <tr>
+            <th scope="col">
+              <span className="th-label">Name</span>
+            </th>
+            <th scope="col">
+              <span className="th-label">Kind of value</span>
+            </th>
+            <th scope="col">
+              <span className="th-label">Allows null</span>
+            </th>
+            <th scope="col">
+              <span className="th-label">Comment</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {columns.map(({ column, keyPosition }) => (
+            <tr key={column.name}>
+              <td className="mono">
+                {keyPosition !== null && <KeyIcon />} {column.name}
+              </td>
+              <td>{describe(column)}</td>
+              <td>{column.isNullable ? 'Yes' : 'No'}</td>
+              <td>{column.comment ?? <span className="muted">–</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+const describe = (column: DefinitionColumn['column']) =>
+  kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale) + (column.isIdentity ? ', identity' : '')
+
+/**
+ * What a change did to the columns, a sentence for each column it touched, in the order of
+ * the columns afterwards, with the ones it dropped last. A column is followed by the name it
+ * had before, so one that was renamed is not taken for one dropped and another added.
+ */
+function differences(before: DefinitionColumn[], after: DefinitionColumn[]): string[] {
+  const byName = new Map(before.map((entry) => [entry.column.name, entry]))
+  const kept = new Set<string>()
+  const sentences: string[] = []
+
+  for (const { column, previousName } of after) {
+    const was = previousName === null ? undefined : byName.get(previousName)
+    if (was === undefined) {
+      sentences.push(
+        `Added ${column.name}, ${describe(column)}${column.isNullable ? '' : ', not null'}` +
+          (column.comment ? `, with the comment “${column.comment}”.` : '.'),
+      )
+      continue
+    }
+
+    kept.add(was.column.name)
+    const old = was.column
+    const parts: string[] = []
+    if (old.name !== column.name) {
+      parts.push(`renamed to ${column.name}`)
+    }
+
+    if (describe(old) !== describe(column)) {
+      parts.push(`became ${describe(column)}, from ${describe(old)}`)
+    }
+
+    if (old.isNullable !== column.isNullable) {
+      parts.push(column.isNullable ? 'allows null from now on' : 'stopped allowing null')
+    }
+
+    if (old.comment !== column.comment) {
+      parts.push(
+        column.comment === null
+          ? 'lost its comment'
+          : old.comment === null
+            ? `was given the comment “${column.comment}”`
+            : `has the comment “${column.comment}” in place of “${old.comment}”`,
+      )
+    }
+
+    if (parts.length > 0) {
+      sentences.push(`${old.name} ${listed(parts)}.`)
+    }
+  }
+
+  for (const { column } of before) {
+    if (!kept.has(column.name)) {
+      sentences.push(`Dropped ${column.name}, with every value it held.`)
+    }
+  }
+
+  return sentences.length > 0 ? sentences : ['Nothing that is kept of the columns changed.']
+}

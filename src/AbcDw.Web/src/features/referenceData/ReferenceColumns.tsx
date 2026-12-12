@@ -3,6 +3,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { dataKinds, type DataKind } from '../../api/dataKinds'
 import {
   changeColumns,
+  maxColumnCommentLength,
   previewColumnChange,
   queryKeys,
   type Column,
@@ -13,7 +14,7 @@ import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { KeyIcon, PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import { ColumnSizeFields } from './ColumnSizeFields'
 import { EditColumnDialog } from './EditColumnDialog'
-import { describeAlteration, describeKind, noSize, sizeToSend } from './values'
+import { commentToSend, describeAlteration, describeKind, noSize, sizeToSend } from './values'
 
 /** The columns of a reference, with the ways to add one, to change one, and to drop one. */
 export function ReferenceColumns({ reference }: { reference: Reference }) {
@@ -22,6 +23,7 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
   const [name, setName] = useState('')
   const [dataKind, setDataKind] = useState<DataKind>('String')
   const [size, setSize] = useState(noSize)
+  const [comment, setComment] = useState('')
 
   // The column whose form is open. It stays open under the confirmation, so that a change
   // that cannot be made can be put right without typing it again.
@@ -45,7 +47,7 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
     event.preventDefault()
     if (name.trim() !== '') {
       setChange({
-        add: [{ name: name.trim(), dataKind, isNullable: true, ...sizeToSend(dataKind, size) }],
+        add: [{ name: name.trim(), dataKind, isNullable: true, ...sizeToSend(dataKind, size), comment: commentToSend(comment) }],
         drop: [],
       })
     }
@@ -79,8 +81,11 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
               const isKey = reference.keyColumns.includes(column.name)
               return (
                 <tr key={column.name}>
-                  <td className="mono">
-                    {isKey && <KeyIcon />} {column.name}
+                  <td>
+                    <span className="mono">
+                      {isKey && <KeyIcon />} {column.name}
+                    </span>
+                    {column.comment && <p className="column-comment">{column.comment}</p>}
                   </td>
                   <td>{describeKind(column)}</td>
                   <td>{column.isNullable ? 'Yes' : 'No'}</td>
@@ -151,6 +156,20 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
             <ColumnSizeFields dataKind={dataKind} size={size} describes="of the new column" onChange={setSize} />
           </div>
         )}
+        <div className="field">
+          <label htmlFor={`${formId}-comment`}>
+            <span>Comment</span>
+            <span className="field-kind">Optional</span>
+          </label>
+          <input
+            id={`${formId}-comment`}
+            type="text"
+            placeholder="What it holds"
+            value={comment}
+            maxLength={maxColumnCommentLength}
+            onChange={(event) => setComment(event.target.value)}
+          />
+        </div>
         <button type="submit" className="button" disabled={name.trim() === ''}>
           <PlusIcon />
           Add column
@@ -180,11 +199,16 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
           warningsTitle="Some history will be lost."
           warningsNote="The recorded changes stay. Only these values go, and they cannot be brought back."
           danger={!added && !altered}
+          whyIsKeptIn="the history of the definition"
           preview={() => previewColumnChange(reference.id, change)}
           // History is only given up once the user has been shown what would be lost.
-          apply={(plan) => changeColumns(reference.id, { ...change, loseHistory: plan.warnings.length > 0 })}
+          apply={(plan, why) => changeColumns(reference.id, { ...change, loseHistory: plan.warnings.length > 0 }, why)}
           onClose={() => setChange(null)}
           onDone={() => {
+            if (added) {
+              setName('')
+              setComment('')
+            }
             setChange(null)
             setEditing(null)
             void queryClient.invalidateQueries({ queryKey: queryKeys.reference(reference.id) })

@@ -19,10 +19,15 @@ interface ConfirmChangeDialogProps {
   danger?: boolean
   /** Text the user must type before the change can be confirmed, for a change that loses a lot. */
   typeToConfirm?: string
+  /**
+   * What the change is recorded in, for a change whose reason is kept, such as "the history of
+   * the definition". The dialog then asks why the change is made, which is optional.
+   */
+  whyIsKeptIn?: string
   /** Asks the server what the change would do, without making it. */
   preview: () => Promise<Preview>
-  /** Makes the change, given what the server said it would do. */
-  apply: (plan: Preview) => Promise<unknown>
+  /** Makes the change, given what the server said it would do and why the user said it is made, which may be empty. */
+  apply: (plan: Preview, why: string) => Promise<unknown>
   onClose: () => void
   /** Called once the change has been made. */
   onDone: () => void
@@ -43,6 +48,7 @@ export function ConfirmChangeDialog({
   warningsNote,
   danger = false,
   typeToConfirm,
+  whyIsKeptIn,
   preview,
   apply,
   onClose,
@@ -50,6 +56,7 @@ export function ConfirmChangeDialog({
 }: ConfirmChangeDialogProps) {
   const dialogId = useId()
   const [typed, setTyped] = useState('')
+  const [why, setWhy] = useState('')
 
   // Each dialog asks once, and its answer is not kept after it closes.
   const plan = useQuery({
@@ -60,7 +67,7 @@ export function ConfirmChangeDialog({
     retry: false,
     refetchOnWindowFocus: false,
   })
-  const change = useMutation({ mutationFn: apply, onSuccess: onDone })
+  const change = useMutation({ mutationFn: (sure: Preview) => apply(sure, why), onSuccess: onDone })
 
   const canConfirm =
     plan.data?.wouldSucceed === true && (typeToConfirm === undefined || typed === typeToConfirm) && !change.isPending
@@ -112,6 +119,23 @@ export function ConfirmChangeDialog({
                 <pre>{plan.data.steps.flatMap((step) => step.statements).join(';\n\n')}</pre>
               </details>
             </>
+          )}
+
+          {whyIsKeptIn !== undefined && plan.data?.wouldSucceed && (
+            <div className="field comment-field">
+              <label htmlFor={`${dialogId}-why`}>
+                <span>Why</span>
+                <span className="field-kind">Optional</span>
+              </label>
+              <textarea
+                id={`${dialogId}-why`}
+                rows={2}
+                maxLength={2000}
+                placeholder={`Why this change is made. It is kept in ${whyIsKeptIn}.`}
+                value={why}
+                onChange={(event) => setWhy(event.target.value)}
+              />
+            </div>
           )}
 
           {typeToConfirm !== undefined && plan.data?.wouldSucceed && (

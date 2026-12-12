@@ -23,7 +23,12 @@ export interface Column {
   precision: number | null
   /** How many of a Decimal column's digits are after the decimal point. */
   scale: number | null
+  /** What the column holds, in the words of whoever made it, kept in the database with the column. Null when nothing was said. */
+  comment: string | null
 }
+
+/** The longest comment a column can have. */
+export const maxColumnCommentLength = 2000
 
 /**
  * A column as it is asked for when a reference is created, or a column is added or changed.
@@ -41,6 +46,8 @@ export interface NewColumn {
   maxLength?: number | null
   precision?: number | null
   scale?: number | null
+  /** What the column holds. Empty or left out, it has no comment: in a change, that takes away the one it has. */
+  comment?: string | null
 }
 
 /** One of the columns an index is ordered by. */
@@ -115,6 +122,43 @@ export interface ReferenceSummary {
 }
 
 /**
+ * What an entry in the history of a reference's definition says was done. `Existing` stands
+ * for a reference that was there before its definition was kept.
+ */
+export type DefinitionChangeKind =
+  | 'Existing'
+  | 'Created'
+  | 'ColumnsChanged'
+  | 'IndexAdded'
+  | 'IndexDropped'
+  | 'ForeignKeyAdded'
+  | 'ForeignKeyDropped'
+
+/** A column of a reference as an entry of its definition's history has it. */
+export interface DefinitionColumn {
+  /** The column. An identity column's seed and increment are not kept. */
+  column: Column
+  /** The name it had in the entry before, which differs when it was renamed. Null in the first entry, and for a column the entry added. */
+  previousName: string | null
+  /** Its place in the key, from 0, or null when it is not a key column. */
+  keyPosition: number | null
+}
+
+/** One entry in the history of a reference's definition, with the columns it had from then on. */
+export interface DefinitionChange {
+  sequence: number
+  kind: DefinitionChangeKind
+  /** Which index or foreign key was added or dropped, in words, told by its columns. Null for the other kinds. */
+  detail: string | null
+  columns: DefinitionColumn[]
+  /** When it was done. Null for `Existing`, which was not done at a known time. */
+  changedAt: string | null
+  changedBy: string | null
+  /** Why, when whoever did it said so. */
+  comment: string | null
+}
+
+/**
  * A value of a row as the API writes it. Whole numbers too large for a browser, decimals,
  * dates, and times all arrive as strings; see SqlValueJson in the server for the full list.
  */
@@ -176,6 +220,8 @@ export interface ColumnChange {
    * been shown what would be lost.
    */
   loseHistory?: boolean
+  /** Why the change is made, kept in the history of the definition. */
+  comment?: string
 }
 
 export interface User {
@@ -270,11 +316,15 @@ export const queryKeys = {
     ['references', reference.id, 'history', shapeOf(reference), key] as const,
   changes: (reference: Reference, limit: number, offset: number) =>
     ['references', reference.id, 'changes', shapeOf(reference), limit, offset] as const,
+  definitionChanges: (id: string) => ['references', id, 'definition-changes'] as const,
 }
 
 const pathOf = (id: string) => `/references/${encodeURIComponent(id)}`
 
 const withComment = (comment: string) => (comment.trim() === '' ? undefined : comment)
+
+/** The query that says why, for a change sent without a body, or nothing when nothing was said. */
+const whyQuery = (why: string) => (why.trim() === '' ? '' : `?comment=${encodeURIComponent(why)}`)
 
 export const getMe = () => api.get<User>('/me')
 
@@ -282,8 +332,8 @@ export const listReferences = () => api.get<ReferenceSummary[]>('/references')
 
 export const getReference = (id: string) => api.get<Reference>(pathOf(id))
 
-export const createReference = (reference: { id: string; columns: NewColumn[]; keyColumns: string[] }) =>
-  api.post<Reference>('/references', reference)
+export const createReference = (reference: { id: string; columns: NewColumn[]; keyColumns: string[] }, why = '') =>
+  api.post<Reference>('/references', { ...reference, comment: withComment(why) })
 
 export const previewDropReference = (id: string) => api.delete<Preview>(`${pathOf(id)}?preview=true`)
 
@@ -292,8 +342,8 @@ export const dropReference = (id: string) => api.delete<void>(pathOf(id))
 export const previewColumnChange = (id: string, change: ColumnChange) =>
   api.post<Preview>(`${pathOf(id)}/columns?preview=true`, change)
 
-export const changeColumns = (id: string, change: ColumnChange) =>
-  api.post<Reference>(`${pathOf(id)}/columns`, change)
+export const changeColumns = (id: string, change: ColumnChange, why = '') =>
+  api.post<Reference>(`${pathOf(id)}/columns`, { ...change, comment: withComment(why) })
 
 const indexPathOf = (id: string, index: ReferenceIndex) => `${pathOf(id)}/indexes/${encodeURIComponent(index.name)}`
 
@@ -301,13 +351,15 @@ export const previewAddIndex = (id: string, index: NewIndex) =>
   api.post<Preview>(`${pathOf(id)}/indexes?preview=true`, index)
 
 /** Gives the reference an index, and answers with the reference as it is afterwards. */
-export const addIndex = (id: string, index: NewIndex) => api.post<Reference>(`${pathOf(id)}/indexes`, index)
+export const addIndex = (id: string, index: NewIndex, why = '') =>
+  api.post<Reference>(`${pathOf(id)}/indexes`, { ...index, comment: withComment(why) })
 
 export const previewDropIndex = (id: string, index: ReferenceIndex) =>
   api.delete<Preview>(`${indexPathOf(id, index)}?preview=true`)
 
 /** Takes an index away from the reference, and answers with the reference as it is afterwards. */
-export const dropIndex = (id: string, index: ReferenceIndex) => api.delete<Reference>(indexPathOf(id, index))
+export const dropIndex = (id: string, index: ReferenceIndex, why = '') =>
+  api.delete<Reference>(`${indexPathOf(id, index)}${whyQuery(why)}`)
 
 const foreignKeyPathOf = (id: string, foreignKey: ReferenceForeignKey) =>
   `${pathOf(id)}/foreign-keys/${encodeURIComponent(foreignKey.name)}`
@@ -316,15 +368,15 @@ export const previewAddForeignKey = (id: string, foreignKey: NewForeignKey) =>
   api.post<Preview>(`${pathOf(id)}/foreign-keys?preview=true`, foreignKey)
 
 /** Gives the reference a foreign key, and answers with the reference as it is afterwards. */
-export const addForeignKey = (id: string, foreignKey: NewForeignKey) =>
-  api.post<Reference>(`${pathOf(id)}/foreign-keys`, foreignKey)
+export const addForeignKey = (id: string, foreignKey: NewForeignKey, why = '') =>
+  api.post<Reference>(`${pathOf(id)}/foreign-keys`, { ...foreignKey, comment: withComment(why) })
 
 export const previewDropForeignKey = (id: string, foreignKey: ReferenceForeignKey) =>
   api.delete<Preview>(`${foreignKeyPathOf(id, foreignKey)}?preview=true`)
 
 /** Takes a foreign key away from the reference, and answers with the reference as it is afterwards. */
-export const dropForeignKey = (id: string, foreignKey: ReferenceForeignKey) =>
-  api.delete<Reference>(foreignKeyPathOf(id, foreignKey))
+export const dropForeignKey = (id: string, foreignKey: ReferenceForeignKey, why = '') =>
+  api.delete<Reference>(`${foreignKeyPathOf(id, foreignKey)}${whyQuery(why)}`)
 
 /**
  * A request for a page of rows as the query of an address: `limit`, `offset`, `sort`, and a
@@ -396,3 +448,6 @@ export function getRowHistory(id: string, key: RowValues, limit: number) {
 /** Reads the changes made to any row of a reference, newest first. */
 export const getChanges = (id: string, limit: number, offset: number) =>
   api.get<RowSet>(`${pathOf(id)}/changes?limit=${limit}&offset=${offset}`)
+
+/** Reads what was done to the definition of a reference, the latest first. */
+export const getDefinitionChanges = (id: string) => api.get<DefinitionChange[]>(`${pathOf(id)}/definition-changes`)

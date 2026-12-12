@@ -676,6 +676,14 @@ internal static class OntologyRegistry
     public static SqlFilter[] RevisionIs(string id, int revision) =>
         [Is(ObjectId, id), new SqlFilter(Revision, SqlFilterOperator.Equal, revision)];
 
+    /// <summary>
+    /// The filter that finds the entries of the rules about one object: the ones whose document
+    /// says so. It looks for the words whatever their capitals, so what it finds is read
+    /// before it is taken for an entry of such a rule.
+    /// </summary>
+    public static SqlFilter[] OfRulesAbout(string subject) =>
+        [new SqlFilter(Definition, SqlFilterOperator.Contains, OntologyDocument.SubjectAsWritten(subject))];
+
     /// <summary>The filter that finds the parents of one population.</summary>
     public static SqlFilter[] OfPopulation(string id) => [Is(PopulationId, id)];
 
@@ -709,6 +717,12 @@ internal static class OntologyRegistry
 
     /// <summary>The order the entries of an object are listed in: the latest first.</summary>
     public static SqlSort[] LatestRevisionFirst { get; } = [new(Revision, Descending: true)];
+
+    /// <summary>
+    /// The order the entries of several objects are listed in: the latest change first. A
+    /// change makes one entry, so no two entries have the same place.
+    /// </summary>
+    public static SqlSort[] LatestChangeFirst { get; } = [new(ChangeNumber, Descending: true)];
 
     /// <summary>
     /// The columns of the object table that tell what an object is, without its documentation: for

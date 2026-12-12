@@ -215,8 +215,9 @@ export function ValidationDetail({ transformation, number }: { transformation: T
           title={`Remove validation ${number} of ${id}`}
           confirmLabel="Remove validation"
           danger
+          whyIsKeptIn="the history of the validation"
           preview={() => previewRemoveValidation(id, number)}
-          apply={() => removeValidation(id, number)}
+          apply={(_, why) => removeValidation(id, number, why)}
           onClose={() => setRemoving(false)}
           onDone={() => {
             // The list is read again before it is shown, so that it does not show the one that is

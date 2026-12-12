@@ -41,6 +41,9 @@ public sealed class OntologyGraph
     private readonly Dictionary<string, string[]> _rules;
     private readonly Dictionary<string, string[]> _referrers;
 
+    /// <summary>The objects one step from each object, along anything a definition says, either way, in order of their IDs.</summary>
+    private readonly Dictionary<string, string[]> _near;
+
     /// <summary>Makes the graph of some definitions, taken as they are.</summary>
     /// <param name="definitions">The definitions. No two have the same ID.</param>
     /// <exception cref="ArgumentException">Two definitions have the same ID.</exception>
@@ -66,6 +69,24 @@ public sealed class OntologyGraph
         _incoming = Index(OntologyEdgeKind.Relation, edge => edge.To, edge => edge.DefinedBy);
         _rules = Index(OntologyEdgeKind.RuleSubject, edge => edge.To, edge => edge.From);
         _referrers = Index(OntologyEdgeKind.RuleReference, edge => edge.To, edge => edge.From);
+
+        // The objects an edge joins are near each other: its two ends, and the relation that says it.
+        var near = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        foreach (var edge in _edges)
+        {
+            var joined = new[] { edge.From, edge.To, edge.DefinedBy }.Distinct(StringComparer.Ordinal).Where(_nodes.ContainsKey).ToArray();
+            foreach (var one in joined)
+            {
+                if (!near.TryGetValue(one, out var others))
+                {
+                    near[one] = others = new SortedSet<string>(StringComparer.Ordinal);
+                }
+
+                others.UnionWith(joined.Where(other => other != one));
+            }
+        }
+
+        _near = near.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -256,6 +277,56 @@ public sealed class OntologyGraph
         return GraphWalk.Reach(RestingOn(id), RestingOn, InIdOrder, each => each).Where(reached => reached != id).ToArray();
     }
 
+    // What is near an object
+
+    /// <summary>
+    /// An object with what is near it: the object first, and then every object within a number
+    /// of steps of it, the nearest first, and in order of their IDs where they are equally near.
+    /// </summary>
+    /// <param name="id">The object in the middle.</param>
+    /// <param name="steps">
+    /// How far to go. With 1, it is what the object says something of and what says something
+    /// of it. With 0, it is the object alone.
+    /// </param>
+    /// <exception cref="InvalidOperationException">The graph has no object of that ID.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The number of steps is negative.</exception>
+    /// <remarks>
+    /// A step goes along anything a definition says, either way: from a population to its
+    /// parents and its subsets, to a relation that runs from or to it and to the population at
+    /// its other end, to the rules about it and the rules that refer to it, and from a rule to
+    /// what it is about and what it refers to. It is for looking at one part of the ontology
+    /// without all of it, and <see cref="GetEdgesAmong"/> then tells what that part says.
+    /// </remarks>
+    public IReadOnlyList<string> GetNeighbourhood(string id, int steps = 1)
+    {
+        Require(id);
+        ArgumentOutOfRangeException.ThrowIfNegative(steps);
+        var found = new List<string> { id };
+        var seen = new HashSet<string>(StringComparer.Ordinal) { id };
+        IReadOnlyList<string> level = [id];
+        for (var step = 0; step < steps && level.Count > 0; step++)
+        {
+            level = InIdOrder(level.SelectMany(at => _near.GetValueOrDefault(at, None))).Where(seen.Add).ToList();
+            found.AddRange(level);
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// What the definitions say of each other among some objects: every edge that starts, ends,
+    /// and is said within them, in the order of <see cref="Edges"/>.
+    /// </summary>
+    /// <param name="ids">The objects. One the graph does not hold has no edges.</param>
+    public IReadOnlyList<OntologyEdge> GetEdgesAmong(IEnumerable<string> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var among = ids.ToHashSet(StringComparer.Ordinal);
+        return _edges
+            .Where(edge => among.Contains(edge.From) && among.Contains(edge.To) && among.Contains(edge.DefinedBy))
+            .ToArray();
+    }
+
     // What is worth a second look
 
     /// <summary>
@@ -410,7 +481,24 @@ public sealed class OntologyGraph
 /// The object whose definition says it: the subset, the relation, or the rule. For a relation
 /// that is neither end of the edge, and for the other kinds it is where the edge starts.
 /// </param>
-public sealed record OntologyEdge(OntologyEdgeKind Kind, string From, string To, string DefinedBy);
+public sealed record OntologyEdge(OntologyEdgeKind Kind, string From, string To, string DefinedBy)
+{
+    /// <summary>
+    /// What the edge says of one of the objects it joins, in words that speak of that object
+    /// as "it", such as <c>population 'customer' is a subset of it</c>. It is how the reason
+    /// an object cannot be removed is told.
+    /// </summary>
+    /// <param name="id">The object that is spoken of: where the edge ends, or an end of the relation.</param>
+    public string DescribeFor(string id) => Kind switch
+    {
+        OntologyEdgeKind.Subset => $"population '{From}' is a subset of it",
+        OntologyEdgeKind.Relation when From == id && To == id => $"relation '{DefinedBy}' runs from it to itself",
+        OntologyEdgeKind.Relation when From == id => $"relation '{DefinedBy}' runs from it",
+        OntologyEdgeKind.Relation => $"relation '{DefinedBy}' runs to it",
+        OntologyEdgeKind.RuleSubject => $"rule '{From}' is about it",
+        _ => $"rule '{From}' refers to it",
+    };
+}
 
 /// <summary>The kinds of thing a definition of the ontology says of another object.</summary>
 public enum OntologyEdgeKind

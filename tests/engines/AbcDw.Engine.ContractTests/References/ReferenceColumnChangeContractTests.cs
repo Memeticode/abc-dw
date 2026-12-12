@@ -146,9 +146,10 @@ public abstract class ReferenceColumnChangeContractTests(SqlEngineFixture engine
         ];
 
         // No column gets another name, so the triggers, which name the columns, are left as they are.
+        // Both tables are altered, and the change is recorded with the columns it leaves.
         var preview = await PreviewAsync(items, changes);
         Assert.True(preview.WouldSucceed);
-        Assert.Equal(2, preview.Steps.Count);
+        Assert.Equal(4, preview.Steps.Count);
 
         await References.AlterAsync(items.Id, [], [], changes);
 
@@ -202,7 +203,7 @@ public abstract class ReferenceColumnChangeContractTests(SqlEngineFixture engine
 
         Assert.Empty(await References.GetHistoryLossAsync(items.Id, tighter));
         // Only the reference's own table has anything to change.
-        Assert.Single((await References.PlanAlterAsync(items.Id, [], [], tighter)).Commands);
+        Assert.Single((await References.PlanAlterAsync(items.Id, [], [], tighter)).Commands.OfType<AlterTableCommand>());
         await References.AlterAsync(items.Id, [], [], tighter);
 
         Assert.False((await ColumnAsync(items.Table, "label")).IsNullable);
@@ -393,7 +394,7 @@ public abstract class ReferenceColumnChangeContractTests(SqlEngineFixture engine
         var preview = await PreviewAsync(items, ShorterLabel, loseHistory: true);
 
         Assert.True(preview.WouldSucceed);
-        Assert.Equal(2, preview.Steps.Count);
+        Assert.Equal(4, preview.Steps.Count);
         Assert.Equal(
             $"Alter table {items.AuditTable.Schema}.{items.AuditTable.Name}: change label to String(10), " +
             "clearing the values that do not fit",

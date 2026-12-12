@@ -20,71 +20,20 @@ import {
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { useEffect, useRef } from 'react'
+import { editorLook } from './editorLook'
 
 // A box to write SQL in: numbered lines, coloured SQL, a list of words and names to choose from while typing,
 // and a mark under the part the database could not read.
 
 /** The colours of the SQL. They are variables of the page, so they follow its light and dark looks. */
 const colours = HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--sql-keyword)' },
-  { tag: [tags.string, tags.special(tags.string)], color: 'var(--sql-string)' },
-  { tag: [tags.number, tags.bool, tags.null], color: 'var(--sql-number)' },
-  { tag: [tags.lineComment, tags.blockComment], color: 'var(--sql-comment)', fontStyle: 'italic' },
-  { tag: [tags.typeName, tags.standard(tags.name)], color: 'var(--sql-type)' },
-  { tag: tags.operator, color: 'var(--sql-operator)' },
+  { tag: tags.keyword, color: 'var(--code-keyword)' },
+  { tag: [tags.string, tags.special(tags.string)], color: 'var(--code-string)' },
+  { tag: [tags.number, tags.bool, tags.null], color: 'var(--code-number)' },
+  { tag: [tags.lineComment, tags.blockComment], color: 'var(--code-comment)', fontStyle: 'italic' },
+  { tag: [tags.typeName, tags.standard(tags.name)], color: 'var(--code-type)' },
+  { tag: tags.operator, color: 'var(--code-operator)' },
 ])
-
-/** How the box looks. Sizes and colours come from the page, as those of its other fields do. */
-const look = EditorView.theme({
-  '&': {
-    border: '1px solid var(--border)',
-    borderRadius: 'var(--radius)',
-    backgroundColor: 'var(--surface)',
-    color: 'var(--text)',
-    fontSize: '13px',
-  },
-  '&.cm-focused': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
-  '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.5', minHeight: '14em', maxHeight: '60vh' },
-  '.cm-content': { padding: '6px 0', caretColor: 'var(--text)' },
-  '.cm-cursor': { borderLeftColor: 'var(--text)' },
-  '.cm-placeholder': { color: 'var(--muted)', fontStyle: 'italic', opacity: '0.8' },
-  '.cm-gutters': {
-    borderRight: '1px solid var(--border)',
-    borderRadius: 'var(--radius) 0 0 var(--radius)',
-    backgroundColor: 'var(--surface-raised)',
-    color: 'var(--muted)',
-  },
-  '.cm-lineNumbers .cm-gutterElement': { padding: '0 8px 0 10px' },
-  '.cm-activeLine': { backgroundColor: 'var(--sql-active-line)' },
-  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
-  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': {
-    backgroundColor: 'var(--sql-selection)',
-  },
-  '&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--accent-soft)', outline: '1px solid var(--border)' },
-  '.cm-tooltip': {
-    border: '1px solid var(--border)',
-    borderRadius: 'var(--radius)',
-    backgroundColor: 'var(--surface)',
-    color: 'var(--text)',
-    boxShadow: '0 6px 20px rgb(0 0 0 / 0.18)',
-  },
-  '.cm-tooltip.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--mono)', fontSize: '13px' },
-  '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { padding: '2px 8px' },
-  '.cm-tooltip-autocomplete ul li[aria-selected]': {
-    backgroundColor: 'var(--accent-soft)',
-    color: 'var(--text)',
-  },
-  '.cm-completionDetail': { color: 'var(--muted)' },
-  '.cm-lintRange-error': {
-    backgroundImage: 'none',
-    textDecoration: 'underline wavy var(--danger)',
-    textDecorationSkipInk: 'none',
-    textUnderlineOffset: '3px',
-    backgroundColor: 'var(--danger-soft)',
-  },
-  '.cm-tooltip-lint': { fontFamily: 'var(--font)', fontSize: '13px', maxWidth: '520px' },
-  '.cm-diagnostic-error': { borderLeft: '3px solid var(--danger)', padding: '6px 10px' },
-})
 
 /** A table or view the SQL can read, to offer by name while typing. */
 export interface SqlEditorTable {
@@ -203,7 +152,7 @@ export function SqlEditor({
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...completionKeymap]),
           EditorView.contentAttributes.of({ 'aria-labelledby': labelledBy, spellcheck: 'false' }),
           placeholderText(placeholder ?? ''),
-          look,
+          editorLook,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) changed.current(update.state.doc.toString())
           }),

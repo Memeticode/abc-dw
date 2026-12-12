@@ -100,3 +100,5 @@ public sealed class SqlServerOntologyObjectTests(SqlServerFixture sqlServer) : O
 public sealed class SqlServerOntologyRevisionTests(SqlServerFixture sqlServer) : OntologyRevisionContractTests(sqlServer);
 
 public sealed class SqlServerOntologyDomainTests(SqlServerFixture sqlServer) : OntologyDomainContractTests(sqlServer);
+
+public sealed class SqlServerOntologySearchTests(SqlServerFixture sqlServer) : OntologySearchContractTests(sqlServer);

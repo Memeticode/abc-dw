@@ -222,8 +222,9 @@ export function ReferenceConstraints({ reference }: { reference: Reference }) {
         <ConfirmChangeDialog
           title={`Add a foreign key from ${between(adding.columns, adding.referencedReference)}`}
           confirmLabel="Add foreign key"
+          whyIsKeptIn="the history of the definition"
           preview={() => previewAddForeignKey(reference.id, adding)}
-          apply={() => addForeignKey(reference.id, adding)}
+          apply={(_, why) => addForeignKey(reference.id, adding, why)}
           onClose={() => setAdding(null)}
           onDone={() => {
             setAdding(null)
@@ -250,8 +251,9 @@ export function ReferenceConstraints({ reference }: { reference: Reference }) {
           )}`}
           confirmLabel="Drop foreign key"
           danger
+          whyIsKeptIn="the history of the definition"
           preview={() => previewDropForeignKey(reference.id, dropping)}
-          apply={() => dropForeignKey(reference.id, dropping)}
+          apply={(_, why) => dropForeignKey(reference.id, dropping, why)}
           onClose={() => setDropping(null)}
           onDone={() => {
             setDropping(null)

@@ -31,6 +31,40 @@ public sealed partial class SqlServerSqlDbController
         return $"EXEC sp_rename N'{Quote(table)}.{Quote(column)}', N'{to.Name}', N'COLUMN'";
     }
 
+    /// <summary>The name of the extended property a column's comment is kept in, as SQL Server's own tools keep it.</summary>
+    private const string CommentProperty = "MS_Description";
+
+    // A comment is an extended property of the column, which is added when the column has
+    // none and updated when it has one. Its value is a sql_variant, which holds up to 7,500
+    // bytes: 3,750 characters of nvarchar, more than a comment can have.
+    //
+    // The extended properties of every object in the database are kept together, and a
+    // change to one is locked until its transaction ends. They are read without waiting for
+    // those locks, here and where columns are read: a row another transaction holds is of
+    // another table, since a table that is being changed is locked whole. Waiting for it could
+    // leave two batches that change tables each waiting for the other.
+    protected override string ColumnCommentSql(SqlObjectName table, SqlColumnName column, string? comment)
+    {
+        static string Text(string text) => $"N'{text.Replace("'", "''")}'";
+
+        // Every name is written as text, which the procedures take without brackets. Quoting
+        // the column all the same checks that its name is safe, as for any other statement.
+        _ = Quote(column);
+
+        var levels =
+            $"@level0type = N'SCHEMA', @level0name = {Text(table.Schema)}, " +
+            $"@level1type = N'TABLE', @level1name = {Text(table.Name)}, " +
+            $"@level2type = N'COLUMN', @level2name = {Text(column.Name)}";
+        var exists =
+            $"IF EXISTS (SELECT 1 FROM sys.extended_properties WITH (NOLOCK) WHERE class = 1 AND name = N'{CommentProperty}' " +
+            $"AND major_id = OBJECT_ID({Text(Quote(table))}) " +
+            $"AND minor_id = COLUMNPROPERTY(OBJECT_ID({Text(Quote(table))}), {Text(column.Name)}, 'ColumnId'))";
+        return comment is null
+            ? $"{exists}\n    EXEC sys.sp_dropextendedproperty @name = N'{CommentProperty}', {levels};"
+            : $"{exists}\n    EXEC sys.sp_updateextendedproperty @name = N'{CommentProperty}', @value = {Text(comment)}, {levels};\n" +
+              $"ELSE\n    EXEC sys.sp_addextendedproperty @name = N'{CommentProperty}', @value = {Text(comment)}, {levels};";
+    }
+
     // SQL Server alters one column in a statement and is told the column's whole type each
     // time, also when only whether it allows null changes. A column whose kind and size stay
     // is told the type it has, which need not be the one a new column like it would get. A
@@ -244,7 +278,7 @@ public sealed partial class SqlServerSqlDbController
         // behind it does, so those are read for tables only. A seed or increment too large
         // for a whole number, which a decimal identity column can have, is left out.
         // max_length is in bytes, two for each character of nvarchar and nchar, and -1 for an
-        // unbounded column.
+        // unbounded column. A comment is read for a table's column only, as its size is.
         return ReadAsync(
             $"""
             SELECT c.name, TYPE_NAME(c.system_type_id), c.is_nullable,
@@ -257,11 +291,14 @@ public sealed partial class SqlServerSqlDbController
                    CASE WHEN o.type = 'U' AND TYPE_NAME(c.system_type_id) IN ('decimal', 'numeric', 'money', 'smallmoney')
                         THEN CAST(c.precision AS int) END,
                    CASE WHEN o.type = 'U' AND TYPE_NAME(c.system_type_id) IN ('decimal', 'numeric', 'money', 'smallmoney')
-                        THEN CAST(c.scale AS int) END
+                        THEN CAST(c.scale AS int) END,
+                   CASE WHEN o.type = 'U' THEN CAST(ep.value AS nvarchar(4000)) END
             FROM sys.columns c
             JOIN sys.objects o ON o.object_id = c.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id
+            LEFT JOIN sys.extended_properties ep WITH (NOLOCK) ON ep.class = 1 AND ep.major_id = c.object_id
+                                                AND ep.minor_id = c.column_id AND ep.name = N'{CommentProperty}'
             WHERE s.name = @schema AND o.name = @name AND o.type IN ({InTypes(types)})
               AND c.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
             ORDER BY c.column_id
@@ -275,7 +312,8 @@ public sealed partial class SqlServerSqlDbController
                 reader.IsDBNull(5) ? null : reader.GetInt64(5),
                 reader.IsDBNull(6) ? null : reader.GetInt32(6),
                 reader.IsDBNull(7) ? null : reader.GetInt32(7),
-                reader.IsDBNull(8) ? null : reader.GetInt32(8)),
+                reader.IsDBNull(8) ? null : reader.GetInt32(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name));

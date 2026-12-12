@@ -142,6 +142,9 @@ public abstract partial class SqlDbController
         if (command.AddColumns.Count > 0)
         {
             statements.Add(AddColumnsSql(command.Table, command.AddColumns));
+            statements.AddRange(command.AddColumns
+                .Where(column => column.Comment is not null)
+                .Select(column => ColumnCommentSql(command.Table, column.Name, column.Comment)));
         }
 
         if (statements.Count > 0)
@@ -197,7 +200,7 @@ public abstract partial class SqlDbController
     /// <summary>
     /// Checks the changes to a table's columns against the table and its rows, and returns the
     /// statements that make them: first the ones that clear values, then the ones that rename
-    /// columns, then the ones that alter them.
+    /// columns, then the ones that alter them, then the ones that change their comments.
     /// </summary>
     private async Task<List<string>> ChangeColumnsStatementsAsync(
         SqlTable table,
@@ -277,6 +280,9 @@ public abstract partial class SqlDbController
             statements.AddRange(await AlterColumnsSqlAsync(table.Name, alterations, cancellationToken));
         }
 
+        statements.AddRange(changes
+            .Where(change => change.To.Comment != current[change.Column].Comment)
+            .Select(change => ColumnCommentSql(table.Name, change.To.Name, change.To.Comment)));
         return statements;
     }
 

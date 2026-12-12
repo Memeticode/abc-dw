@@ -396,11 +396,14 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
         <ConfirmChangeDialog
           title={existing ? `Change validation ${existing.number} of ${id}` : `Add a validation to ${id}`}
           confirmLabel={existing ? 'Change' : 'Add'}
+          whyIsKeptIn="the history of the validation"
           preview={() =>
             existing ? previewChangeValidation(id, existing.number, draft) : previewAddValidation(id, draft)
           }
-          apply={async () => {
-            saved.current = existing ? await changeValidation(id, existing.number, draft) : await addValidation(id, draft)
+          apply={async (_, why) => {
+            saved.current = existing
+              ? await changeValidation(id, existing.number, draft, why)
+              : await addValidation(id, draft, why)
           }}
           onClose={() => setConfirming(false)}
           onDone={() => {

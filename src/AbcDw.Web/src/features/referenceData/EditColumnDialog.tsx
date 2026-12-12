@@ -1,9 +1,9 @@
 import { useId, useState, type FormEvent } from 'react'
 import type { DataKind } from '../../api/dataKinds'
-import type { Column, ColumnAlteration, NewColumn, Reference } from '../../api/references'
+import { maxColumnCommentLength, type Column, type ColumnAlteration, type NewColumn, type Reference } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ColumnSizeFields } from './ColumnSizeFields'
-import { describeAlteration, describeKind, kindsFrom, noSize, sizeOf, sizeToSend } from './values'
+import { commentToSend, describeAlteration, describeKind, kindsFrom, noSize, sizeOf, sizeToSend } from './values'
 
 interface EditColumnDialogProps {
   reference: Reference
@@ -14,9 +14,9 @@ interface EditColumnDialogProps {
 }
 
 /**
- * The form for changing one column: its name, its kind of value, its size, and whether it
- * allows null. What the column is used for limits this, and the form says how. Nothing is
- * changed here: the change is handed on to be looked over first.
+ * The form for changing one column: its name, its kind of value, its size, whether it allows
+ * null, and its comment. What the column is used for limits this, and the form says how. Nothing
+ * is changed here: the change is handed on to be looked over first.
  */
 export function EditColumnDialog({ reference, column, onClose, onReview }: EditColumnDialogProps) {
   const formId = useId()
@@ -25,16 +25,17 @@ export function EditColumnDialog({ reference, column, onClose, onReview }: EditC
   const [dataKind, setDataKind] = useState<DataKind>(column.dataKind)
   const [size, setSize] = useState(() => sizeOf(column))
   const [isNullable, setIsNullable] = useState(column.isNullable)
+  const [comment, setComment] = useState(column.comment ?? '')
 
   // A key column and an identity column keep their kind.
   const otherKinds = isKey || column.isIdentity ? [] : kindsFrom(column.dataKind)
   const hasSize = !column.isIdentity && (dataKind === 'String' || dataKind === 'Decimal')
   const limit = column.isIdentity
-    ? 'This is an identity column, so only its name can be changed.'
+    ? 'This is an identity column, so only its name and its comment can be changed.'
     : isKey
       ? column.dataKind === 'String'
-        ? 'This column is part of the key, so it can only be renamed or given a larger max length.'
-        : 'This column is part of the key, so only its name can be changed.'
+        ? 'This column is part of the key, so it can only be renamed, given a larger max length, or given another comment.'
+        : 'This column is part of the key, so only its name and its comment can be changed.'
       : null
 
   const to: NewColumn = {
@@ -45,6 +46,8 @@ export function EditColumnDialog({ reference, column, onClose, onReview }: EditC
     identitySeed: column.identitySeed,
     identityIncrement: column.identityIncrement,
     ...sizeToSend(dataKind, size),
+    // Everything about the column is said again, so a comment that is left empty takes the one it has away.
+    comment: commentToSend(comment),
   }
   const differs = describeAlteration(column, to).length > 0
 
@@ -125,6 +128,21 @@ export function EditColumnDialog({ reference, column, onClose, onReview }: EditC
             <span>Allows null</span>
             {(isKey || column.isIdentity) && <span className="field-kind">Never, for this column</span>}
           </label>
+
+          <div className="field">
+            <label htmlFor={`${formId}-comment`}>
+              <span>Comment</span>
+              <span className="field-kind">Optional</span>
+            </label>
+            <textarea
+              id={`${formId}-comment`}
+              rows={2}
+              maxLength={maxColumnCommentLength}
+              placeholder="What the column holds. It is kept in the database with the column."
+              value={comment}
+              onChange={(event) => setComment(event.target.value)}
+            />
+          </div>
 
           <p className="field-hint">
             Every value is kept as it is. A change is refused when a row holds a value that would not

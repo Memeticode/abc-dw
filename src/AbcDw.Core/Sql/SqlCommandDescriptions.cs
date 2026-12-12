@@ -106,14 +106,28 @@ public static class SqlCommandDescriptions
 
     /// <summary>
     /// A change to a column, as what the column becomes: its new name when it gets one, its
-    /// kind and size, and whether it stops allowing null.
+    /// kind and size, whether it stops allowing null, and its comment when it has one, cut
+    /// short when it is long.
     /// </summary>
     private static string Change(SqlColumnChange change) =>
         $"change {change.Column.Name} to " +
         (change.To.Name != change.Column ? $"{change.To.Name.Name} " : "") +
         SqlColumnRules.KindAndSize(change.To) +
         (change.To.IsNullable || change.To.IsIdentity ? "" : ", not null") +
+        (change.To.Comment is { } comment ? $", with the comment \"{Shortened(comment)}\"" : "") +
         (change.ClearConflictingValues ? ", clearing the values that do not fit" : "");
+
+    /// <summary>Text of at most 60 characters: longer text is cut short, never inside a character that takes two.</summary>
+    private static string Shortened(string text)
+    {
+        if (text.Length <= 60)
+        {
+            return text;
+        }
+
+        var end = char.IsHighSurrogate(text[56]) ? 56 : 57;
+        return $"{text[..end]}...";
+    }
 
     private static string Changes(AlterTableCommand command)
     {

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState, type FormEvent } from 'react'
+import { Fragment, useId, useState, type FormEvent } from 'react'
 import { dataKinds, type DataKind } from '../../api/dataKinds'
-import { createReference, queryKeys } from '../../api/references'
+import { createReference, maxColumnCommentLength, queryKeys } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { PlusIcon, TrashIcon } from '../../components/icons'
@@ -28,10 +28,19 @@ interface ColumnDraft {
   isNullable: boolean
   isIdentity: boolean
   identity: IdentityDraft
+  /** What the column holds, kept in the database with it. Empty for none. */
+  comment: string
 }
 
 /** A column that has had nothing typed for it yet. */
-const emptyColumn = { name: '', dataKind: 'String', size: noSize, isIdentity: false, identity: noIdentity } as const
+const emptyColumn = {
+  name: '',
+  dataKind: 'String',
+  size: noSize,
+  isIdentity: false,
+  identity: noIdentity,
+  comment: '',
+} as const
 
 interface NewReferenceDialogProps {
   onClose: () => void
@@ -48,6 +57,7 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
   const [columns, setColumns] = useState<ColumnDraft[]>([
     { ...emptyColumn, draftId: 0, isKey: true, isNullable: false },
   ])
+  const [why, setWhy] = useState('')
 
   const create = useMutation({
     mutationFn: () =>
@@ -60,9 +70,10 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
           isNullable: !column.isKey && !column.isIdentity && column.isNullable,
           ...identityToSend(column.isIdentity, column.identity),
           ...sizeToSend(column.dataKind, column.size),
+          comment: column.comment.trim() === '' ? null : column.comment.trim(),
         })),
         keyColumns: columns.filter((column) => column.isKey).map((column) => column.name.trim()),
-      }),
+      }, why),
     onSuccess: async (reference) => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.references, exact: true })
       onCreated(reference.id)
@@ -123,98 +134,112 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
               </thead>
               <tbody>
                 {columns.map((column, index) => (
-                  <tr key={column.draftId}>
-                    <td>
-                      <input
-                        type="text"
-                        className="mono"
-                        aria-label={`Name of column ${index + 1}`}
-                        value={column.name}
-                        autoComplete="off"
-                        spellCheck={false}
-                        onChange={(event) => update(column.draftId, { name: event.target.value })}
-                      />
-                    </td>
-                    <td>
-                      <select
-                        aria-label={`Kind of value of column ${index + 1}`}
-                        value={column.dataKind}
-                        onChange={(event) => {
-                          const dataKind = event.target.value as DataKind
-                          // Only a column of whole numbers can be an identity column.
-                          update(column.draftId, {
-                            dataKind,
-                            isIdentity: column.isIdentity && canBeIdentity(dataKind),
-                          })
-                        }}
-                      >
-                        {dataKinds.map((kind) => (
-                          <option key={kind} value={kind}>
-                            {kind}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <ColumnSizeFields
-                        dataKind={column.dataKind}
-                        size={column.size}
-                        describes={`of column ${index + 1}`}
-                        onChange={(size) => update(column.draftId, { size })}
-                      />
-                    </td>
-                    <td className="check">
-                      <input
-                        type="checkbox"
-                        aria-label={`Column ${index + 1} is part of the key`}
-                        checked={column.isKey}
-                        onChange={(event) => update(column.draftId, { isKey: event.target.checked })}
-                      />
-                    </td>
-                    <td className="check">
-                      <input
-                        type="checkbox"
-                        aria-label={`Column ${index + 1} allows null`}
-                        checked={!column.isKey && !column.isIdentity && column.isNullable}
-                        disabled={column.isKey || column.isIdentity}
-                        onChange={(event) => update(column.draftId, { isNullable: event.target.checked })}
-                      />
-                    </td>
-                    <td>
-                      <div className="identity-cell">
+                  <Fragment key={column.draftId}>
+                    <tr>
+                      <td>
+                        <input
+                          type="text"
+                          className="mono"
+                          aria-label={`Name of column ${index + 1}`}
+                          value={column.name}
+                          autoComplete="off"
+                          spellCheck={false}
+                          onChange={(event) => update(column.draftId, { name: event.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Kind of value of column ${index + 1}`}
+                          value={column.dataKind}
+                          onChange={(event) => {
+                            const dataKind = event.target.value as DataKind
+                            // Only a column of whole numbers can be an identity column.
+                            update(column.draftId, {
+                              dataKind,
+                              isIdentity: column.isIdentity && canBeIdentity(dataKind),
+                            })
+                          }}
+                        >
+                          {dataKinds.map((kind) => (
+                            <option key={kind} value={kind}>
+                              {kind}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <ColumnSizeFields
+                          dataKind={column.dataKind}
+                          size={column.size}
+                          describes={`of column ${index + 1}`}
+                          onChange={(size) => update(column.draftId, { size })}
+                        />
+                      </td>
+                      <td className="check">
                         <input
                           type="checkbox"
-                          aria-label={`Column ${index + 1} is an identity column`}
-                          title={
-                            canBeIdentity(column.dataKind)
-                              ? 'The database fills the column in with a number of its own for each new row.'
-                              : 'Only a column of whole numbers can be an identity column.'
-                          }
-                          checked={column.isIdentity}
-                          disabled={!canBeIdentity(column.dataKind)}
-                          onChange={(event) => update(column.draftId, { isIdentity: event.target.checked })}
+                          aria-label={`Column ${index + 1} is part of the key`}
+                          checked={column.isKey}
+                          onChange={(event) => update(column.draftId, { isKey: event.target.checked })}
                         />
-                        {column.isIdentity && (
-                          <IdentityFields
-                            identity={column.identity}
-                            describes={`of column ${index + 1}`}
-                            onChange={(identity) => update(column.draftId, { identity })}
+                      </td>
+                      <td className="check">
+                        <input
+                          type="checkbox"
+                          aria-label={`Column ${index + 1} allows null`}
+                          checked={!column.isKey && !column.isIdentity && column.isNullable}
+                          disabled={column.isKey || column.isIdentity}
+                          onChange={(event) => update(column.draftId, { isNullable: event.target.checked })}
+                        />
+                      </td>
+                      <td>
+                        <div className="identity-cell">
+                          <input
+                            type="checkbox"
+                            aria-label={`Column ${index + 1} is an identity column`}
+                            title={
+                              canBeIdentity(column.dataKind)
+                                ? 'The database fills the column in with a number of its own for each new row.'
+                                : 'Only a column of whole numbers can be an identity column.'
+                            }
+                            checked={column.isIdentity}
+                            disabled={!canBeIdentity(column.dataKind)}
+                            onChange={(event) => update(column.draftId, { isIdentity: event.target.checked })}
                           />
-                        )}
-                      </div>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="icon-button"
-                        aria-label={`Remove column ${index + 1}`}
-                        disabled={columns.length === 1}
-                        onClick={() => setColumns(columns.filter((other) => other.draftId !== column.draftId))}
-                      >
-                        <TrashIcon />
-                      </button>
-                    </td>
-                  </tr>
+                          {column.isIdentity && (
+                            <IdentityFields
+                              identity={column.identity}
+                              describes={`of column ${index + 1}`}
+                              onChange={(identity) => update(column.draftId, { identity })}
+                            />
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="icon-button"
+                          aria-label={`Remove column ${index + 1}`}
+                          disabled={columns.length === 1}
+                          onClick={() => setColumns(columns.filter((other) => other.draftId !== column.draftId))}
+                        >
+                          <TrashIcon />
+                        </button>
+                      </td>
+                    </tr>
+                    <tr className="comment-row">
+                      <td colSpan={6}>
+                        <input
+                          type="text"
+                          aria-label={`Comment on column ${index + 1}`}
+                          placeholder="Comment: what the column holds (optional)"
+                          value={column.comment}
+                          maxLength={maxColumnCommentLength}
+                          onChange={(event) => update(column.draftId, { comment: event.target.value })}
+                        />
+                      </td>
+                    </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -228,9 +253,25 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
               a number of its own for each new row, which makes it a ready-made key: the first row gets
               the number it counts from, and each row after it a number that much further on, from 1 by 1
               unless you say otherwise. A size is a max length for text, or the number of digits in all and
-              after the decimal point for a decimal.
+              after the decimal point for a decimal. A comment says what a column holds; it is kept in the
+              database with the column, where other tools can read it too.
             </p>
           </fieldset>
+
+          <div className="field comment-field">
+            <label htmlFor={`${formId}-why`}>
+              <span>Why</span>
+              <span className="field-kind">Optional</span>
+            </label>
+            <textarea
+              id={`${formId}-why`}
+              rows={2}
+              maxLength={2000}
+              placeholder="Why the reference is made. It is kept in the history of its definition."
+              value={why}
+              onChange={(event) => setWhy(event.target.value)}
+            />
+          </div>
 
           {create.isError && <ErrorNote error={create.error} />}
         </div>

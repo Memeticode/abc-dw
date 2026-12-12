@@ -425,8 +425,9 @@ function Editor({ existing }: { existing: Transformation | null }) {
         <ConfirmChangeDialog
           title={existing ? `Change transformation ${draft.id}` : `Register transformation ${draft.id}`}
           confirmLabel={existing ? 'Change' : 'Register'}
+          whyIsKeptIn="the history of the transformation"
           preview={() => (existing ? previewChangeTransformation(draft) : previewRegisterTransformation(draft))}
-          apply={() => (existing ? changeTransformation(draft) : registerTransformation(draft))}
+          apply={(_, why) => (existing ? changeTransformation(draft, why) : registerTransformation(draft, why))}
           onClose={() => setConfirming(false)}
           onDone={() => {
             void queryClient.invalidateQueries({ queryKey: transformationKeys.all })

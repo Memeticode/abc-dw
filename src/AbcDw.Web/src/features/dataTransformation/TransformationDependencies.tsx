@@ -3,8 +3,8 @@ import { Link } from 'react-router'
 import { relationText } from '../../api/dataSources'
 import { getTransformationGraph, transformationKeys, type Transformation } from '../../api/transformations'
 import { ErrorNote, Loading } from '../../components/Feedback'
+import { useGraphLayout } from '../../components/useGraphLayout'
 import { DependencyGraph } from './DependencyGraph'
-import { useGraphLayout } from './graphLayout'
 import { GraphLayoutChoice } from './GraphLayoutChoice'
 import { dependenciesPathOf, readPath } from './paths'
 
@@ -16,7 +16,7 @@ import { dependenciesPathOf, readPath } from './paths'
 export function TransformationDependencies({ transformation }: { transformation: Transformation }) {
   const { id } = transformation
   const graph = useQuery({ queryKey: transformationKeys.graph(id), queryFn: () => getTransformationGraph(id) })
-  const [layout, chooseLayout] = useGraphLayout()
+  const [layout, chooseLayout] = useGraphLayout('transformation-graph')
 
   // Transformations first, as they are the ones with dependencies of their own to go on to.
   const reads = [

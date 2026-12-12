@@ -14,6 +14,11 @@ import { RefreshRuns } from './features/dataTransformation/RefreshRuns'
 import { RunDetail } from './features/dataTransformation/RunDetail'
 import { TransformationDetail } from './features/dataTransformation/TransformationDetail'
 import { ChangeTransformation, NewTransformation } from './features/dataTransformation/TransformationEditor'
+import { ObjectDetail } from './features/ontology/ObjectDetail'
+import { ChangeObject, NewObject } from './features/ontology/ObjectEditor'
+import { OntologyDomains } from './features/ontology/OntologyDomains'
+import { OntologyGraphView } from './features/ontology/OntologyGraphView'
+import { OntologyHome } from './features/ontology/OntologyHome'
 import { OntologyPage } from './features/ontology/OntologyPage'
 import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
 import { ReferenceDetail } from './features/referenceData/ReferenceDetail'
@@ -48,7 +53,14 @@ export function App() {
             <Routes>
               <Route index element={<Navigate to="/reference-data" replace />} />
               <Route path="administration" element={<AdministrationPage />} />
-              <Route path="ontology" element={<OntologyPage />} />
+              <Route path="ontology" element={<OntologyPage />}>
+                <Route index element={<OntologyHome />} />
+                <Route path="graph" element={<OntologyGraphView />} />
+                <Route path="domains" element={<OntologyDomains />} />
+                <Route path="new/:kind" element={<NewObject />} />
+                <Route path="objects/:id" element={<ObjectDetail />} />
+                <Route path="objects/:id/change" element={<ChangeObject />} />
+              </Route>
               <Route path="data-sources" element={<DataSourcesPage />}>
                 <Route index element={<DataSourcesHome />} />
                 {/* The two lists these addresses once opened are now one tree. */}

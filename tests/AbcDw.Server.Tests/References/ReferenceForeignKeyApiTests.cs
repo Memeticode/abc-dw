@@ -132,17 +132,20 @@ public sealed class ReferenceForeignKeyApiTests(ApiFixture api) : ApiTests(api)
         var dropping = await ReadAsync(
             await Client.DeleteAsync($"/api/references/{id}/foreign-keys/{id}__fk_1?preview=true"), HttpStatusCode.OK);
 
-        // The steps tell a foreign key by its columns. Its name is in the SQL, where the database needs it.
+        // The steps tell a foreign key by its columns. Its name is in the SQL, where the database
+        // needs it. The two steps after it record the change in the history of the reference's definition.
         Assert.True(adding["wouldSucceed"]!.GetValue<bool>());
         Assert.Equal(
             $"Create a foreign key from made_in of table reference.{id} to code of table reference.{regions}",
-            Assert.Single(adding["steps"]!.AsArray())!["description"]!.GetValue<string>());
+            adding["steps"]![0]!["description"]!.GetValue<string>());
+        Assert.Equal(3, adding["steps"]!.AsArray().Count);
         Assert.Contains(
             adding["steps"]![0]!["statements"]!.AsArray(), statement => statement!.GetValue<string>().Contains($"{id}__fk_2"));
         Assert.True(dropping["wouldSucceed"]!.GetValue<bool>());
         Assert.Equal(
             $"Drop a foreign key from table reference.{id} if it exists",
-            Assert.Single(dropping["steps"]!.AsArray())!["description"]!.GetValue<string>());
+            dropping["steps"]![0]!["description"]!.GetValue<string>());
+        Assert.Equal(3, dropping["steps"]!.AsArray().Count);
         Assert.Equal([$"{id}__fk_1: region -> {regions} (code)"], ForeignKeys(await GetAsync($"/api/references/{id}")));
     }
 

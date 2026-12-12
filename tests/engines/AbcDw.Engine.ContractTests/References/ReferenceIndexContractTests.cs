@@ -368,7 +368,7 @@ public abstract class ReferenceIndexContractTests(SqlEngineFixture engine) : Sql
     // Previews
 
     [Fact]
-    public async Task AddingAndDroppingAreEachOneStepThatIsToldByItsColumnsAndCanBeTriedWithoutChangingAnything()
+    public async Task AddingAndDroppingAreEachOneStepAndItsRecordToldByItsColumnsAndCanBeTriedWithoutChangingAnything()
     {
         var products = await CreateProductsAsync();
         await References.AddIndexAsync(products.Id, [By("region")]);
@@ -380,14 +380,25 @@ public abstract class ReferenceIndexContractTests(SqlEngineFixture engine) : Sql
 
         Assert.True(added.WouldSucceed, added.Failure?.Reason);
         Assert.True(dropped.WouldSucceed, dropped.Failure?.Reason);
+        // Each is recorded in the history of the reference's definition, with the columns it then has.
         Assert.Equal(
-            [$"Create a unique index on table reference.{products.Id}, ordered by label, rank descending"],
+            [
+                $"Create a unique index on table reference.{products.Id}, ordered by label, rank descending",
+                "Insert 1 row into table reference_registry.reference_change",
+                $"Insert {products.Columns.Count} rows into table reference_registry.reference_change_column",
+            ],
             added.Steps.Select(step => step.Description));
         Assert.Equal(
-            [$"Drop an index from table reference.{products.Id} if it exists"], dropped.Steps.Select(step => step.Description));
+            [
+                $"Drop an index from table reference.{products.Id} if it exists",
+                "Insert 1 row into table reference_registry.reference_change",
+                $"Insert {products.Columns.Count} rows into table reference_registry.reference_change_column",
+            ],
+            dropped.Steps.Select(step => step.Description));
 
         // The name is in the statement that makes the index, where the database needs it, and nowhere else.
-        Assert.Contains($"{products.Id}__ix_2", Assert.Single(Assert.Single(added.Steps).Statements));
+        Assert.Contains($"{products.Id}__ix_2", Assert.Single(added.Steps[0].Statements));
+        Assert.Single(added.Steps.SelectMany(step => step.Statements), statement => statement.Contains($"{products.Id}__ix_2"));
         Assert.Equal([$"{products.Id}__ix_1: region"], (await IndexesAsync(products)).Select(Text));
     }
 }

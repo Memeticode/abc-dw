@@ -36,6 +36,12 @@ public static class SqlColumnRules
     /// </summary>
     public const long DefaultIdentityIncrement = 1;
 
+    /// <summary>
+    /// The longest <see cref="SqlColumn.Comment"/> a column can be given, in characters as
+    /// .NET counts them. Every engine can keep that much.
+    /// </summary>
+    public const int MaxCommentLength = 2000;
+
     /// <summary>Whether a column of the kind holds whole numbers, as an identity column must.</summary>
     public static bool HoldsWholeNumbers(SqlDataKind kind) =>
         kind is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64;
@@ -113,12 +119,14 @@ public static class SqlColumnRules
     /// not hold text, or is not from 1 to <see cref="LongestMaxLength"/>; a precision is given
     /// without a scale or a scale without a precision, either is given to a column that does
     /// not hold decimal numbers, the precision is not from 1 to <see cref="MaxPrecision"/>, or
-    /// the scale is not from 0 to the precision.
+    /// the scale is not from 0 to the precision; or a comment is empty, only spaces, longer than
+    /// <see cref="MaxCommentLength"/>, or holds a null character.
     /// </exception>
     public static void CheckColumn(SqlObjectName table, SqlColumn column)
     {
         var label = $"Column '{column.Name.Name}' of {Label(table)}";
         CheckIdentity(label, column);
+        CheckComment(label, column.Comment);
 
         if (column.MaxLength is { } maxLength)
         {
@@ -164,6 +172,35 @@ public static class SqlColumnRules
         {
             throw new ArgumentException(
                 $"{label} has a scale of {scale}. It must be from 0 to its precision, {precision}.");
+        }
+    }
+
+    /// <summary>Checks a column's comment.</summary>
+    /// <remarks>
+    /// A comment that says nothing is left out rather than kept: not every engine can tell an
+    /// empty one from none. No engine can keep a null character in it.
+    /// </remarks>
+    private static void CheckComment(string label, string? comment)
+    {
+        if (comment is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(comment))
+        {
+            throw new ArgumentException($"{label} has a comment that says nothing. Leave it out instead.");
+        }
+
+        if (comment.Length > MaxCommentLength)
+        {
+            throw new ArgumentException(
+                $"{label} has a comment of {comment.Length} characters. It can have at most {MaxCommentLength}.");
+        }
+
+        if (comment.Contains('\0'))
+        {
+            throw new ArgumentException($"{label} has a comment that holds a null character, which cannot be kept.");
         }
     }
 

@@ -10,14 +10,15 @@ namespace AbcDw.Server;
 /// <remarks>
 /// <list type="table">
 /// <item><term>GET /references</term><description>Lists the references.</description></item>
-/// <item><term>POST /references</term><description>Creates a reference. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /references</term><description>Creates a reference. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>GET /references/{id}</term><description>Reads a reference's columns, key, indexes, and foreign keys.</description></item>
-/// <item><term>DELETE /references/{id}</term><description>Drops a reference and its history. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>POST /references/{id}/columns</term><description>Adds, drops, and changes columns. <c>?preview=true</c> shows what that would do, and what it would cost the history.</description></item>
-/// <item><term>POST /references/{id}/indexes</term><description>Gives the reference an index, ordered by the columns given and unique or not. AbcDw names it. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>DELETE /references/{id}/indexes/{index}</term><description>Takes an index away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>POST /references/{id}/foreign-keys</term><description>Gives the reference a foreign key: columns of its own that refer to the key of another reference. AbcDw names it. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>DELETE /references/{id}/foreign-keys/{foreignKey}</term><description>Takes a foreign key away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>DELETE /references/{id}</term><description>Drops a reference, its history, and the history of its definition. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /references/{id}/columns</term><description>Adds, drops, and changes columns. <c>?preview=true</c> shows what that would do, and what it would cost the history. <c>comment</c> in the body says why.</description></item>
+/// <item><term>POST /references/{id}/indexes</term><description>Gives the reference an index, ordered by the columns given and unique or not. AbcDw names it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
+/// <item><term>DELETE /references/{id}/indexes/{index}</term><description>Takes an index away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
+/// <item><term>POST /references/{id}/foreign-keys</term><description>Gives the reference a foreign key: columns of its own that refer to the key of another reference. AbcDw names it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
+/// <item><term>DELETE /references/{id}/foreign-keys/{foreignKey}</term><description>Takes a foreign key away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
+/// <item><term>GET /references/{id}/definition-changes</term><description>Reads what was done to the reference's definition, the latest first, each with who did it, when, why, and the columns it had from then on.</description></item>
 /// <item><term>GET /references/{id}/rows</term><description>Reads a page of rows, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c>.</description></item>
 /// <item><term>POST /references/{id}/rows</term><description>Adds rows.</description></item>
 /// <item><term>PUT /references/{id}/rows</term><description>Adds rows, or changes the rows whose key is already there.</description></item>
@@ -57,6 +58,7 @@ internal static class ReferenceEndpoints
         references.MapPost("/{id}/rows/import", ImportRowsAsync);
         references.MapGet("/{id}/rows/history", GetRowHistoryAsync);
         references.MapGet("/{id}/changes", GetChangesAsync);
+        references.MapGet("/{id}/definition-changes", GetDefinitionChangesAsync);
     }
 
     // References
@@ -79,7 +81,7 @@ internal static class ReferenceEndpoints
         ReferenceDto request, bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
         var references = new ReferenceDataController(sql);
-        var context = ApiUser.Context(http);
+        var context = ApiUser.Context(http, request.Comment);
         var reference = request.ToReference();
         reference.Check();
 
@@ -111,7 +113,7 @@ internal static class ReferenceEndpoints
         CancellationToken cancellationToken)
     {
         var references = new ReferenceDataController(sql);
-        var context = ApiUser.Context(http);
+        var context = ApiUser.Context(http, request.Comment);
         if (await references.GetAsync(id, context, cancellationToken) is null)
         {
             return NoSuchReference(id);
@@ -154,7 +156,7 @@ internal static class ReferenceEndpoints
         CancellationToken cancellationToken)
     {
         var references = new ReferenceDataController(sql);
-        var context = ApiUser.Context(http);
+        var context = ApiUser.Context(http, request.Comment);
         if (await references.GetAsync(id, context, cancellationToken) is null)
         {
             return NoSuchReference(id);
@@ -176,12 +178,13 @@ internal static class ReferenceEndpoints
         string id,
         string index,
         bool? preview,
+        string? comment,
         HttpContext http,
         ISqlDbController sql,
         CancellationToken cancellationToken)
     {
         var references = new ReferenceDataController(sql);
-        var context = ApiUser.Context(http);
+        var context = ApiUser.Context(http, comment);
         if (await references.GetAsync(id, context, cancellationToken) is not { } reference)
         {
             return NoSuchReference(id);
@@ -214,7 +217,7 @@ internal static class ReferenceEndpoints
         CancellationToken cancellationToken)
     {
         var references = new ReferenceDataController(sql);
-        var context = ApiUser.Context(http);
+        var context = ApiUser.Context(http, request.Comment);
         if (await references.GetAsync(id, context, cancellationToken) is null)
         {
             return NoSuchReference(id);
@@ -239,12 +242,13 @@ internal static class ReferenceEndpoints
         string id,
         string foreignKey,
         bool? preview,
+        string? comment,
         HttpContext http,
         ISqlDbController sql,
         CancellationToken cancellationToken)
     {
         var references = new ReferenceDataController(sql);
-        var context = ApiUser.Context(http);
+        var context = ApiUser.Context(http, comment);
         if (await references.GetAsync(id, context, cancellationToken) is not { } reference)
         {
             return NoSuchReference(id);
@@ -469,6 +473,20 @@ internal static class ReferenceEndpoints
         var (limit, offset) = RowRequests.ReadPage(http.Request);
         var changes = await references.GetChangesAsync(id, limit, offset, newestFirst: true, context, cancellationToken);
         return Results.Ok(RowSetDto.From(changes));
+    }
+
+    private static async Task<IResult> GetDefinitionChangesAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var references = new ReferenceDataController(sql);
+        var context = ApiUser.Context(http);
+        if (await references.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchReference(id);
+        }
+
+        var changes = await references.GetDefinitionChangesAsync(id, context, cancellationToken);
+        return Results.Ok(changes.Select(ReferenceDefinitionChangeDto.From));
     }
 
     // Reading requests

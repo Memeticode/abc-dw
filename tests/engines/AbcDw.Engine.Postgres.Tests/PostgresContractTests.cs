@@ -100,3 +100,5 @@ public sealed class PostgresOntologyObjectTests(PostgresFixture postgres) : Onto
 public sealed class PostgresOntologyRevisionTests(PostgresFixture postgres) : OntologyRevisionContractTests(postgres);
 
 public sealed class PostgresOntologyDomainTests(PostgresFixture postgres) : OntologyDomainContractTests(postgres);
+
+public sealed class PostgresOntologySearchTests(PostgresFixture postgres) : OntologySearchContractTests(postgres);

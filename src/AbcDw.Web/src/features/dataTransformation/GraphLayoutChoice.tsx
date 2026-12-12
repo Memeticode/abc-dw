@@ -1,4 +1,4 @@
-import type { GraphLayout } from './DependencyGraph'
+import type { GraphLayout } from '../../components/layeredLayout'
 
 const layouts: { id: GraphLayout; label: string; title: string }[] = [
   { id: 'horizontal', label: 'Horizontal', title: 'What something reads stands to its left' },

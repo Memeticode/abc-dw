@@ -25,7 +25,7 @@ public sealed record AlterTableCommand(SqlObjectName Table) : ISqlCommand
     /// <summary>
     /// Columns to add, in order, after the table's existing columns. An added column always
     /// allows null, whatever its <see cref="SqlColumn.IsNullable"/> says, because the rows
-    /// already in the table have no value for it.
+    /// already in the table have no value for it. It is given the comment it has.
     /// </summary>
     public IReadOnlyList<SqlColumn> AddColumns { get; init; } = [];
 
@@ -33,8 +33,9 @@ public sealed record AlterTableCommand(SqlObjectName Table) : ISqlCommand
     public IReadOnlyList<SqlColumnName> DropColumns { get; init; } = [];
 
     /// <summary>
-    /// Columns to change: to rename, to give another kind or size, or to make allow null or
-    /// stop allowing it. A column keeps its place in the table and the values it holds.
+    /// Columns to change: to rename, to give another kind or size, to make allow null or stop
+    /// allowing it, or to give another comment or none. A column keeps its place in the table
+    /// and the values it holds.
     /// </summary>
     /// <remarks>
     /// <see cref="SqlColumnChangeRules"/> lists what can change. The command fails with

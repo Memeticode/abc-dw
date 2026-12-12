@@ -216,8 +216,9 @@ export function ReferenceIndexes({ reference }: { reference: Reference }) {
         <ConfirmChangeDialog
           title={`Add ${adding.isUnique ? 'a unique index' : 'an index'} on ${orderedBy(adding.columns)}`}
           confirmLabel="Add index"
+          whyIsKeptIn="the history of the definition"
           preview={() => previewAddIndex(reference.id, adding)}
-          apply={() => addIndex(reference.id, adding)}
+          apply={(_, why) => addIndex(reference.id, adding, why)}
           onClose={() => setAdding(null)}
           onDone={() => {
             setAdding(null)
@@ -246,8 +247,9 @@ export function ReferenceIndexes({ reference }: { reference: Reference }) {
           title={`Drop the index on ${orderedBy(dropping.columns)}`}
           confirmLabel="Drop index"
           danger
+          whyIsKeptIn="the history of the definition"
           preview={() => previewDropIndex(reference.id, dropping)}
-          apply={() => dropIndex(reference.id, dropping)}
+          apply={(_, why) => dropIndex(reference.id, dropping, why)}
           onClose={() => setDropping(null)}
           onDone={() => {
             setDropping(null)

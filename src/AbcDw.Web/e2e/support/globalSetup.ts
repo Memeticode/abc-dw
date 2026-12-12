@@ -1,0 +1,125 @@
+import { mkdirSync } from 'node:fs'
+import path from 'node:path'
+import {
+  containerLabel,
+  docker,
+  hostDir,
+  repoRoot,
+  run,
+  runDir,
+  sql,
+  startHost,
+  templateDatabase,
+  webRoot,
+  writeEnvironment,
+  wwwrootDir,
+  type Environment,
+} from './environment.ts'
+
+/** How long a container of an earlier run may be around before it counts as left behind. */
+const leftBehindAfterMs = 3 * 60 * 60 * 1000
+
+/**
+ * Makes what every test needs, once for a run: the host and the front end as they are in the
+ * working tree, a PostgreSQL container, and in it a database that is set up and holds
+ * nothing, which each test gets a copy of.
+ */
+export default async function globalSetup() {
+  mkdirSync(runDir, { recursive: true })
+
+  if (!process.env.ABCDW_E2E_SKIP_BUILD) {
+    // Built apart from the folders a host of one's own runs from and serves, so that neither is in the way of the other.
+    run('dotnet', ['build', path.join(repoRoot, 'src', 'AbcDw.Host'), '-o', hostDir, '--nologo', '-v', 'quiet'])
+    run(
+      process.execPath,
+      [path.join(webRoot, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '--outDir', wwwrootDir, '--emptyOutDir', '--logLevel', 'warn'],
+      webRoot,
+    )
+  }
+
+  removeContainersLeftBehind()
+
+  const password = 'e2e_only'
+  const container = `abcdw-e2e-${process.pid}`
+  startContainer(container, password)
+
+  // What it is mapped to on this machine, such as 127.0.0.1:50432.
+  const port = Number(docker('port', container, '5432/tcp').split('\n')[0].split(':').pop())
+  const environment: Environment = { container, port, password }
+  writeEnvironment(environment)
+  await untilItAnswers(environment)
+
+  // Set up through the host, as a deployment is.
+  sql(environment, `CREATE DATABASE "${templateDatabase}"`)
+  const host = await startHost(environment, templateDatabase)
+  try {
+    const answer = await fetch(`${host.url}/api/administration/database/setup`, { method: 'POST' })
+    if (!answer.ok) {
+      throw new Error(`Setting the database up was answered ${answer.status}: ${await answer.text()}`)
+    }
+  } finally {
+    // Its connections go with it, and a database can only be copied while nobody is connected to it.
+    await host.stop()
+  }
+}
+
+/**
+ * Starts the container, on a port of this machine that Docker picks. The machine keeps some
+ * ports to itself, and a container that was given one of those does not start, so it is
+ * tried a few times.
+ */
+function startContainer(container: string, password: string) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      docker(
+        'run', '-d', '--rm',
+        '--name', container,
+        '--label', containerLabel,
+        '-e', `POSTGRES_PASSWORD=${password}`,
+        '-p', '127.0.0.1::5432',
+        'postgres:17',
+      )
+      return
+    } catch (error) {
+      try {
+        docker('rm', '-f', container)
+      } catch {
+        // There was nothing to remove.
+      }
+
+      if (attempt === 3) throw error
+    }
+  }
+}
+
+/**
+ * PostgreSQL in a new container starts, sets itself up, stops, and starts again, so that it
+ * answers once does not mean it stays. It is asked until it has answered several times in a row.
+ */
+async function untilItAnswers(environment: Environment) {
+  let inARow = 0
+  for (let attempt = 0; attempt < 240 && inARow < 3; attempt++) {
+    try {
+      sql(environment, 'SELECT 1')
+      inARow++
+    } catch {
+      inARow = 0
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+
+  if (inARow < 3) {
+    throw new Error('PostgreSQL in the container did not answer within a minute.')
+  }
+}
+
+/** Removes the containers of runs that were cut short, which are those that have been around for hours. */
+function removeContainersLeftBehind() {
+  for (const id of docker('ps', '-aq', '--filter', `label=${containerLabel}`).split('\n').filter(Boolean)) {
+    const created = Date.parse(docker('inspect', '--format', '{{.Created}}', id))
+    if (Number.isFinite(created) && Date.now() - created > leftBehindAfterMs) {
+      docker('rm', '-f', id)
+    }
+  }
+}

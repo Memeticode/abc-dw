@@ -19,6 +19,12 @@ public sealed partial class PostgresSqlDbController
     protected override string RenameColumnSql(SqlObjectName table, SqlColumnName column, SqlColumnName to) =>
         $"ALTER TABLE {Quote(table)} RENAME COLUMN {Quote(column)} TO {Quote(to)}";
 
+    // Written as an escape string, whose backslashes are doubled, so that it reads the same
+    // whatever standard_conforming_strings is set to. A comment of null takes it away.
+    protected override string ColumnCommentSql(SqlObjectName table, SqlColumnName column, string? comment) =>
+        $"COMMENT ON COLUMN {Quote(table)}.{Quote(column)} IS " +
+        (comment is null ? "NULL" : $"E'{comment.Replace("\\", "\\\\").Replace("'", "''")}'");
+
     // PostgreSQL takes every alteration in one statement, and changes whether a column allows
     // null without being told its type again. It converts the values of a column to each of
     // the kinds a column can become without being told how.
@@ -130,6 +136,8 @@ public sealed partial class PostgresSqlDbController
         // What a type is told in brackets, such as varchar(20) or numeric(10, 2), is kept in
         // atttypmod, four above the number for text. For a numeric the precision is in its
         // upper half and the scale in the lowest eleven bits, as a signed number.
+        //
+        // A comment is read for a table's column only, as the column's other details are.
         return ReadAsync(
             """
             SELECT a.attname::text, t.typname::text, a.attnotnull,
@@ -140,7 +148,8 @@ public sealed partial class PostgresSqlDbController
                    CASE WHEN c.relkind IN ('r', 'p') AND t.typname = 'numeric' AND a.atttypmod >= 4
                         THEN ((a.atttypmod - 4) >> 16) & 65535 END,
                    CASE WHEN c.relkind IN ('r', 'p') AND t.typname = 'numeric' AND a.atttypmod >= 4
-                        THEN (((a.atttypmod - 4) & 2047) # 1024) - 1024 END
+                        THEN (((a.atttypmod - 4) & 2047) # 1024) - 1024 END,
+                   CASE WHEN c.relkind IN ('r', 'p') THEN col_description(c.oid, a.attnum) END
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -162,7 +171,8 @@ public sealed partial class PostgresSqlDbController
                 reader.IsDBNull(5) ? null : reader.GetInt64(5),
                 reader.IsDBNull(6) ? null : reader.GetInt32(6),
                 reader.IsDBNull(7) ? null : reader.GetInt32(7),
-                reader.IsDBNull(8) ? null : reader.GetInt32(8)),
+                reader.IsDBNull(8) ? null : reader.GetInt32(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name),

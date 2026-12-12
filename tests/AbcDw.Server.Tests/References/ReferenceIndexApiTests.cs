@@ -99,16 +99,19 @@ public sealed class ReferenceIndexApiTests(ApiFixture api) : ApiTests(api)
         var dropping = await ReadAsync(
             await Client.DeleteAsync($"/api/references/{id}/indexes/{id}__ix_1?preview=true"), HttpStatusCode.OK);
 
-        // The steps tell an index by its columns. Its name is in the SQL, where the database needs it.
+        // The steps tell an index by its columns. Its name is in the SQL, where the database needs
+        // it. The two steps after it record the change in the history of the reference's definition.
         Assert.True(adding["wouldSucceed"]!.GetValue<bool>());
         Assert.Equal(
             $"Create a unique index on table reference.{id}, ordered by label",
-            Assert.Single(adding["steps"]!.AsArray())!["description"]!.GetValue<string>());
+            adding["steps"]![0]!["description"]!.GetValue<string>());
+        Assert.Equal(3, adding["steps"]!.AsArray().Count);
         Assert.Contains($"{id}__ix_2", adding["steps"]![0]!["statements"]![0]!.GetValue<string>());
         Assert.True(dropping["wouldSucceed"]!.GetValue<bool>());
         Assert.Equal(
             $"Drop an index from table reference.{id} if it exists",
-            Assert.Single(dropping["steps"]!.AsArray())!["description"]!.GetValue<string>());
+            dropping["steps"]![0]!["description"]!.GetValue<string>());
+        Assert.Equal(3, dropping["steps"]!.AsArray().Count);
         Assert.Equal([$"{id}__ix_1: rank"], Indexes(await GetAsync($"/api/references/{id}")));
     }
 

@@ -1,31 +1,39 @@
-import { PlannedFeature } from '../../shell/PlannedFeature'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Outlet } from 'react-router'
+import { isNotSetUp } from '../../api/client'
+import { getOverview, ontologyKeys } from '../../api/ontology'
+import { Split } from '../../components/Split'
+import { DatabaseNotSetUp } from '../../shell/DatabaseNotSetUp'
+import { FeatureHeader } from '../../shell/FeatureHeader'
+import type { OntologyOutlet } from './ontologyOutlet'
+import { OntologyList } from './OntologyList'
 
-/** The Ontology feature: the business concepts of the warehouse, and the data that represents each. */
+/**
+ * The Ontology feature: the populations, the relations, and the rules on the left, with the
+ * way to the knowledge domains and to the graph, and on the right the one that is open, the
+ * form that defines one, or one of those two views. Until the database has the tables that
+ * hold the ontology, the page says so in their place.
+ */
 export function OntologyPage() {
+  // Here it only tells whether there is an ontology to show. The view that opens first reads the same answer.
+  const overview = useQuery({ queryKey: ontologyKeys.overview, queryFn: getOverview })
+  // Which knowledge domain the lists are narrowed to. It is kept here, since the page of the domains sets it as well.
+  const [domain, setDomain] = useState<string | null>(null)
+
   return (
-    <PlannedFeature
-      title="Ontology"
-      summary="The business concepts of the warehouse, defined in words and mapped to the data that represents them."
-      parts={[
-        {
-          title: 'Populations',
-          description:
-            'The things the business talks about, such as Sales Order, and the populations each one is a subset of.',
-        },
-        {
-          title: 'Relations',
-          description: 'How the members of one population relate to the members of another.',
-        },
-        {
-          title: 'Rules',
-          description: 'The statements that decide who is a member of a population, and that constrain a relation.',
-        },
-        {
-          title: 'Mappings',
-          description:
-            'Where each definition is found in the warehouse: the transformation and key columns of a population or a relation, and the view that lists what breaks a rule.',
-        },
-      ]}
-    />
+    <div className="feature">
+      <FeatureHeader
+        title="Ontology"
+        summary="The concepts of the business in words: the populations it talks about, the relations between them, and the rules that hold for them."
+      />
+      {isNotSetUp(overview.error) ? (
+        <DatabaseNotSetUp error={overview.error} />
+      ) : (
+        <Split list={<OntologyList domain={domain} onDomain={setDomain} />}>
+          <Outlet context={{ showDomain: setDomain } satisfies OntologyOutlet} />
+        </Split>
+      )}
+    </div>
   )
 }

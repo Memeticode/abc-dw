@@ -44,6 +44,9 @@ public sealed class OntologyController(ISqlDbController sql)
     /// </summary>
     private const int MostNamed = 10;
 
+    /// <summary>Whether this controller has seen that the database has the tables of the ontology.</summary>
+    private bool _hasTables;
+
     // Reading what is registered
 
     /// <summary>
@@ -66,7 +69,7 @@ public sealed class OntologyController(ISqlDbController sql)
             throw new ArgumentException($"'{asked}' is not a kind of object of the ontology.");
         }
 
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         SqlFilter[] which =
         [
             .. kind is { } only ? OntologyRegistry.OfKind(only) : [],
@@ -100,7 +103,7 @@ public sealed class OntologyController(ISqlDbController sql)
         string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         CheckId(id);
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         return (await ReadSteadyAsync(() => ReadStateAsync(id, context, cancellationToken), context, cancellationToken)).Read;
     }
 
@@ -116,7 +119,7 @@ public sealed class OntologyController(ISqlDbController sql)
         string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         CheckId(id);
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         var rows = await ReadAllAsync(
             OntologyRegistry.Revisions,
             OntologyRegistry.OfObject(id),
@@ -127,6 +130,43 @@ public sealed class OntologyController(ISqlDbController sql)
     }
 
     /// <summary>
+    /// Reads what was done to the rules about one population or relation, the latest first:
+    /// each time a rule about it was registered, changed, removed, or registered again. The
+    /// rules of an object are no part of its definition, so its own entries say nothing of
+    /// them. These are the entries of the rules themselves, of every rule that was ever about
+    /// it, also of the ones that were removed since.
+    /// </summary>
+    /// <param name="subjectId">The ID of the population or the relation.</param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>
+    /// The entries, in the order the changes were made in, the latest first. An entry is among
+    /// them when the definition it holds is of a rule about the object. So of a rule that was
+    /// removed and then registered again about something else, the entries up to its removal
+    /// are, and the ones after it are not. None when no rule was ever about the object.
+    /// </returns>
+    /// <exception cref="ArgumentException">The ID is not written as one of an object of the ontology.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The tables that hold the ontology do not exist.</exception>
+    public async Task<IReadOnlyList<OntologyRevision>> ListRuleRevisionsAsync(
+        string subjectId, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        CheckId(subjectId);
+        await RequireTablesAsync(context, cancellationToken);
+        var rows = await ReadAllAsync(
+            OntologyRegistry.Revisions,
+            OntologyRegistry.OfRulesAbout(subjectId),
+            OntologyRegistry.LatestChangeFirst,
+            context,
+            cancellationToken);
+
+        // The filter finds by text, so each entry is read before it is believed.
+        return rows
+            .Select(OntologyRegistry.ToRevision)
+            .Where(entry => entry.Definition is OntologyRuleDefinition rule && rule.Subject == subjectId)
+            .ToArray();
+    }
+
+    /// <summary>
     /// Reads what the definitions of the objects that are there say of each other, as a graph.
     /// It is what was registered at one moment: a change that is made while it is read is
     /// either in it whole or not at all.
@@ -134,8 +174,69 @@ public sealed class OntologyController(ISqlDbController sql)
     /// <exception cref="DatabaseNotSetUpException">The tables that hold the ontology do not exist.</exception>
     public async Task<OntologyGraph> GetGraphAsync(SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         return (await ReadSteadyAsync(() => ReadGraphAsync(context, cancellationToken), context, cancellationToken)).Read;
+    }
+
+    /// <summary>
+    /// Finds objects by words and by what they are, as <see cref="OntologySearch"/> describes:
+    /// by words in their IDs, their names, the statements of rules, their tags, their knowledge
+    /// domains, and their documentation, and by their kind, a knowledge domain, and a tag.
+    /// </summary>
+    /// <param name="query">
+    /// What to look for. Without words it lists what its filters let through, in order of the IDs.
+    /// </param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>What was found, the plainest finds first.</returns>
+    /// <exception cref="ArgumentException">
+    /// The query breaks a rule that <see cref="OntologySearchQuery.Check"/> checks.
+    /// </exception>
+    /// <exception cref="DatabaseNotSetUpException">The tables that hold the ontology do not exist.</exception>
+    public async Task<IReadOnlyList<OntologySearchResult>> SearchAsync(
+        OntologySearchQuery query, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        query.Check();
+        await RequireTablesAsync(context, cancellationToken);
+
+        // The documentation is read only when there are words to look for in it.
+        var withTexts = query.Words.Count > 0;
+        var (_, read) = await ReadSteadyAsync(
+            async () => (
+                Objects: await RegistryRow.ReadAllAsync(
+                    sql,
+                    OntologyRegistry.Objects,
+                    withTexts ? [] : OntologyRegistry.ListedColumns,
+                    query.IncludeRemoved ? [] : OntologyRegistry.NotRemoved,
+                    [],
+                    context,
+                    cancellationToken),
+                Rules: await ReadAllAsync(OntologyRegistry.Rules, [], [], context, cancellationToken),
+                Filed: await ReadAllAsync(OntologyRegistry.ObjectDomains, [], [], context, cancellationToken),
+                Tags: await ReadAllAsync(OntologyRegistry.ObjectTags, [], [], context, cancellationToken),
+                Domains: await ReadAllAsync(OntologyRegistry.Domains, [], [], context, cancellationToken)),
+            context,
+            cancellationToken);
+
+        var rules = read.Rules.ToDictionary(OntologyRegistry.IdOf, StringComparer.Ordinal);
+        var filed = read.Filed.ToLookup(OntologyRegistry.ObjectOf, OntologyRegistry.DomainOf, StringComparer.Ordinal);
+        var tags = read.Tags.ToLookup(OntologyRegistry.ObjectOf, OntologyRegistry.TagOf, StringComparer.Ordinal);
+        var names = read.Domains.ToDictionary(OntologyRegistry.IdOf, OntologyRegistry.NameOf, StringComparer.Ordinal);
+        return OntologySearch.Find(
+            read.Objects.Select(row =>
+            {
+                var id = OntologyRegistry.IdOf(row);
+                var domains = InOrder(filed[id]);
+                var rule = rules.GetValueOrDefault(id);
+                return new OntologySearchEntry(
+                    OntologyRegistry.ToSummary(row, domains, InOrder(tags[id])),
+                    rule is null ? null : OntologyRegistry.SubjectOf(rule),
+                    rule is null ? null : OntologyRegistry.StatementOf(rule),
+                    withTexts ? OntologyRegistry.DocumentationOf(row) : null,
+                    domains.Select(domain => names.GetValueOrDefault(domain, domain)).ToArray());
+            }),
+            query);
     }
 
     /// <summary>
@@ -146,7 +247,7 @@ public sealed class OntologyController(ISqlDbController sql)
     /// <exception cref="DatabaseNotSetUpException">The tables that hold the ontology do not exist.</exception>
     public async Task<long> GetChangeNumberAsync(SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         return await ReadChangeNumberAsync(context, cancellationToken);
     }
 
@@ -184,7 +285,7 @@ public sealed class OntologyController(ISqlDbController sql)
     {
         ArgumentNullException.ThrowIfNull(definition);
         definition.Check();
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         var registered = definition.AsRegistered();
         var id = registered.Id;
 
@@ -289,7 +390,7 @@ public sealed class OntologyController(ISqlDbController sql)
     {
         ArgumentNullException.ThrowIfNull(definition);
         definition.Check();
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         var changed = definition.AsRegistered();
         var id = changed.Id;
 
@@ -371,7 +472,7 @@ public sealed class OntologyController(ISqlDbController sql)
         string id, int? fromRevision = null, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         CheckId(id);
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         var (changes, read) = await ReadSteadyAsync(
             async () => (
                 State: await ReadStateAsync(id, context, cancellationToken),
@@ -387,7 +488,7 @@ public sealed class OntologyController(ISqlDbController sql)
         {
             throw new InvalidOperationException(
                 $"{definition.Kind} '{id}' cannot be removed because " +
-                Listed(dependents.Select(edge => Describe(edge, id)).ToArray()) +
+                Listed(dependents.Select(edge => edge.DescribeFor(id)).ToArray()) +
                 $". {(dependents.Count == 1 ? "That has" : "Those have")} to be removed or changed first.");
         }
 
@@ -409,7 +510,7 @@ public sealed class OntologyController(ISqlDbController sql)
     public async Task<IReadOnlyList<OntologyDomainState>> ListDomainsAsync(
         SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         var rows = await ReadAllAsync(OntologyRegistry.Domains, [], [], context, cancellationToken);
         return rows.Select(OntologyRegistry.ToDomain).OrderBy(domain => domain.Domain.Id, StringComparer.Ordinal).ToArray();
     }
@@ -421,7 +522,7 @@ public sealed class OntologyController(ISqlDbController sql)
         string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         OntologyDomain.CheckId(id);
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         return await ReadDomainAsync(id, context, cancellationToken);
     }
 
@@ -505,7 +606,7 @@ public sealed class OntologyController(ISqlDbController sql)
         string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         OntologyDomain.CheckId(id);
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         var (changes, read) = await ReadSteadyAsync(
             async () => (
                 Domain: await ReadDomainAsync(id, context, cancellationToken),
@@ -531,7 +632,21 @@ public sealed class OntologyController(ISqlDbController sql)
             [OntologyRegistry.Advance(changes, DateTimeOffset.UtcNow, context), OntologyRegistry.DeleteDomain(id)]);
     }
 
-    // What every change goes through
+    // What everything goes through
+
+    /// <summary>
+    /// Checks that the database has the tables of the ontology, which setting it up creates.
+    /// Once they were seen they are not looked for again: they do not go while this is used.
+    /// </summary>
+    /// <exception cref="DatabaseNotSetUpException">One of the tables is missing.</exception>
+    private async Task RequireTablesAsync(SqlContext? context, CancellationToken cancellationToken)
+    {
+        if (!_hasTables)
+        {
+            await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+            _hasTables = true;
+        }
+    }
 
     /// <summary>
     /// Runs a batch that changes the ontology, and says in words of the ontology when it was
@@ -763,7 +878,7 @@ public sealed class OntologyController(ISqlDbController sql)
     {
         ArgumentNullException.ThrowIfNull(domain);
         domain.Check();
-        await OntologyRegistry.RequireAsync(sql, context, cancellationToken);
+        await RequireTablesAsync(context, cancellationToken);
         return new OntologyDomain
         {
             Id = domain.Id,
@@ -883,17 +998,6 @@ public sealed class OntologyController(ISqlDbController sql)
                 "Read it again and make the change to what it says now.");
         }
     }
-
-    /// <summary>What another definition says of an object, in words, for the reason an object cannot be removed.</summary>
-    private static string Describe(OntologyEdge edge, string id) => edge.Kind switch
-    {
-        OntologyEdgeKind.Subset => $"population '{edge.From}' is a subset of it",
-        OntologyEdgeKind.Relation when edge.From == id && edge.To == id => $"relation '{edge.DefinedBy}' runs from it to itself",
-        OntologyEdgeKind.Relation when edge.From == id => $"relation '{edge.DefinedBy}' runs from it",
-        OntologyEdgeKind.Relation => $"relation '{edge.DefinedBy}' runs to it",
-        OntologyEdgeKind.RuleSubject => $"rule '{edge.From}' is about it",
-        _ => $"rule '{edge.From}' refers to it",
-    };
 
     /// <summary>
     /// Some things in a row for a message: the first ones by what they are, and the rest as how

@@ -1,0 +1,132 @@
+import { execFileSync, spawn } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// What the browser tests run against: a PostgreSQL container that lasts as long as the run,
+// and a host for each database, started from the build the run made.
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+
+/** The folder of the web project, which the tests are part of. */
+export const webRoot = path.resolve(here, '..', '..')
+
+/** The folder of the repository. */
+export const repoRoot = path.resolve(webRoot, '..', '..')
+
+/**
+ * Where a run keeps what it builds: the host, the front end, and what it knows of its
+ * container. A host is started here, so the wwwroot folder here is the one it serves.
+ */
+export const runDir = path.join(webRoot, 'e2e', '.run')
+
+/** The host as the run built it. */
+export const hostDir = path.join(runDir, 'host')
+
+/** The front end as the run built it. */
+export const wwwrootDir = path.join(runDir, 'wwwroot')
+
+const stateFile = path.join(runDir, 'environment.json')
+
+/** The label every container of the tests has, by which one that was left behind is found. */
+export const containerLabel = 'abcdw.e2e'
+
+/** The database every test's database is a copy of: one that is set up and holds nothing. */
+export const templateDatabase = 'abcdw_template'
+
+/** The container of a run: how it is called, and how its PostgreSQL is reached from this machine. */
+export interface Environment {
+  container: string
+  port: number
+  password: string
+}
+
+export function writeEnvironment(environment: Environment) {
+  writeFileSync(stateFile, JSON.stringify(environment))
+}
+
+export function readEnvironment(): Environment {
+  return JSON.parse(readFileSync(stateFile, 'utf8')) as Environment
+}
+
+/** Runs a program and answers with what it wrote. What it wrote as errors is part of the failure when it fails. */
+export function run(program: string, args: string[], cwd?: string): string {
+  return execFileSync(program, args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 64 * 1024 * 1024,
+  })
+}
+
+export const docker = (...args: string[]) => run('docker', args).trim()
+
+/** Runs one statement in a database of the container, as its superuser. */
+export function sql(environment: Environment, statement: string, database = 'postgres') {
+  return docker('exec', environment.container, 'psql', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1', '-qAt', '-c', statement)
+}
+
+/** A host that is running over one database. */
+export interface Host {
+  /** Where it answers, such as http://127.0.0.1:50123. */
+  url: string
+  /** Stops it, and answers once it has gone. */
+  stop: () => Promise<void>
+}
+
+/**
+ * Starts the host over a database of the container, on a port of its own that the machine
+ * picks, and answers once it listens. It serves the front end the run built.
+ */
+export function startHost(environment: Environment, database: string): Promise<Host> {
+  const child = spawn('dotnet', [path.join(hostDir, 'AbcDw.Host.dll')], {
+    cwd: runDir,
+    env: {
+      ...process.env,
+      AbcDw__Engine: 'Postgres',
+      ConnectionStrings__AbcDw:
+        `Host=127.0.0.1;Port=${environment.port};Database=${database};Username=postgres;Password=${environment.password}`,
+      ASPNETCORE_URLS: 'http://127.0.0.1:0',
+      ASPNETCORE_ENVIRONMENT: 'Production',
+      DOTNET_ENVIRONMENT: 'Production',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+
+  const stop = () =>
+    new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolve()
+        return
+      }
+
+      child.once('exit', () => resolve())
+      child.kill()
+    })
+
+  return new Promise<Host>((resolve, reject) => {
+    let written = ''
+    let settled = false
+    const fail = (reason: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      void stop().then(() => reject(new Error(`${reason}\n${written}`)))
+    }
+    const timer = setTimeout(() => fail('The host did not start listening within 60 seconds.'), 60_000)
+
+    const read = (chunk: Buffer) => {
+      written += chunk.toString()
+      const listening = /Now listening on: (http:\/\/\S+)/.exec(written)
+      if (listening && !settled) {
+        settled = true
+        clearTimeout(timer)
+        resolve({ url: listening[1], stop })
+      }
+    }
+    child.stdout.on('data', read)
+    child.stderr.on('data', read)
+    child.once('error', (error) => fail(`The host could not be started: ${error.message}`))
+    child.once('exit', (code) => fail(`The host stopped as it started, with exit code ${code}.`))
+  })
+}

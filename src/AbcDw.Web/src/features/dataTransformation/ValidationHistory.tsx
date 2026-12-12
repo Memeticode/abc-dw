@@ -11,10 +11,10 @@ import {
   type ValidationListItem,
 } from '../../api/validations'
 import { ErrorNote, Loading } from '../../components/Feedback'
+import { diffText } from '../../components/textDiff'
 import { listed } from './changeText'
 import { validationPathOf } from './paths'
 import { when } from './runText'
-import { diffSql } from './sqlDiff'
 import { LevelBadge, SeverityBadge } from './ValidationBadges'
 
 /** When something was last done to a validation: when it was removed, or else when it was last changed. */
@@ -223,7 +223,7 @@ function WhatChanged({ change, before }: { change: ValidationChange; before: Val
   const [comparing, setComparing] = useState(true)
   const sqlChanged = change.sql !== before.sql
   const parts = useMemo(
-    () => (sqlChanged && comparing ? diffSql(before.sql, change.sql) : null),
+    () => (sqlChanged && comparing ? diffText(before.sql, change.sql) : null),
     [sqlChanged, comparing, before.sql, change.sql],
   )
   const fields = [

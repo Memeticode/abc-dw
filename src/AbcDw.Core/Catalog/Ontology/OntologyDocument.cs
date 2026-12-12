@@ -71,6 +71,13 @@ public static class OntologyDocument
         return Encoding.UTF8.GetString(text.ToArray());
     }
 
+    /// <summary>
+    /// How a document says what a rule is about, as <see cref="Write"/> writes it: for finding
+    /// the documents of the rules about one object among many. Nothing else in a document
+    /// reads like it, since a quotation mark inside a text is written with a backslash before it.
+    /// </summary>
+    internal static string SubjectAsWritten(string subject) => $"\"subject\": \"{subject}\"";
+
     /// <summary>Reads the definition a document holds.</summary>
     /// <exception cref="FormatException">
     /// The text is not a document of a definition, and the message says what is wrong with it.

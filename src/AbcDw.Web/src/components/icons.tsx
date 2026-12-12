@@ -165,3 +165,9 @@ export const ChevronRightIcon = () => (
     <path d="m6 3 5 5-5 5" />
   </Icon>
 )
+
+export const FolderIcon = () => (
+  <Icon>
+    <path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.5 1.75H13a1 1 0 0 1 1 1v6.25a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
+  </Icon>
+)

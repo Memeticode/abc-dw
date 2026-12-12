@@ -13,8 +13,8 @@ import {
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { TrashIcon } from '../../components/icons'
-import { ChangesTab } from './ChangesTab'
 import { DefinitionTab } from './DefinitionTab'
+import { HistoryTab } from './HistoryTab'
 import { RowsTab } from './RowsTab'
 
 // The definition comes first and is what the view opens on: it says what the rows are made of.
@@ -96,7 +96,7 @@ function Loaded({ reference }: { reference: Reference }) {
 
       {tab === 'definition' && <DefinitionTab key={shape} reference={reference} />}
       {tab === 'rows' && <RowsTab key={shape} reference={reference} />}
-      {tab === 'history' && <ChangesTab key={shape} reference={reference} />}
+      {tab === 'history' && <HistoryTab key={shape} reference={reference} />}
 
       {dropping && (
         <ConfirmChangeDialog
@@ -114,7 +114,7 @@ function Loaded({ reference }: { reference: Reference }) {
         >
           <p>
             This removes the reference together with every one of its rows and its whole history of
-            changes. It cannot be undone.
+            changes, to its rows and to its definition. It cannot be undone.
           </p>
         </ConfirmChangeDialog>
       )}

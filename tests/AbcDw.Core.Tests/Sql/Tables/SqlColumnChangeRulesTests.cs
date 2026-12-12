@@ -383,4 +383,48 @@ public sealed class SqlColumnChangeRulesTests
         Assert.Throws<ArgumentException>(() => Check("sku", As("sku", maxLength: SqlColumnRules.MaxIndexedLength + 1)));
         Assert.Throws<ArgumentException>(() => Check("label", As("label", maxLength: 500)));
     }
+
+    // Comments
+
+    [Theory]
+    [InlineData("sku")]
+    [InlineData("label")]
+    [InlineData("supplier")]
+    [InlineData("serial")]
+    public void CommentCanChangeOnAColumnThatCouldChangeNothingElse(string column)
+    {
+        var to = Same(column);
+        var commented = new SqlColumn
+        {
+            Name = to.Name,
+            DataKind = to.DataKind,
+            IsNullable = to.IsNullable,
+            IsIdentity = to.IsIdentity,
+            MaxLength = to.MaxLength,
+            Precision = to.Precision,
+            Scale = to.Scale,
+            Comment = "What it is for",
+        };
+
+        Check(column, commented, readers: [View]);
+        Assert.False(SqlColumnChangeRules.ChangesKindOrSize(Column(column), commented));
+    }
+
+    [Fact]
+    public void ChangeIsDescribedWithTheCommentTheColumnIsToHaveCutShortWhenItIsLong()
+    {
+        SqlColumn Commented(string comment) => new() { Name = new("label"), DataKind = SqlDataKind.String, Comment = comment };
+        string Describe(string comment) => SqlCommandDescriptions.Describe(new AlterTableCommand(Products)
+        {
+            ChangeColumns = [new SqlColumnChange(new("label"), Commented(comment))],
+        });
+
+        Assert.Equal(
+            "Alter table warehouse.products: change label to String, with the comment \"What the shelf says\"",
+            Describe("What the shelf says"));
+        Assert.EndsWith($", with the comment \"{new string('x', 57)}...\"", Describe(new string('x', 61)));
+
+        // A character that takes two is not cut in half.
+        Assert.EndsWith($", with the comment \"{new string('x', 56)}...\"", Describe(new string('x', 56) + "😀😀😀"));
+    }
 }

@@ -1,6 +1,7 @@
-// What changed between two pieces of SQL, as the parts that went, came, and stayed.
+// What changed between two texts, as the parts that went, came, and stayed. It serves SQL,
+// and the statements and the documentation of the ontology alike.
 
-/** A run of text of the SQL, and whether it is in both, only in the earlier, or only in the later. */
+/** A run of the text, and whether it is in both, only in the earlier, or only in the later. */
 export interface DiffPart {
   kind: 'same' | 'removed' | 'added'
   text: string
@@ -9,18 +10,18 @@ export interface DiffPart {
 /** Above this many pairs of pieces, words are too many to compare, and whole lines are compared. */
 const mostPairs = 4_000_000
 
-/** The words of the SQL with the blanks between them as pieces of their own, so that put together they are the SQL. */
-const words = (sql: string) => sql.split(/(\s+)/).filter((piece) => piece !== '')
+/** The words of a text with the blanks between them as pieces of their own, so that put together they are the text. */
+const words = (text: string) => text.split(/(\s+)/).filter((piece) => piece !== '')
 
-/** The lines of the SQL, each with its line break. */
-const lines = (sql: string) => sql.split(/(?<=\n)/).filter((piece) => piece !== '')
+/** The lines of a text, each with its line break. */
+const lines = (text: string) => text.split(/(?<=\n)/).filter((piece) => piece !== '')
 
 /**
- * Compares two pieces of SQL word by word and answers with the later one, in order, with what
- * the earlier one had in its place put before each change. Blanks count: SQL that was only
+ * Compares two texts word by word and answers with the later one, in order, with what the
+ * earlier one had in its place put before each change. Blanks count: a text that was only
  * laid out differently shows as changed where the layout is.
  */
-export function diffSql(before: string, after: string): DiffPart[] {
+export function diffText(before: string, after: string): DiffPart[] {
   let a = words(before)
   let b = words(after)
   if (a.length * b.length > mostPairs) {

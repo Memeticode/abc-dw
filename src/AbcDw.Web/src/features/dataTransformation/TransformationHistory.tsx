@@ -13,9 +13,9 @@ import {
 } from '../../api/transformations'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { Section } from '../../components/Section'
+import { diffText } from '../../components/textDiff'
 import { listed } from './changeText'
 import { when } from './runText'
-import { diffSql } from './sqlDiff'
 import { ValidationHistory } from './ValidationHistory'
 
 /**
@@ -195,7 +195,7 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
   const sqlBefore = revision !== null && revisionBefore !== null ? revisionBefore.sql : null
   const sqlChanged = revision !== null && sqlBefore !== null && sqlBefore !== revision.sql
   const parts = useMemo(
-    () => (comparing && revision !== null && sqlBefore !== null && sqlBefore !== revision.sql ? diffSql(sqlBefore, revision.sql) : null),
+    () => (comparing && revision !== null && sqlBefore !== null && sqlBefore !== revision.sql ? diffText(sqlBefore, revision.sql) : null),
     [comparing, revision, sqlBefore],
   )
 

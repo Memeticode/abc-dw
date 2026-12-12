@@ -18,6 +18,13 @@ namespace AbcDw;
 /// <see cref="SqlContext"/> given with such a command is what the audit table records as who
 /// made the change and why.
 /// </para>
+/// <para>
+/// Each change to the definition of a reference, from its creation on, is recorded with who
+/// made it, when, and why, as <see cref="GetDefinitionChangesAsync"/> reads it. The entry is
+/// part of the change's batch, so a change is never made without it, nor recorded without
+/// being made. Recording needs the tables of the reference registry, which setting the
+/// database up creates: until then a reference cannot be created, changed, or dropped.
+/// </para>
 /// </remarks>
 public sealed class ReferenceDataController(ISqlDbController sql)
 {
@@ -44,6 +51,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     {
         reference.Check();
         await AbcDwDatabase.RequireSchemaAsync(sql, ReferenceData.Schema, context, cancellationToken);
+        await ReferenceDataRegistry.RequireAsync(sql, context, cancellationToken);
 
         var table = new SqlTable
         {
@@ -51,6 +59,26 @@ public sealed class ReferenceDataController(ISqlDbController sql)
             Columns = reference.Columns,
             KeyColumns = reference.KeyColumns,
         };
+
+        // Entries that are there already are of a reference of the same ID that was dropped by
+        // other means than AbcDw's. They are not this one's, which begins with being created.
+        var leftover = await ReadSequencesAsync(reference.Id, context, cancellationToken);
+        var created = new ReferenceDataChange(
+            reference.Id,
+            1,
+            ReferenceDataChangeKind.Created,
+            null,
+            ReferenceDataChangeColumn.AllOf(
+                new ReferenceData
+                {
+                    Id = reference.Id,
+                    Columns = SqlColumnRules.Sized(table, _ => null),
+                    KeyColumns = reference.KeyColumns,
+                },
+                _ => null),
+            DateTimeOffset.UtcNow,
+            context?.User,
+            context?.Comment);
         var audit = new SqlTable
         {
             Name = reference.AuditTable,
@@ -76,6 +104,8 @@ public sealed class ReferenceDataController(ISqlDbController sql)
             new CreateTableCommand(table),
             new CreateTableCommand(audit),
             .. Triggers(reference),
+            .. leftover.Count > 0 ? ReferenceDataRegistry.Delete(reference.Id) : [],
+            .. ReferenceDataRegistry.Record(created),
         ]);
     }
 
@@ -88,9 +118,9 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// <param name="addColumns">Columns to add, in order, after the existing ones. An added column always allows null.</param>
     /// <param name="dropColumns">Columns to drop. A key column cannot be dropped.</param>
     /// <param name="changeColumns">
-    /// Columns to rename, to give another kind or size, or to make allow null or stop allowing
-    /// it, as <see cref="SqlColumnChange"/> describes. A key column can only be renamed or,
-    /// when it holds text, given a larger max length.
+    /// Columns to rename, to give another kind or size, to make allow null or stop allowing
+    /// it, or to give another comment, as <see cref="SqlColumnChange"/> describes. A key column
+    /// can only be renamed, given another comment, or, when it holds text, given a larger max length.
     /// </param>
     /// <param name="loseHistory">
     /// What to do when the rows of the reference allow a change but its history does not,
@@ -117,7 +147,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// <remarks>
     /// The audit table's copy of a column always allows null, so making a column stop allowing
     /// null never costs any history. <see cref="GetHistoryLossAsync"/> tells what a change
-    /// would cost before it is made.
+    /// would cost before it is made. A change that leaves every column as it was is not recorded.
     /// </remarks>
     public async Task AlterAsync(
         string id,
@@ -169,6 +199,21 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         };
         changed.Check();
 
+        // Each column with the name it had before: none for one that is added, which can take
+        // the name of one that is dropped.
+        var addedNames = addColumns.Select(column => column.Name).ToHashSet();
+        var renamedFrom = changeColumns
+            .GroupBy(change => change.To.Name)
+            .ToDictionary(group => group.Key, group => group.First().Column);
+        var before = ReferenceDataChangeColumn.AllOf(current, name => name);
+        var after = ReferenceDataChangeColumn.AllOf(
+            changed,
+            name => addedNames.Contains(name) ? null : renamedFrom.GetValueOrDefault(name, name),
+            addedNames);
+        var entries = addColumns.Count > 0 || dropColumns.Count > 0 || !ReferenceDataChange.SameColumns(before, after)
+            ? await RecordAsync(current, ReferenceDataChangeKind.ColumnsChanged, null, after, context, cancellationToken)
+            : [];
+
         // What the history holds that the changed columns could not. It is cleared only when
         // the caller has said that history may be lost, and only where there is any to clear,
         // so the plan says that values are cleared exactly when they are.
@@ -213,6 +258,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
             commands.AddRange(Triggers(changed));
         }
 
+        commands.AddRange(entries);
         return new BatchCommand(commands);
     }
 
@@ -399,7 +445,17 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 "Drop that one first to have another in its place.");
         }
 
-        return new BatchCommand([new CreateIndexCommand(reference.Table, index)]);
+        return new BatchCommand(
+        [
+            new CreateIndexCommand(reference.Table, index),
+            .. await RecordAsync(
+                reference,
+                ReferenceDataChangeKind.IndexAdded,
+                ReferenceDataChange.Describe(index),
+                ReferenceDataChangeColumn.AllOf(reference, name => name),
+                context,
+                cancellationToken),
+        ]);
     }
 
     /// <summary>
@@ -444,12 +500,20 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     {
         var reference = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
-        if (reference.Indexes.All(existing => existing.Name != index))
-        {
-            throw new InvalidOperationException($"Reference '{id}' has no index named '{index}'.");
-        }
+        var dropped = reference.Indexes.FirstOrDefault(existing => existing.Name == index)
+            ?? throw new InvalidOperationException($"Reference '{id}' has no index named '{index}'.");
 
-        return new BatchCommand([new DropIndexCommand(reference.Table, index)]);
+        return new BatchCommand(
+        [
+            new DropIndexCommand(reference.Table, index),
+            .. await RecordAsync(
+                reference,
+                ReferenceDataChangeKind.IndexDropped,
+                ReferenceDataChange.Describe(dropped),
+                ReferenceDataChangeColumn.AllOf(reference, name => name),
+                context,
+                cancellationToken),
+        ]);
     }
 
     // Foreign keys
@@ -618,7 +682,17 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 $"{string.Join(", ", foreignKey.Columns.Select(column => column.Name))} to reference '{referencedId}'.");
         }
 
-        return new BatchCommand([new CreateForeignKeyCommand(reference.Table, foreignKey)]);
+        return new BatchCommand(
+        [
+            new CreateForeignKeyCommand(reference.Table, foreignKey),
+            .. await RecordAsync(
+                reference,
+                ReferenceDataChangeKind.ForeignKeyAdded,
+                ReferenceDataChange.Describe(foreignKey),
+                ReferenceDataChangeColumn.AllOf(reference, name => name),
+                context,
+                cancellationToken),
+        ]);
     }
 
     /// <summary>
@@ -701,17 +775,26 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     {
         var reference = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
-        if (reference.ForeignKeys.All(existing => existing.Name != foreignKey))
-        {
-            throw new InvalidOperationException($"Reference '{id}' has no foreign key named '{foreignKey}'.");
-        }
+        var dropped = reference.ForeignKeys.FirstOrDefault(existing => existing.Name == foreignKey)
+            ?? throw new InvalidOperationException($"Reference '{id}' has no foreign key named '{foreignKey}'.");
 
-        return new BatchCommand([new DropForeignKeyCommand(reference.Table, foreignKey)]);
+        return new BatchCommand(
+        [
+            new DropForeignKeyCommand(reference.Table, foreignKey),
+            .. await RecordAsync(
+                reference,
+                ReferenceDataChangeKind.ForeignKeyDropped,
+                ReferenceDataChange.Describe(dropped),
+                ReferenceDataChangeColumn.AllOf(reference, name => name),
+                context,
+                cancellationToken),
+        ]);
     }
 
     /// <summary>
     /// Drops the reference's table and its audit table, with everything they hold, its own
-    /// foreign keys included. Does nothing when the reference does not exist.
+    /// foreign keys included, and the record of its definition. Does nothing when the
+    /// reference does not exist.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// A view, such as the input of a transformation, reads the reference's table or its audit
@@ -726,6 +809,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ReferenceData.CheckId(id);
+        await ReferenceDataRegistry.RequireAsync(sql, context, cancellationToken);
 
         // Not every engine stops a table from being dropped while a view reads it.
         var readers = new List<SqlObjectName>();
@@ -766,6 +850,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
             // Dropping the table drops its triggers.
             new DropObjectCommand(ReferenceData.TableOf(id), SqlObjectKind.Table),
             new DropObjectCommand(ReferenceData.AuditTableOf(id), SqlObjectKind.Table),
+            .. ReferenceDataRegistry.Delete(id),
         ]);
     }
 
@@ -799,6 +884,99 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                     .ThenBy(foreignKey => foreignKey.Name, StringComparer.Ordinal)
                     .ToArray(),
             };
+    }
+
+    /// <summary>
+    /// Reads what was done to the definition of a reference, the latest first: an entry for
+    /// its creation, and for each time columns were added, dropped, or changed, or an index or
+    /// a foreign key was added or dropped. Empty when there is no such reference.
+    /// </summary>
+    /// <remarks>
+    /// A reference that was created before its definition was kept, and has not been changed
+    /// since, has one entry that is not recorded: what it is now, as
+    /// <see cref="ReferenceDataChange.Unrecorded"/> describes. Its first change records that
+    /// entry before its own.
+    /// </remarks>
+    /// <exception cref="DatabaseNotSetUpException">The tables of the reference registry are missing.</exception>
+    public async Task<IReadOnlyList<ReferenceDataChange>> GetDefinitionChangesAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ReferenceData.CheckId(id);
+        await ReferenceDataRegistry.RequireAsync(sql, context, cancellationToken);
+        var rows = await RegistryRow.ReadAllAsync(
+            sql,
+            ReferenceDataRegistry.Changes,
+            ReferenceDataRegistry.OfReference(id),
+            ReferenceDataRegistry.LatestChangeFirst,
+            context,
+            cancellationToken);
+        if (rows.Count == 0)
+        {
+            return await GetAsync(id, context, cancellationToken) is { } reference
+                ? [ReferenceDataChange.Unrecorded(reference)]
+                : [];
+        }
+
+        var columns = (await RegistryRow.ReadAllAsync(
+                sql,
+                ReferenceDataRegistry.ChangeColumns,
+                ReferenceDataRegistry.OfReference(id),
+                ReferenceDataRegistry.ColumnOrder,
+                context,
+                cancellationToken))
+            .ToLookup(ReferenceDataRegistry.SequenceOf);
+        return rows
+            .Select(row => ReferenceDataRegistry.ToChange(row, columns[ReferenceDataRegistry.SequenceOf(row)]))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// The commands that record a change to a reference as the next entry of its definition,
+    /// with the columns it has afterwards. A reference that has no entries yet, because it was
+    /// created before they were kept, first gets the one that says what it was until then.
+    /// </summary>
+    /// <param name="current">The reference as it is before the change.</param>
+    /// <param name="kind">What the change is.</param>
+    /// <param name="detail">Which index or foreign key it adds or drops, in words, or null.</param>
+    /// <param name="columns">The columns the reference has afterwards.</param>
+    /// <param name="context">Who makes the change and why.</param>
+    /// <param name="cancellationToken">Cancels the read of the entries there are.</param>
+    private async Task<IReadOnlyList<ISqlCommand>> RecordAsync(
+        ReferenceData current,
+        ReferenceDataChangeKind kind,
+        string? detail,
+        IReadOnlyList<ReferenceDataChangeColumn> columns,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        await ReferenceDataRegistry.RequireAsync(sql, context, cancellationToken);
+        var recorded = await ReadSequencesAsync(current.Id, context, cancellationToken);
+        var commands = new List<ISqlCommand>();
+        var last = recorded.Count == 0 ? 0 : recorded.Max();
+        if (last == 0)
+        {
+            var existing = ReferenceDataChange.Unrecorded(current);
+            commands.AddRange(ReferenceDataRegistry.Record(existing));
+            last = existing.Sequence;
+        }
+
+        commands.AddRange(ReferenceDataRegistry.Record(new ReferenceDataChange(
+            current.Id, last + 1, kind, detail, columns, DateTimeOffset.UtcNow, context?.User, context?.Comment)));
+        return commands;
+    }
+
+    /// <summary>Which entries of its definition a reference has, by sequence, without what they hold.</summary>
+    private async Task<IReadOnlyList<int>> ReadSequencesAsync(string id, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var rows = await RegistryRow.ReadAllAsync(
+            sql,
+            ReferenceDataRegistry.Changes,
+            ReferenceDataRegistry.SequenceColumns,
+            ReferenceDataRegistry.OfReference(id),
+            [],
+            context,
+            cancellationToken);
+        return rows.Select(ReferenceDataRegistry.SequenceOf).ToArray();
     }
 
     /// <summary>The IDs of the references in the database, in order.</summary>

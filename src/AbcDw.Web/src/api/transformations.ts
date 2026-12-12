@@ -254,10 +254,15 @@ export const listChanges = (id: string) =>
 export const getTransformationRows = (id: string, request: RowsPageRequest) =>
   api.get<RowSet>(`${path(id)}/rows?${rowsQuery(request)}`)
 
-export const registerTransformation = (draft: TransformationDraft) => api.post<Transformation>('/transformations', draft)
+/** Why a change is made, as a request sends it: left out when nothing was said. */
+const why = (text: string) => (text.trim() === '' ? undefined : text)
+
+export const registerTransformation = (draft: TransformationDraft, reason = '') =>
+  api.post<Transformation>('/transformations', { ...draft, comment: why(reason) })
 export const previewRegisterTransformation = (draft: TransformationDraft) =>
   api.post<Preview>('/transformations?preview=true', draft)
-export const changeTransformation = (draft: TransformationDraft) => api.put<Transformation>(path(draft.id), draft)
+export const changeTransformation = (draft: TransformationDraft, reason = '') =>
+  api.put<Transformation>(path(draft.id), { ...draft, comment: why(reason) })
 export const previewChangeTransformation = (draft: TransformationDraft) =>
   api.put<Preview>(`${path(draft.id)}?preview=true`, draft)
 export const removeTransformation = (id: string) => api.delete<void>(path(id))

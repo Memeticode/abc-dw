@@ -73,8 +73,22 @@ export function describeAlteration(column: Column, to: NewColumn): string[] {
     sentences.push(to.isNullable ? 'It allows null from now on.' : 'It stops allowing null.')
   }
 
+  const comment = commentToSend(to.comment ?? '')
+  if (comment !== column.comment) {
+    sentences.push(
+      comment === null
+        ? 'Its comment is taken away.'
+        : column.comment === null
+          ? `It is given the comment “${comment}”.`
+          : `Its comment becomes “${comment}”.`,
+    )
+  }
+
   return sentences
 }
+
+/** A comment as it is sent: without spaces around it, and null when nothing is left. */
+export const commentToSend = (comment: string) => (comment.trim() === '' ? null : comment.trim())
 
 /** The size of a column as it is typed into a form: digits, or nothing. */
 export interface SizeDraft {

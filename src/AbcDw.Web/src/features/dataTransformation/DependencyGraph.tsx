@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { relationText } from '../../api/dataSources'
 import type { RefreshStatus, TransformationGraph, TransformationRead } from '../../api/transformations'
 import type { ValidationSummary } from '../../api/validations'
+import { boxHeight, layOutLayers, type GraphLayout } from '../../components/layeredLayout'
 import { readPath } from './paths'
 import { summaryText } from './validationText'
 
@@ -15,20 +16,6 @@ import { summaryText } from './validationText'
  */
 const dependenciesOnTheLeft = true
 
-/**
- * How the drawing is laid out. Across, what something reads stands beside it and the chains
- * run from side to side. Down, what something reads stands above it and the chains run from
- * top to bottom, which suits a graph that is wider than it is deep.
- */
-export type GraphLayout = 'horizontal' | 'vertical'
-
-const boxHeight = 42
-const rowGap = 14
-const columnGap = 64
-/** Laid out down: the room between one level and the next, and between the boxes of a level. */
-const levelGap = 46
-const besideGap = 18
-const margin = 12
 const letterWidth = 7.3
 const longestLabel = 34
 /**
@@ -58,129 +45,35 @@ const labelOf = (node: TransformationRead) => (node.kind === 'Transformation' ? 
 const shortened = (label: string) => (label.length > longestLabel ? `${label.slice(0, longestLabel - 1)}…` : label)
 
 /**
- * Where each box goes. A thing stands past everything it reads, so every line runs the same
- * way, and just before the nearest of what reads it. Within a column the boxes are put in the order that keeps them near
- * what they are joined to in the columns beside it, which leaves few lines crossing.
+ * Where each box goes, as the layout the graphs share puts them: a thing stands past everything
+ * it reads, so every line runs the same way, and just before the nearest of what reads it.
+ * Laid out across, the boxes of a column are as wide as the widest of them.
  */
 function layOut(graph: TransformationGraph, layout: GraphLayout, twoStandings: boolean) {
   const nodes = new Map(graph.nodes.map((node) => [relationText(node.relation), node]))
   const edges = graph.edges
     .map((edge) => ({ read: relationText(edge.read), reader: relationText(edge.reader) }))
     .filter((edge) => nodes.has(edge.read) && nodes.has(edge.reader))
-  const readsOf = new Map<string, string[]>()
-  const readersOf = new Map<string, string[]>()
-  for (const edge of edges) {
-    readsOf.set(edge.reader, [...(readsOf.get(edge.reader) ?? []), edge.read])
-    readersOf.set(edge.read, [...(readersOf.get(edge.read) ?? []), edge.reader])
-  }
 
-  const columnOf = new Map<string, number>()
-  const place = (key: string, onTheWay: Set<string>): number => {
-    const known = columnOf.get(key)
-    if (known !== undefined) return known
-    // What is registered has no circles. Should the answer hold one all the same, it is cut here.
-    if (onTheWay.has(key)) return 0
-    onTheWay.add(key)
-    const column = Math.max(-1, ...(readsOf.get(key) ?? []).map((read) => place(read, onTheWay))) + 1
-    onTheWay.delete(key)
-    columnOf.set(key, column)
-    return column
-  }
-  for (const key of nodes.keys()) place(key, new Set())
-
-  // That puts everything as early as can be. Each is now moved up to just before the nearest
-  // of what reads it, those furthest on first, so no line is longer than it has to be and
-  // few pass under a box.
-  for (const key of [...nodes.keys()].sort((a, b) => columnOf.get(b)! - columnOf.get(a)!)) {
-    const readers = readersOf.get(key) ?? []
-    if (readers.length > 0) {
-      columnOf.set(key, Math.max(columnOf.get(key)!, Math.min(...readers.map((reader) => columnOf.get(reader)!)) - 1))
-    }
-  }
-
-  const columnCount = Math.max(...columnOf.values()) + 1
-  const columns: string[][] = Array.from({ length: columnCount }, () => [])
-  for (const key of [...nodes.keys()].sort()) columns[columnOf.get(key)!].push(key)
-
-  // Each box moves towards the middle of its neighbours. The columns are gone through one at a time, first
-  // from the start with what each box reads, then from the end with what reads it, so each column is put in
-  // order against one that has been put in order already. A place is how far down its column a box stands,
-  // from 0 to 1, so columns of different lengths can be compared.
-  const settle = (index: number, neighboursOf: Map<string, string[]>) => {
-    const placeOf = new Map(columns.flatMap((column) => column.map((key, row) => [key, (row + 0.5) / column.length])))
-    const wish = (key: string) => {
-      const neighbours = neighboursOf.get(key) ?? []
-      return neighbours.length === 0
-        ? placeOf.get(key)!
-        : neighbours.reduce((sum, neighbour) => sum + placeOf.get(neighbour)!, 0) / neighbours.length
-    }
-    // Boxes that wish for the same place stay in the order they were in.
-    columns[index] = [...columns[index]].sort((a, b) => wish(a) - wish(b) || placeOf.get(a)! - placeOf.get(b)!)
-  }
-  for (let sweep = 0; sweep < 2; sweep++) {
-    for (let index = 1; index < columnCount; index++) settle(index, readsOf)
-    for (let index = columnCount - 2; index >= 0; index--) settle(index, readersOf)
-  }
-
-  const widthOf = (key: string) => {
-    const node = nodes.get(key)!
+  const widthOf = (node: TransformationRead) => {
     const forItsWords = Math.max(shortened(labelOf(node)).length, 14) * letterWidth + 24
     return twoStandings && node.kind === 'Transformation' ? Math.max(forItsWords, twoStandingsWidth) : forItsWords
   }
-  const lines = (boxes: Map<string, Box>) => edges.map((edge) => ({ from: boxes.get(edge.read)!, to: boxes.get(edge.reader)! }))
-  const boxes = new Map<string, Box>()
+  const placed = layOutLayers(
+    [...nodes].map(([key, node]) => ({ key, width: widthOf(node) })),
+    edges.map((edge) => ({ before: edge.read, after: edge.reader })),
+    { layout, mirrored: !dependenciesOnTheLeft, sameWidthInLayer: true },
+  )
+  const boxes = new Map<string, Box>(
+    [...placed.boxes].map(([key, box]) => [key, { ...box, node: nodes.get(key)!, label: labelOf(nodes.get(key)!) }]),
+  )
 
-  if (layout === 'vertical') {
-    // A column of the order above is a level here: its boxes side by side, each as wide as its own words,
-    // and the level in the middle of the drawing.
-    const levelWidths = columns.map(
-      (level) => level.reduce((sum, key) => sum + widthOf(key), 0) + (level.length - 1) * besideGap,
-    )
-    const width = Math.max(...levelWidths) + margin * 2
-    const height = columnCount * boxHeight + (columnCount - 1) * levelGap + margin * 2
-    columns.forEach((level, index) => {
-      let x = (width - levelWidths[index]) / 2
-      for (const key of level) {
-        const node = nodes.get(key)!
-        boxes.set(key, {
-          key,
-          node,
-          label: labelOf(node),
-          column: index,
-          x,
-          y: margin + index * (boxHeight + levelGap),
-          width: widthOf(key),
-        })
-        x += widthOf(key) + besideGap
-      }
-    })
-    return { boxes: [...boxes.values()], lines: lines(boxes), width, height }
+  return {
+    boxes: [...boxes.values()],
+    lines: edges.map((edge) => ({ from: boxes.get(edge.read)!, to: boxes.get(edge.reader)! })),
+    width: placed.width,
+    height: placed.height,
   }
-
-  const widths = columns.map((column) => Math.max(...column.map(widthOf)))
-  const tallest = Math.max(...columns.map((column) => column.length))
-  const height = tallest * boxHeight + (tallest - 1) * rowGap + margin * 2
-  const width = widths.reduce((sum, each) => sum + each, 0) + (columnCount - 1) * columnGap + margin * 2
-
-  let x = margin
-  columns.forEach((column, index) => {
-    const columnHeight = column.length * boxHeight + (column.length - 1) * rowGap
-    column.forEach((key, row) => {
-      const node = nodes.get(key)!
-      boxes.set(key, {
-        key,
-        node,
-        label: labelOf(node),
-        column: index,
-        x: dependenciesOnTheLeft ? x : width - x - widths[index],
-        y: (height - columnHeight) / 2 + row * (boxHeight + rowGap),
-        width: widths[index],
-      })
-    })
-    x += widths[index] + columnGap
-  })
-
-  return { boxes: [...boxes.values()], lines: lines(boxes), width, height }
 }
 
 /**

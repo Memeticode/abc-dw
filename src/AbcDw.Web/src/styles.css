@@ -1589,6 +1589,11 @@ textarea:disabled {
   width: 36px;
 }
 
+/* The comment of a column goes on a line of its own under it, as wide as the table. */
+.column-drafts tr.comment-row td {
+  padding-top: 0;
+}
+
 .column-drafts th:nth-child(4),
 .column-drafts th:nth-child(5) {
   text-align: center;
@@ -1882,6 +1887,49 @@ textarea:disabled {
   background: var(--surface-raised);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* What an entry in the history of a reference's definition did, and the columns it left. */
+.timeline .changes,
+.timeline > li > .panel,
+.timeline > li > .muted {
+  margin: 8px 0 0;
+}
+
+.definition-columns {
+  margin-top: 6px;
+}
+
+.definition-columns > summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.definition-columns[open] > summary {
+  margin-bottom: 6px;
+}
+
+/* The comment of a column, under its name in the list of a reference's columns. */
+.column-comment {
+  max-width: 60ch;
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The history of the rows of a reference, as a part of its History tab: the table scrolls where it is. */
+.row-changes {
+  display: flex;
+  flex-direction: column;
+}
+
+.row-changes .table-wrap {
+  max-height: 60vh;
+  border-top: none;
 }
 
 .timeline .muted {
@@ -2181,16 +2229,20 @@ textarea:disabled {
   white-space: pre-wrap;
 }
 
-/* The SQL box. Its own look is set where it is made; the colours of the SQL are set here, for both looks. */
-.sql-editor {
-  --sql-keyword: #3b5bdb;
-  --sql-string: #a3401a;
-  --sql-number: #0b7285;
-  --sql-comment: #6b7480;
-  --sql-type: #7a3fb0;
-  --sql-operator: #5b6471;
-  --sql-active-line: rgb(59 91 219 / 0.06);
-  --sql-selection: rgb(59 91 219 / 0.22);
+/*
+ * The boxes to write SQL and Markdown in. Their own look is set where they are made; the colours
+ * of what is written are set here, for both looks.
+ */
+.sql-editor,
+.markdown-editor {
+  --code-keyword: #3b5bdb;
+  --code-string: #a3401a;
+  --code-number: #0b7285;
+  --code-comment: #6b7480;
+  --code-type: #7a3fb0;
+  --code-operator: #5b6471;
+  --code-active-line: rgb(59 91 219 / 0.06);
+  --code-selection: rgb(59 91 219 / 0.22);
   width: 100%;
 }
 
@@ -2203,15 +2255,16 @@ textarea:disabled {
 }
 
 @media (prefers-color-scheme: dark) {
-  .sql-editor {
-    --sql-keyword: #8ba0ff;
-    --sql-string: #f0a070;
-    --sql-number: #66d1e0;
-    --sql-comment: #8a94a1;
-    --sql-type: #c9a0f5;
-    --sql-operator: #9aa4b1;
-    --sql-active-line: rgb(139 160 255 / 0.08);
-    --sql-selection: rgb(139 160 255 / 0.3);
+  .sql-editor,
+  .markdown-editor {
+    --code-keyword: #8ba0ff;
+    --code-string: #f0a070;
+    --code-number: #66d1e0;
+    --code-comment: #8a94a1;
+    --code-type: #c9a0f5;
+    --code-operator: #9aa4b1;
+    --code-active-line: rgb(139 160 255 / 0.08);
+    --code-selection: rgb(139 160 255 / 0.3);
   }
 }
 
@@ -3138,4 +3191,502 @@ a.list-pane-heading.active .tree-toggle {
 
 .validations-of-execution > span:last-child {
   text-decoration: underline;
+}
+
+/* Ontology */
+
+/*
+ * The top of the list pane: the field that searches the whole ontology, the choices that narrow
+ * the lists under it, and the way back to all of it.
+ */
+.list-pane-top {
+  flex: none;
+  padding-top: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.list-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 0 14px 10px;
+}
+
+.check-field.list-option {
+  margin-bottom: 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+/* How many objects a list holds, beside its heading. */
+.list-pane-heading .count {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* An object in a list: its ID, and under it what a search found it by when the ID does not show it. */
+.pane-list a.ontology-item {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+}
+
+.pane-list .item-found {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 400;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* An object that another names: its ID as the way to it, and beside it what it is called. */
+.object-link {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+/* Some such objects, one under another. A rule can say under its name what it states. */
+.object-links {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.object-links .statement {
+  margin: 2px 0 4px;
+}
+
+/* Some of them on one line that wraps. */
+.inline-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
+/* What a rule states, set apart from what is said about it. */
+.statement {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.statement.leading {
+  border-left-color: var(--accent);
+  font-size: 15px;
+}
+
+/* A part of the view of an object: a heading, and under it what the part holds. */
+.part > h3,
+.part > .heading-row {
+  margin-bottom: 6px;
+}
+
+/* A heading with what can be done about its part at the end of its line. */
+.heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+/* What a definition says, as names and what each of them comes to. */
+.facts {
+  padding: 12px 14px;
+}
+
+.facts .values {
+  gap: 8px;
+  margin: 0;
+}
+
+.facts .values > div {
+  grid-template-columns: 150px minmax(0, 1fr);
+}
+
+.fact-note {
+  margin-top: 2px;
+  font-size: 12.5px;
+}
+
+.documentation {
+  padding: 12px 16px;
+}
+
+/* What stands in the way of removing an object, each with the way to it. */
+.in-the-way {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+/* Text as it was written, in the history of an object: a statement, or documentation before it is shown as a page. */
+.written-text {
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Words set against the words before them. What went and what came are told apart by more than colour. */
+.text-diff del {
+  background: var(--danger-soft);
+  color: var(--danger);
+  text-decoration: line-through;
+}
+
+.text-diff ins {
+  background: var(--ok-soft);
+  color: var(--ok);
+  text-decoration: underline;
+}
+
+.inline-list.text-diff del,
+.inline-list.text-diff ins {
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+/* Text that was written in Markdown, shown as a page. */
+.markdown {
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown table,
+.markdown blockquote {
+  margin: 0 0 10px;
+}
+
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: 16px 0 6px;
+}
+
+.markdown h4 {
+  font-size: 15px;
+}
+
+.markdown h5 {
+  font-size: 14px;
+}
+
+.markdown h6 {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 22px;
+}
+
+.markdown li > ul,
+.markdown li > ol {
+  margin-bottom: 0;
+}
+
+.markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-raised);
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+.markdown pre {
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+.markdown blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+
+/* A table that is wider than its place is scrolled where it is. */
+.markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.markdown th {
+  background: var(--surface-raised);
+}
+
+.markdown hr {
+  margin: 14px 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.markdown img {
+  max-width: 100%;
+}
+
+/* What stands in for the box to write Markdown in while it is fetched: as tall as the empty box. */
+.markdown-editor-loading {
+  min-height: 184px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* A field to choose one of many in: the options that have what was typed open under it. */
+.combobox {
+  position: relative;
+  min-width: 0;
+}
+
+.combobox input {
+  width: 100%;
+}
+
+.combobox-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 5;
+  max-height: 260px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  list-style: none;
+}
+
+.combobox-list li[role='option'] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.combobox-list li.active {
+  background: var(--accent-soft);
+}
+
+.combobox-detail,
+.combobox-note {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.combobox-note {
+  padding: 5px 8px;
+}
+
+/* A field to choose several in: what is chosen, and under it the field that adds one more. */
+.many-picker {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* A field that adds what is typed, with its button beside it. */
+.add-row {
+  display: flex;
+  gap: 6px;
+}
+
+.add-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Three fields side by side: where a relation runs from, what it says, and where it runs to. */
+.field-row.thirds {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr);
+}
+
+.field-error.after-row {
+  margin-bottom: 14px;
+}
+
+@media (max-width: 900px) {
+  .field-row.thirds {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/*
+ * The graph of the ontology. It is drawn like the graph of the transformations, with three
+ * kinds of box and four kinds of line: a population is a box, a rule a box with a broken edge,
+ * and a relation a small round box on its line.
+ */
+.graph-controls {
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.graph-pick {
+  width: 240px;
+}
+
+.check-field.graph-option {
+  margin-bottom: 0;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.dependency-box.rule rect {
+  fill: var(--surface-raised);
+  stroke-dasharray: 4 3;
+}
+
+.dependency-box.relation rect {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1;
+}
+
+.dependency-box.relation .dependency-label {
+  fill: var(--accent);
+  font-size: 11.5px;
+}
+
+.dependency-box.own.relation rect,
+.dependency-box.own.rule rect {
+  stroke-dasharray: none;
+  stroke-width: 2;
+}
+
+.dependency-line.relation {
+  stroke: var(--accent);
+  opacity: 0.85;
+}
+
+.dependency-line.rule {
+  stroke-dasharray: 5 3;
+}
+
+.dependency-line.reference {
+  stroke-dasharray: 1 4;
+  stroke-linecap: round;
+}
+
+/* The arrowhead of a subset is open, as the line says "is a", and the others are filled. */
+.ontology-graph marker.subset path {
+  fill: var(--surface);
+  stroke: var(--muted);
+  stroke-width: 1.25;
+}
+
+.ontology-graph marker.relation path {
+  fill: var(--accent);
+}
+
+.ontology-graph marker.subset.emphasized path {
+  fill: var(--surface);
+  stroke: var(--accent);
+}
+
+/* What the lines of the graph stand for, each as a short piece of such a line before its words. */
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.legend-line {
+  display: inline-block;
+  width: 26px;
+  margin-left: 10px;
+  border-top: 1.5px solid var(--muted);
+}
+
+.legend-line:first-child {
+  margin-left: 0;
+}
+
+.legend-line.relation {
+  border-top-color: var(--accent);
+}
+
+.legend-line.rule {
+  border-top-style: dashed;
+}
+
+.legend-line.reference {
+  border-top-style: dotted;
+}
+
+/*
+ * Fields side by side in the form of an object: each starts at the top, so a field whose hint is
+ * shorter than its neighbour's is not stretched to it.
+ */
+.detail-body.editor .field-row .field {
+  align-content: start;
+}
+
+/* A drawing that is about to be replaced by the one that was asked for is dimmed meanwhile. */
+.ontology-graph.stale {
+  opacity: 0.55;
 }

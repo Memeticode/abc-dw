@@ -43,6 +43,9 @@ public sealed class AbcDwDatabase
             "and what refreshing them did."),
         new(DataValidationRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "The validations: what each one checks, its SQL, and what checking it found."),
+        new(ReferenceDataRegistry.Schema, AbcDwSchemaGroup.Catalog,
+            "What was done to the definition of each reference, with who did it, when, and why, and the columns " +
+            "it had after each change."),
     ];
 
     /// <summary>
@@ -56,6 +59,7 @@ public sealed class AbcDwDatabase
         .. DataRefreshRegistry.Tables,
         .. DataValidationRegistry.Tables,
         .. OntologyRegistry.Tables,
+        .. ReferenceDataRegistry.Tables,
     ];
 
     private readonly ISqlDbController _sql;

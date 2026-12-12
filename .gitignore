@@ -7,3 +7,8 @@ node_modules/
 # The front end is built into the host's wwwroot folder.
 src/AbcDw.Host/wwwroot/
 TestResults/
+
+# What a run of the browser tests builds, and what it leaves of a test that failed.
+src/AbcDw.Web/e2e/.run/
+src/AbcDw.Web/test-results/
+src/AbcDw.Web/playwright-report/

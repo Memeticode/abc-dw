@@ -13,6 +13,7 @@ public abstract partial class SqlDbController
     /// <param name="MaxLength">The most characters the column holds, when it is a table's text column with such a limit.</param>
     /// <param name="Precision">How many digits the column holds, when it is a table's decimal column with such a limit.</param>
     /// <param name="Scale">How many of those digits are after the decimal point.</param>
+    /// <param name="Comment">What the column holds, when it is a table's column that was given a comment.</param>
     /// <remarks>
     /// Everything after <paramref name="IsNullable"/> is reported for the columns of tables
     /// only, and the three sizes for the columns of a query as well. Engines disagree on what
@@ -27,7 +28,8 @@ public abstract partial class SqlDbController
         long? IdentityIncrement = null,
         int? MaxLength = null,
         int? Precision = null,
-        int? Scale = null);
+        int? Scale = null,
+        string? Comment = null);
 
     /// <summary>Maps one of the engine's type names, as its system catalog gives it, to a data kind.</summary>
     /// <param name="typeName">The type name, for example <c>int4</c> or <c>nvarchar</c>.</param>
@@ -49,8 +51,22 @@ public abstract partial class SqlDbController
             MaxLength = kind is SqlDataKind.String ? column.MaxLength : null,
             Precision = kind is SqlDataKind.Decimal ? column.Precision : null,
             Scale = kind is SqlDataKind.Decimal ? column.Scale : null,
+
+            // A comment that says nothing, which another tool could have left, is none.
+            Comment = string.IsNullOrWhiteSpace(column.Comment) ? null : column.Comment,
         };
     }
+
+    /// <summary>
+    /// The statement that gives a column of a table a comment, in place of any it has, or that
+    /// takes its comment away when <paramref name="comment"/> is null. It is the only
+    /// statement that touches a comment: a statement that creates or alters a table leaves
+    /// them alone.
+    /// </summary>
+    /// <param name="table">The table.</param>
+    /// <param name="column">The column, by the name it has when the statement runs.</param>
+    /// <param name="comment">The comment, which follows <see cref="SqlColumnRules"/>, or null.</param>
+    protected abstract string ColumnCommentSql(SqlObjectName table, SqlColumnName column, string? comment);
 
     /// <summary>The tables of a schema, in any order. Empty when the schema does not exist.</summary>
     protected abstract Task<List<SqlObjectName>> GetTableNamesAsync(string schema, CancellationToken cancellationToken);
@@ -97,7 +113,7 @@ public abstract partial class SqlDbController
         await RunInTransactionAsync(CreateTableStatements(sized), cancellationToken);
     }
 
-    /// <summary>The statements that create a table and then each of its indexes.</summary>
+    /// <summary>The statements that create a table, then give its columns their comments, then create each of its indexes.</summary>
     private List<string> CreateTableStatements(SqlTable table)
     {
         var indexed = SqlColumnRules.IndexedColumns(table);
@@ -114,6 +130,9 @@ public abstract partial class SqlDbController
         parts.AddRange(table.ForeignKeys.Select(ForeignKeySql));
 
         var statements = new List<string> { $"CREATE TABLE {Quote(table.Name)} ({string.Join(", ", parts)})" };
+        statements.AddRange(table.Columns
+            .Where(column => column.Comment is not null)
+            .Select(column => ColumnCommentSql(table.Name, column.Name, column.Comment)));
         statements.AddRange(table.Indexes.Select(index => CreateIndexSql(table.Name, index)));
         return statements;
     }

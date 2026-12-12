@@ -376,6 +376,104 @@ public sealed class OntologyGraphTests
             graph.GetImpact("customer-has-placed-order"));
     }
 
+    // What is near an object
+
+    [Fact]
+    public void WhatIsOneStepFromAnObjectIsWhatItSaysSomethingOfAndWhatSaysSomethingOfIt()
+    {
+        var graph = Graph(Sales);
+
+        Assert.Equal(
+            [
+                "customer",
+
+                // The relation that runs from it and what is at its other end, the rule about it, its subset, its
+                // parent, and the rule that refers to it.
+                "customer--places--sales-order", "customer-has-placed-order", "employee-customer", "party", "sales-order",
+                "sales-order-requires-customer",
+            ],
+            graph.GetNeighbourhood("customer"));
+        Assert.Equal(["customer"], graph.GetNeighbourhood("customer", steps: 0));
+        Assert.Equal(["organization", "party"], graph.GetNeighbourhood("organization"));
+        Assert.Equal(graph.GetNeighbourhood("customer"), graph.GetNeighbourhood("customer", steps: 1));
+    }
+
+    [Fact]
+    public void WhatIsFurtherAwayComesAfterWhatIsNearerEachObjectOnce()
+    {
+        var graph = Graph(Sales);
+
+        Assert.Equal(
+            [
+                "product",
+                "sales-order", "sales-order--contains--product",
+                "customer", "customer--places--sales-order", "customer-has-placed-order", "large-order-needs-approval",
+                "sales-order-requires-customer",
+            ],
+            graph.GetNeighbourhood("product", steps: 2));
+
+        // Far enough, and it is everything that hangs together with it.
+        Assert.Equal(graph.ObjectIds, graph.GetNeighbourhood("product", steps: 20).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void ARelationIsNearBothItsEndsAndARuleNearWhatItIsAboutAndRefersTo()
+    {
+        var graph = Graph(Sales);
+
+        Assert.Equal(
+            ["customer--places--sales-order", "customer", "customer-has-placed-order", "sales-order", "sales-order-requires-customer"],
+            graph.GetNeighbourhood("customer--places--sales-order"));
+        Assert.Equal(
+            ["large-order-needs-approval", "employee", "sales-order", "sales-order-requires-customer"],
+            graph.GetNeighbourhood("large-order-needs-approval"));
+        Assert.Equal(["employee--manages--employee", "employee"], graph.GetNeighbourhood("employee--manages--employee"));
+    }
+
+    [Fact]
+    public void WhatAPartOfTheGraphSaysIsEveryEdgeThatStartsEndsAndIsSaidWithinIt()
+    {
+        var graph = Graph(Sales);
+
+        var edges = graph.GetEdgesAmong(graph.GetNeighbourhood("customer"));
+
+        Assert.Equal(
+            [
+                Subset("customer", "party"),
+                Runs("customer--places--sales-order"),
+                About("customer-has-placed-order", "customer"),
+                RefersTo("customer-has-placed-order", "sales-order"),
+                RefersTo("customer-has-placed-order", "customer--places--sales-order"),
+
+                // That it is also a subset of the employees is not said within this part.
+                Subset("employee-customer", "customer"),
+                About("sales-order-requires-customer", "customer--places--sales-order"),
+                RefersTo("sales-order-requires-customer", "customer"),
+                RefersTo("sales-order-requires-customer", "sales-order"),
+            ],
+            edges);
+
+        // A relation is said by the relation: without it, its two ends say nothing of each other.
+        Assert.Empty(graph.GetEdgesAmong(["customer", "sales-order"]));
+        Assert.Equal([Runs("employee--manages--employee")], graph.GetEdgesAmong(["employee", "employee--manages--employee"]));
+        Assert.Equal(graph.Edges, graph.GetEdgesAmong(graph.ObjectIds));
+        Assert.Empty(graph.GetEdgesAmong(["invoice"]));
+    }
+
+    [Fact]
+    public void WhatIsNearAnObjectTheGraphDoesNotHoldCannotBeTold()
+    {
+        var graph = Graph(Population("customer", ["party"]));
+
+        Assert.Equal(
+            "The ontology has no object 'party'.",
+            Assert.Throws<InvalidOperationException>(() => graph.GetNeighbourhood("party")).Message);
+        Assert.Throws<ArgumentOutOfRangeException>(() => graph.GetNeighbourhood("customer", steps: -1));
+
+        // What a definition names and the graph does not hold is not near anything.
+        Assert.Equal(["customer"], graph.GetNeighbourhood("customer", steps: 3));
+    }
+
     // What is worth a second look
 
     [Fact]

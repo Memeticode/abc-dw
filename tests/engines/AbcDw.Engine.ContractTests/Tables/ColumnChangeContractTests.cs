@@ -700,4 +700,133 @@ public abstract class ColumnChangeContractTests(SqlEngineFixture engine) : SqlCo
         Assert.NotEmpty(step.Statements);
         Assert.Equal(8, (await ColumnAsync(items, "code")).MaxLength);
     }
+
+    // Comments
+
+    /// <summary>A comment that holds what a statement could otherwise take for its own: quotes, a backslash, a line break, and more.</summary>
+    private const string AwkwardComment = "It's the \"code\" on the label, C:\\labels\\n; DROP TABLE x; --\nsecond line, 😀 ünïcode";
+
+    private static SqlColumn Commented(SqlColumn column, string? comment) => new()
+    {
+        Name = column.Name,
+        DataKind = column.DataKind,
+        IsNullable = column.IsNullable,
+        MaxLength = column.MaxLength,
+        Precision = column.Precision,
+        Scale = column.Scale,
+        Comment = comment,
+    };
+
+    [Fact]
+    public async Task ColumnsCreatedWithCommentsReadThemBackAsTheyWereWritten()
+    {
+        var name = new SqlObjectName("warehouse", Unique("commented"));
+        var longest = string.Concat(Enumerable.Repeat("😀", SqlColumnRules.MaxCommentLength / 2));
+
+        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = name,
+            Columns =
+            [
+                Commented(Column("item_id", SqlDataKind.Int64, allowsNull: false), "The item's own number."),
+                Commented(Column("code", SqlDataKind.String, maxLength: 8), AwkwardComment),
+                Commented(Column("label", SqlDataKind.String), longest),
+                Column("stock", SqlDataKind.Int32),
+            ],
+            KeyColumns = [new("item_id")],
+        }));
+
+        var table = await TableAsync(name);
+        Assert.Equal(
+            new[] { "The item's own number.", AwkwardComment, longest, null },
+            table.Columns.Select(column => column.Comment));
+    }
+
+    [Fact]
+    public async Task CommentChangesOnAnyColumnWithoutTouchingItsRowsAndCanBeTakenAway()
+    {
+        var items = await CreateItemsAsync();
+        var view = new SqlObjectName("transform", Unique("v_items"));
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = view,
+            Definition = $"SELECT item_id, code FROM {items.Schema}.{items.Name}",
+        }));
+
+        // The key column, and a column a view reads, which could change nothing else.
+        var itemId = await ColumnAsync(items, "item_id");
+        var code = await ColumnAsync(items, "code");
+        await ChangeAsync(
+            items,
+            Change("item_id", Commented(itemId, "The item's own number.")),
+            Change("code", Commented(code, AwkwardComment)));
+
+        Assert.Equal("The item's own number.", (await ColumnAsync(items, "item_id")).Comment);
+        Assert.Equal(AwkwardComment, (await ColumnAsync(items, "code")).Comment);
+        Assert.Equal(new object?[] { "BOLT", "NUT" }, await ValuesAsync(items, "code"));
+
+        // A second comment takes the place of the first, and none takes it away.
+        await ChangeAsync(items, Change("code", Commented(code, "Printed on the label.")));
+        Assert.Equal("Printed on the label.", (await ColumnAsync(items, "code")).Comment);
+        await ChangeAsync(items, Change("code", Commented(code, null)));
+        Assert.Null((await ColumnAsync(items, "code")).Comment);
+
+        // Taking away a comment that is not there does nothing.
+        await ChangeAsync(items, Change("code", Commented(code, null)));
+        Assert.Null((await ColumnAsync(items, "code")).Comment);
+    }
+
+    [Fact]
+    public async Task CommentGoesWithItsColumnWhenItIsRenamedOrGivenAnotherKind()
+    {
+        var items = await CreateItemsAsync();
+        await ChangeAsync(
+            items,
+            Change("label", Commented(Column("label", SqlDataKind.String), "What the shelf says.")),
+            Change("stock", Commented(Column("stock", SqlDataKind.Int32), "How many there are.")));
+
+        // A change says the comment again to keep it, as it says everything else.
+        await ChangeAsync(
+            items,
+            Change("label", Commented(Column("title", SqlDataKind.String, maxLength: 40), "What the shelf says.")),
+            Change("stock", Commented(Column("stock", SqlDataKind.Int64, allowsNull: false), "How many there are.")));
+
+        var table = await TableAsync(items);
+        Assert.Equal("What the shelf says.", table.Columns.Single(column => column.Name.Name == "title").Comment);
+        Assert.Equal("How many there are.", table.Columns.Single(column => column.Name.Name == "stock").Comment);
+    }
+
+    [Fact]
+    public async Task AddedColumnHasItsCommentAndADroppedOneTakesItsCommentAlong()
+    {
+        var items = await CreateItemsAsync();
+
+        await Controller.ExecuteAsync(new AlterTableCommand(items)
+        {
+            AddColumns = [Commented(Column("colour", SqlDataKind.String, maxLength: 20), "As the maker names it.")],
+        });
+        Assert.Equal("As the maker names it.", (await ColumnAsync(items, "colour")).Comment);
+
+        await Controller.ExecuteAsync(new AlterTableCommand(items) { DropColumns = [new("colour")] });
+        await Controller.ExecuteAsync(new AlterTableCommand(items)
+        {
+            AddColumns = [Column("colour", SqlDataKind.String, maxLength: 20)],
+        });
+        Assert.Null((await ColumnAsync(items, "colour")).Comment);
+    }
+
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("with a \0 in it")]
+    public async Task CommentThatCannotBeKeptIsRefusedBeforeAnythingIsChanged(string comment)
+    {
+        var items = await CreateItemsAsync();
+        var code = await ColumnAsync(items, "code");
+
+        await Assert.ThrowsAsync<ArgumentException>(() => ChangeAsync(items, Change("code", Commented(code, comment))));
+        await Assert.ThrowsAsync<ArgumentException>(() => ChangeAsync(
+            items, Change("code", Commented(code, new string('x', SqlColumnRules.MaxCommentLength + 1)))));
+
+        Assert.Null((await ColumnAsync(items, "code")).Comment);
+    }
 }

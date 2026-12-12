@@ -149,14 +149,19 @@ export const inspectValidationSql = (id: string, level: ValidationLevel, sql: st
 export const previewValidationRows = (id: string, level: ValidationLevel, sql: string, limit: number) =>
   api.post<RowSet>(`${path(id)}/inspect/rows?limit=${limit}`, { sql, level })
 
-export const addValidation = (id: string, draft: ValidationDraft) => api.post<Validation>(path(id), draft)
+/** Why a change is made, as a request sends it: left out when nothing was said. */
+const why = (text: string) => (text.trim() === '' ? undefined : text)
+
+export const addValidation = (id: string, draft: ValidationDraft, reason = '') =>
+  api.post<Validation>(path(id), { ...draft, comment: why(reason) })
 export const previewAddValidation = (id: string, draft: ValidationDraft) =>
   api.post<Preview>(`${path(id)}?preview=true`, draft)
-export const changeValidation = (id: string, number: number, draft: ValidationDraft) =>
-  api.put<Validation>(`${path(id)}/${number}`, draft)
+export const changeValidation = (id: string, number: number, draft: ValidationDraft, reason = '') =>
+  api.put<Validation>(`${path(id)}/${number}`, { ...draft, comment: why(reason) })
 export const previewChangeValidation = (id: string, number: number, draft: ValidationDraft) =>
   api.put<Preview>(`${path(id)}/${number}?preview=true`, draft)
-export const removeValidation = (id: string, number: number) => api.delete<void>(`${path(id)}/${number}`)
+export const removeValidation = (id: string, number: number, reason = '') =>
+  api.delete<void>(`${path(id)}/${number}${why(reason) === undefined ? '' : `?comment=${encodeURIComponent(reason)}`}`)
 export const previewRemoveValidation = (id: string, number: number) =>
   api.delete<Preview>(`${path(id)}/${number}?preview=true`)
 

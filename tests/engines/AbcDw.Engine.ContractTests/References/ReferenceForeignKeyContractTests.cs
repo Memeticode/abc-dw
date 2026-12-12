@@ -592,7 +592,7 @@ public abstract class ReferenceForeignKeyContractTests(SqlEngineFixture engine) 
     // Previews, and foreign keys made by other means
 
     [Fact]
-    public async Task AddingAndDroppingArePlannedAsOneStepThatTellsTheForeignKeyByItsColumns()
+    public async Task AddingAndDroppingArePlannedAsOneStepAndItsRecordThatTellTheForeignKeyByItsColumns()
     {
         var regions = await CreateRegionsAsync();
         var products = await CreateProductsAsync();
@@ -604,14 +604,24 @@ public abstract class ReferenceForeignKeyContractTests(SqlEngineFixture engine) 
             (await References.PlanDropForeignKeyAsync(products.Id, $"{products.Id}__fk_1")).Commands));
 
         Assert.True(adding.WouldSucceed, adding.Failure?.Reason);
+        // Each is recorded in the history of the reference's definition, with the columns it then has.
         Assert.Equal(
-            $"Create a foreign key from made_in of table reference.{products.Id} to code of table reference.{regions.Id}",
-            Assert.Single(adding.Steps).Description);
+            [
+                $"Create a foreign key from made_in of table reference.{products.Id} to code of table reference.{regions.Id}",
+                "Insert 1 row into table reference_registry.reference_change",
+                $"Insert {products.Columns.Count} rows into table reference_registry.reference_change_column",
+            ],
+            adding.Steps.Select(step => step.Description));
         Assert.Contains(adding.Steps[0].Statements, statement => statement.Contains($"{products.Id}__fk_2"));
+        Assert.Single(adding.Steps.SelectMany(step => step.Statements), statement => statement.Contains($"{products.Id}__fk_2"));
         Assert.True(dropping.WouldSucceed, dropping.Failure?.Reason);
         Assert.Equal(
-            $"Drop a foreign key from table reference.{products.Id} if it exists",
-            Assert.Single(dropping.Steps).Description);
+            [
+                $"Drop a foreign key from table reference.{products.Id} if it exists",
+                "Insert 1 row into table reference_registry.reference_change",
+                $"Insert {products.Columns.Count} rows into table reference_registry.reference_change_column",
+            ],
+            dropping.Steps.Select(step => step.Description));
 
         // Nothing was changed by looking.
         Assert.Equal(

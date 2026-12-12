@@ -25,6 +25,11 @@ public sealed partial class SqlServerSqlDbController
             return null;
         }
 
+        // The events of every trigger are kept together, and those of a trigger that another
+        // transaction has created or changed are locked until it ends. They are read without
+        // waiting for those locks: the trigger read here is not among them, since changing a
+        // trigger locks its table whole. Two batches that each create triggers and then read
+        // one would otherwise each wait for the other.
         var label = $"Trigger {name.Schema}.{name.Name}";
         var rows = await ReadAsync(
             """
@@ -34,7 +39,7 @@ public sealed partial class SqlServerSqlDbController
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             JOIN sys.objects po ON po.object_id = t.parent_id
             JOIN sys.schemas ps ON ps.schema_id = po.schema_id
-            JOIN sys.trigger_events te ON te.object_id = t.object_id
+            JOIN sys.trigger_events te WITH (NOLOCK) ON te.object_id = t.object_id
             WHERE s.name = @schema AND o.name = @name AND t.parent_class = 1
               AND t.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
             """,

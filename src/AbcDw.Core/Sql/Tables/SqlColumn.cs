@@ -93,6 +93,19 @@ public sealed class SqlColumn
     /// </summary>
     public int? Scale { get; init; }
 
+    /// <summary>
+    /// What the column holds, in the words of whoever made it, or null when nothing was said.
+    /// It is kept in the database with the column, where other tools that read the database
+    /// can find it too. At most <see cref="SqlColumnRules.MaxCommentLength"/> characters.
+    /// </summary>
+    /// <remarks>
+    /// Only a column of a table has one. Read from the database, a column of a view or of a
+    /// function's result set never does. A comment says nothing about the values: changing it
+    /// never touches a row, and it can change on any column, a key column, a column an index
+    /// or a foreign key uses, or one that a view reads included.
+    /// </remarks>
+    public string? Comment { get; init; }
+
     /// <summary>A copy of the column that holds text of another length.</summary>
     internal SqlColumn WithMaxLength(int? maxLength) => new()
     {
@@ -105,5 +118,6 @@ public sealed class SqlColumn
         MaxLength = maxLength,
         Precision = Precision,
         Scale = Scale,
+        Comment = Comment,
     };
 }

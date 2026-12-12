@@ -8,7 +8,7 @@ import { EventBadge } from './ChangeTimeline'
 import { ValueCell } from './ValueField'
 import { formatMoment, isNumeric, readChanges } from './values'
 
-/** The history of a reference, which is what its History tab shows: every change that was made to its rows, newest first. */
+/** The history of the rows of a reference, as its History tab shows it: every change that was made to them, newest first. */
 export function ChangesTab({ reference }: { reference: Reference }) {
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(0)
@@ -21,7 +21,7 @@ export function ChangesTab({ reference }: { reference: Reference }) {
   const read = changes.data ? readChanges(changes.data) : null
 
   return (
-    <div className="tab-content">
+    <div className="panel row-changes">
       {changes.isPending ? (
         <Loading label="Loading changes…" />
       ) : changes.isError ? (

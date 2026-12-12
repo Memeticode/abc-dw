@@ -377,4 +377,46 @@ public sealed class SqlColumnRulesTests
             new SqlColumn { Name = new("rate"), DataKind = SqlDataKind.Decimal }));
         Assert.Equal("Int64", SqlColumnRules.KindAndSize(Identity("event_id")));
     }
+
+    // Comments
+
+    private static SqlColumn Commented(string? comment) =>
+        new() { Name = new("code"), DataKind = SqlDataKind.String, Comment = comment };
+
+    [Fact]
+    public void CommentOfAnyTextUpToTheLongestIsAccepted()
+    {
+        SqlColumnRules.CheckColumn(Events, Commented(null));
+        SqlColumnRules.CheckColumn(Events, Commented("It's \"the\" code; -- not SQL\nsecond line"));
+        SqlColumnRules.CheckColumn(Events, Commented(new string('x', SqlColumnRules.MaxCommentLength)));
+    }
+
+    [Fact]
+    public void CommentThatSaysNothingIsTooLongOrHoldsANullCharacterIsRejectedInPlainWords()
+    {
+        var blank = Assert.Throws<ArgumentException>(() => SqlColumnRules.CheckColumn(Events, Commented("  ")));
+        var empty = Assert.Throws<ArgumentException>(() => SqlColumnRules.CheckColumn(Events, Commented("")));
+        var tooLong = Assert.Throws<ArgumentException>(
+            () => SqlColumnRules.CheckColumn(Events, Commented(new string('x', SqlColumnRules.MaxCommentLength + 1))));
+        var nul = Assert.Throws<ArgumentException>(() => SqlColumnRules.CheckColumn(Events, Commented("a\0b")));
+
+        Assert.Equal("Column 'code' of warehouse.events has a comment that says nothing. Leave it out instead.", blank.Message);
+        Assert.Equal(blank.Message, empty.Message);
+        Assert.Equal(
+            "Column 'code' of warehouse.events has a comment of 2001 characters. It can have at most 2000.",
+            tooLong.Message);
+        Assert.Equal(
+            "Column 'code' of warehouse.events has a comment that holds a null character, which cannot be kept.",
+            nul.Message);
+    }
+
+    [Fact]
+    public void ACopyOfAColumnWithAnotherLengthKeepsItsComment()
+    {
+        var sized = SqlColumnRules.Sized(
+            new SqlTable { Name = Events, Columns = [Commented("The code")], KeyColumns = [new("code")] },
+            _ => null);
+
+        Assert.Equal((SqlColumnRules.MaxIndexedLength, "The code"), (sized[0].MaxLength, sized[0].Comment));
+    }
 }

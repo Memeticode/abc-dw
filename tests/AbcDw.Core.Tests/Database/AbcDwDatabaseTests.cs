@@ -15,7 +15,7 @@ public sealed class AbcDwDatabaseTests
     {
         Assert.Equal(["transform", "warehouse", "reference", "validation"], Names(AbcDwSchemaGroup.Warehouse));
         Assert.Equal(
-            ["ontology", "mapping", "data_source_registry", "transformation_registry", "validation_registry"],
+            ["ontology", "mapping", "data_source_registry", "transformation_registry", "validation_registry", "reference_registry"],
             Names(AbcDwSchemaGroup.Catalog));
         Assert.Contains(ReferenceData.Schema, Names(AbcDwSchemaGroup.Warehouse));
         Assert.Contains(DataValidationView.Schema, Names(AbcDwSchemaGroup.Warehouse));
@@ -103,6 +103,8 @@ public sealed class AbcDwDatabaseTests
                 "ontology.object_tag",
                 "ontology.object_revision",
                 "ontology.state",
+                "reference_registry.reference_change",
+                "reference_registry.reference_change_column",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }

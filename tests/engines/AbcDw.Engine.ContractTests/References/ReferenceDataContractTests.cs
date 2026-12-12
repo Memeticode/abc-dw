@@ -796,4 +796,243 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         Assert.Contains($"rows of {cities.Schema}.{cities.Name} refer to them", referredTo.Message);
         Assert.Equal(new[] { ("created", (string?)"Norway") }, await HistoryAsync(countries, "NO"));
     }
+
+    // The history of the definition
+
+    private static readonly SqlObjectName DefinitionChanges = new("reference_registry", "reference_change");
+    private static readonly SqlObjectName DefinitionChangeColumns = new("reference_registry", "reference_change_column");
+
+    /// <summary>The entries of a reference's definition, latest first, each as its kind and its columns told in short.</summary>
+    private async Task<(ReferenceDataChangeKind Kind, string? Detail, string Columns)[]> DefinitionAsync(ReferenceData reference) =>
+        (await References.GetDefinitionChangesAsync(reference.Id))
+            .Select(change => (change.Kind, change.Detail, Describe(change.Columns)))
+            .ToArray();
+
+    /// <summary>
+    /// Columns in short: each by name, with the name it had before after an arrow when that
+    /// differs, a plus when it is new, its kind and size, ! when it does not allow null, a key
+    /// place, and its comment in quotes.
+    /// </summary>
+    private static string Describe(IReadOnlyList<ReferenceDataChangeColumn> columns) => string.Join(
+        " | ",
+        columns.Select(column =>
+            (column.PreviousName is null ? "+" : column.PreviousName != column.Column.Name ? $"{column.PreviousName.Value.Name}->" : "") +
+            $"{column.Column.Name.Name} {SqlColumnRules.KindAndSize(column.Column)}" +
+            (column.Column.IsNullable ? "" : "!") +
+            (column.KeyPosition is { } key ? $" key{key}" : "") +
+            (column.Column.Comment is { } comment ? $" \"{comment}\"" : "")));
+
+    private static SqlColumn TextColumn(string name, int? maxLength = null, bool allowsNull = true, string? comment = null) => new()
+    {
+        Name = new(name),
+        DataKind = SqlDataKind.String,
+        MaxLength = maxLength,
+        IsNullable = allowsNull,
+        Comment = comment,
+    };
+
+    [Fact]
+    public async Task NewReferenceBeginsTheHistoryOfItsDefinitionWithBeingCreatedByWhomAndWhy()
+    {
+        var countries = Countries();
+        var ada = new SqlContext { User = "ada", Comment = "Countries we ship to" };
+        var before = DateTimeOffset.UtcNow.AddMinutes(-1);
+
+        await References.CreateAsync(countries, ada);
+
+        var change = Assert.Single(await References.GetDefinitionChangesAsync(countries.Id));
+        Assert.Equal((countries.Id, 1, ReferenceDataChangeKind.Created), (change.ReferenceId, change.Sequence, change.Kind));
+        Assert.Equal(("ada", "Countries we ship to"), (change.ChangedBy, change.Comment));
+        Assert.InRange(change.ChangedAt!.Value, before, DateTimeOffset.UtcNow.AddMinutes(1));
+        Assert.Null(change.Detail);
+
+        // The key's text is given the length the database gives it, so the entry says what the table has.
+        Assert.Equal(
+            "+code String(450)! key0 | +label String | +rank Int32 | +details JSON | +valid_from Date",
+            Describe(change.Columns));
+    }
+
+    [Fact]
+    public async Task ColumnThatIsAddedFilledAndThenRequiredIsThreeEntriesWithTheColumnsAfterEach()
+    {
+        var countries = await CreateCountriesAsync();
+        await InsertAsync(countries, ["NO", "Norway"], ["SE", "Sweden"]);
+
+        await References.AlterAsync(
+            countries.Id,
+            [TextColumn("currency", maxLength: 3, allowsNull: false, comment: "ISO 4217")],
+            [],
+            [],
+            context: new SqlContext { User = "ada", Comment = "Prices are to be shown in it" });
+        await Controller.ExecuteAsync(new UpdateRowsCommand(countries.Table, [new SqlColumnValue(new("currency"), "NOK")])
+        {
+            Filters = [new SqlFilter(new("currency"), SqlFilterOperator.IsNull)],
+        });
+        await References.AlterAsync(
+            countries.Id,
+            [],
+            [],
+            [new SqlColumnChange(new("currency"), TextColumn("currency", maxLength: 3, allowsNull: false, comment: "ISO 4217"))],
+            context: new SqlContext { User = "grace", Comment = "Every country has one now" });
+
+        var changes = await References.GetDefinitionChangesAsync(countries.Id);
+        Assert.Equal([3, 2, 1], changes.Select(change => change.Sequence));
+        Assert.Equal(
+            [ReferenceDataChangeKind.ColumnsChanged, ReferenceDataChangeKind.ColumnsChanged, ReferenceDataChangeKind.Created],
+            changes.Select(change => change.Kind));
+        Assert.Equal(
+            [("grace", "Every country has one now"), ("ada", "Prices are to be shown in it"), (null, null)],
+            changes.Select(change => (change.ChangedBy, change.Comment)));
+
+        // Added, it allows null whatever it asked for, since the rows there have no value for it.
+        Assert.EndsWith(" | +currency String(3) \"ISO 4217\"", Describe(changes[1].Columns));
+        Assert.EndsWith(" | currency String(3)! \"ISO 4217\"", Describe(changes[0].Columns));
+        Assert.StartsWith("code String(450)! key0 | label String", Describe(changes[0].Columns));
+    }
+
+    [Fact]
+    public async Task RenamedColumnSaysTheNameItHadAndAChangeThatChangesNothingIsNoEntry()
+    {
+        var countries = await CreateCountriesAsync();
+
+        await References.AlterAsync(
+            countries.Id,
+            [],
+            [new("details")],
+            [
+                new SqlColumnChange(new("label"), TextColumn("name", comment: "As the country calls itself")),
+                new SqlColumnChange(new("code"), TextColumn("code", maxLength: 450, allowsNull: false, comment: "ISO 3166")),
+            ]);
+
+        // Saying every column again as it is, comments included, is no change.
+        await References.AlterAsync(
+            countries.Id,
+            [],
+            [],
+            [new SqlColumnChange(new("name"), TextColumn("name", comment: "As the country calls itself"))]);
+
+        var entries = await DefinitionAsync(countries);
+        Assert.Equal(2, entries.Length);
+        Assert.Equal(
+            "code String(450)! key0 \"ISO 3166\" | label->name String \"As the country calls itself\" | rank Int32 | valid_from Date",
+            entries[0].Columns);
+        Assert.Equal(
+            ["ISO 3166", "As the country calls itself", null, null],
+            (await References.GetAsync(countries.Id))!.Columns.Select(column => column.Comment));
+    }
+
+    [Fact]
+    public async Task IndexesAndForeignKeysThatComeAndGoAreEntriesToldByTheirColumnsAndNeverByTheirNames()
+    {
+        var countries = await CreateCountriesAsync();
+        var cities = new ReferenceData
+        {
+            Id = Unique("ref"),
+            Columns =
+            [
+                TextColumn("city", maxLength: 40, allowsNull: false),
+                TextColumn("country", maxLength: 450),
+            ],
+            KeyColumns = [new("city")],
+        };
+        await References.CreateAsync(cities);
+
+        await References.AddIndexAsync(cities.Id, [new SqlSort(new("country")), new SqlSort(new("city"), Descending: true)], isUnique: true);
+        await References.AddForeignKeyAsync(cities.Id, [new("country")], countries.Id, context: new SqlContext { Comment = "Cities are in countries" });
+        var reference = (await References.GetAsync(cities.Id))!;
+        await References.DropForeignKeyAsync(cities.Id, reference.ForeignKeys[0].Name);
+        await References.DropIndexAsync(cities.Id, reference.Indexes[0].Name);
+
+        var entries = await DefinitionAsync(cities);
+        Assert.Equal(
+            [
+                (ReferenceDataChangeKind.IndexDropped, "unique, ordered by country, city descending"),
+                (ReferenceDataChangeKind.ForeignKeyDropped, $"country to reference '{countries.Id}' (code)"),
+                (ReferenceDataChangeKind.ForeignKeyAdded, $"country to reference '{countries.Id}' (code)"),
+                (ReferenceDataChangeKind.IndexAdded, "unique, ordered by country, city descending"),
+                (ReferenceDataChangeKind.Created, null),
+            ],
+            entries.Select(entry => (entry.Kind, entry.Detail)));
+        Assert.All(entries, entry => Assert.Equal("city String(40)! key0 | country String(450)", entry.Columns.Replace("+", "")));
+        Assert.DoesNotContain(entries, entry => entry.Detail?.Contains("__") == true);
+        Assert.Equal("Cities are in countries", (await References.GetDefinitionChangesAsync(cities.Id))[2].Comment);
+    }
+
+    [Fact]
+    public async Task ReferenceFromBeforeItsDefinitionWasKeptHasOneEntryForWhatItIsUntilItsFirstChangeRecordsIt()
+    {
+        var countries = await CreateCountriesAsync();
+        await Controller.ExecuteAsync(new DeleteRowsCommand(DefinitionChangeColumns)
+        {
+            Filters = [new SqlFilter(new("reference_id"), SqlFilterOperator.Equal, countries.Id)],
+        });
+        await Controller.ExecuteAsync(new DeleteRowsCommand(DefinitionChanges)
+        {
+            Filters = [new SqlFilter(new("reference_id"), SqlFilterOperator.Equal, countries.Id)],
+        });
+
+        var existing = Assert.Single(await References.GetDefinitionChangesAsync(countries.Id));
+        Assert.Equal((1, ReferenceDataChangeKind.Existing), (existing.Sequence, existing.Kind));
+        Assert.Equal((null, null, null), (existing.ChangedAt, existing.ChangedBy, existing.Comment));
+        Assert.Equal(
+            "+code String(450)! key0 | +label String | +rank Int32 | +details JSON | +valid_from Date",
+            Describe(existing.Columns));
+
+        await References.AlterAsync(countries.Id, [], [new("details")], [], context: new SqlContext { User = "ada" });
+
+        var changes = await References.GetDefinitionChangesAsync(countries.Id);
+        Assert.Equal(
+            [(2, ReferenceDataChangeKind.ColumnsChanged, "ada"), (1, ReferenceDataChangeKind.Existing, null)],
+            changes.Select(change => (change.Sequence, change.Kind, change.ChangedBy)));
+        Assert.Null(changes[1].ChangedAt);
+        Assert.Equal("code String(450)! key0 | label String | rank Int32 | valid_from Date", Describe(changes[0].Columns));
+    }
+
+    [Fact]
+    public async Task TwoChangesPlannedFromTheSameDefinitionCannotBothBeRecordedAsTheNext()
+    {
+        var countries = await CreateCountriesAsync();
+        var first = await References.PlanAlterAsync(countries.Id, [TextColumn("motto")], [], []);
+        var second = await References.PlanAlterAsync(countries.Id, [TextColumn("anthem")], [], []);
+
+        await Controller.ExecuteAsync(first);
+        await Assert.ThrowsAsync<SqlBatchException>(() => Controller.ExecuteAsync(second));
+
+        Assert.DoesNotContain("anthem", ColumnNames((await References.GetAsync(countries.Id))!.Columns));
+        Assert.Equal(2, (await References.GetDefinitionChangesAsync(countries.Id)).Count);
+    }
+
+    [Fact]
+    public async Task DroppedReferenceTakesTheHistoryOfItsDefinitionAlong()
+    {
+        var countries = await CreateCountriesAsync();
+        await References.AlterAsync(countries.Id, [TextColumn("motto")], [], []);
+
+        await References.DropAsync(countries.Id);
+
+        Assert.Empty(await References.GetDefinitionChangesAsync(countries.Id));
+        Assert.Empty((await Controller.QueryAsync(new GetRowsQuery(DefinitionChangeColumns, GetRowsQuery.MaxLimit)
+        {
+            Filters = [new SqlFilter(new("reference_id"), SqlFilterOperator.Equal, countries.Id)],
+        })).Rows);
+
+        // A reference of the same ID begins again with being created.
+        await References.CreateAsync(countries);
+        Assert.Equal(ReferenceDataChangeKind.Created, Assert.Single(await References.GetDefinitionChangesAsync(countries.Id)).Kind);
+    }
+
+    [Fact]
+    public async Task EntriesLeftByAReferenceDroppedByOtherMeansAreNotTakenForThoseOfANewOne()
+    {
+        var countries = await CreateCountriesAsync();
+        await References.AlterAsync(countries.Id, [TextColumn("motto")], [], []);
+        await Controller.ExecuteAsync(new DropObjectCommand(countries.Table, SqlObjectKind.Table));
+        await Controller.ExecuteAsync(new DropObjectCommand(countries.AuditTable, SqlObjectKind.Table));
+
+        await References.CreateAsync(countries);
+
+        var change = Assert.Single(await References.GetDefinitionChangesAsync(countries.Id));
+        Assert.Equal((1, ReferenceDataChangeKind.Created), (change.Sequence, change.Kind));
+        Assert.DoesNotContain("motto", Describe(change.Columns));
+    }
 }

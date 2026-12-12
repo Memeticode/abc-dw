@@ -151,6 +151,90 @@ public abstract class OntologyRevisionContractTests(SqlEngineFixture engine) : O
             (await Ontology.ListRevisionsAsync("prospect")).Select(revision => revision.Kind));
     }
 
+    // The rules of an object are told by the rules, and so is what was done to them.
+    [Fact]
+    public async Task WhatWasDoneToTheRulesAboutAnObjectIsListedTheLatestFirst()
+    {
+        await RegisterAsync(Population("customer"), Population("order"), Relation("customer", "places", "order"));
+        await Ontology.RegisterAsync(Rule("customer-has-ordered", "customer"), Ada);
+        await RegisterAsync(Rule("order-has-customer", "customer--places--order"));
+        await Ontology.RegisterAsync(Rule("customer-is-known", "customer", ["order"]), Ben);
+        await Ontology.ChangeAsync(
+            Rule("customer-has-ordered", "customer", statement: "A customer has placed an order."), context: Ben);
+        await Ontology.RemoveAsync("customer-is-known", context: Ada);
+
+        var ofCustomer = await Ontology.ListRuleRevisionsAsync("customer");
+        var ofPlacing = await Ontology.ListRuleRevisionsAsync("customer--places--order");
+
+        Assert.Equal(
+            [("customer-is-known", 2), ("customer-has-ordered", 2), ("customer-is-known", 1), ("customer-has-ordered", 1)],
+            ofCustomer.Select(entry => (entry.ObjectId, entry.Revision)));
+        Assert.Equal(
+            [
+                OntologyRevisionKind.Removed, OntologyRevisionKind.Changed, OntologyRevisionKind.Registered,
+                OntologyRevisionKind.Registered,
+            ],
+            ofCustomer.Select(entry => entry.Kind));
+        Assert.Equal(["ada", "ben", "ben", "ada"], ofCustomer.Select(entry => entry.ChangedBy));
+        Assert.Equal([8L, 7L, 6L, 4L], ofCustomer.Select(entry => entry.ChangeNumber));
+
+        // The entry of a removal holds the rule as it was when it went, so it is still an entry of a rule about the object.
+        var removed = Assert.IsType<OntologyRuleDefinition>(ofCustomer[0].Definition);
+        Assert.Equal("customer", removed.Subject);
+        Assert.Equal(["order"], removed.References);
+        Assert.Equal("A customer has placed an order.", Assert.IsType<OntologyRuleDefinition>(ofCustomer[1].Definition).Statement);
+
+        Assert.Equal([("order-has-customer", 1)], ofPlacing.Select(entry => (entry.ObjectId, entry.Revision)));
+
+        // A rule that refers to an object is not about it, and the object's own entries are not among them.
+        Assert.Empty(await Ontology.ListRuleRevisionsAsync("order"));
+        Assert.Single(await Ontology.ListRevisionsAsync("customer"));
+    }
+
+    [Fact]
+    public async Task OnlyTheRulesAboutTheObjectItselfAreAmongThem()
+    {
+        // IDs that start and end alike, and texts that read like what a document says of a subject.
+        await RegisterAsync(
+            Population("customer"),
+            Population("customer-account"),
+            Population("key-customer"),
+            Rule("account-is-open", "customer-account", ["customer"]),
+            Rule("key-customer-is-named", "key-customer", documentation: "\"subject\": \"customer\""),
+            Rule("customer-is-named", "customer", statement: "It says \"subject\": \"customer-account\"."));
+
+        Assert.Equal(["customer-is-named"], (await Ontology.ListRuleRevisionsAsync("customer")).Select(entry => entry.ObjectId));
+        Assert.Equal(["account-is-open"], (await Ontology.ListRuleRevisionsAsync("customer-account")).Select(entry => entry.ObjectId));
+        Assert.Equal(["key-customer-is-named"], (await Ontology.ListRuleRevisionsAsync("key-customer")).Select(entry => entry.ObjectId));
+    }
+
+    // Only the kind of object a removed ID was is kept for good, so a rule can come back about something else.
+    [Fact]
+    public async Task ARuleThatComesBackAboutSomethingElseLeavesItsEarlierEntriesWithWhatItWasAbout()
+    {
+        await RegisterAsync(Population("customer"), Population("supplier"), Rule("is-known", "customer"));
+        await Ontology.RemoveAsync("is-known");
+        await RegisterAsync(Rule("is-known", "supplier"));
+
+        var ofCustomer = await Ontology.ListRuleRevisionsAsync("customer");
+        var ofSupplier = await Ontology.ListRuleRevisionsAsync("supplier");
+
+        Assert.Equal([2, 1], ofCustomer.Select(entry => entry.Revision));
+        Assert.Equal([OntologyRevisionKind.Removed, OntologyRevisionKind.Registered], ofCustomer.Select(entry => entry.Kind));
+        Assert.Equal([3], ofSupplier.Select(entry => entry.Revision));
+        Assert.Equal(OntologyRevisionKind.RegisteredAgain, ofSupplier[0].Kind);
+    }
+
+    [Fact]
+    public async Task AnObjectNoRuleWasEverAboutHasNoSuchEntries()
+    {
+        await RegisterAsync(Population("customer"));
+
+        Assert.Empty(await Ontology.ListRuleRevisionsAsync("customer"));
+        Assert.Empty(await Ontology.ListRuleRevisionsAsync("never-registered"));
+        await Assert.ThrowsAsync<ArgumentException>(() => Ontology.ListRuleRevisionsAsync("Not An ID"));
+    }
+
     // The count of the changes
 
     [Fact]

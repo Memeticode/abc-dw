@@ -7,8 +7,9 @@ namespace AbcDw;
 /// <param name="Column">The column to change, by the name it has now.</param>
 /// <param name="To">
 /// What the column becomes. All of it counts, not only what differs from the column as it is:
-/// another <see cref="SqlColumn.Name"/> renames the column, and a size that is left out means
-/// what it means when a table is created. For an identity column, a seed and an increment
+/// another <see cref="SqlColumn.Name"/> renames the column, a size that is left out means
+/// what it means when a table is created, and a <see cref="SqlColumn.Comment"/> that is left
+/// out takes the column's comment away. For an identity column, a seed and an increment
 /// that are left out stay as they are.
 /// </param>
 /// <remarks>

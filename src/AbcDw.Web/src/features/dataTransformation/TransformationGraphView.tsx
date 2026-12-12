@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { getWholeGraph, isSettling, listTransformations, transformationKeys } from '../../api/transformations'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
+import { useGraphLayout } from '../../components/useGraphLayout'
 import { DependencyGraph } from './DependencyGraph'
-import { useGraphLayout } from './graphLayout'
 import { GraphLayoutChoice } from './GraphLayoutChoice'
 import { pathOf, readPath } from './paths'
 
@@ -23,7 +23,7 @@ export function TransformationGraphView() {
     queryFn: getWholeGraph,
     enabled: transformations.isSuccess && transformations.data.length > 0,
   })
-  const [layout, chooseLayout] = useGraphLayout()
+  const [layout, chooseLayout] = useGraphLayout('transformation-graph')
   const statuses = new Map((transformations.data ?? []).map((each) => [each.id, each.latestExecution?.status ?? null]))
   const validations = new Map((transformations.data ?? []).map((each) => [each.id, each.validations]))
 
