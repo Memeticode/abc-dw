@@ -89,7 +89,7 @@ public sealed class ReferenceDataImportController(ISqlDbController sql)
         catch (SqlConstraintException refused)
         {
             // The batch has been undone. Why the database refused is a problem like the others.
-            plan.Add(null, null, refused.Message);
+            plan.Add(null, null, reference.InWords(refused).Message);
             return plan.ToResult(imported: false);
         }
 

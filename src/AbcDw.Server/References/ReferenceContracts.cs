@@ -97,20 +97,26 @@ public sealed record ColumnDto(
 /// Why the reference is created, on a request to create one: recorded with the first entry of
 /// its definition. Null in a response.
 /// </param>
+/// <param name="Checks">
+/// The checks of its table, in the order they were given to it. Like indexes, they are added
+/// once the reference exists, and a request to create one that lists some is refused.
+/// </param>
 public sealed record ReferenceDto(
     string Id,
     IReadOnlyList<ColumnDto> Columns,
     IReadOnlyList<string> KeyColumns,
     IReadOnlyList<ReferenceIndexDto>? Indexes = null,
     IReadOnlyList<ReferenceForeignKeyDto>? ForeignKeys = null,
-    string? Comment = null)
+    string? Comment = null,
+    IReadOnlyList<ReferenceCheckDto>? Checks = null)
 {
     public static ReferenceDto From(ReferenceData reference) => new(
         reference.Id,
         reference.Columns.Select(ColumnDto.From).ToArray(),
         reference.KeyColumns.Select(column => column.Name).ToArray(),
         reference.Indexes.Select(ReferenceIndexDto.From).ToArray(),
-        reference.ForeignKeys.Select(ReferenceForeignKeyDto.From).ToArray());
+        reference.ForeignKeys.Select(ReferenceForeignKeyDto.From).ToArray(),
+        Checks: reference.Checks.Select(check => ReferenceCheckDto.From(check, reference.Columns)).ToArray());
 
     public ReferenceData ToReference() => new()
     {
@@ -119,6 +125,11 @@ public sealed record ReferenceDto(
         KeyColumns = (KeyColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
         Indexes = (Indexes ?? []).Select(index => index.ToIndex()).ToArray(),
         ForeignKeys = (ForeignKeys ?? []).Select(foreignKey => foreignKey.ToForeignKey()).ToArray(),
+
+        // Only so that a request that lists them is refused: a reference is created without any.
+        Checks = (Checks ?? [])
+            .Select(check => new ReferenceDataCheck(new SqlCheck(check.Name ?? "", [], check.Definition ?? ""), null))
+            .ToArray(),
     };
 }
 
@@ -237,6 +248,85 @@ public sealed record AddReferenceForeignKeyRequest(
     IReadOnlyList<string>? ReferencedColumns = null,
     string? Comment = null);
 
+/// <summary>A check of a reference's table: a condition every row meets, or holds null in a column it reads.</summary>
+/// <param name="Name">
+/// The name the check has in the database, which AbcDw made from the reference's ID and a
+/// number. It says nothing of the check: it is what the check is dropped by.
+/// </param>
+/// <param name="Columns">The columns the check reads, in table order.</param>
+/// <param name="Definition">The check's condition in the database's own SQL.</param>
+/// <param name="Description">
+/// What the check asks, in words, such as <c>price is at least 0</c>. For a check that was made
+/// by other means, which says nothing of what it asks but its SQL, it is the definition.
+/// </param>
+/// <param name="Condition">The condition the check was given through AbcDw, or null for one that was made by other means.</param>
+public sealed record ReferenceCheckDto(
+    string? Name,
+    IReadOnlyList<string>? Columns,
+    string? Definition,
+    string? Description,
+    ReferenceCheckConditionDto? Condition)
+{
+    public static ReferenceCheckDto From(ReferenceDataCheck check, IReadOnlyList<SqlColumn> columns) => new(
+        check.Check.Name,
+        check.Check.Columns.Select(column => column.Name).ToArray(),
+        check.Check.Definition,
+        check.Describe(columns),
+        check.Condition is null ? null : ReferenceCheckConditionDto.From(check.Condition));
+}
+
+/// <summary>What a check asks of the rows of a reference.</summary>
+/// <param name="Kind">
+/// What the check asks of the column: <c>Compare</c> it to a value, that it is <c>Between</c>
+/// two values, that it is <c>OneOf</c> some values, that its text is <c>NotBlank</c>, that its
+/// text has a <c>MinLength</c>, that its text matches a pattern (<c>Like</c>), or that it
+/// compares to another column (<c>CompareColumns</c>).
+/// </param>
+/// <param name="Column">The column the check is about.</param>
+/// <param name="Comparison">
+/// How the column compares, for <c>Compare</c> and <c>CompareColumns</c>: <c>Equal</c>,
+/// <c>NotEqual</c>, <c>LessThan</c>, <c>LessThanOrEqual</c>, <c>GreaterThan</c>, or
+/// <c>GreaterThanOrEqual</c>.
+/// </param>
+/// <param name="Values">
+/// The values, written as text as a cell of an import is: one for <c>Compare</c>, the smallest
+/// and the largest for <c>Between</c>, one or more for <c>OneOf</c>, and the pattern for
+/// <c>Like</c>, in which <c>%</c> stands for any text and <c>_</c> for any one character.
+/// </param>
+/// <param name="Length">The fewest characters the text has, for <c>MinLength</c>.</param>
+/// <param name="OtherColumn">The column to compare to, for <c>CompareColumns</c>.</param>
+public sealed record ReferenceCheckConditionDto(
+    [property: JsonRequired] SqlCheckKind Kind,
+    string? Column,
+    SqlComparison? Comparison = null,
+    IReadOnlyList<string>? Values = null,
+    int? Length = null,
+    string? OtherColumn = null)
+{
+    public static ReferenceCheckConditionDto From(SqlCheckCondition condition) => new(
+        condition.Kind,
+        condition.Column.Name,
+        condition.Comparison,
+        condition.Values,
+        condition.Length,
+        condition.OtherColumn?.Name);
+
+    public SqlCheckCondition ToCondition() => new()
+    {
+        Kind = Kind,
+        Column = new SqlColumnName(Column ?? throw new ArgumentException("A check needs the column it is about.")),
+        Comparison = Comparison,
+        Values = Values ?? [],
+        Length = Length,
+        OtherColumn = OtherColumn is null ? null : new SqlColumnName(OtherColumn),
+    };
+}
+
+/// <summary>The request to give a reference a check. The check gets its name from AbcDw.</summary>
+/// <param name="Condition">What the check is to ask of the rows.</param>
+/// <param name="Comment">Why the check is added. Recorded in the history of the reference's definition.</param>
+public sealed record AddReferenceCheckRequest([property: JsonRequired] ReferenceCheckConditionDto Condition, string? Comment = null);
+
 /// <summary>
 /// One entry in the history of a reference's definition: what was done, by whom, when, and
 /// why, with the columns the reference had from then on.
@@ -245,11 +335,11 @@ public sealed record AddReferenceForeignKeyRequest(
 /// <param name="Kind">
 /// What was done: <c>Existing</c> for a reference that was there before its definition was
 /// kept, <c>Created</c>, <c>ColumnsChanged</c>, <c>IndexAdded</c>, <c>IndexDropped</c>,
-/// <c>ForeignKeyAdded</c>, or <c>ForeignKeyDropped</c>.
+/// <c>ForeignKeyAdded</c>, <c>ForeignKeyDropped</c>, <c>CheckAdded</c>, or <c>CheckDropped</c>.
 /// </param>
 /// <param name="Detail">
-/// Which index or foreign key was added or dropped, in words, told by its columns. Null for
-/// the other kinds.
+/// Which index, foreign key, or check was added or dropped, in words: an index or a foreign
+/// key told by its columns, and a check by what it asks. Null for the other kinds.
 /// </param>
 /// <param name="Columns">The columns of the reference from then on, in table order.</param>
 /// <param name="ChangedAt">When it was done. Null for <c>Existing</c>, which was not done at a known time.</param>

@@ -25,4 +25,11 @@ public sealed class SqlTable : SqlObject
     /// keys that <see cref="SqlForeignKey"/> cannot describe, such as deferrable ones, are left out.
     /// </summary>
     public IReadOnlyList<SqlForeignKey> ForeignKeys { get; init; } = [];
+
+    /// <summary>
+    /// The table's checks, as the database has them, in name order. Read from the database
+    /// only: a table is created without any, and <see cref="CreateCheckCommand"/> adds one to
+    /// it once it exists.
+    /// </summary>
+    public IReadOnlyList<SqlCheck> Checks { get; init; } = [];
 }

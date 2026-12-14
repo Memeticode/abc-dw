@@ -18,9 +18,11 @@ public sealed partial class PostgresSqlDbController
     protected override SqlBrokenRule? BrokenRuleOf(Exception exception) => exception switch
     {
         PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } error =>
-            new SqlBrokenRule(IsForeignKey: false, NamesIn(error)),
+            new SqlBrokenRule(SqlBrokenRuleKind.KeyOrUniqueIndex, NamesIn(error)),
         PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation } error =>
-            new SqlBrokenRule(IsForeignKey: true, NamesIn(error)),
+            new SqlBrokenRule(SqlBrokenRuleKind.ForeignKey, NamesIn(error)),
+        PostgresException { SqlState: PostgresErrorCodes.CheckViolation } error =>
+            new SqlBrokenRule(SqlBrokenRuleKind.Check, NamesIn(error)),
         _ => null,
     };
 

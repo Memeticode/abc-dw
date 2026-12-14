@@ -480,16 +480,73 @@ a {
 /*
  * The list takes the width the user dragged it to, or its usual width when they have not. It
  * is held to six tenths of the whole, so a width chosen on a wide window still leaves room.
+ * Collapsed, all that is left of it is a strip along the left edge.
+ *
+ * The width it is shown at eases from one to the next, so the list slides shut and open,
+ * except while its edge is dragged with the list open: then it follows the pointer. The width
+ * is registered as a length because a custom property that is not cannot be eased.
  */
 
+@property --list-shown {
+  syntax: '<length-percentage>';
+  inherits: true;
+  initial-value: 0px;
+}
+
 .split {
-  --list-width: 260px;
+  --list-width: 320px;
+  --strip-width: 16px;
+  --list-slide: 0.2s;
   --list-shown: min(var(--list-width), 60%);
   position: relative;
   display: grid;
   grid-template-columns: var(--list-shown) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
+  /* The list slides out past the left edge, where it is not to be seen. */
+  overflow-x: clip;
+  transition: --list-shown var(--list-slide) ease;
+}
+
+.split.collapsed {
+  --list-shown: var(--strip-width);
+}
+
+.split.dragging:not(.collapsed) {
+  transition: none;
+}
+
+/*
+ * The list lies over its column at the width it has open, with its right edge on the edge of
+ * the column, so it slides out to the left as the column narrows and back in as it widens,
+ * without what is in it moving about. Only while it eases to a narrower width does it fill a
+ * column that is wider than that.
+ */
+.split-list {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: min(0px, var(--list-shown) - min(var(--list-width), 60%));
+  display: flex;
+  width: max(var(--list-shown), min(var(--list-width), 60%));
+}
+
+.split-list > * {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Collapsed, the list is hidden once it has slid out of sight, so that it cannot be tabbed into. */
+.split.collapsed .split-list {
+  visibility: hidden;
+  transition: visibility 0s linear var(--list-slide);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .split,
+  .split.collapsed .split-list {
+    transition: none;
+  }
 }
 
 /* The edge between the list and what is open: wider than it looks, so it is easy to catch. */
@@ -519,7 +576,7 @@ a {
 
 .split-handle:hover::after,
 .split-handle:focus-visible::after,
-.split-handle.dragging::after {
+.split.dragging .split-handle::after {
   opacity: 1;
 }
 
@@ -527,7 +584,57 @@ a {
   outline: none;
 }
 
+/* Collapsed, the edge is the strip itself: a click on it opens the list, a drag gives it a width. */
+.split.collapsed .split-handle {
+  left: 0;
+  width: var(--strip-width);
+  transform: none;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.split.collapsed .split-handle:hover {
+  background: var(--surface-raised);
+}
+
+.split.collapsed .split-handle::after {
+  left: auto;
+  right: -2px;
+}
+
+/* The small box on the edge, with an arrow, that collapses the list and opens it again. */
+.split-toggle {
+  position: absolute;
+  top: 16px;
+  left: var(--list-shown);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 24px;
+  padding: 0;
+  transform: translateX(-50%);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.split-toggle:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+
+.split-toggle .icon {
+  width: 12px;
+  height: 12px;
+}
+
 .split-main {
+  /* The list lies over the first column, which holds nothing of its own. */
+  grid-column: 2;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -1006,7 +1113,8 @@ button.tree-toggle:hover {
 /* The forms that put an index or a foreign key together: one thing under another, each as
    wide as it needs. */
 .dialog-body.add-index,
-.dialog-body.add-foreign-key {
+.dialog-body.add-foreign-key,
+.dialog-body.add-check {
   display: grid;
   align-content: start;
   justify-items: start;
@@ -1016,8 +1124,30 @@ button.tree-toggle:hover {
 .add-index .check-field,
 .add-foreign-key .field,
 .add-index .field-hint,
-.add-foreign-key .field-hint {
+.add-foreign-key .field-hint,
+.add-check .field,
+.add-check .field-row,
+.add-check .field-hint {
   margin: 0;
+}
+
+/* The fields of a check take the width of the dialog, so a value or a pattern has room. */
+.dialog-body.add-check {
+  justify-items: stretch;
+}
+
+/* The choice of the kind of constraint is as wide as its buttons, whichever form is shown. */
+.add-check .choice,
+.add-foreign-key .choice {
+  width: fit-content;
+}
+
+/* What the check being put together asks, in words, as it will be shown once it is added. */
+.check-words {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg);
 }
 
 .add-foreign-key .field select {
@@ -1881,6 +2011,39 @@ textarea:disabled {
   margin: 2px 0 0;
   color: var(--muted);
   font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Where a comment on a column of a dataset comes from, before its text: the source, or the users. */
+.comment-origin {
+  margin-right: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The heading of the part of a dataset's columns that the dataset does not have. */
+.grid th.rowgroup {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* A comment shown whole: the source's beside the form for the users' own, or one about to be kept. */
+.quoted-comment {
+  max-height: 12em;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* What a revision of a column's comment did, with the comment as it was written. */
+.comment-changes li {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

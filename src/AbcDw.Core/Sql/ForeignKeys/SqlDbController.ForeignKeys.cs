@@ -20,16 +20,16 @@ public abstract partial class SqlDbController
         SqlObjectName table, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Whether a new foreign key cannot take the name because a foreign key or other constraint
-    /// of any table in the schema, or a table, view, procedure, or function in the schema,
-    /// already has it.
+    /// Whether a new constraint, a foreign key or a check, cannot take the name because a
+    /// constraint of any table in the schema, or a table, view, procedure, or function in the
+    /// schema, already has it.
     /// </summary>
     /// <remarks>
     /// Some engines keep constraint names apart per table and others per schema. Checking the
     /// whole schema on every engine makes them refuse the same names.
     /// </remarks>
-    protected abstract Task<bool> ForeignKeyNameIsTakenAsync(
-        string schema, string foreignKey, CancellationToken cancellationToken);
+    protected abstract Task<bool> ConstraintNameIsTakenAsync(
+        string schema, string constraint, CancellationToken cancellationToken);
 
     /// <summary>
     /// Whether an exception is the database refusing to add a foreign key to a table because
@@ -44,7 +44,7 @@ public abstract partial class SqlDbController
         foreach (var foreignKey in foreignKeys)
         {
             if (foreignKey.Name == table.Name
-                || await ForeignKeyNameIsTakenAsync(table.Schema, foreignKey.Name, cancellationToken))
+                || await ConstraintNameIsTakenAsync(table.Schema, foreignKey.Name, cancellationToken))
             {
                 throw new InvalidOperationException(
                     $"Cannot create foreign key '{foreignKey.Name}' on {Label(table)} because schema " +

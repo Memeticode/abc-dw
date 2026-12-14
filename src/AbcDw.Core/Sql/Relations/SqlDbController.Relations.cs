@@ -23,29 +23,52 @@ public abstract partial class SqlDbController
         .ThenBy(relation => relation.Name.Name, StringComparer.Ordinal)
         .ToArray();
 
+    /// <summary>
+    /// The comments the database keeps with the columns of a table or view, by the name of the
+    /// column, whatever kind of relation it is. A column without one is left out, and so is
+    /// every column of a relation that has no columns of its own, such as a SQL Server synonym.
+    /// Empty when there is no such relation.
+    /// </summary>
+    protected abstract Task<Dictionary<string, string>> ReadColumnCommentsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken);
+
     private async Task<IReadOnlyList<SqlRelationColumn>?> GetRelationColumnsAsync(
         SqlObjectName relation, CancellationToken cancellationToken)
     {
         var columns = await GetReadableColumnsAsync(relation, cancellationToken);
-        return columns.Count == 0 ? null : columns.Select(column => ToRelationColumn(relation, column)).ToArray();
+        if (columns.Count == 0)
+        {
+            return null;
+        }
+
+        var comments = await ReadColumnCommentsAsync(relation, cancellationToken);
+        return columns
+            .Select(column => ToRelationColumn(relation, column, comments.GetValueOrDefault(column.Name)))
+            .ToArray();
     }
 
-    private SqlRelationColumn ToRelationColumn(SqlObjectName relation, SqlCatalogColumn column)
+    /// <summary>A column of a relation as the system catalog describes it, with the comment it was found to have.</summary>
+    private SqlRelationColumn ToRelationColumn(SqlObjectName relation, SqlCatalogColumn column, string? comment)
     {
+        // A comment that says nothing, which another tool could have left, is none.
+        comment = string.IsNullOrWhiteSpace(comment) ? null : comment;
         if (!CanBeNamed(column.Name))
         {
             return new SqlRelationColumn(
-                column.Name, column.TypeName, null, "Its name has characters that a column name cannot have here.");
+                column.Name, column.TypeName, null, "Its name has characters that a column name cannot have here.", comment);
         }
 
         try
         {
-            return new SqlRelationColumn(column.Name, column.TypeName, ToColumn(relation, column), null);
+            // The comment is the relation column's, whatever kind of relation it is, so the
+            // column itself is described without it.
+            return new SqlRelationColumn(
+                column.Name, column.TypeName, ToColumn(relation, column with { Comment = null }), null, comment);
         }
         catch (NotSupportedException)
         {
             return new SqlRelationColumn(
-                column.Name, column.TypeName, null, $"No data kind represents its type, {column.TypeName}.");
+                column.Name, column.TypeName, null, $"No data kind represents its type, {column.TypeName}.", comment);
         }
     }
 

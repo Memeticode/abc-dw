@@ -548,8 +548,14 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var preview = await Controller.QueryAsync(new PreviewBatchQuery(plan.Commands));
 
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
-        Assert.Equal($"Drop view {source.Schema}.orders if it exists", preview.Steps[0].Description);
-        Assert.Equal(3, preview.Steps.Count);
+        Assert.Equal(
+            [
+                $"Drop view {source.Schema}.orders if it exists",
+                "Delete the rows filtered on source_id, dataset_id of table data_source_registry.dataset_column_comment",
+                "Delete the rows filtered on source_id, dataset_id of table data_source_registry.dataset_column",
+                "Delete the rows filtered on source_id, id of table data_source_registry.dataset",
+            ],
+            preview.Steps.Select(step => step.Description));
         Assert.NotNull(await Sources.GetDatasetAsync(source.Id, "orders"));
         Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(dataset.Relation, SqlObjectKind.View)));
     }

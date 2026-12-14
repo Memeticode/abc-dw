@@ -11,13 +11,15 @@ namespace AbcDw.Server;
 /// <list type="table">
 /// <item><term>GET /references</term><description>Lists the references.</description></item>
 /// <item><term>POST /references</term><description>Creates a reference. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
-/// <item><term>GET /references/{id}</term><description>Reads a reference's columns, key, indexes, and foreign keys.</description></item>
+/// <item><term>GET /references/{id}</term><description>Reads a reference's columns, key, indexes, foreign keys, and checks.</description></item>
 /// <item><term>DELETE /references/{id}</term><description>Drops a reference, its history, and the history of its definition. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /references/{id}/columns</term><description>Adds, drops, and changes columns. <c>?preview=true</c> shows what that would do, and what it would cost the history. <c>comment</c> in the body says why.</description></item>
 /// <item><term>POST /references/{id}/indexes</term><description>Gives the reference an index, ordered by the columns given and unique or not. AbcDw names it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>DELETE /references/{id}/indexes/{index}</term><description>Takes an index away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
 /// <item><term>POST /references/{id}/foreign-keys</term><description>Gives the reference a foreign key: columns of its own that refer to the key of another reference. AbcDw names it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>DELETE /references/{id}/foreign-keys/{foreignKey}</term><description>Takes a foreign key away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
+/// <item><term>POST /references/{id}/checks</term><description>Gives the reference a check: a condition every row is to meet. AbcDw names it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
+/// <item><term>DELETE /references/{id}/checks/{check}</term><description>Takes a check away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
 /// <item><term>GET /references/{id}/definition-changes</term><description>Reads what was done to the reference's definition, the latest first, each with who did it, when, why, and the columns it had from then on.</description></item>
 /// <item><term>GET /references/{id}/rows</term><description>Reads a page of rows, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c>.</description></item>
 /// <item><term>POST /references/{id}/rows</term><description>Adds rows.</description></item>
@@ -50,6 +52,8 @@ internal static class ReferenceEndpoints
         references.MapDelete("/{id}/indexes/{index}", DropIndexAsync);
         references.MapPost("/{id}/foreign-keys", AddForeignKeyAsync);
         references.MapDelete("/{id}/foreign-keys/{foreignKey}", DropForeignKeyAsync);
+        references.MapPost("/{id}/checks", AddCheckAsync);
+        references.MapDelete("/{id}/checks/{check}", DropCheckAsync);
         references.MapGet("/{id}/rows", GetRowsAsync);
         references.MapPost("/{id}/rows", InsertRowsAsync);
         references.MapPut("/{id}/rows", UpsertRowsAsync);
@@ -270,6 +274,67 @@ internal static class ReferenceEndpoints
         return Results.Ok(ReferenceDto.From(remaining!));
     }
 
+    // Checks
+
+    private static async Task<IResult> AddCheckAsync(
+        string id,
+        AddReferenceCheckRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var references = new ReferenceDataController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        if (await references.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchReference(id);
+        }
+
+        var condition = request.Condition.ToCondition();
+        if (preview == true)
+        {
+            var plan = await references.PlanAddCheckAsync(id, condition, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await references.AddCheckAsync(id, condition, context, cancellationToken);
+        var checkedReference = await references.GetAsync(id, context, cancellationToken);
+        return Results.Ok(ReferenceDto.From(checkedReference!));
+    }
+
+    private static async Task<IResult> DropCheckAsync(
+        string id,
+        string check,
+        bool? preview,
+        string? comment,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var references = new ReferenceDataController(sql);
+        var context = ApiUser.Context(http, comment);
+        if (await references.GetAsync(id, context, cancellationToken) is not { } reference)
+        {
+            return NoSuchReference(id);
+        }
+
+        if (reference.Checks.All(existing => existing.Check.Name != check))
+        {
+            return ApiErrors.NotFound($"Reference '{id}' has no check named '{check}'.");
+        }
+
+        if (preview == true)
+        {
+            var plan = await references.PlanDropCheckAsync(id, check, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await references.DropCheckAsync(id, check, context, cancellationToken);
+        var remaining = await references.GetAsync(id, context, cancellationToken);
+        return Results.Ok(ReferenceDto.From(remaining!));
+    }
+
     private static async Task<IResult> DropAsync(
         string id, bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
@@ -340,7 +405,7 @@ internal static class ReferenceEndpoints
         }
 
         var (columns, rows) = ReadRows(reference, request.Rows);
-        await sql.ExecuteAsync(command(reference.Table, columns, rows), context, cancellationToken);
+        await ChangeRowsAsync(reference, command(reference.Table, columns, rows), context, sql, cancellationToken);
         return Results.Ok(new RowsChangedDto(rows.Length));
     }
 
@@ -362,7 +427,8 @@ internal static class ReferenceEndpoints
             .Select(value => new SqlColumnValue(
                 new SqlColumnName(value.Key), SqlValueJson.FromJson(value.Value, ColumnOf(reference, value.Key))))
             .ToArray();
-        await sql.ExecuteAsync(
+        await ChangeRowsAsync(
+            reference,
             new UpdateRowsCommand(reference.Table, values)
             {
                 Filters = ReadKey(reference, request.Key),
@@ -370,6 +436,7 @@ internal static class ReferenceEndpoints
                 ExpectedRowCount = 1,
             },
             context,
+            sql,
             cancellationToken);
         return Results.Ok(new RowsChangedDto(1));
     }
@@ -383,11 +450,34 @@ internal static class ReferenceEndpoints
             return NoSuchReference(id);
         }
 
-        await sql.ExecuteAsync(
+        await ChangeRowsAsync(
+            reference,
             new DeleteRowsCommand(reference.Table) { Filters = ReadKey(reference, request.Key), ExpectedRowCount = 1 },
             context,
+            sql,
             cancellationToken);
         return Results.Ok(new RowsChangedDto(1));
+    }
+
+    /// <summary>
+    /// Runs a command that changes rows of a reference. A change that a check of the reference
+    /// refuses is said in the words of the check.
+    /// </summary>
+    private static async Task ChangeRowsAsync(
+        ReferenceData reference,
+        ISqlCommand command,
+        SqlContext context,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await sql.ExecuteAsync(command, context, cancellationToken);
+        }
+        catch (SqlConstraintException refused) when (reference.InWords(refused) is var worded && worded != refused)
+        {
+            throw worded;
+        }
     }
 
     // Importing

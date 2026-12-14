@@ -24,6 +24,7 @@ namespace AbcDw;
 /// <list type="bullet">
 /// <item>A column that a view reads can only change whether it allows null.</item>
 /// <item>A column of a foreign key, on either side, cannot change its kind or its size.</item>
+/// <item>A column that a check reads can only change whether it allows null.</item>
 /// <item>
 /// A column of the table's key or of an index can only be renamed and, when it holds text,
 /// given a larger max length.
@@ -162,6 +163,16 @@ public static class SqlColumnChangeRules
             throw new InvalidOperationException(
                 $"{label} cannot {(renames ? "be renamed" : "change its kind or size")} because " +
                 $"{(readers.Count == 1 ? $"view {views} reads" : $"views {views} read")} it.");
+        }
+
+        // One engine refuses to rename a column that a check reads, and the check is written
+        // for the kind and size the column has.
+        if ((renames || changesKindOrSize)
+            && table.Checks.FirstOrDefault(check => check.Columns.Contains(change.Column)) is { } check)
+        {
+            throw new InvalidOperationException(
+                $"{label} cannot {(renames ? "be renamed" : "change its kind or size")} because the check " +
+                $"{check.Definition} reads it. Drop the check first.");
         }
 
         if (changesKindOrSize)

@@ -23,7 +23,8 @@ public abstract partial class SqlDbController
     protected abstract Task<List<SqlRelation>> GetAllLinkRelationsAsync(SqlLink link, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The columns of a relation at the other end of a link, in order. Empty when there is no
+    /// The columns of a relation at the other end of a link, in order, each with the comment the
+    /// other database keeps with it, whatever kind of relation it is. Empty when there is no
     /// such relation. It is called inside a transaction, which it leaves as it found it.
     /// </summary>
     /// <exception cref="InvalidOperationException">The other server could not be reached, with the reason.</exception>
@@ -112,7 +113,9 @@ public abstract partial class SqlDbController
             async () => columns = await GetLinkColumnsAsync(
                 await RequireLinkAsync(query.Link, cancellationToken), query.Relation, cancellationToken),
             cancellationToken);
-        return columns.Count == 0 ? null : columns.Select(column => ToRelationColumn(query.Relation, column)).ToArray();
+        return columns.Count == 0
+            ? null
+            : columns.Select(column => ToRelationColumn(query.Relation, column, column.Comment)).ToArray();
     }
 
     private async Task<IReadOnlyList<SqlRelationConstraint>?> GetLinkRelationConstraintsAsync(

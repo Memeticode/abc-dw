@@ -21,18 +21,22 @@ interface EditColumnDialogProps {
 export function EditColumnDialog({ reference, column, onClose, onReview }: EditColumnDialogProps) {
   const formId = useId()
   const isKey = reference.keyColumns.includes(column.name)
+  const isChecked = reference.checks.some((check) => check.columns.includes(column.name))
   const [name, setName] = useState(column.name)
   const [dataKind, setDataKind] = useState<DataKind>(column.dataKind)
   const [size, setSize] = useState(() => sizeOf(column))
   const [isNullable, setIsNullable] = useState(column.isNullable)
   const [comment, setComment] = useState(column.comment ?? '')
 
-  // A key column and an identity column keep their kind.
-  const otherKinds = isKey || column.isIdentity ? [] : kindsFrom(column.dataKind)
-  const hasSize = !column.isIdentity && (dataKind === 'String' || dataKind === 'Decimal')
+  // A key column, an identity column, and a column that a check reads keep their kind. The
+  // last also keeps its size, since the check is written for it.
+  const otherKinds = isKey || column.isIdentity || isChecked ? [] : kindsFrom(column.dataKind)
+  const hasSize = !column.isIdentity && !isChecked && (dataKind === 'String' || dataKind === 'Decimal')
   const limit = column.isIdentity
     ? 'This is an identity column, so only its name and its comment can be changed.'
-    : isKey
+    : isChecked && !isKey
+      ? 'A check reads this column, so its kind and size stay as they are until the check is dropped.'
+      : isKey
       ? column.dataKind === 'String'
         ? 'This column is part of the key, so it can only be renamed, given a larger max length, or given another comment.'
         : 'This column is part of the key, so only its name and its comment can be changed.'

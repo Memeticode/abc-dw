@@ -45,24 +45,22 @@ public sealed partial class SqlServerSqlDbController
     // leave two batches that change tables each waiting for the other.
     protected override string ColumnCommentSql(SqlObjectName table, SqlColumnName column, string? comment)
     {
-        static string Text(string text) => $"N'{text.Replace("'", "''")}'";
-
         // Every name is written as text, which the procedures take without brackets. Quoting
         // the column all the same checks that its name is safe, as for any other statement.
         _ = Quote(column);
 
         var levels =
-            $"@level0type = N'SCHEMA', @level0name = {Text(table.Schema)}, " +
-            $"@level1type = N'TABLE', @level1name = {Text(table.Name)}, " +
-            $"@level2type = N'COLUMN', @level2name = {Text(column.Name)}";
+            $"@level0type = N'SCHEMA', @level0name = {TextLiteral(table.Schema)}, " +
+            $"@level1type = N'TABLE', @level1name = {TextLiteral(table.Name)}, " +
+            $"@level2type = N'COLUMN', @level2name = {TextLiteral(column.Name)}";
         var exists =
             $"IF EXISTS (SELECT 1 FROM sys.extended_properties WITH (NOLOCK) WHERE class = 1 AND name = N'{CommentProperty}' " +
-            $"AND major_id = OBJECT_ID({Text(Quote(table))}) " +
-            $"AND minor_id = COLUMNPROPERTY(OBJECT_ID({Text(Quote(table))}), {Text(column.Name)}, 'ColumnId'))";
+            $"AND major_id = OBJECT_ID({TextLiteral(Quote(table))}) " +
+            $"AND minor_id = COLUMNPROPERTY(OBJECT_ID({TextLiteral(Quote(table))}), {TextLiteral(column.Name)}, 'ColumnId'))";
         return comment is null
             ? $"{exists}\n    EXEC sys.sp_dropextendedproperty @name = N'{CommentProperty}', {levels};"
-            : $"{exists}\n    EXEC sys.sp_updateextendedproperty @name = N'{CommentProperty}', @value = {Text(comment)}, {levels};\n" +
-              $"ELSE\n    EXEC sys.sp_addextendedproperty @name = N'{CommentProperty}', @value = {Text(comment)}, {levels};";
+            : $"{exists}\n    EXEC sys.sp_updateextendedproperty @name = N'{CommentProperty}', @value = {TextLiteral(comment)}, {levels};\n" +
+              $"ELSE\n    EXEC sys.sp_addextendedproperty @name = N'{CommentProperty}', @value = {TextLiteral(comment)}, {levels};";
     }
 
     // SQL Server alters one column in a statement and is told the column's whole type each

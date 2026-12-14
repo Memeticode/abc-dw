@@ -42,6 +42,9 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
   // So does a column that refers to another reference, until that foreign key is dropped.
   const referring = new Set(reference.foreignKeys.flatMap((foreignKey) => foreignKey.columns))
 
+  // And so does a column that a check reads, until that check is dropped.
+  const checked = new Set(reference.checks.flatMap((check) => check.columns))
+
   return (
     <>
       <Section
@@ -109,9 +112,13 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
                               ? 'A foreign key uses this column. Drop the foreign key first.'
                               : indexed.has(column.name)
                                 ? 'An index uses this column. Drop the index first.'
-                                : 'Drop'
+                                : checked.has(column.name)
+                                  ? 'A check reads this column. Drop the check first.'
+                                  : 'Drop'
                         }
-                        disabled={isKey || indexed.has(column.name) || referring.has(column.name)}
+                        disabled={
+                          isKey || indexed.has(column.name) || referring.has(column.name) || checked.has(column.name)
+                        }
                         onClick={() => setChange({ add: [], drop: [column.name] })}
                       >
                         <TrashIcon />

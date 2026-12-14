@@ -192,14 +192,14 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
             Names(before.MissingSchemas));
         Assert.Equal(
             [
-                "connection", "data_source", "data_source_database", "dataset", "dataset_column",
+                "connection", "data_source", "data_source_database", "dataset", "dataset_column", "dataset_column_comment",
                 "transformation", "transformation_change", "transformation_revision", "transformation_revision_column",
                 "transformation_column", "transformation_dependency",
                 "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
                 "validation", "validation_change", "validation_result", "validation_check",
                 "object", "population", "population_parent", "relation", "rule", "rule_reference", "domain",
                 "object_domain", "object_tag", "object_revision", "state",
-                "reference_change", "reference_change_column",
+                "reference_change", "reference_change_column", "reference_check",
             ],
             Names(before.MissingTables));
         Assert.True(after.IsSetUp);
@@ -208,6 +208,14 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
         var columns = await empty.QueryAsync(new GetTableQuery(new("data_source_registry", "dataset_column")));
         Assert.Equal(["source_id", "dataset_id", "name"], columns!.KeyColumns.Select(key => key.Name));
         Assert.Equal(["fk_dataset_column_dataset"], columns.ForeignKeys.Select(key => key.Name));
+
+        // A comment is kept for a column the dataset has, revision by revision.
+        var comments = await empty.QueryAsync(new GetTableQuery(new("data_source_registry", "dataset_column_comment")));
+        Assert.Equal(["source_id", "dataset_id", "column_name", "revision"], comments!.KeyColumns.Select(key => key.Name));
+        var toColumn = Assert.Single(comments.ForeignKeys);
+        Assert.Equal("fk_dataset_column_comment_dataset_column", toColumn.Name);
+        Assert.Equal("dataset_column", toColumn.ReferencedTable.Name);
+        Assert.Equal(["source_id", "dataset_id", "name"], toColumn.ReferencedColumns.Select(column => column.Name));
     }
 
     [Fact]

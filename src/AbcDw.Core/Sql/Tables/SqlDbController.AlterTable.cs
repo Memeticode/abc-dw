@@ -110,6 +110,17 @@ public abstract partial class SqlDbController
                 $"{string.Join(", ", used.Select(column => column.Name))}.");
         }
 
+        // The same holds for a check: one engine refuses, another drops the check with it.
+        var checkedColumns = command.DropColumns
+            .Where(column => table.Checks.Any(check => check.Columns.Contains(column)))
+            .ToList();
+        if (checkedColumns.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot drop columns of {label} that a check uses: " +
+                $"{string.Join(", ", checkedColumns.Select(column => column.Name))}. Drop the check first.");
+        }
+
         CheckChangedNames(command, existing);
 
         // Engines disagree here too. One refuses to drop a column that a view reads, or to give

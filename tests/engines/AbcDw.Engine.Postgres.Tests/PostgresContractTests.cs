@@ -19,6 +19,8 @@ public sealed class PostgresForeignKeyCascadeTests(PostgresFixture postgres) : F
 
 public sealed class PostgresForeignKeyCommandTests(PostgresFixture postgres) : ForeignKeyCommandContractTests(postgres);
 
+public sealed class PostgresCheckTests(PostgresFixture postgres) : CheckContractTests(postgres);
+
 public sealed class PostgresTriggerTests(PostgresFixture postgres) : TriggerContractTests(postgres);
 
 public sealed class PostgresViewTests(PostgresFixture postgres) : ViewContractTests(postgres);
@@ -63,6 +65,8 @@ public sealed class PostgresReferenceIndexTests(PostgresFixture postgres) : Refe
 
 public sealed class PostgresReferenceForeignKeyTests(PostgresFixture postgres) : ReferenceForeignKeyContractTests(postgres);
 
+public sealed class PostgresReferenceCheckTests(PostgresFixture postgres) : ReferenceCheckContractTests(postgres);
+
 public sealed class PostgresReferenceDataImportTests(PostgresFixture postgres) : ReferenceDataImportContractTests(postgres);
 
 public sealed class PostgresConnectionTests(PostgresFixture postgres) : ConnectionContractTests(postgres);
@@ -74,6 +78,8 @@ public sealed class PostgresRelationTests(PostgresFixture postgres) : RelationCo
 public sealed class PostgresReadingViewsTests(PostgresFixture postgres) : ReadingViewsContractTests(postgres);
 
 public sealed class PostgresDataSourceTests(PostgresFixture postgres) : DataSourceContractTests(postgres);
+
+public sealed class PostgresDatasetColumnCommentTests(PostgresFixture postgres) : DatasetColumnCommentContractTests(postgres);
 
 public sealed class PostgresLinkContractTests(PostgresFixture postgres) : LinkContractTests(postgres);
 

@@ -16,7 +16,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of data sources.</summary>
     private static readonly string[] SourceTables =
-        ["connection", "data_source", "data_source_database", "dataset", "dataset_column"];
+        ["connection", "data_source", "data_source_database", "dataset", "dataset_column", "dataset_column_comment"];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of transformations.</summary>
     private static readonly string[] TransformationTables =
@@ -31,7 +31,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         ["validation", "validation_change", "validation_result", "validation_check"];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of reference definitions.</summary>
-    private static readonly string[] ReferenceTables = ["reference_change", "reference_change_column"];
+    private static readonly string[] ReferenceTables = ["reference_change", "reference_change_column", "reference_check"];
 
     /// <summary>The tables of its own that AbcDw keeps the ontology in.</summary>
     private static readonly string[] OntologyTables =

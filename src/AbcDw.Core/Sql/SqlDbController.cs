@@ -57,6 +57,8 @@ public abstract partial class SqlDbController : ISqlDbController
         DropIndexCommand c => DropIndexAsync(c, cancellationToken),
         CreateForeignKeyCommand c => CreateForeignKeyAsync(c, cancellationToken),
         DropForeignKeyCommand c => DropForeignKeyAsync(c, cancellationToken),
+        CreateCheckCommand c => CreateCheckAsync(c, cancellationToken),
+        DropCheckCommand c => DropCheckAsync(c, cancellationToken),
         BatchCommand c => ExecuteBatchAsync(c, cancellationToken),
         CreateOrReplaceViewCommand c => CreateOrReplaceViewAsync(c.View, cancellationToken),
         CreateOrReplaceProcedureCommand c => CreateOrReplaceProcedureAsync(c.Procedure, cancellationToken),

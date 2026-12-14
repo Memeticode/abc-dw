@@ -19,6 +19,8 @@ public sealed class SqlServerForeignKeyCascadeTests(SqlServerFixture sqlServer) 
 
 public sealed class SqlServerForeignKeyCommandTests(SqlServerFixture sqlServer) : ForeignKeyCommandContractTests(sqlServer);
 
+public sealed class SqlServerCheckTests(SqlServerFixture sqlServer) : CheckContractTests(sqlServer);
+
 public sealed class SqlServerTriggerTests(SqlServerFixture sqlServer) : TriggerContractTests(sqlServer);
 
 public sealed class SqlServerViewTests(SqlServerFixture sqlServer) : ViewContractTests(sqlServer);
@@ -63,6 +65,8 @@ public sealed class SqlServerReferenceIndexTests(SqlServerFixture sqlServer) : R
 
 public sealed class SqlServerReferenceForeignKeyTests(SqlServerFixture sqlServer) : ReferenceForeignKeyContractTests(sqlServer);
 
+public sealed class SqlServerReferenceCheckTests(SqlServerFixture sqlServer) : ReferenceCheckContractTests(sqlServer);
+
 public sealed class SqlServerReferenceDataImportTests(SqlServerFixture sqlServer) : ReferenceDataImportContractTests(sqlServer);
 
 public sealed class SqlServerConnectionTests(SqlServerFixture sqlServer) : ConnectionContractTests(sqlServer);
@@ -74,6 +78,8 @@ public sealed class SqlServerRelationTests(SqlServerFixture sqlServer) : Relatio
 public sealed class SqlServerReadingViewsTests(SqlServerFixture sqlServer) : ReadingViewsContractTests(sqlServer);
 
 public sealed class SqlServerDataSourceTests(SqlServerFixture sqlServer) : DataSourceContractTests(sqlServer);
+
+public sealed class SqlServerDatasetColumnCommentTests(SqlServerFixture sqlServer) : DatasetColumnCommentContractTests(sqlServer);
 
 public sealed class SqlServerLinkContractTests(SqlServerFixture sqlServer) : LinkContractTests(sqlServer);
 

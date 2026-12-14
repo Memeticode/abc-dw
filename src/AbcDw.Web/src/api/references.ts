@@ -107,6 +107,43 @@ export interface NewForeignKey {
   referencedColumns: string[]
 }
 
+/** What a check asks of a column. */
+export type CheckKind = 'Compare' | 'Between' | 'OneOf' | 'NotBlank' | 'MinLength' | 'Like' | 'CompareColumns'
+
+/** How a column compares to a value, or to another column, in a check. */
+export type Comparison = 'Equal' | 'NotEqual' | 'LessThan' | 'LessThanOrEqual' | 'GreaterThan' | 'GreaterThanOrEqual'
+
+/**
+ * What a check asks of the rows of a reference. Values are written as a cell of an import is:
+ * one for `Compare`, the smallest and the largest for `Between`, one or more for `OneOf`, and
+ * the pattern for `Like`, in which `%` stands for any text and `_` for any one character.
+ */
+export interface CheckCondition {
+  kind: CheckKind
+  column: string
+  comparison?: Comparison | null
+  values?: string[] | null
+  length?: number | null
+  otherColumn?: string | null
+}
+
+/** A check of a reference's table: a condition every row meets, or holds no value in a column it reads. */
+export interface ReferenceCheck {
+  /**
+   * The name the check has in the database, which AbcDw gave it. It says nothing of the
+   * check and is shown nowhere: it is what the check is dropped by.
+   */
+  name: string
+  /** The columns the check reads, in table order. */
+  columns: string[]
+  /** The check in the database's own SQL. */
+  definition: string
+  /** What the check asks, in words, or its SQL for one that was made by other means. */
+  description: string
+  /** The condition it was given here, or null for one that was made by other means. */
+  condition: CheckCondition | null
+}
+
 export interface Reference {
   id: string
   columns: Column[]
@@ -115,6 +152,8 @@ export interface Reference {
   indexes: ReferenceIndex[]
   /** The foreign keys of its table, in the order they were given to it. */
   foreignKeys: ReferenceForeignKey[]
+  /** The checks of its table, in the order they were given to it. */
+  checks: ReferenceCheck[]
 }
 
 export interface ReferenceSummary {
@@ -133,6 +172,8 @@ export type DefinitionChangeKind =
   | 'IndexDropped'
   | 'ForeignKeyAdded'
   | 'ForeignKeyDropped'
+  | 'CheckAdded'
+  | 'CheckDropped'
 
 /** A column of a reference as an entry of its definition's history has it. */
 export interface DefinitionColumn {
@@ -377,6 +418,22 @@ export const previewDropForeignKey = (id: string, foreignKey: ReferenceForeignKe
 /** Takes a foreign key away from the reference, and answers with the reference as it is afterwards. */
 export const dropForeignKey = (id: string, foreignKey: ReferenceForeignKey, why = '') =>
   api.delete<Reference>(`${foreignKeyPathOf(id, foreignKey)}${whyQuery(why)}`)
+
+const checkPathOf = (id: string, check: ReferenceCheck) => `${pathOf(id)}/checks/${encodeURIComponent(check.name)}`
+
+export const previewAddCheck = (id: string, condition: CheckCondition) =>
+  api.post<Preview>(`${pathOf(id)}/checks?preview=true`, { condition })
+
+/** Gives the reference a check, and answers with the reference as it is afterwards. */
+export const addCheck = (id: string, condition: CheckCondition, why = '') =>
+  api.post<Reference>(`${pathOf(id)}/checks`, { condition, comment: withComment(why) })
+
+export const previewDropCheck = (id: string, check: ReferenceCheck) =>
+  api.delete<Preview>(`${checkPathOf(id, check)}?preview=true`)
+
+/** Takes a check away from the reference, and answers with the reference as it is afterwards. */
+export const dropCheck = (id: string, check: ReferenceCheck, why = '') =>
+  api.delete<Reference>(`${checkPathOf(id, check)}${whyQuery(why)}`)
 
 /**
  * A request for a page of rows as the query of an address: `limit`, `offset`, `sort`, and a

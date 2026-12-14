@@ -4,8 +4,8 @@ namespace AbcDw;
 
 /// <summary>
 /// Creates, changes, drops, and reads references. Each reference is a table, its audit table,
-/// and the triggers between them, managed as one. It also gives a reference's table indexes
-/// and foreign keys to other references, and takes them away.
+/// and the triggers between them, managed as one. It also gives a reference's table indexes,
+/// foreign keys to other references, and checks, and takes them away.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -198,6 +198,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 .ToArray(),
         };
         changed.Check();
+        var rebuilt = ChecksToRebuild(current, dropColumns, changeColumns);
 
         // Each column with the name it had before: none for one that is added, which can take
         // the name of one that is dropped.
@@ -230,15 +231,14 @@ public sealed class ReferenceDataController(ISqlDbController sql)
 
         var losing = loss.Select(lost => lost.Change.Column).ToHashSet();
 
-        var commands = new List<ISqlCommand>
+        var commands = new List<ISqlCommand>();
+        commands.AddRange(rebuilt.Select(check => new DropCheckCommand(current.Table, check.Name)));
+        commands.Add(new AlterTableCommand(current.Table)
         {
-            new AlterTableCommand(current.Table)
-            {
-                AddColumns = addColumns,
-                DropColumns = dropColumns,
-                ChangeColumns = changeColumns,
-            },
-        };
+            AddColumns = addColumns,
+            DropColumns = dropColumns,
+            ChangeColumns = changeColumns,
+        });
 
         if (addColumns.Count > 0 || dropColumns.Count > 0 || historyChanges.Length > 0)
         {
@@ -258,8 +258,80 @@ public sealed class ReferenceDataController(ISqlDbController sql)
             commands.AddRange(Triggers(changed));
         }
 
+        foreach (var (name, condition) in rebuilt)
+        {
+            commands.Add(new CreateCheckCommand(current.Table, name, condition));
+            commands.Add(ReferenceDataRegistry.DeleteCheck(id, name));
+            commands.Add(ReferenceDataRegistry.RecordCheck(id, name, condition));
+        }
+
         commands.AddRange(entries);
         return new BatchCommand(commands);
+    }
+
+    /// <summary>
+    /// Checks a change of columns against the checks of a reference, and returns the checks
+    /// that have to be written again because a column they read is renamed: each by its name,
+    /// with its condition about the new names.
+    /// </summary>
+    /// <remarks>
+    /// A check reads its columns as they are, so one that is to be dropped, or to change its
+    /// kind or size, stays until the check is dropped. Not every engine renames a column that
+    /// a check reads, so such a check is taken away before the column is renamed and given
+    /// again after, under the same name. That can only be done for a check whose condition is
+    /// known, which is one that was added through AbcDw.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">A change is one that a check of the reference stands in the way of.</exception>
+    private static List<(string Name, SqlCheckCondition Condition)> ChecksToRebuild(
+        ReferenceData reference, IReadOnlyList<SqlColumnName> dropColumns, IReadOnlyList<SqlColumnChange> changeColumns)
+    {
+        var rebuilt = new List<(string Name, SqlCheckCondition Condition)>();
+        foreach (var check in reference.Checks)
+        {
+            var reads = check.Check.Columns;
+            var label = $"because the check {(check.Condition is null ? "" : "that ")}{check.Describe(reference.Columns)} " +
+                "reads it. Drop the check first.";
+            foreach (var column in dropColumns.Where(reads.Contains))
+            {
+                throw new InvalidOperationException(
+                    $"Column '{column.Name}' of reference '{reference.Id}' cannot be dropped {label}");
+            }
+
+            var renamed = new Dictionary<SqlColumnName, SqlColumnName>();
+            foreach (var change in changeColumns.Where(change => reads.Contains(change.Column)))
+            {
+                var column = reference.Columns.First(candidate => candidate.Name == change.Column);
+                if (SqlColumnChangeRules.ChangesKindOrSize(column, change.To))
+                {
+                    throw new InvalidOperationException(
+                        $"Column '{change.Column.Name}' of reference '{reference.Id}' cannot change its kind or size {label}");
+                }
+
+                if (change.To.Name != change.Column)
+                {
+                    if (check.Condition is null)
+                    {
+                        // What it asks is not known in a form it could be written in again.
+                        throw new InvalidOperationException(
+                            $"Column '{change.Column.Name}' of reference '{reference.Id}' cannot be renamed {label}");
+                    }
+
+                    renamed[change.Column] = change.To.Name;
+                }
+            }
+
+            if (renamed.Count > 0)
+            {
+                var condition = check.Condition!;
+                rebuilt.Add((check.Check.Name, condition with
+                {
+                    Column = renamed.GetValueOrDefault(condition.Column, condition.Column),
+                    OtherColumn = condition.OtherColumn is { } other ? renamed.GetValueOrDefault(other, other) : null,
+                }));
+            }
+        }
+
+        return rebuilt;
     }
 
     /// <summary>
@@ -791,9 +863,118 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         ]);
     }
 
+    // Checks
+
+    /// <summary>
+    /// Gives the reference's table a check: from then on, every row of the reference meets the
+    /// condition, or holds null in a column the condition reads.
+    /// </summary>
+    /// <param name="id">The reference's ID.</param>
+    /// <param name="condition">What the check asks of the rows, as <see cref="SqlCheckCondition"/> describes it.</param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <remarks>
+    /// <para>
+    /// The check is not given a name by the caller. It gets one made from the reference's ID
+    /// and the next number that is free, as <see cref="ReferenceData.Checks"/> describes, which
+    /// <see cref="GetAsync"/> then reports with it. The condition is recorded in the reference
+    /// registry, so that the check can be told in words, and written again when a column it
+    /// reads is renamed.
+    /// </para>
+    /// <para>
+    /// The audit table gets no such check: it keeps what the rows held before the check was there.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The reference does not exist, or it already has a check that asks the same.
+    /// </exception>
+    /// <exception cref="ArgumentException">The condition breaks a rule of <see cref="SqlCheckRules"/> for the reference's columns.</exception>
+    /// <exception cref="SqlBatchException">
+    /// The database refused. That includes a check that rows of the reference do not meet,
+    /// which says how many and gives the keys of the first few.
+    /// </exception>
+    public async Task AddCheckAsync(
+        string id, SqlCheckCondition condition, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanAddCheckAsync(id, condition, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that give the reference, as it is now, the check.</summary>
+    public async Task<BatchCommand> PlanAddCheckAsync(
+        string id, SqlCheckCondition condition, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(condition);
+        var reference = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+        SqlCheckRules.Check(reference.Table, reference.Columns, condition);
+        var words = SqlCheckRules.Describe(
+            condition, reference.Columns.First(column => column.Name == condition.Column).DataKind);
+
+        // A second one that asks the same would keep nothing out that the first does not.
+        if (reference.Checks.Any(existing => existing.Condition?.SameAs(condition) == true))
+        {
+            throw new InvalidOperationException($"Reference '{id}' already has the check that {words}.");
+        }
+
+        // The next number after the highest one in use, so a name is not given twice while the
+        // check that has it is there.
+        var name = ReferenceData.CheckNameOf(
+            id,
+            1 + reference.Checks
+                .Select(existing => ReferenceData.CheckNumberOf(id, existing.Check.Name) ?? 0)
+                .DefaultIfEmpty(0)
+                .Max());
+        return new BatchCommand(
+        [
+            new CreateCheckCommand(reference.Table, name, condition),
+            ReferenceDataRegistry.RecordCheck(id, name, condition),
+            .. await RecordAsync(
+                reference,
+                ReferenceDataChangeKind.CheckAdded,
+                words,
+                ReferenceDataChangeColumn.AllOf(reference, column => column),
+                context,
+                cancellationToken),
+        ]);
+    }
+
+    /// <summary>
+    /// Takes a check away from the reference's table. The rows and the columns are left as
+    /// they are. Rows can then hold what the check kept out.
+    /// </summary>
+    /// <param name="id">The reference's ID.</param>
+    /// <param name="check">The name of the check, as <see cref="GetAsync"/> reports it.</param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="InvalidOperationException">The reference does not exist, or has no check of that name.</exception>
+    public async Task DropCheckAsync(
+        string id, string check, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanDropCheckAsync(id, check, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that take the check away from the reference as it is now.</summary>
+    public async Task<BatchCommand> PlanDropCheckAsync(
+        string id, string check, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var reference = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+        var dropped = reference.Checks.FirstOrDefault(existing => existing.Check.Name == check)
+            ?? throw new InvalidOperationException($"Reference '{id}' has no check named '{check}'.");
+
+        return new BatchCommand(
+        [
+            new DropCheckCommand(reference.Table, check),
+            ReferenceDataRegistry.DeleteCheck(id, check),
+            .. await RecordAsync(
+                reference,
+                ReferenceDataChangeKind.CheckDropped,
+                dropped.Describe(reference.Columns),
+                ReferenceDataChangeColumn.AllOf(reference, name => name),
+                context,
+                cancellationToken),
+        ]);
+    }
+
     /// <summary>
     /// Drops the reference's table and its audit table, with everything they hold, its own
-    /// foreign keys included, and the record of its definition. Does nothing when the
+    /// foreign keys and checks included, and the record of its definition. Does nothing when the
     /// reference does not exist.
     /// </summary>
     /// <exception cref="InvalidOperationException">
@@ -857,39 +1038,78 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     // Reading
 
     /// <summary>
-    /// Reads a reference as it is in the database, with its columns, its key, its indexes, and
-    /// its foreign keys, or null when it does not exist.
+    /// Reads a reference as it is in the database, with its columns, its key, its indexes, its
+    /// foreign keys, and its checks, or null when it does not exist.
     /// </summary>
     public async Task<ReferenceData?> GetAsync(
         string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ReferenceData.CheckId(id);
         var table = await sql.QueryAsync(new GetTableQuery(ReferenceData.TableOf(id)), context, cancellationToken);
-        return table is null
-            ? null
-            : new ReferenceData
-            {
-                Id = id,
-                Columns = table.Columns,
-                KeyColumns = table.KeyColumns,
+        if (table is null)
+        {
+            return null;
+        }
 
-                // The ones the reference was given come in the order they were given in, which
-                // is the order of their numbers and not of their names: 10 is after 9.
-                Indexes = table.Indexes
-                    .OrderBy(index => ReferenceData.IndexNumberOf(id, index.Name) ?? int.MaxValue)
-                    .ThenBy(index => index.Name, StringComparer.Ordinal)
-                    .ToArray(),
-                ForeignKeys = table.ForeignKeys
-                    .OrderBy(foreignKey => ReferenceData.ForeignKeyNumberOf(id, foreignKey.Name) ?? int.MaxValue)
-                    .ThenBy(foreignKey => foreignKey.Name, StringComparer.Ordinal)
-                    .ToArray(),
-            };
+        // A condition is the check's while the check reads the columns it is about. One that
+        // was dropped by other means, and made again over other columns, is not.
+        var conditions = table.Checks.Count > 0
+            ? await ReadConditionsAsync(id, context, cancellationToken)
+            : new Dictionary<string, SqlCheckCondition>();
+        return new ReferenceData
+        {
+            Id = id,
+            Columns = table.Columns,
+            KeyColumns = table.KeyColumns,
+
+            // The ones the reference was given come in the order they were given in, which
+            // is the order of their numbers and not of their names: 10 is after 9.
+            Indexes = table.Indexes
+                .OrderBy(index => ReferenceData.IndexNumberOf(id, index.Name) ?? int.MaxValue)
+                .ThenBy(index => index.Name, StringComparer.Ordinal)
+                .ToArray(),
+            ForeignKeys = table.ForeignKeys
+                .OrderBy(foreignKey => ReferenceData.ForeignKeyNumberOf(id, foreignKey.Name) ?? int.MaxValue)
+                .ThenBy(foreignKey => foreignKey.Name, StringComparer.Ordinal)
+                .ToArray(),
+            Checks = table.Checks
+                .Select(check => new ReferenceDataCheck(
+                    check,
+                    conditions.GetValueOrDefault(check.Name) is { } condition
+                    && condition.Columns.All(check.Columns.Contains)
+                        ? condition
+                        : null))
+                .OrderBy(check => ReferenceData.CheckNumberOf(id, check.Check.Name) ?? int.MaxValue)
+                .ThenBy(check => check.Check.Name, StringComparer.Ordinal)
+                .ToArray(),
+        };
+    }
+
+    /// <summary>The conditions the checks of a reference were given, by the name of each check.</summary>
+    private async Task<Dictionary<string, SqlCheckCondition>> ReadConditionsAsync(
+        string id, SqlContext? context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ReferenceDataRegistry.RequireAsync(sql, context, cancellationToken);
+        }
+        catch (DatabaseNotSetUpException)
+        {
+            // A database that was set up before checks were kept has no conditions to read.
+            // Its checks were made by other means, and are told by their SQL.
+            return new Dictionary<string, SqlCheckCondition>();
+        }
+
+        var rows = await RegistryRow.ReadAllAsync(
+            sql, ReferenceDataRegistry.Checks, ReferenceDataRegistry.OfReference(id), [], context, cancellationToken);
+        return rows.ToDictionary(
+            ReferenceDataRegistry.CheckNameOf, ReferenceDataRegistry.ToCondition, StringComparer.Ordinal);
     }
 
     /// <summary>
     /// Reads what was done to the definition of a reference, the latest first: an entry for
-    /// its creation, and for each time columns were added, dropped, or changed, or an index or
-    /// a foreign key was added or dropped. Empty when there is no such reference.
+    /// its creation, and for each time columns were added, dropped, or changed, or an index, a
+    /// foreign key, or a check was added or dropped. Empty when there is no such reference.
     /// </summary>
     /// <remarks>
     /// A reference that was created before its definition was kept, and has not been changed
@@ -937,7 +1157,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// </summary>
     /// <param name="current">The reference as it is before the change.</param>
     /// <param name="kind">What the change is.</param>
-    /// <param name="detail">Which index or foreign key it adds or drops, in words, or null.</param>
+    /// <param name="detail">Which index, foreign key, or check it adds or drops, in words, or null.</param>
     /// <param name="columns">The columns the reference has afterwards.</param>
     /// <param name="context">Who makes the change and why.</param>
     /// <param name="cancellationToken">Cancels the read of the entries there are.</param>

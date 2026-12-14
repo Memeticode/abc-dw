@@ -184,7 +184,10 @@ function Definition({ source, relation }: { source: DataSource; relation: Relati
                 <tbody>
                   {columns.data.map((column) => (
                     <tr key={column.name}>
-                      <td className="mono">{column.name}</td>
+                      <td>
+                        <span className="mono">{column.name}</span>
+                        {column.comment && <p className="column-comment">{column.comment}</p>}
+                      </td>
                       <td className="mono muted">{column.typeName}</td>
                       {column.dataKind === null ? (
                         <td colSpan={2} className="muted">
@@ -206,6 +209,13 @@ function Definition({ source, relation }: { source: DataSource; relation: Relati
               fixes the columns a dataset has and the kind of value of each, whatever happens to this table or
               view later.
             </p>
+            {columns.data.some((column) => column.comment !== null) && (
+              <p className="muted detail-note">
+                The comment under a column is the one the database keeps with it, read as it is now. It can only be
+                changed there. Once the table or view is registered, its columns can be given comments of your own
+                as well.
+              </p>
+            )}
           </>
         )}
       </Section>

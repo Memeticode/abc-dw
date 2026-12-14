@@ -61,6 +61,9 @@ public sealed class PostgresFixture : SqlEngineFixture
         INSERT INTO "{table.Schema}"."{table.Name}" VALUES (7, point(1, 2));
         """);
 
+    public override Task CommentOnColumnAsync(SqlObjectName relation, string column, string comment) => ExecuteAsync(
+        $"""COMMENT ON COLUMN "{relation.Schema}"."{relation.Name}"."{column}" IS '{comment.Replace("'", "''")}'""");
+
     /// <summary>Runs SQL directly, for setup that PostgreSQL-only tests need.</summary>
     /// <param name="sql">The statements to run, as the superuser of the container.</param>
     /// <param name="database">The database to run them in, or null for the one the controller under test uses.</param>

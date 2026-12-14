@@ -37,7 +37,8 @@ public sealed class AbcDwDatabase
             "filed under, and every revision of each."),
         new("mapping", AbcDwSchemaGroup.Catalog, "The bindings from those definitions to warehouse data."),
         new(DataSourceRegistry.Schema, AbcDwSchemaGroup.Catalog,
-            "The connections to other servers, and the data sources with their datasets and the columns of each."),
+            "The connections to other servers, and the data sources with their datasets and the columns of each, " +
+            "with every revision of the comments users gave those columns."),
         new(DataTransformationRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "The transformations: the SQL of each revision, the columns of each one's table, what each one reads, " +
             "and what refreshing them did."),
@@ -45,7 +46,7 @@ public sealed class AbcDwDatabase
             "The validations: what each one checks, its SQL, and what checking it found."),
         new(ReferenceDataRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "What was done to the definition of each reference, with who did it, when, and why, and the columns " +
-            "it had after each change."),
+            "it had after each change, and the condition of each check it was given."),
     ];
 
     /// <summary>

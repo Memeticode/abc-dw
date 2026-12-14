@@ -20,11 +20,18 @@ public enum SqlConstraintKind
     /// or would lose the values they refer to.
     /// </summary>
     StillReferenced,
+
+    /// <summary>
+    /// A row would not meet a check of the table. The message says the check in the engine's
+    /// own SQL, as <see cref="SqlCheck.Definition"/> has it.
+    /// </summary>
+    BrokenCheck,
 }
 
 /// <summary>
 /// A command that adds, changes, or removes rows was refused by the database because it would
-/// break a rule of the table: its key, a unique index, or a foreign key. Nothing was changed.
+/// break a rule of the table: its key, a unique index, a foreign key, or a check. Nothing was
+/// changed.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -34,8 +41,8 @@ public enum SqlConstraintKind
 /// </para>
 /// <para>
 /// It is thrown only when the rule that was broken is one the model can describe for the
-/// table. When the database refuses rows for another reason, such as a check made outside
-/// ABCDw, its own exception is passed on unchanged.
+/// table. When the database refuses rows for another reason, its own exception is passed on
+/// unchanged.
 /// </para>
 /// </remarks>
 public sealed class SqlConstraintException : InvalidOperationException
@@ -62,8 +69,8 @@ public sealed class SqlConstraintException : InvalidOperationException
     public SqlObjectName Table { get; }
 
     /// <summary>
-    /// The name of the unique index or foreign key that was broken, or null when it was the
-    /// table's key.
+    /// The name of the unique index, foreign key, or check that was broken, or null when it
+    /// was the table's key.
     /// </summary>
     public string? ConstraintName { get; }
 

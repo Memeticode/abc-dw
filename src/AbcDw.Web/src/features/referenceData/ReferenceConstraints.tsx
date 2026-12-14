@@ -2,40 +2,50 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import {
+  addCheck,
   addForeignKey,
+  dropCheck,
   dropForeignKey,
+  previewAddCheck,
   previewAddForeignKey,
+  previewDropCheck,
   previewDropForeignKey,
   queryKeys,
+  type CheckCondition,
   type NewForeignKey,
   type Reference,
+  type ReferenceCheck,
   type ReferenceForeignKey,
 } from '../../api/references'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { PlusIcon, TrashIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
-import { AddForeignKeyDialog } from './AddForeignKeyDialog'
+import { AddConstraintDialog } from './AddConstraintDialog'
+import { describeCondition } from './checkText'
 
 /** What a foreign key runs between, as it is said on the page: a foreign key has no other name here. */
 const between = (columns: string[], reference: string) => `${columns.join(', ')} to ${reference}`
 
 /**
  * The constraints on the rows of a reference, under their heading: its key, which it has from
- * the start and keeps, and its foreign keys, with the ways to add one and to drop one. A
- * foreign key is added in a form of its own, opened from beside the heading. It refers to the
- * key of another reference, and is told by which columns refer to which reference. The name
- * it has in the database is given to it by AbcDw and is not shown.
+ * the start and keeps, its foreign keys, and its checks, with the ways to add one and to drop
+ * one. A foreign key or a check is added in a form of its own, opened from beside the heading.
+ * A foreign key refers to the key of another reference, and is told by which columns refer to
+ * which reference. A check is told by what it asks. The name either has in the database is
+ * given to it by AbcDw and is not shown.
  */
 export function ReferenceConstraints({ reference }: { reference: Reference }) {
   const queryClient = useQueryClient()
 
-  // The form for a foreign key to add, which stays open under the confirmation, so that one
+  // The form for a constraint to add, which stays open under the confirmation, so that one
   // that cannot be added can be put right without picking its columns again.
   const [choosing, setChoosing] = useState(false)
 
   // What the user asked for and has yet to confirm.
   const [adding, setAdding] = useState<NewForeignKey | null>(null)
   const [dropping, setDropping] = useState<ReferenceForeignKey | null>(null)
+  const [addingCheck, setAddingCheck] = useState<CheckCondition | null>(null)
+  const [droppingCheck, setDroppingCheck] = useState<ReferenceCheck | null>(null)
 
   const refresh = () => void queryClient.invalidateQueries({ queryKey: queryKeys.reference(reference.id) })
 
@@ -44,7 +54,7 @@ export function ReferenceConstraints({ reference }: { reference: Reference }) {
       <Section
         title="Constraints"
         actions={
-          <button type="button" className="button small" aria-label="Add a foreign key" onClick={() => setChoosing(true)}>
+          <button type="button" className="button small" aria-label="Add a constraint" onClick={() => setChoosing(true)}>
             <PlusIcon />
             Add
           </button>
@@ -61,7 +71,7 @@ export function ReferenceConstraints({ reference }: { reference: Reference }) {
                   <span className="th-label">Columns</span>
                 </th>
                 <th scope="col">
-                  <span className="th-label">Refers to</span>
+                  <span className="th-label">Rule</span>
                 </th>
                 <th scope="col" className="actions">
                   <span className="visually-hidden">Actions</span>
@@ -80,6 +90,7 @@ export function ReferenceConstraints({ reference }: { reference: Reference }) {
                   <td>Foreign key</td>
                   <td className="mono wrap">{foreignKey.columns.join(', ')}</td>
                   <td className="wrap">
+                    <span className="muted">refers to</span>{' '}
                     {foreignKey.referencedReference !== null ? (
                       <Link className="mono" to={`/reference-data/${encodeURIComponent(foreignKey.referencedReference)}`}>
                         {foreignKey.referencedReference}
@@ -108,12 +119,37 @@ export function ReferenceConstraints({ reference }: { reference: Reference }) {
                   </td>
                 </tr>
               ))}
+              {reference.checks.map((check) => (
+                <tr key={check.name}>
+                  <td>Check</td>
+                  <td className="mono wrap">{check.columns.join(', ')}</td>
+                  <td className={check.condition ? 'wrap' : 'mono wrap'}>{check.description}</td>
+                  <td className="actions">
+                    <button
+                      type="button"
+                      className="icon-button danger"
+                      aria-label={`Drop the check that ${check.description}`}
+                      title="Drop"
+                      onClick={() => setDroppingCheck(check)}
+                    >
+                      <TrashIcon />
+                    </button>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       </Section>
 
-      {choosing && <AddForeignKeyDialog reference={reference} onClose={() => setChoosing(false)} onReview={setAdding} />}
+      {choosing && (
+        <AddConstraintDialog
+          reference={reference}
+          onClose={() => setChoosing(false)}
+          onReviewForeignKey={setAdding}
+          onReviewCheck={setAddingCheck}
+        />
+      )}
 
       {adding && (
         <ConfirmChangeDialog
@@ -161,6 +197,46 @@ export function ReferenceConstraints({ reference }: { reference: Reference }) {
             then hold values that match no row of{' '}
             <span className="mono">{dropping.referencedReference ?? dropping.referencedTable}</span>.
           </p>
+        </ConfirmChangeDialog>
+      )}
+
+      {addingCheck && (
+        <ConfirmChangeDialog
+          title={`Add the check that ${describeCondition(addingCheck, reference.columns)}`}
+          confirmLabel="Add check"
+          whyIsKeptIn="the history of the definition"
+          preview={() => previewAddCheck(reference.id, addingCheck)}
+          apply={(_, why) => addCheck(reference.id, addingCheck, why)}
+          onClose={() => setAddingCheck(null)}
+          onDone={() => {
+            setAddingCheck(null)
+            setChoosing(false)
+            refresh()
+          }}
+        >
+          <p>
+            From then on every row of <span className="mono">{reference.id}</span> meets it, or holds no value in{' '}
+            {addingCheck.otherColumn ? 'a column' : 'the column'} it reads, and a row that would not is refused. It
+            cannot be added while a row does not meet it.
+          </p>
+        </ConfirmChangeDialog>
+      )}
+
+      {droppingCheck && (
+        <ConfirmChangeDialog
+          title={`Drop the check that ${droppingCheck.description}`}
+          confirmLabel="Drop check"
+          danger
+          whyIsKeptIn="the history of the definition"
+          preview={() => previewDropCheck(reference.id, droppingCheck)}
+          apply={(_, why) => dropCheck(reference.id, droppingCheck, why)}
+          onClose={() => setDroppingCheck(null)}
+          onDone={() => {
+            setDroppingCheck(null)
+            refresh()
+          }}
+        >
+          <p>The check is dropped. The rows and the columns stay as they are, and rows can then hold what it kept out.</p>
         </ConfirmChangeDialog>
       )}
     </>

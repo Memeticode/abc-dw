@@ -11,9 +11,10 @@ namespace AbcDw;
 /// </param>
 /// <param name="Kind">What was done.</param>
 /// <param name="Detail">
-/// For an index or a foreign key that was added or dropped, which one, in words: what the
-/// index is ordered by and whether it is unique, or which columns refer to which reference.
-/// It is told by its columns and never by its name, which AbcDw made and nobody has seen.
+/// For an index, a foreign key, or a check that was added or dropped, which one, in words:
+/// what the index is ordered by and whether it is unique, which columns refer to which
+/// reference, or what the check asks. It is told by what it is and never by its name, which
+/// AbcDw made and nobody has seen.
 /// Null for every other entry.
 /// </param>
 /// <param name="Columns">The columns of the reference from then on, in table order.</param>
@@ -196,4 +197,10 @@ public enum ReferenceDataChangeKind
 
     /// <summary>A foreign key was dropped.</summary>
     ForeignKeyDropped,
+
+    /// <summary>A check was added. Its detail is its condition in words.</summary>
+    CheckAdded,
+
+    /// <summary>A check was dropped. Its detail is its condition in words, or its SQL for one made by other means.</summary>
+    CheckDropped,
 }

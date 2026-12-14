@@ -176,11 +176,17 @@ public static class SqlColumnRules
     }
 
     /// <summary>Checks a column's comment.</summary>
+    /// <param name="label">The column, as messages name it, such as <c>Column 'code' of reference.items</c>.</param>
+    /// <param name="comment">The comment, or null for none.</param>
     /// <remarks>
     /// A comment that says nothing is left out rather than kept: not every engine can tell an
     /// empty one from none. No engine can keep a null character in it.
     /// </remarks>
-    private static void CheckComment(string label, string? comment)
+    /// <exception cref="ArgumentException">
+    /// The comment is empty, only spaces, longer than <see cref="MaxCommentLength"/>, or holds a
+    /// null character.
+    /// </exception>
+    internal static void CheckComment(string label, string? comment)
     {
         if (comment is null)
         {

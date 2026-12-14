@@ -21,22 +21,37 @@ public abstract partial class SqlDbController
         _ => "remove",
     };
 
+    /// <summary>What kind of rule an engine's exception says rows broke.</summary>
+    protected enum SqlBrokenRuleKind
+    {
+        /// <summary>The table's key or a unique index.</summary>
+        KeyOrUniqueIndex,
+
+        /// <summary>A foreign key, of the table or of another that refers to it.</summary>
+        ForeignKey,
+
+        /// <summary>A check of the table.</summary>
+        Check,
+
+        /// <summary>A foreign key or a check, for an engine that tells the two apart by name only.</summary>
+        ForeignKeyOrCheck,
+    }
+
     /// <summary>What an engine can tell from its own exception about a rule that rows broke.</summary>
-    /// <param name="IsForeignKey">
-    /// True when the exception says a foreign key was broken; false when it says a key or a
-    /// unique index was. An engine can say true when it cannot tell a foreign key from a rule
-    /// the model does not know: such a rule matches none of the table's foreign keys.
+    /// <param name="Kind">
+    /// What kind of rule was broken. An engine can say one when it cannot tell it from a rule
+    /// the model does not know: such a rule matches none of the table's rules of that kind.
     /// </param>
     /// <param name="Names">
     /// The names in the exception that can be the name of the rule, in the order it mentions
     /// them. The first that is the name of a rule of the table is taken for it, so a name that
     /// could also be the name of something else must be left out.
     /// </param>
-    protected sealed record SqlBrokenRule(bool IsForeignKey, IReadOnlyList<string> Names);
+    protected sealed record SqlBrokenRule(SqlBrokenRuleKind Kind, IReadOnlyList<string> Names);
 
     /// <summary>
     /// Reads from an exception that the database refused rows because they would break a key,
-    /// a unique index, or a foreign key. Null when the exception says something else.
+    /// a unique index, a foreign key, or a check. Null when the exception says something else.
     /// </summary>
     protected abstract SqlBrokenRule? BrokenRuleOf(Exception exception);
 
@@ -66,9 +81,16 @@ public abstract partial class SqlDbController
     {
         try
         {
-            return broken.IsForeignKey
-                ? await DescribeBrokenForeignKeyAsync(broken, table, change, written, error, cancellationToken)
-                : await DescribeDuplicateAsync(broken, table, change, error, cancellationToken);
+            return broken.Kind switch
+            {
+                SqlBrokenRuleKind.KeyOrUniqueIndex =>
+                    await DescribeDuplicateAsync(broken, table, change, error, cancellationToken),
+                SqlBrokenRuleKind.ForeignKey =>
+                    await DescribeBrokenForeignKeyAsync(broken, table, change, written, error, cancellationToken),
+                SqlBrokenRuleKind.Check => await DescribeBrokenCheckAsync(broken, table, change, error, cancellationToken),
+                _ => await DescribeBrokenForeignKeyAsync(broken, table, change, written, error, cancellationToken)
+                    ?? await DescribeBrokenCheckAsync(broken, table, change, error, cancellationToken),
+            };
         }
         catch (Exception lookup) when (lookup is not OperationCanceledException)
         {
@@ -165,6 +187,27 @@ public abstract partial class SqlDbController
                     error),
                 null => null,
             };
+        }
+
+        return null;
+    }
+
+    private async Task<SqlConstraintException?> DescribeBrokenCheckAsync(
+        SqlBrokenRule broken, SqlObjectName table, RowChange change, Exception error, CancellationToken cancellationToken)
+    {
+        var checks = await GetChecksAsync(table, cancellationToken);
+        foreach (var name in broken.Names)
+        {
+            if (checks.FirstOrDefault(check => check.Name == name) is { } check)
+            {
+                return new SqlConstraintException(
+                    SqlConstraintKind.BrokenCheck,
+                    table,
+                    check.Name,
+                    null,
+                    $"Cannot {Attempt(change, table)} because a row would not meet the check {check.Definition}.",
+                    error);
+            }
         }
 
         return null;

@@ -25,6 +25,30 @@ public sealed partial class SqlServerSqlDbController
         _ => SqlRelationKind.Table,
     };
 
+    // A comment on a column, of a view as of a table, is the extended property that tools
+    // made by Microsoft show as its description. It is read without waiting on locks, as the
+    // comments of a table's columns are, since another batch can be writing one.
+    protected override async Task<Dictionary<string, string>> ReadColumnCommentsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        var comments = await ReadAsync(
+            $"""
+            SELECT c.name, CAST(ep.value AS nvarchar(4000))
+            FROM sys.columns c
+            JOIN sys.objects o ON o.object_id = c.object_id
+            JOIN sys.extended_properties ep WITH (NOLOCK) ON ep.class = 1 AND ep.major_id = c.object_id
+                                              AND ep.minor_id = c.column_id AND ep.name = N'{CommentProperty}'
+            WHERE c.object_id = {RelationId} AND o.type IN ({InTypes(ReadableTypes)})
+            """,
+            reader => (Column: reader.GetString(0), Comment: reader.IsDBNull(1) ? null : reader.GetString(1)),
+            cancellationToken,
+            ("schema", relation.Schema),
+            ("name", relation.Name));
+        return comments
+            .Where(each => each.Comment is not null)
+            .ToDictionary(each => each.Column, each => each.Comment!, StringComparer.Ordinal);
+    }
+
     // Constraints and indexes
     //
     // Each read below starts from what SQL Server finds by the relation's own number, and the

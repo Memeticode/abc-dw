@@ -13,7 +13,10 @@ public abstract partial class SqlDbController
     /// <param name="MaxLength">The most characters the column holds, when it is a table's text column with such a limit.</param>
     /// <param name="Precision">How many digits the column holds, when it is a table's decimal column with such a limit.</param>
     /// <param name="Scale">How many of those digits are after the decimal point.</param>
-    /// <param name="Comment">What the column holds, when it is a table's column that was given a comment.</param>
+    /// <param name="Comment">
+    /// What the column holds, when it is a table's column that was given a comment. The columns
+    /// of a relation at the other end of a link report it whatever kind of relation it is.
+    /// </param>
     /// <remarks>
     /// Everything after <paramref name="IsNullable"/> is reported for the columns of tables
     /// only, and the three sizes for the columns of a query as well. Engines disagree on what
@@ -86,6 +89,12 @@ public abstract partial class SqlDbController
             throw new ArgumentException($"Table {Label(table.Name)} has no columns.");
         }
 
+        if (table.Checks.Count > 0)
+        {
+            throw new ArgumentException(
+                $"Table {Label(table.Name)} is created without checks. They are added to it once it exists.");
+        }
+
         SqlColumnRules.Check(table);
         SqlIndexRules.Check(table);
         SqlForeignKeyRules.Check(table);
@@ -151,6 +160,7 @@ public abstract partial class SqlDbController
             KeyColumns = await GetKeyColumnsAsync(name, cancellationToken),
             Indexes = await GetIndexesAsync(name, cancellationToken),
             ForeignKeys = await GetForeignKeysAsync(name, cancellationToken),
+            Checks = await GetChecksAsync(name, cancellationToken),
         };
     }
 }

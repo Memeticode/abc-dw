@@ -14,10 +14,20 @@ public sealed record GetRelationColumnsQuery(SqlObjectName Relation) : ISqlQuery
 /// <summary>A column of a relation, as the database has it.</summary>
 /// <param name="Name">The column's name.</param>
 /// <param name="TypeName">The engine's name for the column's type.</param>
-/// <param name="Column">The column as the model describes it, or null when the model cannot use it.</param>
+/// <param name="Column">
+/// The column as the model describes it, or null when the model cannot use it. Its own
+/// <see cref="SqlColumn.Comment"/> is always null: the comment is <paramref name="Comment"/>.
+/// </param>
 /// <param name="Unusable">Why the model cannot use the column, or null when it can.</param>
+/// <param name="Comment">
+/// What the column holds, in the words of the comment the database keeps with it, or null when
+/// it has none. It is read for the columns of a view as well as those of a table, and for a
+/// column the model cannot use. A comment that says nothing counts as none. The columns of a
+/// SQL Server synonym have none: what it names keeps them.
+/// </param>
 /// <remarks>
 /// A column cannot be used when no <see cref="SqlDataKind"/> represents its type, or when its
 /// name has characters that <see cref="SqlIdentifier"/> does not allow.
 /// </remarks>
-public sealed record SqlRelationColumn(string Name, string TypeName, SqlColumn? Column, string? Unusable);
+public sealed record SqlRelationColumn(
+    string Name, string TypeName, SqlColumn? Column, string? Unusable, string? Comment = null);

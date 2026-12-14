@@ -21,6 +21,8 @@ const kindLabels: Record<DefinitionChangeKind, string> = {
   IndexDropped: 'Index dropped',
   ForeignKeyAdded: 'Foreign key added',
   ForeignKeyDropped: 'Foreign key dropped',
+  CheckAdded: 'Check added',
+  CheckDropped: 'Check dropped',
 }
 
 const kindClasses: Record<DefinitionChangeKind, string> = {
@@ -31,11 +33,13 @@ const kindClasses: Record<DefinitionChangeKind, string> = {
   IndexDropped: 'event-deleted',
   ForeignKeyAdded: 'event-created',
   ForeignKeyDropped: 'event-deleted',
+  CheckAdded: 'event-created',
+  CheckDropped: 'event-deleted',
 }
 
 /**
  * What was done to the definition of a reference, the latest first: its creation, and each
- * time columns were added, dropped, or changed, or an index or a foreign key came or went,
+ * time columns were added, dropped, or changed, or an index, a foreign key, or a check came or went,
  * with who did it, when, and why.
  */
 export function DefinitionHistory({ reference }: { reference: Reference }) {

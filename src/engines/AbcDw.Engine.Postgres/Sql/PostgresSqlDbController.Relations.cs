@@ -29,6 +29,29 @@ public sealed partial class PostgresSqlDbController
         _ => SqlRelationKind.Table,
     };
 
+    // A comment on a column, of a view as of a table, is kept as the description of the
+    // relation's row in pg_class, numbered by the column.
+    protected override async Task<Dictionary<string, string>> ReadColumnCommentsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        var comments = await ReadAsync(
+            """
+            SELECT a.attname::text, d.description
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+            JOIN pg_description d ON d.objoid = c.oid AND d.classoid = 'pg_catalog.pg_class'::regclass
+                                 AND d.objsubid = a.attnum
+            WHERE n.nspname = @schema AND c.relname = @name AND c.relkind::text = ANY (@kinds)
+            """,
+            reader => (Column: reader.GetString(0), Comment: reader.GetString(1)),
+            cancellationToken,
+            ("schema", relation.Schema),
+            ("name", relation.Name),
+            ("kinds", ReadableKinds));
+        return comments.ToDictionary(each => each.Column, each => each.Comment, StringComparer.Ordinal);
+    }
+
     // Constraints and indexes
     //
     // Each of the two statements below is asked of this database for a relation that is in

@@ -75,20 +75,20 @@ public sealed partial class SqlServerSqlDbController
         exception is SqlException { Number: 547 };
 
     // SQL Server keeps constraints, tables, views, and routines of a schema under one set of names.
-    protected override async Task<bool> ForeignKeyNameIsTakenAsync(
-        string schema, string foreignKey, CancellationToken cancellationToken)
+    protected override async Task<bool> ConstraintNameIsTakenAsync(
+        string schema, string constraint, CancellationToken cancellationToken)
     {
         var rows = await ReadAsync(
             """
             SELECT 1
             FROM sys.objects o
             JOIN sys.schemas s ON s.schema_id = o.schema_id
-            WHERE s.name = @schema AND o.name = @foreign_key
+            WHERE s.name = @schema AND o.name = @constraint
             """,
             reader => reader.GetInt32(0),
             cancellationToken,
             ("schema", schema),
-            ("foreign_key", foreignKey));
+            ("constraint", constraint));
         return rows.Count > 0;
     }
 

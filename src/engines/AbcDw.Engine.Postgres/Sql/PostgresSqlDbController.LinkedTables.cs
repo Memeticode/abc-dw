@@ -94,9 +94,10 @@ public sealed partial class PostgresSqlDbController
     /// <summary>
     /// Reads from the system catalog of the database at the other end of a link. While
     /// <paramref name="read"/> runs, the tables <c>pg_temp.abcdw_remote_class</c>,
-    /// <c>abcdw_remote_namespace</c>, <c>abcdw_remote_attribute</c>, and <c>abcdw_remote_type</c>
-    /// stand for the other database's catalog tables of those names. Everything is undone
-    /// afterwards, and the transaction goes on whatever the other server did.
+    /// <c>abcdw_remote_namespace</c>, <c>abcdw_remote_attribute</c>, <c>abcdw_remote_type</c>,
+    /// and <c>abcdw_remote_description</c> stand for the other database's catalog tables of
+    /// those names. Everything is undone afterwards, and the transaction goes on whatever the
+    /// other server did.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The other server could not be reached, refused, or took too long, with the reason.
@@ -126,6 +127,7 @@ public sealed partial class PostgresSqlDbController
                     "attrelid oid, attname name, atttypid oid, atttypmod integer, attnotnull boolean, " +
                     "attnum smallint, attisdropped boolean"),
                 Catalog("type", "oid oid, typname name, typnamespace oid"),
+                Catalog("description", "objoid oid, classoid oid, objsubid integer, description text"),
                 ReachSql,
             ];
             foreach (var sql in setUp)
@@ -229,7 +231,9 @@ public sealed partial class PostgresSqlDbController
         }
 
         // As for a relation of this database, what a type is told in brackets is reported for
-        // the columns of tables only.
+        // the columns of tables only. A comment is reported whatever the relation is: it is
+        // the description of the relation's row in pg_class, numbered by the column, and the
+        // number pg_class has is the same on every server.
         return await ReadAsync(
             """
             SELECT a.attname::text,
@@ -241,10 +245,14 @@ public sealed partial class PostgresSqlDbController
                         THEN ((a.atttypmod - 4) >> 16) & 65535 END,
                    CASE WHEN @table AND t.typname = 'numeric' AND a.atttypmod >= 4
                         THEN (((a.atttypmod - 4) & 2047) # 1024) - 1024 END,
-                   CASE WHEN a.atttypid < 16384 THEN format_type(a.atttypid, a.atttypmod) ELSE '' END
+                   CASE WHEN a.atttypid < 16384 THEN format_type(a.atttypid, a.atttypmod) ELSE '' END,
+                   d.description
             FROM pg_temp.abcdw_remote_attribute a
             JOIN pg_temp.abcdw_remote_type t ON t.oid = a.atttypid
             JOIN pg_temp.abcdw_remote_namespace n ON n.oid = t.typnamespace
+            LEFT JOIN pg_temp.abcdw_remote_description d
+                   ON d.objoid = @relation::oid AND d.classoid = 'pg_catalog.pg_class'::regclass
+                  AND d.objsubid = a.attnum
             WHERE a.attrelid = @relation::oid AND a.attnum > 0 AND NOT a.attisdropped
             ORDER BY a.attnum
             """,
@@ -255,7 +263,8 @@ public sealed partial class PostgresSqlDbController
                     !reader.GetBoolean(2),
                     MaxLength: reader.IsDBNull(3) ? null : reader.GetInt32(3),
                     Precision: reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                    Scale: reader.IsDBNull(5) ? null : reader.GetInt32(5)),
+                    Scale: reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                    Comment: reader.IsDBNull(7) ? null : reader.GetString(7)),
                 reader.GetString(6)),
             cancellationToken,
             ("relation", found[0].Oid),

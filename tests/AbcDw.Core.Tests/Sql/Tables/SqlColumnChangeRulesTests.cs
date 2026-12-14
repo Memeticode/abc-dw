@@ -427,4 +427,31 @@ public sealed class SqlColumnChangeRulesTests
         // A character that takes two is not cut in half.
         Assert.EndsWith($", with the comment \"{new string('x', 56)}...\"", Describe(new string('x', 56) + "😀😀😀"));
     }
+
+    [Fact]
+    public void ColumnThatACheckReadsCanOnlyChangeWhetherItAllowsNullAndItsComment()
+    {
+        var table = new SqlTable
+        {
+            Name = Products,
+            Columns = Table.Columns,
+            KeyColumns = Table.KeyColumns,
+            Checks = [new SqlCheck("ck_price", [new("price")], "(price >= 0)")],
+        };
+        void Change(SqlColumn to) => SqlColumnChangeRules.Check(table, new SqlColumnChange(new("price"), to), [], []);
+        SqlColumn Price(string name = "price", int precision = 8, bool isNullable = true, string? comment = null) => new()
+        {
+            Name = new(name), DataKind = SqlDataKind.Decimal, Precision = precision, Scale = 2, IsNullable = isNullable, Comment = comment,
+        };
+
+        Change(Price(isNullable: false, comment: "What it costs"));
+
+        var renamed = Assert.Throws<InvalidOperationException>(() => Change(Price("cost")));
+        Assert.Equal(
+            "Column 'price' of warehouse.products cannot be renamed because the check (price >= 0) reads it. " +
+            "Drop the check first.",
+            renamed.Message);
+        var resized = Assert.Throws<InvalidOperationException>(() => Change(Price(precision: 10)));
+        Assert.Contains("cannot change its kind or size because the check (price >= 0) reads it", resized.Message);
+    }
 }

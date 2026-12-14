@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../../api/client'
-import { kindAndSize } from '../../api/dataKinds'
 import {
   dataSourceKeys,
   getDataSource,
@@ -16,14 +15,16 @@ import {
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon, TrashIcon } from '../../components/icons'
-import { Section } from '../../components/Section'
 import { ConstraintsAndIndexes } from './ConstraintsAndIndexes'
+import { DatasetColumns } from './DatasetColumns'
+import { DatasetHistory } from './DatasetHistory'
 import { PagedRows } from './PagedRows'
 
 // The definition comes first and is what the view opens on: it says what the rows are made of.
 const tabs = [
   { id: 'definition', label: 'Definition' },
   { id: 'rows', label: 'Rows' },
+  { id: 'history', label: 'History' },
 ] as const
 
 /** The dataset the address names. Opening another dataset starts this view afresh. */
@@ -167,40 +168,7 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             </div>
           )}
 
-          <Section title="Columns">
-            <div className="panel">
-              <table className="grid plain">
-                <thead>
-                  <tr>
-                    <th scope="col">
-                      <span className="th-label">Column</span>
-                    </th>
-                    <th scope="col">
-                      <span className="th-label">Kind of value</span>
-                    </th>
-                    <th scope="col">
-                      <span className="th-label">Allows null</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dataset.columns.map((column) => (
-                    <tr key={column.name}>
-                      <td className="mono">{column.name}</td>
-                      <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
-                      <td>{column.isNullable ? 'Yes' : 'No'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <p className="muted detail-note">
-              The columns are as they were registered, each under the name it has in{' '}
-              <span className="mono">{backing}</span>. They are what a transformation that reads{' '}
-              <span className="mono">{view}</span> can rely on.
-            </p>
-          </Section>
+          <DatasetColumns dataset={dataset} view={view} backing={backing} />
 
           {source.isError ? (
             <ErrorNote error={source.error} onRetry={() => source.refetch()} />
@@ -224,6 +192,8 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
         </div>
       )}
 
+      {tab === 'history' && <DatasetHistory dataset={dataset} />}
+
       {removing && (
         <ConfirmChangeDialog
           title={`Remove dataset ${dataset.id}`}
@@ -240,8 +210,9 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
         >
           <p>
             This drops the view <span className="mono">{view}</span>
-            {linked && ', the linked table it reads through,'} and the record of the dataset.{' '}
-            <span className="mono">{backing}</span>, which it reads, is left as it is, with every row in it.
+            {linked && ', the linked table it reads through,'} and the record of the dataset, with the user comments
+            on its columns and their history. <span className="mono">{backing}</span>, which it reads, is left as it
+            is, with every row in it.
           </p>
         </ConfirmChangeDialog>
       )}

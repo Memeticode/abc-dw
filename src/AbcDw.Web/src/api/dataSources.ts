@@ -88,6 +88,11 @@ export interface RelationColumn {
   scale: number | null
   /** Why the column cannot be part of a dataset, or null when it can. */
   unusable: string | null
+  /**
+   * The comment the database that holds the relation keeps with the column, as it is now, or
+   * null when it has none. It is the source's, and AbcDw never changes it.
+   */
+  comment: string | null
 }
 
 export type RelationConstraintKind = 'PrimaryKey' | 'Unique' | 'ForeignKey' | 'Check' | 'Exclusion'
@@ -140,6 +145,13 @@ export interface DatasetColumn {
   maxLength: number | null
   precision: number | null
   scale: number | null
+  /** The comment users gave the column, as it is now, or null when it has none. */
+  comment: string | null
+  /**
+   * The comment the source keeps with the column, as it is now, or null when it has none or
+   * could not be read. It is the source's, and AbcDw never changes it.
+   */
+  sourceComment: string | null
 }
 
 export interface Dataset {
@@ -148,8 +160,28 @@ export interface Dataset {
   relation: RelationName
   backingRelation: RelationName
   columns: DatasetColumn[]
+  /**
+   * The columns of the relation that supplies the rows that the dataset does not have, as they
+   * are now and in the relation's order: those left out when it was registered, those that
+   * cannot be part of a dataset, and those added since. Null when the relation could not be
+   * read, or is gone.
+   */
+  otherColumns: RelationColumn[] | null
   /** What no longer agrees between the registration and the database, in words. Empty when everything agrees. */
   problems: string[]
+}
+
+/** A revision of the comment users gave a column of a dataset. */
+export interface DatasetColumnComment {
+  column: string
+  /** Which revision of the column's comment it is, from 1. */
+  revision: number
+  /** What the comment said from then on, or null when this revision took it away. */
+  text: string | null
+  changedAt: string
+  changedBy: string | null
+  /** Why the revision was made, when whoever made it said so. */
+  comment: string | null
 }
 
 /**
@@ -179,6 +211,9 @@ export const dataSourceKeys = {
   relationIndexes: (id: string, relation: RelationName) =>
     ['data-sources', id, 'relations', relation.schema, relation.name, 'indexes'] as const,
   dataset: (id: string, datasetId: string) => ['data-sources', id, 'datasets', datasetId] as const,
+  // Under the dataset's own key, so that a change to a comment makes both stale in one go.
+  datasetColumnComments: (id: string, datasetId: string) =>
+    ['data-sources', id, 'datasets', datasetId, 'column-comments'] as const,
   // Not under the dataset's own key: the rows are read apart from what was registered.
   datasetRows: (id: string, datasetId: string, request: RowsPageRequest) =>
     ['data-sources', id, 'dataset-rows', datasetId, request] as const,
@@ -231,6 +266,24 @@ export const registerDataset = (id: string, request: RegisterDatasetRequest) =>
   api.post<Dataset>(`${pathOf(id)}/datasets`, request)
 
 export const getDataset = (id: string, datasetId: string) => api.get<Dataset>(datasetPathOf(id, datasetId))
+
+const columnCommentPathOf = (id: string, datasetId: string, column: string) =>
+  `${datasetPathOf(id, datasetId)}/columns/${encodeURIComponent(column)}/comment`
+
+/** What giving a column of a dataset a comment of the users' own would do. Null, or empty text, takes it away. */
+export const previewSetColumnComment = (id: string, datasetId: string, column: string, text: string | null) =>
+  api.put<Preview>(`${columnCommentPathOf(id, datasetId, column)}?preview=true`, { text })
+
+/** Gives a column of a dataset a comment of the users' own, or takes it away, as a new revision kept with why. */
+export const setColumnComment = (id: string, datasetId: string, column: string, text: string | null, why = '') =>
+  api.put<void>(columnCommentPathOf(id, datasetId, column), {
+    text,
+    comment: why.trim() === '' ? undefined : why,
+  })
+
+/** Every revision of the comments users gave the columns of a dataset, the latest first. */
+export const getDatasetColumnComments = (id: string, datasetId: string) =>
+  api.get<DatasetColumnComment[]>(`${datasetPathOf(id, datasetId)}/column-comments`)
 
 /** A page of the rows a dataset's view returns. */
 export const getDatasetRows = (id: string, datasetId: string, request: RowsPageRequest) =>

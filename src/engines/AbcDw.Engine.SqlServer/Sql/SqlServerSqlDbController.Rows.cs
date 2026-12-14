@@ -26,8 +26,8 @@ public sealed partial class SqlServerSqlDbController
     protected override int MaxRowsPerStatement => 1000;
 
     // SQL Server tells the rule that was broken by the number of the error: 2627 for a key,
-    // 2601 for a unique index, and 547 for a foreign key or for a check, which the model does
-    // not know. The name of the rule is only in the words of the message, in quotes.
+    // 2601 for a unique index, and 547 for a foreign key or for a check, which are told apart
+    // by name. The name of the rule is only in the words of the message, in quotes.
     protected override SqlBrokenRule? BrokenRuleOf(Exception exception)
     {
         if (exception is not SqlException { Number: 2627 or 2601 or 547 } error)
@@ -41,14 +41,15 @@ public sealed partial class SqlServerSqlDbController
         if (error.Number == 547)
         {
             var constraint = DoubleQuotedName().Match(error.Message);
-            return new SqlBrokenRule(IsForeignKey: true, constraint.Success ? [constraint.Groups[1].Value] : []);
+            return new SqlBrokenRule(
+                SqlBrokenRuleKind.ForeignKeyOrCheck, constraint.Success ? [constraint.Groups[1].Value] : []);
         }
 
         // The other two name the key or the index and the table, in single quotes and in an
         // order that depends on the error. A table is named with its schema, so it cannot be
         // taken for a key or an index.
         return new SqlBrokenRule(
-            IsForeignKey: false,
+            SqlBrokenRuleKind.KeyOrUniqueIndex,
             SingleQuotedName().Matches(error.Message).Select(match => match.Groups[1].Value).ToArray());
     }
 

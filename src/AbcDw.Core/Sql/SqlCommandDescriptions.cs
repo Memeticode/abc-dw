@@ -22,6 +22,9 @@ public static class SqlCommandDescriptions
             $"Create a foreign key from {Between(c.Table, c.ForeignKey)}" +
             (c.ForeignKey.OnDelete is SqlForeignKeyAction.Cascade ? ", which deletes rows with the rows they refer to" : ""),
         DropForeignKeyCommand c => $"Drop a foreign key from table {Name(c.Table)} if it exists",
+        // A check is told by what it asks, for the same reason.
+        CreateCheckCommand c => $"Create a check on table {Name(c.Table)} that {SqlCheckRules.Describe(c.Condition)}",
+        DropCheckCommand c => $"Drop a check from table {Name(c.Table)} if it exists",
         InsertRowsCommand c => $"Insert {Rows(c.Rows.Count)} into table {Name(c.Table)}",
         UpsertRowsCommand c => $"Insert or update {Rows(c.Rows.Count)} in table {Name(c.Table)}, matched on its key",
         UpdateRowsCommand c =>

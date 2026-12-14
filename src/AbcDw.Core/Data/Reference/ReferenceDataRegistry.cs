@@ -1,9 +1,12 @@
+using System.Text.Json;
+
 namespace AbcDw;
 
 /// <summary>
 /// The tables that record what was done to the definitions of the references, in the
 /// <see cref="Schema"/> schema: an entry for each change, and the columns the reference had
-/// after it. And how a row of each is written and read.
+/// after it, and the condition of each check a reference was given. And how a row of each is
+/// written and read.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,6 +24,7 @@ internal static class ReferenceDataRegistry
 
     public static readonly SqlObjectName Changes = new(Schema, "reference_change");
     public static readonly SqlObjectName ChangeColumns = new(Schema, "reference_change_column");
+    public static readonly SqlObjectName Checks = new(Schema, "reference_check");
 
     private static readonly SqlColumnName ReferenceId = new("reference_id");
     private static readonly SqlColumnName Sequence = new("sequence");
@@ -40,6 +44,12 @@ internal static class ReferenceDataRegistry
     private static readonly SqlColumnName Precision = new("precision");
     private static readonly SqlColumnName Scale = new("scale");
     private static readonly SqlColumnName ColumnComment = new("column_comment");
+    private static readonly SqlColumnName CheckKind = new("check_kind");
+    private static readonly SqlColumnName ColumnName = new("column_name");
+    private static readonly SqlColumnName Comparison = new("comparison");
+    private static readonly SqlColumnName CheckValues = new("check_values");
+    private static readonly SqlColumnName Length = new("length");
+    private static readonly SqlColumnName OtherColumn = new("other_column");
 
     private static readonly SqlColumnName[] ChangeColumnNames =
         [ReferenceId, Sequence, Kind, Detail, ChangedAt, ChangedBy, Comment];
@@ -49,6 +59,9 @@ internal static class ReferenceDataRegistry
         ReferenceId, Sequence, Position, Name, PreviousName, DataKind, IsNullable, IsIdentity, KeyPosition,
         MaxLength, Precision, Scale, ColumnComment,
     ];
+
+    private static readonly SqlColumnName[] CheckColumnNames =
+        [ReferenceId, Name, CheckKind, ColumnName, Comparison, CheckValues, Length, OtherColumn];
 
     /// <summary>The tables, each after the ones its foreign keys refer to.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
@@ -104,6 +117,26 @@ internal static class ReferenceDataRegistry
                 },
             ],
         },
+
+        // The condition each check of a reference was given, by the check's name. The check
+        // itself is part of the reference's table: this is what it asks, in the form it was
+        // asked in, so that it can be told in words and written again for a renamed column.
+        new SqlTable
+        {
+            Name = Checks,
+            Columns =
+            [
+                Text(ReferenceId, ReferenceData.MaxIdLength),
+                Text(Name, SqlIdentifier.MaxLength),
+                Text(CheckKind, 40),
+                Text(ColumnName, SqlIdentifier.MaxLength),
+                Text(Comparison, 40, isNullable: true),
+                new SqlColumn { Name = CheckValues, DataKind = SqlDataKind.JSON },
+                new SqlColumn { Name = Length, DataKind = SqlDataKind.Int32 },
+                Text(OtherColumn, SqlIdentifier.MaxLength, isNullable: true),
+            ],
+            KeyColumns = [ReferenceId, Name],
+        },
     ];
 
     private static SqlColumn Text(SqlColumnName name, int maxLength, bool isNullable = false) =>
@@ -158,12 +191,36 @@ internal static class ReferenceDataRegistry
         }
     }
 
-    /// <summary>The commands that remove the record of a reference's definition: the columns first.</summary>
+    /// <summary>
+    /// The commands that remove the record of a reference's definition, the columns before the
+    /// entries, and the conditions of its checks.
+    /// </summary>
     public static IEnumerable<ISqlCommand> Delete(string id)
     {
         yield return new DeleteRowsCommand(ChangeColumns) { Filters = OfReference(id) };
         yield return new DeleteRowsCommand(Changes) { Filters = OfReference(id) };
+        yield return new DeleteRowsCommand(Checks) { Filters = OfReference(id) };
     }
+
+    /// <summary>The command that records the condition a check of a reference was given.</summary>
+    public static ISqlCommand RecordCheck(string id, string check, SqlCheckCondition condition) =>
+        new InsertRowsCommand(
+            Checks,
+            CheckColumnNames,
+            [[
+                id,
+                check,
+                condition.Kind.ToString(),
+                condition.Column.Name,
+                condition.Comparison?.ToString(),
+                JsonSerializer.Serialize(condition.Values),
+                condition.Length,
+                condition.OtherColumn?.Name,
+            ]]);
+
+    /// <summary>The command that removes the condition of a check of a reference.</summary>
+    public static ISqlCommand DeleteCheck(string id, string check) =>
+        new DeleteRowsCommand(Checks) { Filters = [.. OfReference(id), new(Name, SqlFilterOperator.Equal, check)] };
 
     // Reading rows
 
@@ -197,6 +254,20 @@ internal static class ReferenceDataRegistry
         (DateTimeOffset?)row[ChangedAt],
         (string?)row[ChangedBy],
         (string?)row[Comment]);
+
+    /// <summary>The name of the check a row of the check table is about.</summary>
+    public static string CheckNameOf(RegistryRow row) => row.Text(Name);
+
+    /// <summary>The condition a row of the check table records.</summary>
+    public static SqlCheckCondition ToCondition(RegistryRow row) => new()
+    {
+        Kind = Enum.Parse<SqlCheckKind>(row.Text(CheckKind)),
+        Column = new SqlColumnName(row.Text(ColumnName)),
+        Comparison = row[Comparison] is string comparison ? Enum.Parse<SqlComparison>(comparison) : null,
+        Values = row[CheckValues] is string values ? JsonSerializer.Deserialize<string[]>(values) ?? [] : [],
+        Length = (int?)row[Length],
+        OtherColumn = row[OtherColumn] is string other ? new SqlColumnName(other) : null,
+    };
 
     private static ReferenceDataChangeColumn ToColumn(RegistryRow row) => new(
         new SqlColumn

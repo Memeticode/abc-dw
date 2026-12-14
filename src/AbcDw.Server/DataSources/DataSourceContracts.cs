@@ -107,6 +107,10 @@ public sealed record RelationDto(string Schema, string Name, SqlRelationKind Kin
 /// <param name="Precision">How many digits a Decimal column holds in all, or null when that is not set or it is not one.</param>
 /// <param name="Scale">How many of those digits are after the decimal point.</param>
 /// <param name="Unusable">Why the column cannot be part of a dataset, or null when it can.</param>
+/// <param name="Comment">
+/// The comment the database that holds the relation keeps with the column, as it is now, or
+/// null when it has none. It is the source's, and AbcDw never changes it.
+/// </param>
 public sealed record RelationColumnDto(
     string Name,
     string TypeName,
@@ -115,7 +119,8 @@ public sealed record RelationColumnDto(
     int? MaxLength,
     int? Precision,
     int? Scale,
-    string? Unusable)
+    string? Unusable,
+    string? Comment)
 {
     public static RelationColumnDto From(SqlRelationColumn column) => new(
         column.Name,
@@ -125,7 +130,8 @@ public sealed record RelationColumnDto(
         column.Column?.MaxLength,
         column.Column?.Precision,
         column.Column?.Scale,
-        column.Unusable);
+        column.Unusable,
+        column.Comment);
 }
 
 /// <summary>A constraint of a relation, as the database that holds the relation has it.</summary>
@@ -205,6 +211,12 @@ public sealed record RegisterDatasetRequest(string? Id, RelationNameDto? Backing
 /// <param name="Relation">The view that transformations read.</param>
 /// <param name="BackingRelation">The relation that supplies the rows.</param>
 /// <param name="Columns">The columns of the dataset, in order.</param>
+/// <param name="OtherColumns">
+/// The columns of the backing relation that the dataset does not have, as they are now and in
+/// the order the relation has them: those that were left out when it was registered, those
+/// that cannot be part of a dataset, and those added to the relation since. Null when the
+/// relation could not be read, or is gone.
+/// </param>
 /// <param name="Problems">
 /// What no longer agrees between the registration and the database, in words, such as that
 /// the relation it reads is gone. Empty when everything agrees.
@@ -215,15 +227,34 @@ public sealed record DatasetDto(
     RelationNameDto Relation,
     RelationNameDto BackingRelation,
     IReadOnlyList<DatasetColumnDto> Columns,
+    IReadOnlyList<RelationColumnDto>? OtherColumns,
     IReadOnlyList<string> Problems)
 {
-    public static DatasetDto From(SourceDataset dataset, IReadOnlyList<string> problems) => new(
-        dataset.SourceId,
-        dataset.Id,
-        RelationNameDto.From(dataset.Relation),
-        RelationNameDto.From(dataset.BackingRelation),
-        dataset.Columns.Select(DatasetColumnDto.From).ToArray(),
-        problems);
+    /// <param name="dataset">The dataset as it was registered.</param>
+    /// <param name="problems">What no longer agrees with the database.</param>
+    /// <param name="backing">The columns of the backing relation as they are now, or null when they could not be read.</param>
+    /// <param name="comments">The comment users gave each column now, by the column's name.</param>
+    public static DatasetDto From(
+        SourceDataset dataset,
+        IReadOnlyList<string> problems,
+        IReadOnlyList<SqlRelationColumn>? backing,
+        IReadOnlyDictionary<string, string> comments)
+    {
+        var registered = dataset.Columns.Select(column => column.Name.Name).ToHashSet(StringComparer.Ordinal);
+        return new DatasetDto(
+            dataset.SourceId,
+            dataset.Id,
+            RelationNameDto.From(dataset.Relation),
+            RelationNameDto.From(dataset.BackingRelation),
+            dataset.Columns
+                .Select(column => DatasetColumnDto.From(
+                    column,
+                    comments.GetValueOrDefault(column.Name.Name),
+                    backing?.FirstOrDefault(there => there.Name == column.Name.Name)?.Comment))
+                .ToArray(),
+            backing?.Where(column => !registered.Contains(column.Name)).Select(RelationColumnDto.From).ToArray(),
+            problems);
+    }
 }
 
 /// <summary>A column of a dataset.</summary>
@@ -233,9 +264,50 @@ public sealed record DatasetDto(
 /// <param name="MaxLength">The most characters a String column held when it was registered, when that was known.</param>
 /// <param name="Precision">How many digits a Decimal column held in all when it was registered, when that was known.</param>
 /// <param name="Scale">How many of those digits were after the decimal point.</param>
+/// <param name="Comment">The comment users gave the column, as it is now, or null when it has none.</param>
+/// <param name="SourceComment">
+/// The comment the backing relation's database keeps with the column, as it is now, or null
+/// when it has none or could not be read. It is the source's, and AbcDw never changes it.
+/// </param>
 public sealed record DatasetColumnDto(
-    string Name, SqlDataKind DataKind, bool IsNullable, int? MaxLength, int? Precision, int? Scale)
+    string Name,
+    SqlDataKind DataKind,
+    bool IsNullable,
+    int? MaxLength,
+    int? Precision,
+    int? Scale,
+    string? Comment,
+    string? SourceComment)
 {
-    public static DatasetColumnDto From(SqlColumn column) => new(
-        column.Name.Name, column.DataKind, column.IsNullable, column.MaxLength, column.Precision, column.Scale);
+    public static DatasetColumnDto From(SqlColumn column, string? comment, string? sourceComment) => new(
+        column.Name.Name,
+        column.DataKind,
+        column.IsNullable,
+        column.MaxLength,
+        column.Precision,
+        column.Scale,
+        comment,
+        sourceComment);
+}
+
+/// <summary>The request to give a column of a dataset a comment of the users' own, or take it away.</summary>
+/// <param name="Text">
+/// What the column holds, in the users' words, at most 2,000 characters. Null, or text that
+/// says nothing, takes the comment away.
+/// </param>
+/// <param name="Comment">Why the comment is changed. Kept with the revision.</param>
+public sealed record SetDatasetColumnCommentRequest(string? Text, string? Comment = null);
+
+/// <summary>A revision of the comment users gave a column of a dataset.</summary>
+/// <param name="Column">The column of the dataset it is about.</param>
+/// <param name="Revision">Which revision of the column's comment it is, from 1.</param>
+/// <param name="Text">What the comment said from then on, or null when this revision took it away.</param>
+/// <param name="ChangedAt">When the revision was made.</param>
+/// <param name="ChangedBy">Who made it, when that is known.</param>
+/// <param name="Comment">Why it was made, when whoever made it said so.</param>
+public sealed record DatasetColumnCommentDto(
+    string Column, int Revision, string? Text, DateTimeOffset ChangedAt, string? ChangedBy, string? Comment)
+{
+    public static DatasetColumnCommentDto From(SourceDatasetColumnComment revision) => new(
+        revision.Column.Name, revision.Revision, revision.Text, revision.ChangedAt, revision.ChangedBy, revision.Comment);
 }

@@ -20,6 +20,12 @@ namespace AbcDw;
 /// reads. All of that is made and removed in the same batches.
 /// </para>
 /// <para>
+/// A column can have two comments. The source's is the one the database that supplies the
+/// rows keeps with the column: it is read there, as it is each time, and never written. The
+/// users' own is kept in the registry, with every revision of it, and only that one can be
+/// changed here.
+/// </para>
+/// <para>
 /// The registry's own tables are not created here. They are created when the database is set
 /// up, and every method fails with <see cref="DatabaseNotSetUpException"/> until then.
 /// </para>
@@ -216,9 +222,14 @@ public sealed class DataSourceController(ISqlDbController sql)
 
     /// <summary>
     /// Reads the columns of a relation that can be registered under a source, with the data
-    /// kind each would have in a dataset, or why it cannot be part of one. The answer is null
-    /// when there is no such relation.
+    /// kind each would have in a dataset, or why it cannot be part of one, and the comment the
+    /// database that holds the relation keeps with each. The answer is null when there is no
+    /// such relation.
     /// </summary>
+    /// <remarks>
+    /// They are read where the relation is, as they are now. So this is also how the columns
+    /// behind a dataset are read, with their comments, and with those the dataset left out.
+    /// </remarks>
     /// <exception cref="ArgumentException">
     /// The source reads this database, and the relation is in a schema AbcDw keeps for itself.
     /// </exception>
@@ -643,7 +654,8 @@ public sealed class DataSourceController(ISqlDbController sql)
 
     /// <summary>
     /// Removes a dataset: drops its view, its linked table when it has one, and the record of
-    /// it. The relation it reads, and every row in it, is left as it is.
+    /// it, with every revision of the comments users gave its columns. The relation it reads,
+    /// and every row in it, is left as it is.
     /// </summary>
     /// <exception cref="InvalidOperationException">The dataset is not registered, or a view still reads it.</exception>
     public async Task RemoveAsync(
@@ -841,6 +853,120 @@ public sealed class DataSourceController(ISqlDbController sql)
         }
 
         return problems;
+    }
+
+    // Comments on the columns of a dataset
+
+    /// <summary>
+    /// Reads every revision of the comments users gave the columns of a dataset, the latest
+    /// first. Those made at the same moment come in order of their columns, and then the later
+    /// revision first. Empty when no column was given one, or there is no such dataset.
+    /// </summary>
+    /// <remarks>
+    /// These are the users' own comments. The comment the database that supplies the rows
+    /// keeps with a column is the source's, and is read with the columns of the relation,
+    /// as <see cref="GetRelationColumnsAsync"/> reads them.
+    /// <see cref="SourceDatasetColumnComment.CurrentOf"/> tells the comment each column has now.
+    /// </remarks>
+    public async Task<IReadOnlyList<SourceDatasetColumnComment>> GetColumnCommentsAsync(
+        string sourceId, string datasetId, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataSource.CheckId(sourceId);
+        SourceDataset.CheckId(datasetId);
+        await RequireRegistryAsync(context, cancellationToken);
+        var rows = await ReadAllAsync(
+            DataSourceRegistry.ColumnComments, DataSourceRegistry.CommentsOf(sourceId, datasetId), [], context, cancellationToken);
+
+        // The order is worked out here and not by the database, because the engines do not
+        // agree on where an underscore or a digit comes among letters.
+        return rows
+            .Select(DataSourceRegistry.ToColumnComment)
+            .OrderByDescending(revision => revision.ChangedAt)
+            .ThenBy(revision => revision.Column.Name, StringComparer.Ordinal)
+            .ThenByDescending(revision => revision.Revision)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Gives a column of a dataset a comment of the users' own, in place of the one it had, or
+    /// takes it away. Each time is kept as a revision of the column's comment, with who made it,
+    /// when, and why, as <see cref="GetColumnCommentsAsync"/> reads them. Giving a column the
+    /// comment it has already changes nothing and records nothing.
+    /// </summary>
+    /// <remarks>
+    /// The comment the source keeps with the column, in the database that supplies the rows, is
+    /// not touched: AbcDw reads it there and never writes it.
+    /// </remarks>
+    /// <param name="sourceId">The ID of the data source the dataset belongs to.</param>
+    /// <param name="datasetId">The ID of the dataset.</param>
+    /// <param name="column">One of the dataset's columns.</param>
+    /// <param name="text">
+    /// What the column holds, in the users' words, at most <see cref="SqlColumnRules.MaxCommentLength"/>
+    /// characters. Null, or text that says nothing, takes the comment away.
+    /// </param>
+    /// <param name="context">Who gives the comment and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="ArgumentException">
+    /// The dataset has no such column, or the comment is too long or holds a null character.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The dataset is not registered.</exception>
+    public async Task SetColumnCommentAsync(
+        string sourceId,
+        string datasetId,
+        SqlColumnName column,
+        string? text,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanSetColumnCommentAsync(sourceId, datasetId, column, text, context, cancellationToken),
+            context,
+            cancellationToken);
+
+    /// <summary>The commands that give the column the comment, or none when it has that comment already.</summary>
+    public async Task<BatchCommand> PlanSetColumnCommentAsync(
+        string sourceId,
+        string datasetId,
+        SqlColumnName column,
+        string? text,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        var dataset = await GetDatasetAsync(sourceId, datasetId, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Dataset '{datasetId}' of data source '{sourceId}' is not registered.");
+        var label = $"dataset '{datasetId}' of data source '{sourceId}'";
+        if (dataset.Columns.All(registered => registered.Name != column))
+        {
+            throw new ArgumentException($"D{label[1..]} has no column named '{column.Name}'.");
+        }
+
+        // A comment that says nothing is none, as it is for a comment the database keeps.
+        text = string.IsNullOrWhiteSpace(text) ? null : text;
+        SqlColumnRules.CheckComment($"Column '{column.Name}' of {label}", text);
+
+        var revisions = await ReadAllAsync(
+            DataSourceRegistry.ColumnComments,
+            DataSourceRegistry.CommentsOf(sourceId, datasetId, column),
+            [],
+            context,
+            cancellationToken);
+        var latest = revisions.Select(DataSourceRegistry.ToColumnComment).MaxBy(revision => revision.Revision);
+        if (latest?.Text == text)
+        {
+            return new BatchCommand([]);
+        }
+
+        return new BatchCommand(
+        [
+            DataSourceRegistry.Record(new SourceDatasetColumnComment(
+                sourceId,
+                datasetId,
+                column,
+                (latest?.Revision ?? 0) + 1,
+                text,
+                DateTimeOffset.UtcNow,
+                context?.User,
+                context?.Comment)),
+        ]);
     }
 
     // Helpers

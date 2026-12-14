@@ -2,8 +2,8 @@ namespace AbcDw;
 
 /// <summary>
 /// The tables that record the connections, the data sources, the database each linked source
-/// reads, their datasets, and the columns of each dataset, in the <see cref="Schema"/> schema,
-/// and how a row of each is written and read.
+/// reads, their datasets, the columns of each dataset, and every revision of the comments users
+/// gave those columns, in the <see cref="Schema"/> schema, and how a row of each is written and read.
 /// </summary>
 /// <remarks>
 /// The tables are AbcDw's own. They are created when the database is set up, as
@@ -18,6 +18,7 @@ internal static class DataSourceRegistry
     public static readonly SqlObjectName SourceDatabases = new(Schema, "data_source_database");
     public static readonly SqlObjectName Datasets = new(Schema, "dataset");
     public static readonly SqlObjectName DatasetColumns = new(Schema, "dataset_column");
+    public static readonly SqlObjectName ColumnComments = new(Schema, "dataset_column_comment");
 
     private static readonly SqlColumnName Id = new("id");
     private static readonly SqlColumnName Type = new("type");
@@ -40,6 +41,15 @@ internal static class DataSourceRegistry
     private static readonly SqlColumnName DatabaseName = new("database_name");
     private static readonly SqlColumnName Login = new("login");
     private static readonly SqlColumnName ConnectionId = new("connection_id");
+    private static readonly SqlColumnName ColumnName = new("column_name");
+    private static readonly SqlColumnName Revision = new("revision");
+    private static readonly SqlColumnName ColumnComment = new("column_comment");
+    private static readonly SqlColumnName ChangedAt = new("changed_at");
+    private static readonly SqlColumnName ChangedBy = new("changed_by");
+    private static readonly SqlColumnName Comment = new("comment");
+
+    private static readonly SqlColumnName[] ColumnCommentNames =
+        [SourceId, DatasetId, ColumnName, Revision, ColumnComment, ChangedAt, ChangedBy, Comment];
 
     /// <summary>The tables, each after the ones its foreign keys refer to.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
@@ -155,6 +165,37 @@ internal static class DataSourceRegistry
                 },
             ],
         },
+
+        // The comments users gave the columns of datasets, every revision of each: what it said
+        // from then on, or null when it was taken away, who gave it, when, and why. A revision
+        // is never changed. The comment a source keeps with a column is not here: it is read
+        // where the rows are.
+        new SqlTable
+        {
+            Name = ColumnComments,
+            Columns =
+            [
+                Text(SourceId, DataSource.MaxIdLength),
+                Text(DatasetId, SourceDataset.MaxIdLength),
+                Text(ColumnName, SqlIdentifier.MaxLength),
+                new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(ColumnComment, SqlColumnRules.MaxCommentLength, isNullable: true),
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
+                Text(Comment, SqlContext.MaxCommentLength, isNullable: true),
+            ],
+            KeyColumns = [SourceId, DatasetId, ColumnName, Revision],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_dataset_column_comment_dataset_column",
+                    Columns = [SourceId, DatasetId, ColumnName],
+                    ReferencedTable = DatasetColumns,
+                    ReferencedColumns = [SourceId, DatasetId, Name],
+                },
+            ],
+        },
     ];
 
     private static SqlColumn Text(SqlColumnName name, int maxLength, bool isNullable = false) =>
@@ -265,9 +306,32 @@ internal static class DataSourceRegistry
         };
     }
 
-    /// <summary>The commands that remove the record of a dataset, its columns first.</summary>
+    /// <summary>
+    /// The command that records a revision of the comment users gave a column of a dataset. It
+    /// fails when the column has a revision of that number already, which is what keeps two
+    /// changes that are made at the same moment from both being recorded as the next.
+    /// </summary>
+    public static InsertRowsCommand Record(SourceDatasetColumnComment revision) => new(
+        ColumnComments,
+        ColumnCommentNames,
+        [[
+            revision.SourceId,
+            revision.DatasetId,
+            revision.Column.Name,
+            revision.Revision,
+            revision.Text,
+            revision.ChangedAt,
+            revision.ChangedBy,
+            revision.Comment,
+        ]]);
+
+    /// <summary>
+    /// The commands that remove the record of a dataset: the comments users gave its columns,
+    /// then its columns, then the dataset.
+    /// </summary>
     public static IEnumerable<ISqlCommand> DeleteDataset(string sourceId, string id)
     {
+        yield return new DeleteRowsCommand(ColumnComments) { Filters = CommentsOf(sourceId, id) };
         yield return new DeleteRowsCommand(DatasetColumns) { Filters = [Is(SourceId, sourceId), Is(DatasetId, id)] };
         yield return new DeleteRowsCommand(Datasets)
         {
@@ -310,6 +374,25 @@ internal static class DataSourceRegistry
 
     /// <summary>The order the columns of a dataset are read in: dataset by dataset, in the order they were registered.</summary>
     public static SqlSort[] ColumnOrder { get; } = [new(SourceId), new(DatasetId), new(Position)];
+
+    /// <summary>The filter that finds the revisions of the comments on the columns of one dataset.</summary>
+    public static SqlFilter[] CommentsOf(string sourceId, string datasetId) =>
+        [Is(SourceId, sourceId), Is(DatasetId, datasetId)];
+
+    /// <summary>The filter that finds the revisions of the comment on one column of a dataset.</summary>
+    public static SqlFilter[] CommentsOf(string sourceId, string datasetId, SqlColumnName column) =>
+        [.. CommentsOf(sourceId, datasetId), Is(ColumnName, column.Name)];
+
+    /// <summary>The revision a row of the column comment table records.</summary>
+    public static SourceDatasetColumnComment ToColumnComment(RegistryRow row) => new(
+        row.Text(SourceId),
+        row.Text(DatasetId),
+        new SqlColumnName(row.Text(ColumnName)),
+        (int)row[Revision]!,
+        (string?)row[ColumnComment],
+        (DateTimeOffset)row[ChangedAt]!,
+        (string?)row[ChangedBy],
+        (string?)row[Comment]);
 
     /// <summary>The filter that finds the rows that say which database the sources on one connection read.</summary>
     public static SqlFilter[] OnConnection(string connectionId) => [Is(ConnectionId, connectionId)];

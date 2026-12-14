@@ -78,6 +78,7 @@ public sealed class AbcDwDatabaseTests
                 "data_source_registry.data_source_database",
                 "data_source_registry.dataset",
                 "data_source_registry.dataset_column",
+                "data_source_registry.dataset_column_comment",
                 "transformation_registry.transformation",
                 "transformation_registry.transformation_change",
                 "transformation_registry.transformation_revision",
@@ -105,6 +106,7 @@ public sealed class AbcDwDatabaseTests
                 "ontology.state",
                 "reference_registry.reference_change",
                 "reference_registry.reference_change_column",
+                "reference_registry.reference_check",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -145,6 +147,12 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(SqlIdentifier.MaxLength, MaxLength("dataset", "backing_schema"));
         Assert.Equal(SqlIdentifier.MaxLength, MaxLength("dataset", "backing_name"));
         Assert.Equal(SqlIdentifier.MaxLength, MaxLength("dataset_column", "name"));
+        Assert.Equal(DataSource.MaxIdLength, MaxLength("dataset_column_comment", "source_id"));
+        Assert.Equal(SourceDataset.MaxIdLength, MaxLength("dataset_column_comment", "dataset_id"));
+        Assert.Equal(SqlIdentifier.MaxLength, MaxLength("dataset_column_comment", "column_name"));
+        Assert.Equal(SqlColumnRules.MaxCommentLength, MaxLength("dataset_column_comment", "column_comment"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("dataset_column_comment", "changed_by"));
+        Assert.Equal(SqlContext.MaxCommentLength, MaxLength("dataset_column_comment", "comment"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("data_source", "created_by"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("dataset", "created_by"));
         Assert.Equal(DataConnection.MaxIdLength, MaxLength("connection", "id"));

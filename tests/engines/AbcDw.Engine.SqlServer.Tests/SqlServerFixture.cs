@@ -56,6 +56,18 @@ public sealed class SqlServerFixture : SqlEngineFixture
         INSERT INTO [{table.Schema}].[{table.Name}] VALUES (7, '<point x="1" y="2" />');
         """);
 
+    // The comment is the extended property that tools made by Microsoft show as a column's
+    // description, on a view's column as on a table's.
+    public override Task CommentOnColumnAsync(SqlObjectName relation, string column, string comment) => ExecuteAsync(
+        $"""
+        DECLARE @kind varchar(128) = CASE OBJECTPROPERTY(OBJECT_ID(N'[{relation.Schema}].[{relation.Name}]'), 'IsView')
+            WHEN 1 THEN 'VIEW' ELSE 'TABLE' END;
+        EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'{comment.Replace("'", "''")}',
+            @level0type = N'SCHEMA', @level0name = N'{relation.Schema}',
+            @level1type = @kind, @level1name = N'{relation.Name}',
+            @level2type = N'COLUMN', @level2name = N'{column}';
+        """);
+
     /// <summary>Runs SQL directly, for setup that SQL Server-only tests need.</summary>
     public async Task ExecuteAsync(string sql)
     {

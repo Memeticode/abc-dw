@@ -46,6 +46,13 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     public abstract Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table);
 
     /// <summary>
+    /// Gives a column of a table or a view the comment the database keeps with it, as another
+    /// tool would, whatever its type. A table's column the model can use can also be given one
+    /// with the controller's own commands.
+    /// </summary>
+    public abstract Task CommentOnColumnAsync(SqlObjectName relation, string column, string comment);
+
+    /// <summary>
     /// Creates a database of its own on the same server, with nothing of AbcDw's in it, and
     /// returns a controller that reaches it. The caller disposes the controller.
     /// </summary>

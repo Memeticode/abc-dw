@@ -517,6 +517,42 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         Assert.Empty((await Controller.QueryAsync(new GetRelationIndexesQuery(source.LinkedTableOf("items"))))!);
     }
 
+    // Comments
+
+    [Fact]
+    public async Task TheCommentsOfColumnsThereAreReadOnTheOtherServerForATableAViewAndAColumnThatCannotBeUsed()
+    {
+        await RemoteAsync(
+            $"""
+            ALTER TABLE public.items ADD COLUMN place point;
+            COMMENT ON COLUMN public.items.label IS 'What the item is called on the shelf.';
+            COMMENT ON COLUMN public.items.place IS 'Where it is kept.';
+            CREATE VIEW public.item_labels AS SELECT id, label FROM public.items;
+            COMMENT ON COLUMN public.item_labels.id IS 'The item''s number.';
+            COMMENT ON COLUMN public.item_labels.label IS '   ';
+            GRANT SELECT ON public.item_labels TO "{_reader.Name}";
+            """);
+        var source = await RegisterItemsAsync();
+        var dataset = (await Sources.GetDatasetAsync(source.Id, "items"))!;
+
+        var behind = (await Sources.GetRelationColumnsAsync(source, dataset.BackingRelation))!;
+        var view = await Sources.GetRelationColumnsAsync(source, new SqlObjectName("public", "item_labels"));
+
+        Assert.Equal(["id", "label", "place"], behind.Select(column => column.Name));
+        Assert.Equal([null, "What the item is called on the shelf.", "Where it is kept."], behind.Select(column => column.Comment));
+        Assert.Null(behind[2].Column);
+        Assert.All(behind.Where(column => column.Column is not null), column => Assert.Null(column.Column!.Comment));
+
+        // A comment that says nothing is none.
+        Assert.Equal(["The item's number.", null], view!.Select(column => column.Comment));
+
+        // Nothing here has them: not the dataset's view, nor its linked table.
+        Assert.All((await Controller.QueryAsync(new GetRelationColumnsQuery(dataset.Relation)))!, column => Assert.Null(column.Comment));
+        Assert.All(
+            (await Controller.QueryAsync(new GetRelationColumnsQuery(source.LinkedTableOf("items"))))!,
+            column => Assert.Null(column.Comment));
+    }
+
     [Fact]
     public async Task ConstraintsAndIndexesOfWhatIsNotThereOrCannotBeReachedAreNotRead()
     {

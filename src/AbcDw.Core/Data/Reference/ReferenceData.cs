@@ -13,8 +13,8 @@ namespace AbcDw;
 /// A reference is three kinds of SQL object that are managed as one, all in the
 /// <see cref="Schema"/> schema: the table itself, an audit table that records every change to
 /// its rows (see <see cref="ReferenceDataAudit"/>), and the triggers that write to the audit table.
-/// The table can be given indexes and foreign keys to other references, which are its own
-/// and not the audit table's.
+/// The table can be given indexes, foreign keys to other references, and checks, which are its
+/// own and not the audit table's.
 /// </para>
 /// <para>
 /// The rows of the table are added, changed, and removed with the ordinary row commands, such
@@ -39,6 +39,8 @@ public sealed class ReferenceData
     private const string IndexMark = "__ix_";
 
     private const string ForeignKeyMark = "__fk_";
+
+    private const string CheckMark = "__ck_";
 
     /// <summary>
     /// A stable ID that is also the name of the reference's table. It must be at most
@@ -105,6 +107,26 @@ public sealed class ReferenceData
     /// </remarks>
     public IReadOnlyList<SqlForeignKey> ForeignKeys { get; init; } = [];
 
+    /// <summary>
+    /// The checks of the reference's table, as the database has them, each with the condition
+    /// it was given: the ones it was given, in the order they were given in, and then any that
+    /// were made by other means, in the order of their names.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A reference is created without any. <see cref="ReferenceDataController.AddCheckAsync"/>
+    /// adds one to a reference that exists, and <see cref="ReferenceDataController.DropCheckAsync"/>
+    /// drops one. Its name is given to it there, from the reference's ID and a number, and
+    /// tells nothing of it: what tells one check from another is its condition.
+    /// </para>
+    /// <para>
+    /// A row that holds null in a column a check reads meets it. A column a check reads cannot
+    /// be dropped, nor change its kind or size, until the check is dropped. It can be renamed,
+    /// and the check goes on reading it under its new name.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<ReferenceDataCheck> Checks { get; init; } = [];
+
     /// <summary>The table that holds the rows.</summary>
     public SqlObjectName Table => TableOf(Id);
 
@@ -145,6 +167,18 @@ public sealed class ReferenceData
     /// </summary>
     internal static int? ForeignKeyNumberOf(string id, string foreignKey) => NumberOf(id + ForeignKeyMark, foreignKey);
 
+    /// <summary>
+    /// The name of the check of the reference's table that has the given number. Like the name
+    /// of an index, it is no other name made from an ID, and PostgreSQL keeps it in full.
+    /// </summary>
+    internal static string CheckNameOf(string id, int number) => $"{id}{CheckMark}{number}";
+
+    /// <summary>
+    /// The number in the name of a check that <see cref="CheckNameOf"/> named for the
+    /// reference, or null when the name was not made there.
+    /// </summary>
+    internal static int? CheckNumberOf(string id, string check) => NumberOf(id + CheckMark, check);
+
     /// <summary>The number that follows a start in a name, or null when the name is not that start and a number.</summary>
     private static int? NumberOf(string start, string name) =>
         name.StartsWith(start, StringComparison.Ordinal)
@@ -174,6 +208,31 @@ public sealed class ReferenceData
     public static string? ReferenceOf(SqlObjectName table) =>
         table.Schema == Schema && !IsAuditTable(table) ? table.Name : null;
 
+    /// <summary>
+    /// A refusal of rows of the reference said in its own words: for a check it was given
+    /// through AbcDw, what the check asks, in place of the check's SQL. Any other refusal is
+    /// returned as it is.
+    /// </summary>
+    /// <param name="refused">The refusal, as the database's rules for the reference's table said it.</param>
+    public SqlConstraintException InWords(SqlConstraintException refused)
+    {
+        ArgumentNullException.ThrowIfNull(refused);
+        if (refused.Kind is not SqlConstraintKind.BrokenCheck
+            || Checks.FirstOrDefault(check => check.Check.Name == refused.ConstraintName) is not { Condition: not null } check
+            || !refused.Message.Contains(check.Check.Definition, StringComparison.Ordinal))
+        {
+            return refused;
+        }
+
+        return new SqlConstraintException(
+            refused.Kind,
+            refused.Table,
+            refused.ConstraintName,
+            refused.OtherTable,
+            refused.Message.Replace(check.Check.Definition, $"that {check.Describe(Columns)}", StringComparison.Ordinal),
+            refused.InnerException ?? refused);
+    }
+
     /// <summary>Checks that an ID can name a reference.</summary>
     /// <exception cref="ArgumentException">The ID breaks a rule listed on <see cref="Id"/>.</exception>
     public static void CheckId(string id)
@@ -198,7 +257,7 @@ public sealed class ReferenceData
     /// The ID is not valid, there are no columns, a column is listed twice or has a name kept
     /// for the audit table, there is no key, a key column is listed twice or is not a column,
     /// a column breaks a rule of <see cref="SqlColumnRules"/>, or the reference is given
-    /// indexes or foreign keys.
+    /// indexes, foreign keys, or checks.
     /// </exception>
     public void Check()
     {
@@ -214,6 +273,11 @@ public sealed class ReferenceData
         {
             throw new ArgumentException(
                 $"{label} is created without foreign keys. They are added to it once it exists.");
+        }
+
+        if (Checks.Count > 0)
+        {
+            throw new ArgumentException($"{label} is created without checks. They are added to it once it exists.");
         }
 
         if (Columns.Count == 0)
