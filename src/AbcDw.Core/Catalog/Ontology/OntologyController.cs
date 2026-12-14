@@ -180,8 +180,9 @@ public sealed class OntologyController(ISqlDbController sql)
 
     /// <summary>
     /// Finds objects by words and by what they are, as <see cref="OntologySearch"/> describes:
-    /// by words in their IDs, their names, the statements of rules, their tags, their knowledge
-    /// domains, and their documentation, and by their kind, a knowledge domain, and a tag.
+    /// by words in their IDs, their names, the singular names of populations, the statements
+    /// of rules, their tags, their knowledge domains, and their documentation, and by their
+    /// kind, a knowledge domain, and a tag.
     /// </summary>
     /// <param name="query">
     /// What to look for. Without words it lists what its filters let through, in order of the IDs.
@@ -212,6 +213,7 @@ public sealed class OntologyController(ISqlDbController sql)
                     [],
                     context,
                     cancellationToken),
+                Populations: await ReadAllAsync(OntologyRegistry.Populations, [], [], context, cancellationToken),
                 Rules: await ReadAllAsync(OntologyRegistry.Rules, [], [], context, cancellationToken),
                 Filed: await ReadAllAsync(OntologyRegistry.ObjectDomains, [], [], context, cancellationToken),
                 Tags: await ReadAllAsync(OntologyRegistry.ObjectTags, [], [], context, cancellationToken),
@@ -219,6 +221,8 @@ public sealed class OntologyController(ISqlDbController sql)
             context,
             cancellationToken);
 
+        var singularNames = read.Populations.ToDictionary(
+            OntologyRegistry.IdOf, OntologyRegistry.SingularNameOf, StringComparer.Ordinal);
         var rules = read.Rules.ToDictionary(OntologyRegistry.IdOf, StringComparer.Ordinal);
         var filed = read.Filed.ToLookup(OntologyRegistry.ObjectOf, OntologyRegistry.DomainOf, StringComparer.Ordinal);
         var tags = read.Tags.ToLookup(OntologyRegistry.ObjectOf, OntologyRegistry.TagOf, StringComparer.Ordinal);
@@ -231,6 +235,7 @@ public sealed class OntologyController(ISqlDbController sql)
                 var rule = rules.GetValueOrDefault(id);
                 return new OntologySearchEntry(
                     OntologyRegistry.ToSummary(row, domains, InOrder(tags[id])),
+                    singularNames.GetValueOrDefault(id),
                     rule is null ? null : OntologyRegistry.SubjectOf(rule),
                     rule is null ? null : OntologyRegistry.StatementOf(rule),
                     withTexts ? OntologyRegistry.DocumentationOf(row) : null,
@@ -341,8 +346,8 @@ public sealed class OntologyController(ISqlDbController sql)
     /// <summary>
     /// Changes an object, all of it or none: what it is called, its documentation, its
     /// knowledge domains and tags, and what its kind lets it say otherwise, which is the
-    /// parents and the membership of a population and the statement and the references of a
-    /// rule. The change is recorded as the object's next revision.
+    /// singular name, the parents, and the membership of a population and the statement and
+    /// the references of a rule. The change is recorded as the object's next revision.
     /// </summary>
     /// <param name="definition">The definition as it is to be, under the ID the object is registered with.</param>
     /// <param name="fromRevision">
@@ -770,6 +775,7 @@ public sealed class OntologyController(ISqlDbController sql)
                 {
                     Id = id,
                     Name = name,
+                    SingularName = OntologyRegistry.SingularNameOf(populations[0]),
                     Documentation = documentation,
                     Domains = domains,
                     Tags = tags,

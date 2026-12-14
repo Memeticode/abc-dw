@@ -6,6 +6,12 @@ namespace AbcDw;
 /// </summary>
 /// <remarks>
 /// <para>
+/// A population has two names. Its <see cref="OntologyObjectDefinition.Name"/> is the
+/// population's own, in the plural: <c>Sales Orders</c>. Its <see cref="SingularName"/> says
+/// what one of its members is called: <c>Sales Order</c>. Both are written, and neither is
+/// worked out from the other: <c>People</c> are each a <c>Person</c>.
+/// </para>
+/// <para>
 /// A population can be a subset of others: every customer is a party. It can have several
 /// parents, and populations can overlap: a party can be a customer, a supplier, and an
 /// employee at once. No population can be a subset of itself through others, so the subsets
@@ -30,6 +36,17 @@ public sealed class OntologyPopulationDefinition : OntologyObjectDefinition
     public override OntologyObjectKind Kind => OntologyObjectKind.Population;
 
     /// <summary>
+    /// What one member of the population is called, such as <c>Sales Order</c> for the
+    /// population that is called <c>Sales Orders</c>. It is the name to use where one member
+    /// is spoken of, as in what a relation is called: <c>Customer places Sales Order</c>.
+    /// </summary>
+    /// <remarks>
+    /// Nothing checks that it is the singular of the <see cref="OntologyObjectDefinition.Name"/>,
+    /// and the two can be the same word, as they are for <c>Aircraft</c>.
+    /// </remarks>
+    public required string SingularName { get; init; }
+
+    /// <summary>
     /// The IDs of the populations this one is a direct subset of: its parents, in the order
     /// they were written, which says nothing. What it is a subset of through them is not
     /// written here: <see cref="OntologyGraph.GetAncestors"/> works that out.
@@ -45,6 +62,7 @@ public sealed class OntologyPopulationDefinition : OntologyObjectDefinition
     /// <inheritdoc/>
     protected override void CheckKind()
     {
+        CheckName(SingularName, "singular name", "what one of its members is called");
         CheckList(SubsetOf, MaxParents, "populations it is a subset of");
         if (SubsetOf.Contains(Id, StringComparer.Ordinal))
         {
@@ -68,6 +86,7 @@ public sealed class OntologyPopulationDefinition : OntologyObjectDefinition
     {
         Id = Id,
         Name = Trimmed(Name),
+        SingularName = Trimmed(SingularName),
         Documentation = Markdown(Documentation),
         Domains = InOrder(Domains),
         Tags = InOrder(Tags),

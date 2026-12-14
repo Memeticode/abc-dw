@@ -323,6 +323,7 @@ public sealed class AbcDwDatabaseTests
     public void TheOntologyHasRoomForTheLongestNamesAndStatements()
     {
         Assert.Equal(OntologyObjectDefinition.MaxNameLength, MaxLength("object", "name"));
+        Assert.Equal(OntologyObjectDefinition.MaxNameLength, MaxLength("population", "singular_name"));
         Assert.Equal(OntologyRuleDefinition.MaxStatementLength, MaxLength("rule", "statement"));
         Assert.Equal(OntologyDomain.MaxNameLength, MaxLength("domain", "name"));
         Assert.Equal(OntologyDomain.MaxDescriptionLength, MaxLength("domain", "description"));

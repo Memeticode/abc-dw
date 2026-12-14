@@ -19,10 +19,10 @@ const listed = (page: Page, heading: string): Locator => part(page, heading).loc
 
 test('a search finds objects by words wherever they are said, and says where it found them', async ({ page, request }) => {
   await registerSales(request)
-  await register(request, population('sku', 'Stock Keeping Unit'))
+  await register(request, population('sku', 'Stock Keeping Units', 'Stock Keeping Unit'), population('staff', 'Staff', 'Staff Member'))
   await page.goto('/ontology')
   const search = lists(page).getByRole('searchbox', { name: 'Search the ontology' })
-  await expect(listed(page, 'Populations')).toHaveCount(8)
+  await expect(listed(page, 'Populations')).toHaveCount(9)
 
   // In the IDs, of every kind at once. Each heading says how many it found.
   await search.fill('order')
@@ -47,7 +47,12 @@ test('a search finds objects by words wherever they are said, and says where it 
   // In a name that its ID does not show.
   await search.fill('stock keeping')
   await expect(listed(page, 'Populations')).toHaveText(['sku'])
-  await expect(part(page, 'Populations').locator('.item-found')).toHaveText('Stock Keeping Unit')
+  await expect(part(page, 'Populations').locator('.item-found')).toHaveText('Stock Keeping Units')
+
+  // In what one member of a population is called, which its own name, in the plural, need not say.
+  await search.fill('member')
+  await expect(listed(page, 'Populations')).toHaveText(['staff'])
+  await expect(part(page, 'Populations').locator('.item-found')).toHaveText('Staff Member')
 
   // In a tag, and in what a knowledge domain is called.
   await search.fill('core')
@@ -62,7 +67,7 @@ test('a search finds objects by words wherever they are said, and says where it 
   await expect(page.getByRole('heading', { level: 2, name: 'product' })).toBeVisible()
   await lists(page).getByRole('button', { name: 'Show everything' }).click()
   await expect(search).toHaveValue('')
-  await expect(listed(page, 'Populations')).toHaveCount(8)
+  await expect(listed(page, 'Populations')).toHaveCount(9)
 })
 
 test('the lists are narrowed to a knowledge domain and to a tag', async ({ page, request }) => {
@@ -102,7 +107,7 @@ test('the lists are narrowed to a knowledge domain and to a tag', async ({ page,
 })
 
 test('a knowledge domain is added, filed under, changed, and removed once nothing is filed under it', async ({ page, request }) => {
-  await register(request, population('customer', 'Customer'), population('product', 'Product'))
+  await register(request, population('customer', 'Customers', 'Customer'), population('product', 'Products', 'Product'))
   await page.goto('/ontology')
   await lists(page).getByRole('link', { name: 'Knowledge Domains' }).click()
 
@@ -150,7 +155,7 @@ test('a knowledge domain is added, filed under, changed, and removed once nothin
   await expect(removing.getByRole('button', { name: 'Remove domain' })).toBeDisabled()
   await removing.getByRole('button', { name: 'Cancel' }).click()
 
-  await change(request, population('customer', 'Customer'))
+  await change(request, population('customer', 'Customers', 'Customer'))
   await page.goto('/ontology/domains')
   await row.getByRole('button', { name: 'Remove master-data' }).click()
   await removing.getByRole('button', { name: 'Remove domain' }).click()

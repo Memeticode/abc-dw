@@ -12,8 +12,9 @@ public sealed class OntologyDocumentTests
     private static readonly OntologyPopulationDefinition Customer = new()
     {
         Id = "customer",
-        Name = "Customer",
-        Documentation = "# Customer\n\nA party that has placed an order.",
+        Name = "Customers",
+        SingularName = "Customer",
+        Documentation = "# Customers\n\nParties that have placed an order.",
         SubsetOf = ["party"],
         Membership = OntologyMembershipKind.Exact,
         Domains = ["sales", "accounting"],
@@ -45,7 +46,8 @@ public sealed class OntologyDocumentTests
             {
               "kind": "population",
               "id": "customer",
-              "name": "Customer",
+              "name": "Customers",
+              "singularName": "Customer",
               "subsetOf": [
                 "party"
               ],
@@ -57,7 +59,7 @@ public sealed class OntologyDocumentTests
               "tags": [
                 "core"
               ],
-              "documentation": "# Customer\n\nA party that has placed an order."
+              "documentation": "# Customers\n\nParties that have placed an order."
             }
             """.ReplaceLineEndings("\n"),
             OntologyDocument.Write(Customer));
@@ -125,8 +127,9 @@ public sealed class OntologyDocumentTests
         var rule = Assert.IsType<OntologyRuleDefinition>(OntologyDocument.Read(OntologyDocument.Write(RequiresCustomer)));
 
         Assert.Equal("customer", population.Id);
-        Assert.Equal("Customer", population.Name);
-        Assert.Equal("# Customer\n\nA party that has placed an order.", population.Documentation);
+        Assert.Equal("Customers", population.Name);
+        Assert.Equal("Customer", population.SingularName);
+        Assert.Equal("# Customers\n\nParties that have placed an order.", population.Documentation);
         Assert.Equal(["party"], population.SubsetOf);
         Assert.Equal(OntologyMembershipKind.Exact, population.Membership);
         Assert.Equal(["accounting", "sales"], population.Domains);
@@ -157,8 +160,9 @@ public sealed class OntologyDocumentTests
         var sameInOtherWords = new OntologyPopulationDefinition
         {
             Id = "customer",
-            Name = "  Customer ",
-            Documentation = "\r\n# Customer\r\n\r\nA party that has placed an order.\r\n\r\n",
+            Name = "  Customers ",
+            SingularName = "\tCustomer  ",
+            Documentation = "\r\n# Customers\r\n\r\nParties that have placed an order.\r\n\r\n",
             SubsetOf = ["party"],
             Membership = OntologyMembershipKind.Exact,
             Domains = ["accounting", "sales"],
@@ -174,8 +178,14 @@ public sealed class OntologyDocumentTests
     [Fact]
     public void TheOrderOfParentsAndOfReferencesIsKept()
     {
-        var parents = new OntologyPopulationDefinition { Id = "employee-customer", Name = "n", SubsetOf = ["employee", "customer"] };
-        var turned = new OntologyPopulationDefinition { Id = "employee-customer", Name = "n", SubsetOf = ["customer", "employee"] };
+        var parents = new OntologyPopulationDefinition
+        {
+            Id = "employee-customer", Name = "n", SingularName = "n", SubsetOf = ["employee", "customer"],
+        };
+        var turned = new OntologyPopulationDefinition
+        {
+            Id = "employee-customer", Name = "n", SingularName = "n", SubsetOf = ["customer", "employee"],
+        };
 
         Assert.NotEqual(OntologyDocument.Write(parents), OntologyDocument.Write(turned));
         Assert.Equal(
@@ -189,24 +199,30 @@ public sealed class OntologyDocumentTests
         var definition = new OntologyPopulationDefinition
         {
             Id = "cafe",
-            Name = "Café \"A\" <b> & 'x'",
+            Name = "Cafés \"A\" <b> & 'x'",
+            SingularName = "Café \"A\" <b> & 'x'",
             Documentation = "Größe > 3 && Länge < 5\tin 日本",
         };
 
         var document = OntologyDocument.Write(definition);
+        var read = Assert.IsType<OntologyPopulationDefinition>(OntologyDocument.Read(document));
 
-        Assert.Contains("\"name\": \"Café \\\"A\\\" <b> & 'x'\"", document);
+        Assert.Contains("\"name\": \"Cafés \\\"A\\\" <b> & 'x'\"", document);
+        Assert.Contains("\"singularName\": \"Café \\\"A\\\" <b> & 'x'\"", document);
         Assert.Contains("Größe > 3 && Länge < 5\\tin 日本", document);
-        Assert.Equal(definition.Name, OntologyDocument.Read(document).Name);
-        Assert.Equal(definition.Documentation, OntologyDocument.Read(document).Documentation);
+        Assert.Equal(definition.Name, read.Name);
+        Assert.Equal(definition.SingularName, read.SingularName);
+        Assert.Equal(definition.Documentation, read.Documentation);
     }
 
     [Fact]
     public void ADocumentThatLeavesOutWhatAnObjectNeedNotHaveIsRead()
     {
         var population = Assert.IsType<OntologyPopulationDefinition>(
-            OntologyDocument.Read("""{ "kind": "population", "id": "party", "name": "Party" }"""));
+            OntologyDocument.Read("""{ "kind": "population", "id": "party", "name": "Parties", "singularName": "Party" }"""));
 
+        Assert.Equal("Parties", population.Name);
+        Assert.Equal("Party", population.SingularName);
         Assert.Empty(population.SubsetOf);
         Assert.Equal(OntologyMembershipKind.Constrained, population.Membership);
         Assert.Empty(population.Domains);
@@ -222,10 +238,13 @@ public sealed class OntologyDocumentTests
     [InlineData("""{ "kind": "population", "id": "party", "name": 7 }""", "The document of a definition says its name as text, and this one does not.")]
     [InlineData("""{ "kind": "entity", "id": "party", "name": "Party" }""", "'entity' is not a kind of object of the ontology.")]
     [InlineData(
-        """{ "kind": "population", "id": "party", "name": "Party", "membership": "loose" }""",
+        """{ "kind": "population", "id": "party", "name": "Parties" }""",
+        "The document of a definition says its singularName as text, and this one does not.")]
+    [InlineData(
+        """{ "kind": "population", "id": "party", "name": "Parties", "singularName": "Party", "membership": "loose" }""",
         "'loose' is not something the membership of a definition can be.")]
     [InlineData(
-        """{ "kind": "population", "id": "party", "name": "Party", "tags": "core" }""",
+        """{ "kind": "population", "id": "party", "name": "Parties", "singularName": "Party", "tags": "core" }""",
         "The document of a definition says its tags as a list of texts, and this one does not.")]
     [InlineData(
         """{ "kind": "rule", "id": "r", "name": "R", "statement": "S" }""",

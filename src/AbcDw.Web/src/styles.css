@@ -1003,42 +1003,28 @@ button.tree-toggle:hover {
   overflow: hidden;
 }
 
-.add-column {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 12px;
-  padding: 14px 16px;
-  overflow: visible;
-}
-
-.add-column h2 {
-  flex-basis: 100%;
-  font-size: 14px;
-}
-
-.add-column .field {
-  margin: 0;
-}
-
-/* The form that puts an index together: the columns it is ordered by, one under another and
-   numbered, since their order counts, and then the rest. */
-.add-index {
+/* The forms that put an index or a foreign key together: one thing under another, each as
+   wide as it needs. */
+.dialog-body.add-index,
+.dialog-body.add-foreign-key {
   display: grid;
+  align-content: start;
   justify-items: start;
   gap: 12px;
-  padding: 14px 16px;
-  overflow: visible;
 }
 
-.add-index h2 {
-  font-size: 14px;
-}
-
-.add-index .check-field {
+.add-index .check-field,
+.add-foreign-key .field,
+.add-index .field-hint,
+.add-foreign-key .field-hint {
   margin: 0;
 }
 
+.add-foreign-key .field select {
+  min-width: 240px;
+}
+
+/* The columns an index is ordered by, one under another and numbered, since their order counts. */
 .index-columns {
   display: grid;
   gap: 8px;
@@ -1066,31 +1052,9 @@ button.tree-toggle:hover {
   min-width: 240px;
 }
 
-/* The form that puts a foreign key together: the reference to refer to, and then one line
-   for each column of its key, with the column that is to refer to it. */
-.add-foreign-key {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
-  padding: 14px 16px;
-  overflow: visible;
-}
-
-.add-foreign-key h2 {
-  font-size: 14px;
-}
-
-.add-foreign-key .field {
-  margin: 0;
-}
-
-.add-foreign-key .field select {
-  min-width: 240px;
-}
-
 /* One width for every line, whatever the longest column on offer is, so that the lines line up. */
 .key-pairs li select {
-  width: 300px;
+  width: 220px;
 }
 
 .key-pairs {
@@ -2295,6 +2259,15 @@ details.section > summary h3 {
 
 details.section[open] > summary {
   margin-bottom: 10px;
+}
+
+/* What can be done to such a part, such as adding to it, beside its heading. */
+.section-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 12px;
+  vertical-align: middle;
+  cursor: auto;
 }
 
 /* What such a part holds under its heading, one thing under another. A table that is wider

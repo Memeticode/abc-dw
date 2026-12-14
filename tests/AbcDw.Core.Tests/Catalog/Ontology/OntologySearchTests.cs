@@ -21,8 +21,10 @@ public sealed class OntologySearchTests
         string[]? domains = null,
         string[]? domainNames = null,
         string[]? tags = null,
-        bool removed = false) => new(
+        bool removed = false,
+        string? singularName = null) => new(
         new OntologyObjectSummary(id, kind, name ?? id, 1, domains ?? [], tags ?? [], Then, "ada", removed ? Then : null),
+        singularName,
         subject,
         statement,
         documentation,
@@ -36,14 +38,16 @@ public sealed class OntologySearchTests
     [
         Entry(
             "customer",
-            name: "Customer",
+            name: "Customers",
+            singularName: "Customer",
             documentation: "A party that has placed an order.",
             domains: ["sales"],
             domainNames: ["Sales and Customer Management"],
             tags: ["core"]),
         Entry(
             "sales-order",
-            name: "Sales Order",
+            name: "Sales Orders",
+            singularName: "Sales Order",
             documentation: "What was ordered, by whom, and when.",
             domains: ["sales"],
             domainNames: ["Sales and Customer Management"],
@@ -57,13 +61,22 @@ public sealed class OntologySearchTests
             statement: "Every sales order must be associated with a customer."),
         Entry(
             "invoice",
-            name: "Invoice or bill",
+            name: "Invoices or bills",
+            singularName: "Invoice or bill",
             documentation: "A request for payment.\n\nIt is sent to the customer after delivery.",
             domains: ["accounting"],
             domainNames: ["Accounting"],
             tags: ["document"]),
-        Entry("supplier", name: "Supplier", documentation: "Who sells to us.", domains: ["procurement"], domainNames: ["Procurement"]),
-        Entry("lead", name: "Lead", documentation: "Someone who may buy.", removed: true),
+        Entry(
+            "supplier",
+            name: "Suppliers",
+            singularName: "Supplier",
+            documentation: "Who sells to us.",
+            domains: ["procurement"],
+            domainNames: ["Procurement"]),
+
+        // What a population says beside its name went with it when it was removed.
+        Entry("lead", name: "Leads", documentation: "Someone who may buy.", removed: true),
     ];
 
     private static (string Id, OntologyMatch? Match)[] Found(OntologySearchQuery query) =>
@@ -152,6 +165,52 @@ public sealed class OntologySearchTests
         Assert.Equal([("invoice", OntologyMatch.Domain)], Found(new OntologySearchQuery { Text = "accounting" }));
         Assert.Equal([("invoice", OntologyMatch.Documentation)], Found(new OntologySearchQuery { Text = "delivery" }));
         Assert.Equal([("invoice", OntologyMatch.Name)], Found(new OntologySearchQuery { Text = "bill" }));
+    }
+
+    // A population is called in the plural, so what one of its members is called is looked through as well.
+    [Fact]
+    public void AWordIsFoundInTheSingularNameOfAPopulationAfterTheNamesAndBeforeTheStatements()
+    {
+        OntologySearchEntry[] people =
+        [
+            Entry("people", name: "People", singularName: "Person"),
+            Entry("staff", name: "Staff and persons hired", singularName: "Staff member"),
+            Entry("person-in-charge", name: "People in charge", singularName: "Lead"),
+            Entry(
+                "people-are-known-by-name",
+                OntologyObjectKind.Rule,
+                name: "People are known by name",
+                subject: "people",
+                statement: "Every person has a name."),
+        ];
+
+        var found = OntologySearch.Find(people, new OntologySearchQuery { Text = "PERSON" });
+
+        Assert.Equal(
+            [
+                ("person-in-charge", OntologyMatch.Id),
+                ("staff", OntologyMatch.Name),
+                ("people", OntologyMatch.SingularName),
+                ("people-are-known-by-name", OntologyMatch.Statement),
+            ],
+            found.Select(result => (result.Object.Id, result.Match!.Value)));
+
+        // What was found is told with it, and nothing is shown around a name.
+        Assert.Equal("Person", found[2].SingularName);
+        Assert.Null(found[2].Excerpt);
+        Assert.Null(found[3].SingularName);
+
+        // Placed by the word it says least plainly: one is in its ID, and the other only in its singular name.
+        Assert.Equal(
+            [("people", OntologyMatch.SingularName)],
+            OntologySearch.Find(people, new OntologySearchQuery { Text = "people person", Kind = OntologyObjectKind.Population })
+                .Where(result => result.Object.Id == "people")
+                .Select(result => (result.Object.Id, result.Match!.Value)));
+
+        // Without words it is listed with what one of its members is called.
+        Assert.Equal(
+            ["Person", "Lead", "Staff member"],
+            OntologySearch.Find(people, new OntologySearchQuery { Kind = OntologyObjectKind.Population }).Select(result => result.SingularName));
     }
 
     [Fact]

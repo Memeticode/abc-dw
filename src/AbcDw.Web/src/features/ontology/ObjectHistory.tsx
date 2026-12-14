@@ -205,6 +205,7 @@ function Whole({ definition, named }: { definition: OntologyDefinition; named: (
       {definition.statement !== null && <p className="statement">{definition.statement}</p>}
       <dl className="values">
         <Value label="Name">{definition.name}</Value>
+        {definition.singularName !== null && <Value label="Singular name">{definition.singularName}</Value>}
         {definition.subsetOf !== null && (
           <Value label="Subset of">
             {definition.subsetOf.length === 0 ? none : <Objects ids={definition.subsetOf} named={named} />}
@@ -260,6 +261,7 @@ function Value({ label, children }: { label: string; children: ReactNode }) {
 /** What each part of a definition is called where its change is shown. */
 const partLabel: Record<DefinitionPart, string> = {
   name: 'Name',
+  singularName: 'Singular name',
   subsetOf: 'Subset of',
   membership: 'Membership',
   subject: 'About',
@@ -304,7 +306,7 @@ function Changes({ before, revision, parts, named }: ChangesProps) {
         <dl className="values">
           {short.map((part) => (
             <Value key={part} label={partLabel[part]}>
-              {part === 'name' || part === 'membership' ? (
+              {part === 'name' || part === 'singularName' || part === 'membership' ? (
                 <>
                   <span className="old">{was[part]}</span>
                   <span aria-label="changed to"> → </span>

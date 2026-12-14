@@ -38,8 +38,21 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         string[]? tags = null,
         string? documentation = null,
         string? comment = null,
-        int? fromRevision = null) =>
-        new { kind = "Population", id, name = name ?? id, subsetOf, membership, domains, tags, documentation, comment, fromRevision };
+        int? fromRevision = null,
+        string? singularName = null) => new
+        {
+            kind = "Population",
+            id,
+            name = name ?? id,
+            singularName = singularName ?? id,
+            subsetOf,
+            membership,
+            domains,
+            tags,
+            documentation,
+            comment,
+            fromRevision,
+        };
 
     private static object Relation(string source, string predicate, string target, string[]? domains = null, string[]? tags = null) =>
         new { kind = "Relation", id = $"{source}--{predicate}--{target}", name = predicate, domains, tags };
@@ -77,10 +90,10 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
     /// </summary>
     private static async Task RegisterSalesAsync(TestApi own) => await RegisterAsync(
         own,
-        Population("party", "Party"),
-        Population("customer", "Customer", subsetOf: ["party"], membership: "Exact"),
-        Population("key-account", "Key Account", subsetOf: ["customer"]),
-        Population("order", "Order"),
+        Population("party", "Parties", singularName: "Party"),
+        Population("customer", "Customers", subsetOf: ["party"], membership: "Exact", singularName: "Customer"),
+        Population("key-account", "Key Accounts", subsetOf: ["customer"], singularName: "Key Account"),
+        Population("order", "Orders", singularName: "Order"),
         Relation("customer", "places", "order"),
         Rule("customer-has-ordered", "customer", "A customer has placed an order.", references: ["order"]),
         Rule("order-has-customer", "customer--places--order", "An order has a customer.", references: ["customer"]));
@@ -113,13 +126,14 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
     {
         await using var own = await StartAsync();
         await ReadAsync(await own.Client.PostAsJsonAsync(Domains, new { id = "sales", name = "Sales" }), HttpStatusCode.Created);
-        await RegisterAsync(own, Population("party", "Party"));
+        await RegisterAsync(own, Population("party", "Parties", singularName: "Party"));
 
         var response = await own.Client.PostAsJsonAsync(Objects, new
         {
             kind = "population",
             id = "customer",
-            name = " Customer ",
+            name = " Customers ",
+            singularName = " Customer ",
             documentation = "Who buys.\r\n",
             subsetOf = new[] { "party" },
             membership = "Exact",
@@ -134,7 +148,8 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         var definition = created["definition"]!;
         Assert.Equal("customer", Text(definition["id"]));
         Assert.Equal("Population", Text(definition["kind"]));
-        Assert.Equal("Customer", Text(definition["name"]));
+        Assert.Equal("Customers", Text(definition["name"]));
+        Assert.Equal("Customer", Text(definition["singularName"]));
         Assert.Equal("Who buys.", Text(definition["documentation"]));
         Assert.Equal(["party"], Texts(definition["subsetOf"]));
         Assert.Equal("Exact", Text(definition["membership"]));
@@ -158,7 +173,7 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         var party = Assert.Single(created["related"]!.AsArray());
         Assert.Equal("party", Text(party!["id"]));
         Assert.Equal("Population", Text(party["kind"]));
-        Assert.Equal("Party", Text(party["name"]));
+        Assert.Equal("Parties", Text(party["name"]));
         Assert.False(party["isRemoved"]!.GetValue<bool>());
         Assert.Equal(created.ToJsonString(), read.ToJsonString());
     }
@@ -188,7 +203,7 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
             ["customer--places--order", "customer-has-ordered", "key-account", "order-has-customer", "party"],
             Each(customer["related"], "id"));
         Assert.Equal(["Relation", "Rule", "Population", "Rule", "Population"], Each(customer["related"], "kind"));
-        Assert.Equal(["places", "customer-has-ordered", "Key Account", "order-has-customer", "Party"], Each(customer["related"], "name"));
+        Assert.Equal(["places", "customer-has-ordered", "Key Accounts", "order-has-customer", "Parties"], Each(customer["related"], "name"));
         Assert.Equal(
             [null, "A customer has placed an order.", null, "An order has a customer.", null], Each(customer["related"], "statement"));
 
@@ -198,6 +213,8 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("places", Text(relation["definition"]!["predicate"]));
         Assert.Equal("order", Text(relation["definition"]!["target"]));
         Assert.Null(relation["definition"]!["subsetOf"]);
+        Assert.Null(relation["definition"]!["singularName"]);
+        Assert.Equal("Customer", Text(customer["definition"]!["singularName"]));
         Assert.Equal(["order-has-customer"], Texts(relation["links"]!["rules"]));
         Assert.Empty(relation["links"]!["children"]!.AsArray());
         Assert.Equal(["customer", "order", "order-has-customer"], Each(relation["related"], "id"));
@@ -226,6 +243,19 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
             await DetailAsync(
                 await own.Client.PostAsJsonAsync(Objects, new { kind = "Population", id = "party", name = "Party", subject = "customer" }),
                 HttpStatusCode.BadRequest));
+        Assert.Equal(
+            "'singularName' is said of a population, not of a rule.",
+            await DetailAsync(
+                await own.Client.PostAsJsonAsync(
+                    Objects, new { kind = "Rule", id = "a-rule", name = "A rule", subject = "customer", statement = "S.", singularName = "A rule" }),
+                HttpStatusCode.BadRequest));
+        Assert.Equal(
+            "Population 'party' needs a singular name, which says what one of its members is called.",
+            await DetailAsync(
+                await own.Client.PostAsJsonAsync(Objects, new { kind = "Population", id = "party", name = "Parties" }), HttpStatusCode.BadRequest));
+        Assert.Equal(
+            "Population 'customer' needs a singular name, which says what one of its members is called.",
+            await DetailAsync(await own.Client.PutAsJsonAsync($"{Objects}/customer", new { name = "Customers" }), HttpStatusCode.BadRequest));
         Assert.Equal(
             "'subsetOf' is said of a population, not of a relation.",
             await DetailAsync(
@@ -267,7 +297,7 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
             "Population 'party' cannot be a subset of what it lists, because populations would then be subsets of each other in a " +
             "circle: 'party' is a subset of 'key-account', which is a subset of 'customer', which is a subset of 'party'.",
             await DetailAsync(
-                await own.Client.PutAsJsonAsync($"{Objects}/party", Population("party", "Party", subsetOf: ["key-account"])),
+                await own.Client.PutAsJsonAsync($"{Objects}/party", Population("party", "Parties", subsetOf: ["key-account"])),
                 HttpStatusCode.Conflict));
         Assert.Equal(
             "Population 'customer' cannot be removed because relation 'customer--places--order' runs from it, rule " +
@@ -288,15 +318,26 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         var changed = await ReadAsync(
             await own.Client.PutAsJsonAsync(
                 $"{Objects}/customer",
-                new { name = "Client", subsetOf = new[] { "party" }, membership = "Constrained", tags = new[] { "core" }, fromRevision = 1 }),
+                new
+                {
+                    name = "Clients",
+                    singularName = "Client",
+                    subsetOf = new[] { "party" },
+                    membership = "Constrained",
+                    tags = new[] { "core" },
+                    fromRevision = 1,
+                }),
             HttpStatusCode.OK);
-        var stale = await own.Client.PutAsJsonAsync($"{Objects}/customer", new { name = "Buyer", subsetOf = new[] { "party" }, fromRevision = 1 });
+        var stale = await own.Client.PutAsJsonAsync(
+            $"{Objects}/customer", new { name = "Buyers", singularName = "Buyer", subsetOf = new[] { "party" }, fromRevision = 1 });
         var same = await ReadAsync(
             await own.Client.PutAsJsonAsync(
-                $"{Objects}/customer", new { name = "Client", subsetOf = new[] { "party" }, tags = new[] { "core" }, fromRevision = 2 }),
+                $"{Objects}/customer",
+                new { name = "Clients", singularName = "Client", subsetOf = new[] { "party" }, tags = new[] { "core" }, fromRevision = 2 }),
             HttpStatusCode.OK);
 
-        Assert.Equal("Client", Text(changed["definition"]!["name"]));
+        Assert.Equal("Clients", Text(changed["definition"]!["name"]));
+        Assert.Equal("Client", Text(changed["definition"]!["singularName"]));
         Assert.Equal("Constrained", Text(changed["definition"]!["membership"]));
         Assert.Equal(["core"], Texts(changed["definition"]!["tags"]));
         Assert.Equal(2, changed["revision"]!.GetValue<int>());
@@ -380,7 +421,7 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(7, withRemoved["totalCount"]!.GetValue<int>());
 
         // Registered again, it is the same object at its next revision.
-        var back = await RegisterAsync(own, Population("key-account", "Key Account"));
+        var back = await RegisterAsync(own, Population("key-account", "Key Accounts", singularName: "Key Account"));
         Assert.Equal(3, back["revision"]!.GetValue<int>());
         Assert.Null(back["removedAt"]);
     }
@@ -391,10 +432,14 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
     public async Task TheRevisionsOfAnObjectHoldTheWholeDefinitionEachTime()
     {
         await using var own = await StartAsync();
-        await RegisterAsync(own, Population("party", "Party"), Population("prospect", "Prospect"));
-        await RegisterAsync(own, Population("customer", "Customer", subsetOf: ["party", "prospect"], comment: "Agreed with sales"));
+        await RegisterAsync(
+            own, Population("party", "Parties", singularName: "Party"), Population("prospect", "Prospects", singularName: "Prospect"));
+        await RegisterAsync(
+            own,
+            Population("customer", "Customers", subsetOf: ["party", "prospect"], comment: "Agreed with sales", singularName: "Customer"));
         await ReadAsync(
-            await own.Client.PutAsJsonAsync($"{Objects}/customer", new { name = "Client", subsetOf = new[] { "party" }, comment = "Renamed" }),
+            await own.Client.PutAsJsonAsync(
+                $"{Objects}/customer", new { name = "Clients", singularName = "Client", subsetOf = new[] { "party" }, comment = "Renamed" }),
             HttpStatusCode.OK);
         await own.Client.DeleteAsync($"{Objects}/prospect");
         await own.Client.DeleteAsync($"{Objects}/customer?comment=Merged%20into%20party");
@@ -407,18 +452,21 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["Merged into party", "Renamed", "Agreed with sales"], Each(revisions, "comment"));
         Assert.All(revisions, revision => Assert.Equal(NoUser, Text(revision!["changedBy"])));
         Assert.Equal([6L, 4L, 3L], revisions.Select(revision => revision!["changeNumber"]!.GetValue<long>()));
-        Assert.Equal(["Client", "Client", "Customer"], revisions.Select(revision => Text(revision!["definition"]!["name"])));
+        Assert.Equal(["Clients", "Clients", "Customers"], revisions.Select(revision => Text(revision!["definition"]!["name"])));
+        Assert.Equal(["Client", "Client", "Customer"], revisions.Select(revision => Text(revision!["definition"]!["singularName"])));
         Assert.Equal(["party", "prospect"], Texts(revisions[2]!["definition"]!["subsetOf"]));
         Assert.Equal(["party"], Texts(revisions[0]!["definition"]!["subsetOf"]));
 
         // The same definition as text that is written the same way every time, to set two entries against each other.
         var document = Text(revisions[2]!["document"])!;
-        Assert.StartsWith("{\n  \"kind\": \"population\",\n  \"id\": \"customer\",\n  \"name\": \"Customer\",", document);
+        Assert.StartsWith(
+            "{\n  \"kind\": \"population\",\n  \"id\": \"customer\",\n  \"name\": \"Customers\",\n  \"singularName\": \"Customer\",",
+            document);
         Assert.Equal(Text(revisions[0]!["document"]), Text(revisions[1]!["document"]));
 
         // What an old entry names is still told, also when it was removed since.
         Assert.Equal(["party", "prospect"], Each(answer["related"], "id"));
-        Assert.Equal(["Party", "Prospect"], Each(answer["related"], "name"));
+        Assert.Equal(["Parties", "Prospects"], Each(answer["related"], "name"));
         Assert.Equal([false, true], answer["related"]!.AsArray().Select(related => related!["isRemoved"]!.GetValue<bool>()));
         await AssertProblemAsync(await own.Client.GetAsync($"{Objects}/supplier/revisions"), HttpStatusCode.NotFound, "no object 'supplier'");
     }
@@ -460,7 +508,7 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
 
         // The rules are named with what they are called now, and one that was removed says so.
         Assert.Equal(["customer", "customer-has-ordered", "customer-is-named", "order"], Each(answer["related"], "id"));
-        Assert.Equal(["Customer", "Has ordered", "customer-is-named", "Order"], Each(answer["related"], "name"));
+        Assert.Equal(["Customers", "Has ordered", "customer-is-named", "Orders"], Each(answer["related"], "name"));
         Assert.Equal(
             [false, false, true, false], answer["related"]!.AsArray().Select(related => related!["isRemoved"]!.GetValue<bool>()));
 
@@ -483,8 +531,14 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
             await own.Client.PostAsJsonAsync(Domains, new { id = "sales", name = "Sales and Customer Management" }), HttpStatusCode.Created);
         await RegisterAsync(
             own,
-            Population("customer", "Customer", domains: ["sales"], tags: ["core"], documentation: "A party that has placed an order."),
-            Population("order", "Order", tags: ["document"]),
+            Population(
+                "customer",
+                "Customers",
+                domains: ["sales"],
+                tags: ["core"],
+                documentation: "A party that has placed an order.",
+                singularName: "Customer"),
+            Population("order", "Orders", tags: ["document"], singularName: "Order"),
             Relation("customer", "places", "order"),
             Rule("order-has-customer", "customer--places--order", "Every order must be associated with a customer."));
 
@@ -504,6 +558,11 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("RelationConstraint", Text(items[3]!["ruleKind"]));
         Assert.Equal("Every order must be associated with a customer.", Text(items[3]!["statement"]));
         Assert.Null(items[0]!["subject"]);
+
+        // A population is listed with what one of its members is called, and nothing else is.
+        Assert.Equal("Customers", Text(items[0]!["name"]));
+        Assert.Equal("Orders", Text(items[2]!["name"]));
+        Assert.Equal(["Customer", null, "Order", null], Each(items, "singularName"));
 
         Assert.Equal(["order-has-customer"], Each((await GetAsync(own, $"{Objects}?kind=Rule"))["items"], "id"));
         Assert.Equal(["customer", "order"], Each((await GetAsync(own, $"{Objects}?kind=population"))["items"], "id"));
@@ -531,8 +590,14 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
             await own.Client.PostAsJsonAsync(Domains, new { id = "sales", name = "Sales and Customer Management" }), HttpStatusCode.Created);
         await RegisterAsync(
             own,
-            Population("customer", "Customer", domains: ["sales"], tags: ["core"], documentation: "A party that has placed an order."),
-            Population("order", "Order", domains: ["sales"], tags: ["document"]),
+            Population(
+                "customer",
+                "Customers",
+                domains: ["sales"],
+                tags: ["core"],
+                documentation: "A party that has placed an order.",
+                singularName: "Customer"),
+            Population("order", "Orders", domains: ["sales"], tags: ["document"], singularName: "Purchase"),
             Relation("customer", "places", "order"),
             Rule("order-has-customer", "customer--places--order", "Every order must be associated with a customer."));
 
@@ -540,6 +605,7 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         var inStatement = await GetAsync(own, $"{Objects}?search=associated");
         var inDocumentation = await GetAsync(own, $"{Objects}?search=placed");
         var twoWords = await GetAsync(own, $"{Objects}?search=customer%20order&kind=Population");
+        var inSingularName = await GetAsync(own, $"{Objects}?search=purchase");
 
         // The plainest finds first: it is the ID, it is in the ID, it is in what the domain is called.
         Assert.Equal(["customer", "customer--places--order", "order-has-customer", "order"], Each(byWord["items"], "id"));
@@ -551,6 +617,11 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["customer"], Each(inDocumentation["items"], "id"));
         Assert.Equal(["Documentation"], Each(inDocumentation["items"], "match"));
         Assert.Equal(["A party that has placed an order."], Each(inDocumentation["items"], "excerpt"));
+
+        // A population is called in the plural, and is found by what one of its members is called too.
+        Assert.Equal(["order"], Each(inSingularName["items"], "id"));
+        Assert.Equal(["SingularName"], Each(inSingularName["items"], "match"));
+        Assert.Equal(["Purchase"], Each(inSingularName["items"], "singularName"));
 
         // Every word has to be said somewhere, within what the search is narrowed to.
         Assert.Equal(["order", "customer"], Each(twoWords["items"], "id"));
@@ -578,7 +649,8 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
             ["customer", "customer--places--order", "customer-has-ordered", "key-account", "order", "order-has-customer", "party"],
             Each(whole["nodes"], "id"));
         Assert.Equal(
-            ["Customer", "places", "customer-has-ordered", "Key Account", "Order", "order-has-customer", "Party"], Each(whole["nodes"], "name"));
+            ["Customers", "places", "customer-has-ordered", "Key Accounts", "Orders", "order-has-customer", "Parties"],
+            Each(whole["nodes"], "name"));
         Assert.Equal(
             ["Subset", "Relation", "RuleSubject", "RuleReference", "Subset", "RuleSubject", "RuleReference"], Each(whole["edges"], "kind"));
         var runs = whole["edges"]![1]!;
@@ -623,7 +695,7 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
                 "rule 'order-has-customer' refers to it",
             ],
             Each(ofCustomer["dependents"], "says"));
-        Assert.Equal(["places", "customer-has-ordered", "Key Account", "order-has-customer"], Each(ofCustomer["related"], "name"));
+        Assert.Equal(["places", "customer-has-ordered", "Key Accounts", "order-has-customer"], Each(ofCustomer["related"], "name"));
 
         // Nothing names it, so it can be removed.
         Assert.Empty(ofKeyAccount["dependents"]!.AsArray());
@@ -631,7 +703,7 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
         // The nearest first. An order is at the end of a relation and rests on nothing here.
         Assert.Equal(
             ["customer", "customer--places--order", "customer-has-ordered", "key-account", "order-has-customer"], Each(reached, "id"));
-        Assert.Equal(["Customer", "places", "customer-has-ordered", "Key Account", "order-has-customer"], Each(reached, "name"));
+        Assert.Equal(["Customers", "places", "customer-has-ordered", "Key Accounts", "order-has-customer"], Each(reached, "name"));
         Assert.DoesNotContain("order", Each(await GetAsync(own, $"{Objects}/order-has-customer/impact"), "id"));
         await AssertProblemAsync(await own.Client.GetAsync($"{Objects}/supplier/dependents"), HttpStatusCode.NotFound);
         await AssertProblemAsync(await own.Client.GetAsync($"{Objects}/supplier/impact"), HttpStatusCode.NotFound);
@@ -666,10 +738,13 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
 
         await RegisterSalesAsync(own);
         var changing = await ReadAsync(
-            await own.Client.PutAsJsonAsync($"{Objects}/key-account?preview=true", new { name = "Key Account", subsetOf = new[] { "party" } }),
+            await own.Client.PutAsJsonAsync(
+                $"{Objects}/key-account?preview=true", new { name = "Key Accounts", singularName = "Key Account", subsetOf = new[] { "party" } }),
             HttpStatusCode.OK);
         var unchanged = await ReadAsync(
-            await own.Client.PutAsJsonAsync($"{Objects}/key-account?preview=true", new { name = "Key Account", subsetOf = new[] { "customer" } }),
+            await own.Client.PutAsJsonAsync(
+                $"{Objects}/key-account?preview=true",
+                new { name = "Key Accounts", singularName = "Key Account", subsetOf = new[] { "customer" } }),
             HttpStatusCode.OK);
         var removing = await ReadAsync(await own.Client.DeleteAsync($"{Objects}/key-account?preview=true"), HttpStatusCode.OK);
 
@@ -786,7 +861,17 @@ public sealed class OntologyApiTests(ApiFixture api) : ApiTests(api)
 
         var created = await ReadAsync(
             await own.Client.PostAsJsonAsync(
-                Objects, new { kind = "Population", id = "customer", name = "Customer", createdBy = "mallory", changedBy = "mallory", user = "mallory" }),
+                Objects,
+                new
+                {
+                    kind = "Population",
+                    id = "customer",
+                    name = "Customers",
+                    singularName = "Customer",
+                    createdBy = "mallory",
+                    changedBy = "mallory",
+                    user = "mallory",
+                }),
             HttpStatusCode.Created);
         var revisions = await GetAsync(own, $"{Objects}/customer/revisions");
 

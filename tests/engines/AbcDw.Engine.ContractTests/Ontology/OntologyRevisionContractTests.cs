@@ -23,9 +23,10 @@ public abstract class OntologyRevisionContractTests(SqlEngineFixture engine) : O
         await RegisterAsync(Population("party"));
         await Ontology.RegisterAsync(Population("customer", ["party"], tags: ["core"]), Ada);
         await Ontology.ChangeAsync(
-            Population("customer", ["party"], OntologyMembershipKind.Exact, name: "Customer", tags: ["core"]), context: Ben);
+            Population("customer", ["party"], OntologyMembershipKind.Exact, name: "Customers", tags: ["core"], singularName: "Customer"),
+            context: Ben);
         await Ontology.RemoveAsync("customer", context: new SqlContext { User = "cy", Comment = "Merged into party" });
-        await Ontology.RegisterAsync(Population("customer", name: "Client"), Ada);
+        await Ontology.RegisterAsync(Population("customer", name: "Clients", singularName: "Client"), Ada);
 
         var revisions = await Ontology.ListRevisionsAsync("customer");
 
@@ -45,7 +46,8 @@ public abstract class OntologyRevisionContractTests(SqlEngineFixture engine) : O
         Assert.Equal(revisions.Select(revision => revision.ChangedAt).OrderDescending(), revisions.Select(revision => revision.ChangedAt));
 
         var definitions = revisions.Select(revision => Assert.IsType<OntologyPopulationDefinition>(revision.Definition)).ToArray();
-        Assert.Equal(["Client", "Customer", "Customer", "customer"], definitions.Select(definition => definition.Name));
+        Assert.Equal(["Clients", "Customers", "Customers", "customer"], definitions.Select(definition => definition.Name));
+        Assert.Equal(["Client", "Customer", "Customer", "customer"], definitions.Select(definition => definition.SingularName));
         Assert.Equal(
             [
                 OntologyMembershipKind.Constrained, OntologyMembershipKind.Exact, OntologyMembershipKind.Exact,
@@ -90,13 +92,20 @@ public abstract class OntologyRevisionContractTests(SqlEngineFixture engine) : O
         await Ontology.AddDomainAsync(Domain("sales"));
         await Ontology.AddDomainAsync(Domain("accounting"));
         await Ontology.RegisterAsync(
-            Population("customer", name: "Customer", documentation: "Who buys.", domains: ["sales", "accounting"], tags: ["core", "b2b"]),
+            Population(
+                "customer",
+                name: "Customers",
+                documentation: "Who buys.",
+                domains: ["sales", "accounting"],
+                tags: ["core", "b2b"],
+                singularName: "Customer"),
             Ada);
         var before = await Ontology.GetAsync("customer");
         var same = new OntologyPopulationDefinition
         {
             Id = "customer",
-            Name = " Customer ",
+            Name = " Customers ",
+            SingularName = "Customer  ",
             Documentation = "Who buys.\r\n",
             Domains = ["accounting", "sales"],
             Tags = ["b2b", "core"],
@@ -393,17 +402,19 @@ public abstract class OntologyRevisionContractTests(SqlEngineFixture engine) : O
             if (changes == 0 && query is GetRowsQuery rows && rows.Source == Table("population_parent"))
             {
                 changes++;
-                await Ontology.ChangeAsync(Population("customer", ["person"], name: "Customer", tags: ["b2b"]));
+                await Ontology.ChangeAsync(
+                    Population("customer", ["person"], name: "Customers", tags: ["b2b"], singularName: "Customer"));
             }
         };
 
         var state = await new OntologyController(interrupted).GetAsync("customer");
 
-        // Not the old name and tags with the new parent.
+        // Not the old names and tags with the new parent.
         var customer = Assert.IsType<OntologyPopulationDefinition>(state!.Definition);
         Assert.Equal(1, changes);
         Assert.Equal(2, state.Revision);
-        Assert.Equal("Customer", customer.Name);
+        Assert.Equal("Customers", customer.Name);
+        Assert.Equal("Customer", customer.SingularName);
         Assert.Equal(["person"], customer.SubsetOf);
         Assert.Equal(["b2b"], customer.Tags);
     }
@@ -514,6 +525,36 @@ public abstract class OntologyRevisionContractTests(SqlEngineFixture engine) : O
             Descriptions(removing));
         Assert.Equal(1, (await Ontology.GetAsync("customer"))!.Revision);
         Assert.Equal(["b2b", "core"], (await Ontology.GetAsync("customer"))!.Definition.Tags);
+    }
+
+    // What a population says beside what it is called is one row, so what changes of it is one step.
+    [Fact]
+    public async Task AChangeToTheSingularNameAndTheMembershipOfAPopulationIsOneStep()
+    {
+        const string named =
+            "Update name, documentation, revision, changed_at, changed_by in the rows filtered on id, revision of table ontology.object";
+        await RegisterAsync(Population("person", name: "People", singularName: "Person"));
+
+        var one = await Controller.QueryAsync(new PreviewBatchQuery(
+            (await Ontology.PlanChangeAsync(Population("person", name: "People", singularName: "Human being"))).Commands));
+        var both = await Controller.QueryAsync(new PreviewBatchQuery(
+            (await Ontology.PlanChangeAsync(
+                Population("person", membership: OntologyMembershipKind.Exact, name: "People", singularName: "Human being"))).Commands));
+
+        Assert.True(one.WouldSucceed, one.Failure?.Reason);
+        Assert.Equal(
+            [named, "Update singular_name in the rows filtered on id of table ontology.population", "Insert 1 row into table ontology.object_revision"],
+            Descriptions(one).Skip(1));
+        Assert.True(both.WouldSucceed, both.Failure?.Reason);
+        Assert.Equal(
+            [
+                named,
+                "Update singular_name, membership in the rows filtered on id of table ontology.population",
+                "Insert 1 row into table ontology.object_revision",
+            ],
+            Descriptions(both).Skip(1));
+        Assert.Equal("Person", Assert.IsType<OntologyPopulationDefinition>((await Ontology.GetAsync("person"))!.Definition).SingularName);
+        Assert.Equal(1, (await Ontology.GetAsync("person"))!.Revision);
     }
 
     // The first change ever made adds the row that counts them.

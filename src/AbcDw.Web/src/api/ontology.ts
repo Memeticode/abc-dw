@@ -22,18 +22,21 @@ export type OntologyRevisionKind = 'Registered' | 'Changed' | 'Removed' | 'Regis
 export type OntologyEdgeKind = 'Subset' | 'Relation' | 'RuleSubject' | 'RuleReference'
 
 /** Where the words of a search were found, from the plainest to the least plain. */
-export type OntologyMatch = 'ExactId' | 'Id' | 'Name' | 'Statement' | 'Tag' | 'Domain' | 'Documentation'
+export type OntologyMatch = 'ExactId' | 'Id' | 'Name' | 'SingularName' | 'Statement' | 'Tag' | 'Domain' | 'Documentation'
 
 /** What the definition of an object says. What its kind does not say is null. */
 export interface OntologyDefinition {
   id: string
   kind: OntologyObjectKind
+  /** What it is called. A population is called in the plural, as the collection it is: Sales Orders. */
   name: string
   /** What it means, in Markdown, or null when nothing was written. */
   documentation: string | null
   /** The IDs of the knowledge domains it is filed under. */
   domains: string[]
   tags: string[]
+  /** For a population, what one of its members is called: Sales Order. */
+  singularName: string | null
   /** For a population, the populations it is a direct subset of, in the order they were written. */
   subsetOf: string[] | null
   membership: OntologyMembership | null
@@ -110,6 +113,8 @@ export interface OntologyListItem {
   changedAt: string
   changedBy: string | null
   removedAt: string | null
+  /** For a population that is there, what one of its members is called. */
+  singularName: string | null
   source: string | null
   predicate: string | null
   target: string | null
@@ -232,6 +237,8 @@ export interface OntologyDraft {
   documentation: string | null
   domains: string[]
   tags: string[]
+  /** For a population, what one of its members is called. A population has to say it. */
+  singularName?: string
   subsetOf?: string[]
   membership?: OntologyMembership
   subject?: string

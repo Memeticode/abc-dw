@@ -23,13 +23,20 @@ public abstract class OntologySearchContractTests(SqlEngineFixture engine) : Ont
         await Ontology.AddDomainAsync(Domain("sales", "Sales and Customer Management"));
         await Ontology.AddDomainAsync(Domain("accounting", "Accounting"));
         await RegisterAsync(
-            Population("customer", name: "Customer", documentation: "A party that has placed an order.", domains: ["sales"], tags: ["core"]),
+            Population(
+                "customer",
+                name: "Customers",
+                documentation: "A party that has placed an order.",
+                domains: ["sales"],
+                tags: ["core"],
+                singularName: "Customer"),
             Population(
                 "sales-order",
-                name: "Sales Order",
+                name: "Sales Orders",
                 documentation: "What was ordered, by whom, and when.",
                 domains: ["sales"],
-                tags: ["document"]),
+                tags: ["document"],
+                singularName: "Sales Order"),
             Relation("customer", "places", "sales-order"),
             Rule(
                 "sales-order-requires-customer",
@@ -38,11 +45,12 @@ public abstract class OntologySearchContractTests(SqlEngineFixture engine) : Ont
                 name: "A sales order requires a customer"),
             Population(
                 "invoice",
-                name: "Invoice or bill",
+                name: "Invoices or bills",
                 documentation: "A request for payment.\n\nIt is sent to the customer after delivery.",
                 domains: ["accounting"],
-                tags: ["document"]),
-            Population("supplier", name: "Supplier", documentation: "Who sells to us."));
+                tags: ["document"],
+                singularName: "Invoice or bill"),
+            Population("supplier", name: "Suppliers", documentation: "Who sells to us.", singularName: "Supplier"));
     }
 
     [Fact]
@@ -101,7 +109,9 @@ public abstract class OntologySearchContractTests(SqlEngineFixture engine) : Ont
         Assert.Equal("Every sales order must be associated with a customer.", rule.Statement);
         Assert.Null(customer.Subject);
         Assert.Null(customer.Statement);
-        Assert.Equal("Customer", customer.Object.Name);
+        Assert.Null(rule.SingularName);
+        Assert.Equal("Customers", customer.Object.Name);
+        Assert.Equal("Customer", customer.SingularName);
         Assert.Equal(["sales"], customer.Object.Domains);
         Assert.Equal(["core"], customer.Object.Tags);
         Assert.Equal(1, customer.Object.Revision);
@@ -144,7 +154,8 @@ public abstract class OntologySearchContractTests(SqlEngineFixture engine) : Ont
     {
         await RegisterSalesAsync();
 
-        await Ontology.ChangeAsync(Population("supplier", name: "Vendor", documentation: "Who we buy from.", tags: ["partner"]));
+        await Ontology.ChangeAsync(
+            Population("supplier", name: "Vendors", documentation: "Who we buy from.", tags: ["partner"], singularName: "Vendor"));
         await Ontology.ChangeAsync(
             Rule(
                 "sales-order-requires-customer",
@@ -182,6 +193,48 @@ public abstract class OntologySearchContractTests(SqlEngineFixture engine) : Ont
         Assert.Equal(["sales-order"], await IdsAsync(new OntologySearchQuery { Tag = "document", IncludeRemoved = true }));
         Assert.Empty(await IdsAsync(new OntologySearchQuery { Domain = "accounting", IncludeRemoved = true }));
         Assert.Contains("invoice", await IdsAsync(new OntologySearchQuery { IncludeRemoved = true }));
+    }
+
+    // A population is called in the plural, so it is found by what one of its members is called as well.
+    [Fact]
+    public async Task APopulationIsFoundByItsSingularNameAfterTheOnesFoundByTheirNames()
+    {
+        await RegisterAsync(
+            Population("people", name: "People", singularName: "Person"),
+            Population("staff", name: "Staff and persons hired", singularName: "Staff member"),
+            Population("person-in-charge", name: "People in charge", singularName: "Lead"),
+            Rule("people-are-known-by-name", "people", statement: "Every person has a name.", name: "People are known by name"));
+
+        Assert.Equal(
+            [
+                ("person-in-charge", OntologyMatch.Id),
+                ("staff", OntologyMatch.Name),
+                ("people", OntologyMatch.SingularName),
+                ("people-are-known-by-name", OntologyMatch.Statement),
+            ],
+            await FoundAsync(new OntologySearchQuery { Text = "PERSON" }));
+        var listed = await Ontology.SearchAsync(new OntologySearchQuery());
+        Assert.Equal("Person", listed.Single(found => found.Object.Id == "people").SingularName);
+        Assert.Null(listed.Single(found => found.Object.Kind is OntologyObjectKind.Rule).SingularName);
+
+        // By what it is called now, and not by what it was called before.
+        await Ontology.ChangeAsync(Population("people", name: "People", singularName: "Human being"));
+        Assert.DoesNotContain("people", await IdsAsync(new OntologySearchQuery { Text = "person" }));
+        Assert.Equal([("people", OntologyMatch.SingularName)], await FoundAsync(new OntologySearchQuery { Text = "human" }));
+
+        // The singular name goes with a population that is removed. Its ID and its name stay to find it by.
+        await Ontology.RemoveAsync("people-are-known-by-name");
+        await Ontology.RemoveAsync("people");
+        Assert.Empty(await FoundAsync(new OntologySearchQuery { Text = "human", IncludeRemoved = true }));
+        var removed = (await Ontology.SearchAsync(new OntologySearchQuery { Text = "people", IncludeRemoved = true }))
+            .Single(found => found.Object.Id == "people");
+        Assert.True(removed.Object.IsRemoved);
+        Assert.Equal(OntologyMatch.ExactId, removed.Match);
+        Assert.Null(removed.SingularName);
+
+        // What it said when it went is still read with it.
+        Assert.Equal(
+            "Human being", Assert.IsType<OntologyPopulationDefinition>((await Ontology.GetAsync("people"))!.Definition).SingularName);
     }
 
     // The words are compared by the core, so an engine's own way with capitals, accents, and hyphens does not show.

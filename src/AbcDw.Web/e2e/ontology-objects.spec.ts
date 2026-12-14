@@ -11,6 +11,13 @@ const lists = (page: Page) => page.getByRole('complementary', { name: 'Ontology'
 /** The box the documentation is written in. */
 const documentation = (page: Page) => page.getByRole('textbox', { name: 'Documentation' })
 
+/** What the page of an object says under one label of its definition. */
+const fact = (page: Page, label: string) =>
+  page
+    .locator('.facts .values > div')
+    .filter({ has: page.locator('dt', { hasText: new RegExp(`^${label}$`) }) })
+    .locator('dd')
+
 test('an ontology that holds nothing says so and offers the first population', async ({ page }) => {
   await page.goto('/ontology')
 
@@ -25,15 +32,19 @@ test('an ontology that holds nothing says so and offers the first population', a
   await expect(page).toHaveTitle('New population · Ontology · AbcDw')
 })
 
-test('a population is registered from its form, under the ID its name suggests', async ({ page }) => {
+test('a population is registered from its form with both its names, under the ID its singular name suggests', async ({ page }) => {
   await page.goto('/ontology')
   await lists(page).getByRole('link', { name: 'New population' }).click()
 
   // Until something is said, the form says what it still needs.
   await expect(page.getByRole('button', { name: 'Register…' })).toBeDisabled()
-  await expect(page.getByText('It still needs a name, an ID.')).toBeVisible()
+  await expect(page.getByText('It still needs a name, a singular name, an ID.')).toBeVisible()
 
-  await page.getByLabel('Name', { exact: true }).fill('Sales Order')
+  // The population is called as a whole, and the ID follows what one of its members is called.
+  await page.getByLabel('Name', { exact: true }).fill('Sales Orders')
+  await expect(page.getByLabel('ID', { exact: true })).toHaveValue('')
+  await expect(page.getByText('It still needs a singular name, an ID.')).toBeVisible()
+  await page.getByLabel('Singular name').fill('Sales Order')
   await expect(page.getByLabel('ID', { exact: true })).toHaveValue('sales-order')
   await documentation(page).fill('# What it is\n\nAn order a **customer** placed.\n\n- placed\n- confirmed')
 
@@ -54,7 +65,9 @@ test('a population is registered from its form, under the ID its name suggests',
   await expect(page).toHaveURL(/\/ontology\/objects\/sales-order$/)
   await expect(page).toHaveTitle('sales-order · Ontology · AbcDw')
   await expect(page.getByRole('heading', { level: 2, name: 'sales-order' })).toBeVisible()
-  await expect(page.getByText('Sales Order · revision 1 · registered')).toBeVisible()
+  await expect(page.getByText('Sales Orders · revision 1 · registered')).toBeVisible()
+  await expect(fact(page, 'Name')).toHaveText('Sales Orders')
+  await expect(fact(page, 'Singular name')).toHaveText(/^Sales Order\s*What one of its members is called\.$/)
   await expect(page.getByRole('heading', { level: 4, name: 'What it is' })).toBeVisible()
   await expect(page.locator('.markdown strong')).toHaveText('customer')
   await expect(lists(page).getByRole('link', { name: 'sales-order', exact: true })).toBeVisible()
@@ -71,7 +84,7 @@ test('a population is registered from its form, under the ID its name suggests',
 test('documentation is shown as a page, and nothing in it becomes part of the application', async ({ page, request }) => {
   await register(
     request,
-    population('customer', 'Customer', {
+    population('customer', 'Customers', 'Customer', {
       documentation: [
         '# Customer',
         '',
@@ -110,10 +123,11 @@ test('documentation is shown as a page, and nothing in it becomes part of the ap
 })
 
 test('an ID that is not written as one is refused in the form, which offers one that is', async ({ page, request }) => {
-  await register(request, population('customer', 'Customer'))
+  await register(request, population('customer', 'Customers', 'Customer'))
   await page.goto('/ontology/new/population')
 
-  await page.getByLabel('Name', { exact: true }).fill('Sales Order')
+  await page.getByLabel('Name', { exact: true }).fill('Sales Orders')
+  await page.getByLabel('Singular name').fill('Sales Order')
   await page.getByLabel('ID', { exact: true }).fill('Sales_Order')
 
   await expect(page.getByText('That is not written as an ID.')).toBeVisible()
@@ -131,19 +145,20 @@ test('an ID that is not written as one is refused in the form, which offers one 
 })
 
 test('a subset is registered with its parent, and each then shows the other', async ({ page, request }) => {
-  await register(request, population('party', 'Party'), population('prospect', 'Prospect'))
+  await register(request, population('party', 'Parties', 'Party'), population('prospect', 'Prospects', 'Prospect'))
   await page.goto('/ontology/new/population')
 
-  await page.getByLabel('Name', { exact: true }).fill('Customer')
+  await page.getByLabel('Name', { exact: true }).fill('Customers')
+  await page.getByLabel('Singular name').fill('Customer')
   const parents = page.getByRole('combobox', { name: 'Subset of' })
   await parents.fill('par')
-  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['partyParty'])
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['partyParties'])
   await page.getByRole('listbox').getByRole('option', { name: 'party' }).click()
   await expect(page.getByRole('list', { name: 'Populations it is a subset of' }).getByRole('listitem')).toHaveText(['party'])
 
   // What is chosen is no longer offered, and can be taken out again.
   await parents.click()
-  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['prospectProspect'])
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['prospectProspects'])
   await parents.press('Enter')
   await page.getByRole('button', { name: 'Take out prospect' }).click()
   await expect(page.getByRole('list', { name: 'Populations it is a subset of' }).getByRole('listitem')).toHaveText(['party'])
@@ -168,7 +183,7 @@ test('a subset is registered with its parent, and each then shows the other', as
 })
 
 test('a relation is registered by what it runs between, and its ID and its name follow', async ({ page, request }) => {
-  await register(request, population('customer', 'Customer'), population('sales-order', 'Sales Order'))
+  await register(request, population('customer', 'Customers', 'Customer'), population('sales-order', 'Sales Orders', 'Sales Order'))
   await page.goto('/ontology')
   await lists(page).getByRole('link', { name: 'New relation' }).click()
 
@@ -181,6 +196,7 @@ test('a relation is registered by what it runs between, and its ID and its name 
 
   await expect(page.getByRole('combobox', { name: 'Runs to' })).toHaveValue('sales-order')
   await expect(page.getByText('customer--places--sales-order', { exact: true })).toBeVisible()
+  // The name says what one member of each population is called, and not what the populations are called.
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Customer places Sales Order')
 
   await page.getByRole('button', { name: 'Register…' }).click()
@@ -204,7 +220,12 @@ test('a relation is registered by what it runs between, and its ID and its name 
 })
 
 test('a rule is added from the page of what it is about', async ({ page, request }) => {
-  await register(request, population('customer', 'Customer'), population('sales-order', 'Sales Order'), population('product', 'Product'))
+  await register(
+    request,
+    population('customer', 'Customers', 'Customer'),
+    population('sales-order', 'Sales Orders', 'Sales Order'),
+    population('product', 'Products', 'Product'),
+  )
   await page.goto('/ontology/objects/customer')
 
   await expect(page.getByText('No rule is about it.')).toBeVisible()
@@ -236,7 +257,7 @@ test('a rule is added from the page of what it is about', async ({ page, request
   const rules = page.locator('.part').filter({ hasText: 'Rules' })
   await expect(rules.getByRole('link', { name: 'customer-has-ordered' })).toBeVisible()
   await expect(rules.getByText('A customer has placed at least one sales order.')).toBeVisible()
-  await expect(page.getByText('Customer · revision 1 · registered')).toBeVisible()
+  await expect(page.getByText('Customers · revision 1 · registered')).toBeVisible()
 
   // What was done to its rules is among its own history.
   await page.getByRole('link', { name: 'History' }).click()
@@ -250,8 +271,8 @@ test('a rule is added from the page of what it is about', async ({ page, request
 test('a change is the next revision, and the history sets it against what was said before', async ({ page, request }) => {
   await register(
     request,
-    population('party', 'Party'),
-    population('customer', 'Customer', { subsetOf: ['party'], tags: ['core'], documentation: 'A party that bought something.' }),
+    population('party', 'Parties', 'Party'),
+    population('customer', 'Customers', 'Customer', { subsetOf: ['party'], tags: ['core'], documentation: 'A party that bought something.' }),
   )
   await page.goto('/ontology/objects/customer')
   await page.getByRole('link', { name: 'Change', exact: true }).click()
@@ -262,7 +283,8 @@ test('a change is the next revision, and the history sets it against what was sa
   await expect(page.getByText('Nothing is changed yet.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Change…' })).toBeDisabled()
 
-  await page.getByLabel('Name', { exact: true }).fill('Client')
+  await page.getByLabel('Name', { exact: true }).fill('Clients')
+  await page.getByLabel('Singular name').fill('Client')
   await documentation(page).fill('A party that bought something, or agreed to.')
   await page.getByRole('button', { name: 'Take out party' }).click()
   await page.getByLabel('Tags', { exact: true }).fill('crm')
@@ -271,7 +293,8 @@ test('a change is the next revision, and the history sets it against what was sa
   await page.getByRole('button', { name: 'Change…' }).click()
   await page.getByRole('dialog', { name: 'Change population customer' }).getByRole('button', { name: 'Change', exact: true }).click()
 
-  await expect(page.getByText('Client · revision 2 · last changed')).toBeVisible()
+  await expect(page.getByText('Clients · revision 2 · last changed')).toBeVisible()
+  await expect(fact(page, 'Singular name')).toContainText('Client')
   await expect(page.locator('.facts').getByText('No other population')).toBeVisible()
   await expect(page.locator('.facts').getByText('core, crm')).toBeVisible()
 
@@ -280,10 +303,10 @@ test('a change is the next revision, and the history sets it against what was sa
   await expect(entries).toHaveCount(2)
   const changed = entries.nth(0)
   await expect(changed.locator(':scope > summary')).toContainText(
-    /Changed\s*the name, what it is a subset of, the tags, and the documentation\s*Revision 2\s*Current/,
+    /Changed\s*the name, the singular name, what it is a subset of, the tags, and the documentation\s*Revision 2\s*Current/,
   )
   await expect(changed.getByText('Renamed with sales')).toBeVisible()
-  await expect(changed.locator('.values .old')).toHaveText('Customer')
+  await expect(changed.locator('.values .old')).toHaveText(['Customers', 'Customer'])
   await expect(changed.locator('.values del a')).toHaveText('party')
   await expect(changed.locator('.values ins')).toHaveText('crm')
   await expect(changed.locator('pre.text-diff ins')).toHaveText('something, or agreed to.')
@@ -293,7 +316,8 @@ test('a change is the next revision, and the history sets it against what was sa
   await changed.getByLabel('Compare with revision 1').uncheck()
   await expect(changed.locator('pre.written-text')).toHaveText('A party that bought something, or agreed to.')
   await changed.getByText('Show the document').click()
-  await expect(changed.locator('details.sql pre')).toContainText('"name": "Client"')
+  await expect(changed.locator('details.sql pre')).toContainText('"name": "Clients"')
+  await expect(changed.locator('details.sql pre')).toContainText('"singularName": "Client"')
 
   // The first entry is told whole.
   await entries.nth(1).locator(':scope > summary').click()
@@ -315,20 +339,22 @@ test('the form for a change says what the change reaches', async ({ page, reques
   expect(reached.slice(0, 2).map((each) => each.id)).toEqual(['customer', 'supplier'])
   expect(reached.map((each) => each.id)).toContain('key-account')
 
-  // An object nothing rests on says nothing of it.
-  await page.goto('/ontology/objects/product/change')
-  await expect(page.getByRole('heading', { level: 2, name: 'Change product' })).toBeVisible()
+  // An object nothing rests on says nothing of it, once the answer that nothing does is there.
+  const answered = page.waitForResponse((response) => response.url().endsWith('/api/ontology/objects/supplier/impact'))
+  await page.goto('/ontology/objects/supplier/change')
+  expect(await (await answered).json()).toEqual([])
+  await expect(page.getByRole('heading', { level: 2, name: 'Change supplier' })).toBeVisible()
   await expect(page.getByText('A change to it reaches')).toHaveCount(0)
 })
 
 test('a change made from a revision that is no longer the latest is refused', async ({ page, request }) => {
-  await register(request, population('customer', 'Customer'))
+  await register(request, population('customer', 'Customers', 'Customer'))
   await page.goto('/ontology/objects/customer/change')
-  await page.getByLabel('Name', { exact: true }).fill('Client')
+  await page.getByLabel('Name', { exact: true }).fill('Clients')
 
   // Someone else changes it while the form is open.
   const elsewhere = await request.put('/api/ontology/objects/customer', {
-    data: { ...population('customer', 'Buyer'), fromRevision: 1 },
+    data: { ...population('customer', 'Buyers', 'Buyer'), fromRevision: 1 },
   })
   expect(elsewhere.status()).toBe(200)
 
@@ -336,13 +362,13 @@ test('a change made from a revision that is no longer the latest is refused', as
   const dialog = page.getByRole('dialog', { name: 'Change population customer' })
   await expect(dialog.getByText("Population 'customer' was changed since revision 1: it is at revision 2 now")).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Change', exact: true })).toBeDisabled()
-  expect((await (await request.get('/api/ontology/objects/customer')).json()).definition.name).toBe('Buyer')
+  expect((await (await request.get('/api/ontology/objects/customer')).json()).definition.name).toBe('Buyers')
 
   // Back in the form, what was typed is still there, and the form says what happened.
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByText('It was changed while this form was open.')).toBeVisible()
   await expect(page.getByText('The form was opened on revision 1, and the population is at revision 2 now')).toBeVisible()
-  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Client')
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Clients')
 })
 
 test('an object that others name is not removed, and the dialog leads to what names it', async ({ page, request }) => {
@@ -355,7 +381,7 @@ test('an object that others name is not removed, and the dialog leads to what na
   await expect(dialog.locator('.in-the-way li')).toHaveText([
     /^customer--places--sales-order\s*Customer places Sales Order\s*runs from it$/,
     /^customer-has-ordered\s*Customer has ordered\s*is about it$/,
-    /^key-account\s*Key Account\s*is a subset of it$/,
+    /^key-account\s*Key Accounts\s*is a subset of it$/,
     /^order-has-one-customer\s*Order has one customer\s*refers to it$/,
   ])
   // There is nothing to confirm: the dialog offers no removal.
@@ -369,7 +395,7 @@ test('an object that others name is not removed, and the dialog leads to what na
 })
 
 test('an object that nothing names is removed, keeps its page, and is registered again', async ({ page, request }) => {
-  await register(request, population('party', 'Party'), population('supplier', 'Supplier', { subsetOf: ['party'] }))
+  await register(request, population('party', 'Parties', 'Party'), population('supplier', 'Suppliers', 'Supplier', { subsetOf: ['party'] }))
   await page.goto('/ontology/objects/supplier')
   await page.getByRole('button', { name: 'Remove' }).click()
 
@@ -390,12 +416,13 @@ test('an object that nothing names is removed, keeps its page, and is registered
   await expect(page.getByRole('heading', { level: 2, name: 'Register supplier again' })).toBeVisible()
   await expect(page.getByLabel('ID', { exact: true })).toHaveValue('supplier')
   await expect(page.getByLabel('ID', { exact: true })).toBeDisabled()
-  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Supplier')
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Suppliers')
+  await expect(page.getByLabel('Singular name')).toHaveValue('Supplier')
   await expect(page.getByRole('list', { name: 'Populations it is a subset of' }).getByRole('listitem')).toHaveText(['party'])
   await page.getByRole('button', { name: 'Register…' }).click()
   await page.getByRole('dialog', { name: 'Register population supplier' }).getByRole('button', { name: 'Register', exact: true }).click()
 
-  await expect(page.getByText('Supplier · revision 3 · last changed')).toBeVisible()
+  await expect(page.getByText('Suppliers · revision 3 · last changed')).toBeVisible()
   await expect(page.locator('.detail-title').getByText('Removed')).toHaveCount(0)
   await page.getByRole('link', { name: 'History' }).click()
   const entries = page.locator('details.revision')
@@ -405,7 +432,12 @@ test('an object that nothing names is removed, keeps its page, and is registered
 })
 
 test('an address that names no object, or a kind there is not, says so', async ({ page, request }) => {
-  await register(request, population('customer', 'Customer'), population('order', 'Order'), relation('customer', 'places', 'order', 'Places'))
+  await register(
+    request,
+    population('customer', 'Customers', 'Customer'),
+    population('order', 'Orders', 'Order'),
+    relation('customer', 'places', 'order', 'Places'),
+  )
   await register(request, rule('order-is-placed', 'Order is placed', 'customer--places--order', 'Every order is placed by a customer.'))
 
   await page.goto('/ontology/objects/supplier')

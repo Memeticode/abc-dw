@@ -52,6 +52,7 @@ export const matchLabel: Record<OntologyMatch, string | null> = {
   ExactId: null,
   Id: null,
   Name: 'In its name',
+  SingularName: 'In its singular name',
   Statement: 'In its statement',
   Tag: 'In its tags',
   Domain: 'In its knowledge domains',

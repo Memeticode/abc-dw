@@ -401,6 +401,8 @@ An ID names one object, whatever its kind: `customer` cannot be a population and
 
 ### Populations
 
+A population has two names. Its name is its own, in the plural, as the collection it is: **Sales Orders**. Its singular name says what one of its members is called: **Sales Order**. Both are written, and neither is worked out from the other: **People** are each a **Person**, and the two may be the same word, as they are for **Aircraft**. A population is listed and drawn by its name, and where one member is spoken of, as in the name of a relation, by its singular name: Customer places Sales Order.
+
 A population can be a subset of others, and of several at once: an employee who buys is an employee and a customer. Populations can overlap, and nothing makes them exclude each other. Only what a population is a direct subset of is written. What it is a subset of through others is worked out. No population can be a subset of itself through others: a definition that would close such a circle is refused, and the circle is named.
 
 A population says how its parents and its rules bear on its members, in one of two ways:
@@ -455,17 +457,17 @@ The graph tells what a population is a subset of, directly or all the way up, an
 
 ### Search
 
-Objects are found by words: in their IDs, their names, the statements of rules, their tags, the knowledge domains they are filed under, and their documentation. A word is found where a text holds it, whatever its capitals and also in the middle of another word, and an object is found when it says every word somewhere. Nothing is guessed: no word is taken for one that sounds or means alike.
+Objects are found by words: in their IDs, their names, the singular names of populations, the statements of rules, their tags, the knowledge domains they are filed under, and their documentation. A word is found where a text holds it, whatever its capitals and also in the middle of another word, and an object is found when it says every word somewhere. Nothing is guessed: no word is taken for one that sounds or means alike.
 
-What is found comes in the order of how plainly it says the words: the object whose ID is what was asked for first, then the ones with the words in their ID, in their name, in their statement, in a tag, in a knowledge domain, and last the ones that say them only in their documentation. An object is placed by the word it says least plainly. A find in a statement or in documentation shows the text around the word. A search can be narrowed to a kind of object, a knowledge domain, and a tag, and without words it lists what is left. The words are compared by AbcDw and not by the database, so both engines find the same objects in the same order.
+What is found comes in the order of how plainly it says the words: the object whose ID is what was asked for first, then the ones with the words in their ID, in their name, in their singular name, in their statement, in a tag, in a knowledge domain, and last the ones that say them only in their documentation. An object is placed by the word it says least plainly. A find in a statement or in documentation shows the text around the word. A search can be narrowed to a kind of object, a knowledge domain, and a tag, and without words it lists what is left. The words are compared by AbcDw and not by the database, so both engines find the same objects in the same order.
 
 ### The pages
 
-The Ontology page has the populations, the relations, and the rules in three lists, each with a way to define a new one, and under them the way to the knowledge domains and to the graph. A field above the lists searches all of it as the API does, and a find that the ID does not show says where the words were found: the name, or the text around them in a statement or the documentation. Two choices narrow the lists to a knowledge domain and to a tag, and a box brings back what was removed.
+The Ontology page has the populations, the relations, and the rules in three lists, each with a way to define a new one, and under them the way to the knowledge domains and to the graph. A field above the lists searches all of it as the API does, and a find that the ID does not show says where the words were found: the name, the singular name, or the text around them in a statement or the documentation. Two choices narrow the lists to a knowledge domain and to a tag, and a box brings back what was removed.
 
 The page of an object shows what its definition says and, worked out from the other definitions, what they say of it: the rules about it with their statements, the relations from and to a population, its subsets and what it is a subset of through its parents, and the rules that refer to it. What is worth a second look, such as an exact population with nothing to be exact about, stands above that. Documentation is written in Markdown, in a box that tells its parts apart, and shown as a page: headings, lists, tables, links, and emphasis. HTML in it is shown as it was typed.
 
-An object is defined and changed in a form. The ID of a population, a rule, or a knowledge domain follows its name until one is typed, and one that is not written as an ID is refused with an offer of one that is. A relation is defined by choosing the two populations and typing what it says of the first, and its ID and name follow. Other objects are chosen by typing part of an ID or a name. Nothing is registered until its steps were shown and confirmed, with what is worth a second look. The form for a change says what the change reaches, sends the revision it was opened on, so that a change made by someone else meanwhile is not undone unseen, and says when there is nothing to change. Removing first shows what names the object, each with the way to it, and offers the removal only when nothing does. An object that was removed keeps its page, from which it is registered again.
+An object is defined and changed in a form. The ID of a population follows its singular name until one is typed, and the ID of a rule or a knowledge domain its name, and one that is not written as an ID is refused with an offer of one that is. A relation is defined by choosing the two populations and typing what it says of the first, and its ID follows, and its name, in what one member of each population is called. Other objects are chosen by typing part of an ID or a name. Nothing is registered until its steps were shown and confirmed, with what is worth a second look. The form for a change says what the change reaches, sends the revision it was opened on, so that a change made by someone else meanwhile is not undone unseen, and says when there is nothing to change. Removing first shows what names the object, each with the way to it, and offers the removal only when nothing does. An object that was removed keeps its page, from which it is registered again.
 
 The History of an object lists its entries, the latest first. A change shows what it changed: a name as what it was and what it is, a list as what stayed, came, and went, and a statement or documentation set against the text before, word by word. Every entry can also be read as its document. The rules of a population or a relation are objects of their own, so its own entries say nothing of them: what was done to the rules about it stands among its entries, in the order it all happened in, also for the rules that were removed since.
 
@@ -489,21 +491,21 @@ The API has the ontology under `/api/ontology`. An object of any kind is under `
 | `GET /domains`, `POST /domains`, `GET`, `PUT`, and `DELETE /domains/{id}` | Lists, adds, reads, changes, and removes knowledge domains, each with how many objects are filed under it. |
 | `GET /tags` | Lists the tags, each with how many objects have it. |
 
-A request says what its kind of object can say, and nothing else. What the ontology as it is refuses is answered 409 with the reason: an object that others name and that is to be removed, a parent that is not there, a circle of subsets, or a change that another change got in before. Who registered, changed, or removed is the user of the request as the server knows it, never something the request says.
+A request says what its kind of object can say, and nothing else: a population says both its names, `name` and `singularName`. What the ontology as it is refuses is answered 409 with the reason: an object that others name and that is to be removed, a parent that is not there, a circle of subsets, or a change that another change got in before. Who registered, changed, or removed is the user of the request as the server knows it, never something the request says.
 
 ### The tables
 
 | Table | Holds |
 | --- | --- |
 | `ontology.object` | Every object that is or was: its kind, name, documentation, and revision, and who registered, changed, and removed it. |
-| `ontology.population`, `ontology.population_parent` | What a population says of its members, and what it is a direct subset of. |
+| `ontology.population`, `ontology.population_parent` | What one member of a population is called and what the population says of its members, and what it is a direct subset of. |
 | `ontology.relation` | The two populations each relation runs between. |
 | `ontology.rule`, `ontology.rule_reference` | What each rule is about, its statement, and what it refers to. |
 | `ontology.domain`, `ontology.object_domain`, `ontology.object_tag` | The knowledge domains, what is filed under each, and the tags. |
 | `ontology.object_revision` | Every entry of every object, with the definition as a document. |
 | `ontology.state` | The count of the changes. |
 
-A table for each kind of object lets the database itself hold that a parent is a population and that a relation runs between populations. The tables are AbcDw's own: setting the database up creates them, so a database that was set up before they existed needs setting up once more.
+A table for each kind of object lets the database itself hold that a parent is a population and that a relation runs between populations. The tables are AbcDw's own: setting the database up creates them, so a database that was set up before they existed needs setting up once more. Setting up adds the tables that are missing and changes none that are there, so a database whose ontology tables were made before populations had singular names needs those tables dropped and set up again, which loses what they held.
 
 ## Users
 
@@ -540,6 +542,14 @@ dotnet run --project src/AbcDw.Host
 Open <http://localhost:5080>. On a new database, open **Administration** and set up the database, which creates the schemas and tables of AbcDw's own. Nothing else creates them: a feature that needs one that is missing says so and points there. The same page shows what the database can connect to, and installs what a kind of connection needs, such as the `postgres_fdw` and `dblink` extensions, when the database's login may.
 
 The host needs two settings: `AbcDw:Engine` (`Postgres` or `SqlServer`) and the `AbcDw` connection string. It does not start without both. For development they are set in `src/AbcDw.Host/appsettings.Development.json`.
+
+The development setup comes with a starter ontology that fits its data: parties, customers, products, sales orders with their lines, shipments, and returns, and the accounts, contacts, and activities of a sales team, with the rules that hold for them. It is written in `.dev/seed/ontology/starter-ontology.mjs`. Once the database is set up and the host is running, register it from the repository root:
+
+```sh
+node .dev/seed/ontology/seed.mjs
+```
+
+The script registers it through the API, as the Ontology page would, so every definition has its history. It adds what is missing and changes nothing that is there: a knowledge domain or an object the ontology has already is left as it is, also one that was changed or removed since, so it can be run again at any time.
 
 **Development only:** the application does not yet provide sign-in and records changes as `test_user_no_auth`. Do not expose this development deployment to other machines.
 

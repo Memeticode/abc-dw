@@ -166,10 +166,14 @@ export function OntologyList({ domain, onDomain }: OntologyListProps) {
   )
 }
 
-/** What a search found an object by, when its ID does not show it: its name, or the words around what was found. */
+/**
+ * What a search found an object by, when its ID does not show it: its name, what one member of
+ * a population is called, or the words around what was found.
+ */
 function foundBy(item: OntologyListItem): string | null {
   if (item.match === null) return null
   if (item.match === 'Name') return item.name
+  if (item.match === 'SingularName') return item.singularName ?? matchLabel[item.match]
   return item.excerpt ?? matchLabel[item.match]
 }
 

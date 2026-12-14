@@ -12,7 +12,7 @@ public sealed class OntologyGraphTests
 {
     private static OntologyPopulationDefinition Population(
         string id, string[]? subsetOf = null, OntologyMembershipKind membership = OntologyMembershipKind.Constrained) =>
-        new() { Id = id, Name = id, SubsetOf = subsetOf ?? [], Membership = membership };
+        new() { Id = id, Name = id, SingularName = id, SubsetOf = subsetOf ?? [], Membership = membership };
 
     private static OntologyRelationDefinition Relation(string source, string predicate, string target) =>
         new() { Id = OntologyId.OfRelation(source, predicate, target), Name = predicate };
@@ -532,7 +532,8 @@ public sealed class OntologyGraphTests
                 OntologyPopulationDefinition population => (OntologyObjectDefinition)new OntologyPopulationDefinition
                 {
                     Id = population.Id,
-                    Name = $"The {population.Id}",
+                    Name = $"The {population.Id}s",
+                    SingularName = $"One {population.Id}",
                     Documentation = "What it means.",
                     Domains = ["sales", "accounting"],
                     Tags = ["core"],

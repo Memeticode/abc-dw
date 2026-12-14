@@ -1,8 +1,9 @@
 namespace AbcDw;
 
 /// <summary>
-/// Finds objects of the ontology by words: in their IDs, their names, the statements of rules,
-/// their tags, the knowledge domains they are filed under, and their documentation.
+/// Finds objects of the ontology by words: in their IDs, their names, the singular names of
+/// populations, the statements of rules, their tags, the knowledge domains they are filed
+/// under, and their documentation.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -14,9 +15,9 @@ namespace AbcDw;
 /// <para>
 /// What is found comes in an order that tells how it was found: an object whose ID is what
 /// was asked for first, then the ones with the words in their ID, in their name, in their
-/// statement, in a tag, in a knowledge domain, and last the ones that only say them in their
-/// documentation. An object is placed by the word it holds least plainly, and objects that
-/// are found alike come in order of their IDs.
+/// singular name, in their statement, in a tag, in a knowledge domain, and last the ones that
+/// only say them in their documentation. An object is placed by the word it holds least
+/// plainly, and objects that are found alike come in order of their IDs.
 /// </para>
 /// <para>
 /// The words are compared here and not by the database, whose own comparison of text differs
@@ -56,7 +57,7 @@ public static class OntologySearch
 
             if (words.Count == 0)
             {
-                found.Add(new OntologySearchResult(listed, entry.Subject, entry.Statement, null, null));
+                found.Add(new OntologySearchResult(listed, entry.SingularName, entry.Subject, entry.Statement, null, null));
                 continue;
             }
 
@@ -78,6 +79,7 @@ public static class OntologySearch
             };
             found.Add(new OntologySearchResult(
                 listed,
+                entry.SingularName,
                 entry.Subject,
                 entry.Statement,
                 match,
@@ -102,6 +104,11 @@ public static class OntologySearch
         if (Says(listed.Name, word))
         {
             return OntologyMatch.Name;
+        }
+
+        if (Says(entry.SingularName, word))
+        {
+            return OntologyMatch.SingularName;
         }
 
         if (Says(entry.Statement, word))
@@ -173,8 +180,8 @@ public sealed record OntologySearchQuery
 
     /// <summary>
     /// True to find the objects that were removed as well. Such an object is found by its ID,
-    /// its name, and its documentation: its tags, its knowledge domains, and the statement of
-    /// a rule went with it.
+    /// its name, and its documentation: its tags, its knowledge domains, the singular name of
+    /// a population, and the statement of a rule went with it.
     /// </summary>
     public bool IncludeRemoved { get; init; }
 
@@ -203,15 +210,22 @@ public sealed record OntologySearchQuery
 
 /// <summary>An object of the ontology with the texts a search looks through.</summary>
 /// <param name="Object">The object as it is listed: its ID, its name, its knowledge domains, and its tags.</param>
+/// <param name="SingularName">For a population that is there, what one of its members is called. Null otherwise.</param>
 /// <param name="Subject">For a rule that is there, what it is about. Null otherwise.</param>
 /// <param name="Statement">For a rule that is there, what it says must hold. Null otherwise.</param>
 /// <param name="Documentation">Its documentation, or null when it has none or it is not to be looked through.</param>
 /// <param name="DomainNames">What the knowledge domains it is filed under are called.</param>
 public sealed record OntologySearchEntry(
-    OntologyObjectSummary Object, string? Subject, string? Statement, string? Documentation, IReadOnlyList<string> DomainNames);
+    OntologyObjectSummary Object,
+    string? SingularName,
+    string? Subject,
+    string? Statement,
+    string? Documentation,
+    IReadOnlyList<string> DomainNames);
 
 /// <summary>An object a search found, and how it was found.</summary>
 /// <param name="Object">The object as it is listed.</param>
+/// <param name="SingularName">For a population that is there, what one of its members is called. Null otherwise.</param>
 /// <param name="Subject">For a rule that is there, what it is about. Null otherwise.</param>
 /// <param name="Statement">For a rule that is there, what it says must hold. Null otherwise.</param>
 /// <param name="Match">Where the words were found, or null when the search had no words.</param>
@@ -220,7 +234,7 @@ public sealed record OntologySearchEntry(
 /// Null otherwise.
 /// </param>
 public sealed record OntologySearchResult(
-    OntologyObjectSummary Object, string? Subject, string? Statement, OntologyMatch? Match, string? Excerpt);
+    OntologyObjectSummary Object, string? SingularName, string? Subject, string? Statement, OntologyMatch? Match, string? Excerpt);
 
 /// <summary>Where a search found its words in an object, from the plainest to the least plain.</summary>
 public enum OntologyMatch
@@ -233,6 +247,9 @@ public enum OntologyMatch
 
     /// <summary>Every word is in the ID or the name.</summary>
     Name,
+
+    /// <summary>A word is in the singular name of the population, and none is said less plainly.</summary>
+    SingularName,
 
     /// <summary>A word is in the statement of the rule, and none is said less plainly.</summary>
     Statement,

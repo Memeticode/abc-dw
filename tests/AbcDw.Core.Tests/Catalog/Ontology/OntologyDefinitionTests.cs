@@ -11,15 +11,17 @@ public sealed class OntologyDefinitionTests
 {
     private static OntologyPopulationDefinition Customer(
         string id = "customer",
-        string name = "Customer",
+        string name = "Customers",
         string? documentation = null,
         string[]? subsetOf = null,
         OntologyMembershipKind membership = OntologyMembershipKind.Constrained,
         string[]? domains = null,
-        string[]? tags = null) => new()
+        string[]? tags = null,
+        string singularName = "Customer") => new()
     {
         Id = id,
         Name = name,
+        SingularName = singularName,
         Documentation = documentation,
         SubsetOf = subsetOf ?? ["party"],
         Membership = membership,
@@ -51,7 +53,7 @@ public sealed class OntologyDefinitionTests
     [Fact]
     public void ADefinitionOfEachKindThatFollowsTheRulesPasses()
     {
-        var population = Customer(documentation: "# Customer\n\nA party that has placed an order.", domains: ["sales"], tags: ["core"]);
+        var population = Customer(documentation: "# Customers\n\nParties that have placed an order.", domains: ["sales"], tags: ["core"]);
         var relation = Places();
         var rule = RequiresCustomer();
 
@@ -71,7 +73,7 @@ public sealed class OntologyDefinitionTests
     [Fact]
     public void AnObjectNeedsNoDocumentationDomainsOrTags()
     {
-        var population = new OntologyPopulationDefinition { Id = "party", Name = "Party" };
+        var population = new OntologyPopulationDefinition { Id = "party", Name = "Parties", SingularName = "Party" };
 
         population.Check();
 
@@ -102,6 +104,46 @@ public sealed class OntologyDefinitionTests
     {
         Assert.Equal("Population 'customer' needs a name.", Refusal(Customer(name: name)));
         Assert.Equal("Relation 'customer--places--sales-order' needs a name.", Refusal(Places(name: name)));
+    }
+
+    // A population says what it is called as a whole and what one of its members is called. Neither is
+    // worked out from the other, and nothing holds them to be different words.
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void APopulationNeedsASingularNameBesideItsName(string singularName)
+    {
+        Assert.Equal(
+            "Population 'customer' needs a singular name, which says what one of its members is called.",
+            Refusal(Customer(singularName: singularName)));
+        Assert.Equal("Population 'customer' needs a name.", Refusal(Customer(name: "", singularName: "Customer")));
+    }
+
+    [Fact]
+    public void TheTwoNamesOfAPopulationAreItsOwnToSay()
+    {
+        var people = Customer(id: "person", name: "People", singularName: "Person");
+        var aircraft = Customer(id: "aircraft", name: "Aircraft", singularName: "Aircraft");
+
+        people.Check();
+        aircraft.Check();
+
+        Assert.Equal("People", people.Name);
+        Assert.Equal("Person", people.SingularName);
+        Assert.Equal(aircraft.Name, aircraft.SingularName);
+    }
+
+    [Fact]
+    public void ASingularNameHasTheMostThatANameHas()
+    {
+        Customer(singularName: new string('n', 200)).Check();
+
+        Assert.Equal(
+            "The singular name of population 'customer' has 201 characters. The most allowed is 200.",
+            Refusal(Customer(singularName: new string('n', 201))));
+
+        // The blanks around a name are not counted, since they are not registered.
+        Customer(singularName: "  " + new string('n', 200) + "  ").Check();
     }
 
     [Fact]
@@ -184,15 +226,23 @@ public sealed class OntologyDefinitionTests
         Assert.Equal(
             "Rule 'a-rule' cannot be about '', which is not written as the ID of a population or a relation.", Refusal(rule));
         Assert.Equal(OntologyRuleKind.Membership, rule.RuleKind);
-        Assert.Equal("Population 'customer' needs a name.", Refusal(new OntologyPopulationDefinition { Id = "customer", Name = null! }));
-        Assert.StartsWith("'' cannot be the ID of a population.", Refusal(new OntologyPopulationDefinition { Id = null!, Name = "n" }));
+        Assert.Equal(
+            "Population 'customer' needs a name.",
+            Refusal(new OntologyPopulationDefinition { Id = "customer", Name = null!, SingularName = "n" }));
+        Assert.Equal(
+            "Population 'customer' needs a singular name, which says what one of its members is called.",
+            Refusal(new OntologyPopulationDefinition { Id = "customer", Name = "n", SingularName = null! }));
+        Assert.StartsWith(
+            "'' cannot be the ID of a population.", Refusal(new OntologyPopulationDefinition { Id = null!, Name = "n", SingularName = "n" }));
         Assert.IsAssignableFrom<ArgumentException>(
-            Record.Exception(() => new OntologyPopulationDefinition { Id = "customer", Name = "n", SubsetOf = null! }.Check()));
+            Record.Exception(
+                () => new OntologyPopulationDefinition { Id = "customer", Name = "n", SingularName = "n", SubsetOf = null! }.Check()));
         Assert.IsAssignableFrom<ArgumentException>(
-            Record.Exception(() => new OntologyPopulationDefinition { Id = "customer", Name = "n", Tags = null! }.Check()));
+            Record.Exception(
+                () => new OntologyPopulationDefinition { Id = "customer", Name = "n", SingularName = "n", Tags = null! }.Check()));
         Assert.Equal(
             "Population 'customer' lists something that is missing among the knowledge domains it is filed under.",
-            Refusal(new OntologyPopulationDefinition { Id = "customer", Name = "n", Domains = [null!] }));
+            Refusal(new OntologyPopulationDefinition { Id = "customer", Name = "n", SingularName = "n", Domains = [null!] }));
         Assert.Equal(
             "Rule 'a-rule' lists something that is missing among the objects it refers to.",
             Refusal(new OntologyRuleDefinition

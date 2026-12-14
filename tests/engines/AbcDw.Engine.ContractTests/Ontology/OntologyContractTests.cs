@@ -51,10 +51,12 @@ public abstract class OntologyContractTests(SqlEngineFixture engine) : SqlContra
         string? name = null,
         string? documentation = null,
         string[]? domains = null,
-        string[]? tags = null) => new()
+        string[]? tags = null,
+        string? singularName = null) => new()
     {
         Id = id,
         Name = name ?? id,
+        SingularName = singularName ?? id,
         Documentation = documentation,
         SubsetOf = subsetOf ?? [],
         Membership = membership,

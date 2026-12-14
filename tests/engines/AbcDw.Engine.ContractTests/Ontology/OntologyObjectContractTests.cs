@@ -22,8 +22,9 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
             new OntologyPopulationDefinition
             {
                 Id = "customer",
-                Name = "  Customer ",
-                Documentation = "\r\n# Customer\r\n\r\nA party that has placed an order.\r\n\r\n",
+                Name = "  Customers ",
+                SingularName = " Customer\t",
+                Documentation = "\r\n# Customers\r\n\r\nParties that have placed an order.\r\n\r\n",
                 SubsetOf = ["party"],
                 Membership = OntologyMembershipKind.Exact,
                 Domains = ["sales", "accounting"],
@@ -34,8 +35,9 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
         var state = await Ontology.GetAsync("customer");
         var customer = Assert.IsType<OntologyPopulationDefinition>(state!.Definition);
         Assert.Equal("customer", customer.Id);
-        Assert.Equal("Customer", customer.Name);
-        Assert.Equal("# Customer\n\nA party that has placed an order.", customer.Documentation);
+        Assert.Equal("Customers", customer.Name);
+        Assert.Equal("Customer", customer.SingularName);
+        Assert.Equal("# Customers\n\nParties that have placed an order.", customer.Documentation);
         Assert.Equal(["party"], customer.SubsetOf);
         Assert.Equal(OntologyMembershipKind.Exact, customer.Membership);
         Assert.Equal(["accounting", "sales"], customer.Domains);
@@ -50,7 +52,9 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
         Assert.Null(state.RemovedAt);
         Assert.Null(state.RemovedBy);
 
-        Assert.Equal([["customer", "Exact"], ["party", "Constrained"]], await RowsAsync(Table("population"), "id", "membership"));
+        Assert.Equal(
+            [["customer", "Customer", "Exact"], ["party", "party", "Constrained"]],
+            await InOrderAsync(Table("population"), "id", "singular_name", "membership"));
         Assert.Equal(
             [["customer", "party", 0]], await RowsAsync(Table("population_parent"), "population_id", "parent_id", "position"));
     }
@@ -120,7 +124,7 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
         await Ontology.AddDomainAsync(Domain("sales"));
         await RegisterAsync(
             Population("sales-order", tags: ["document"]),
-            Population("customer", name: "Customer", domains: ["sales"], tags: ["core", "b2b"]),
+            Population("customer", name: "Customers", domains: ["sales"], tags: ["core", "b2b"]),
             Relation("customer", "places", "sales-order", domains: ["sales"]),
             Rule("customer-has-placed-order", "customer"));
 
@@ -134,7 +138,7 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
         Assert.Equal(
             [OntologyObjectKind.Population, OntologyObjectKind.Relation, OntologyObjectKind.Rule, OntologyObjectKind.Population],
             all.Select(listed => listed.Kind));
-        Assert.Equal("Customer", all[0].Name);
+        Assert.Equal("Customers", all[0].Name);
         Assert.Equal(["sales"], all[0].Domains);
         Assert.Equal(["b2b", "core"], all[0].Tags);
         Assert.Equal(["sales"], all[1].Domains);
@@ -368,15 +372,17 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
                 "customer",
                 ["organization", "person"],
                 OntologyMembershipKind.Exact,
-                name: "Customer",
+                name: "Customers",
                 documentation: "Who buys.",
                 domains: ["sales"],
-                tags: ["b2b"]),
+                tags: ["b2b"],
+                singularName: "Customer"),
             context: Ben);
 
         var state = await Ontology.GetAsync("customer");
         var customer = Assert.IsType<OntologyPopulationDefinition>(state!.Definition);
-        Assert.Equal("Customer", customer.Name);
+        Assert.Equal("Customers", customer.Name);
+        Assert.Equal("Customer", customer.SingularName);
         Assert.Equal("Who buys.", customer.Documentation);
         Assert.Equal(["organization", "person"], customer.SubsetOf);
         Assert.Equal(OntologyMembershipKind.Exact, customer.Membership);
@@ -391,6 +397,48 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
         Assert.Equal(["organization", "person"], graph.GetParents("customer"));
         Assert.Equal(["organization", "person", "party"], graph.GetAncestors("customer"));
         Assert.Equal(["person"], graph.GetChildren("party"));
+    }
+
+    // A population says what it is called and what one of its members is called, each in its own place.
+    [Fact]
+    public async Task TheSingularNameOfAPopulationIsItsOwnToSayAndIsChangedLikeAnythingElse()
+    {
+        await Ontology.RegisterAsync(Population("person", name: "People", singularName: "Person"), Ada);
+        await RegisterAsync(Population("aircraft", name: "Aircraft", singularName: "Aircraft"));
+
+        Assert.Equal([["aircraft", "Aircraft"], ["person", "People"]], await InOrderAsync(Table("object"), "id", "name"));
+        Assert.Equal([["aircraft", "Aircraft"], ["person", "Person"]], await InOrderAsync(Table("population"), "id", "singular_name"));
+
+        // The singular name alone, and then the name alone.
+        await Ontology.ChangeAsync(Population("person", name: "People", singularName: "Human being"), context: Ben);
+        var changed = await Ontology.GetAsync("person");
+        await Ontology.ChangeAsync(Population("person", name: "Persons", singularName: "Human being"));
+
+        var person = Assert.IsType<OntologyPopulationDefinition>(changed!.Definition);
+        Assert.Equal("People", person.Name);
+        Assert.Equal("Human being", person.SingularName);
+        Assert.Equal(2, changed.Revision);
+        Assert.Equal("ben", changed.ChangedBy);
+        Assert.Equal([["aircraft", "Aircraft"], ["person", "Persons"]], await InOrderAsync(Table("object"), "id", "name"));
+        Assert.Equal(
+            [["aircraft", "Aircraft"], ["person", "Human being"]], await InOrderAsync(Table("population"), "id", "singular_name"));
+
+        var revisions = (await Ontology.ListRevisionsAsync("person"))
+            .Select(revision => Assert.IsType<OntologyPopulationDefinition>(revision.Definition))
+            .ToArray();
+        Assert.Equal(["Persons", "People", "People"], revisions.Select(revision => revision.Name));
+        Assert.Equal(["Human being", "Human being", "Person"], revisions.Select(revision => revision.SingularName));
+
+        // The two can be the same word, and a population that does not say one is refused before anything is recorded.
+        Assert.Equal("Aircraft", Assert.IsType<OntologyPopulationDefinition>((await Ontology.GetAsync("aircraft"))!.Definition).SingularName);
+        Assert.Equal(
+            "Population 'person' needs a singular name, which says what one of its members is called.",
+            (await Assert.ThrowsAsync<ArgumentException>(() => Ontology.ChangeAsync(Population("person", singularName: " ")))).Message);
+        Assert.Equal(
+            "Population 'crew' needs a singular name, which says what one of its members is called.",
+            (await Assert.ThrowsAsync<ArgumentException>(() => Ontology.RegisterAsync(Population("crew", singularName: "")))).Message);
+        Assert.Equal(3, (await Ontology.GetAsync("person"))!.Revision);
+        Assert.Null(await Ontology.GetAsync("crew"));
     }
 
     [Fact]
@@ -542,7 +590,16 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
     {
         await Ontology.AddDomainAsync(Domain("sales"));
         await RegisterAsync(Population("party"), Population("order"));
-        await Ontology.RegisterAsync(Population("customer", ["party"], OntologyMembershipKind.Exact, domains: ["sales"], tags: ["core"]), Ada);
+        await Ontology.RegisterAsync(
+            Population(
+                "customer",
+                ["party"],
+                OntologyMembershipKind.Exact,
+                name: "Customers",
+                domains: ["sales"],
+                tags: ["core"],
+                singularName: "Customer"),
+            Ada);
         await RegisterAsync(Relation("customer", "places", "order", tags: ["core"]), Rule("has-ordered", "customer", ["order"], tags: ["core"]));
 
         await Ontology.RemoveAsync("has-ordered", context: Ben);
@@ -559,6 +616,8 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
         Assert.Equal(2, state.Revision);
 
         // The definition it is read with is the one it had when it went.
+        Assert.Equal("Customers", customer.Name);
+        Assert.Equal("Customer", customer.SingularName);
         Assert.Equal(["party"], customer.SubsetOf);
         Assert.Equal(OntologyMembershipKind.Exact, customer.Membership);
         Assert.Equal(["sales"], customer.Domains);
@@ -617,7 +676,7 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
             "object for good. Register it as a population, or under another ID.",
             await RefusalAsync(() => Ontology.RegisterAsync(Rule("customer", "party"))));
 
-        await Ontology.RegisterAsync(Population("customer", name: "Client", tags: ["b2b"]), Ben);
+        await Ontology.RegisterAsync(Population("customer", name: "Clients", tags: ["b2b"], singularName: "Client"), Ben);
 
         var state = await Ontology.GetAsync("customer");
         var customer = Assert.IsType<OntologyPopulationDefinition>(state!.Definition);
@@ -626,9 +685,12 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
         Assert.Null(state.RemovedBy);
         Assert.Equal(3, state.Revision);
         Assert.Equal("ben", state.ChangedBy);
-        Assert.Equal("Client", customer.Name);
+        Assert.Equal("Clients", customer.Name);
+        Assert.Equal("Client", customer.SingularName);
         Assert.Empty(customer.SubsetOf);
         Assert.Equal(["b2b"], customer.Tags);
+        Assert.Equal(
+            [["customer", "Client"], ["party", "party"]], await InOrderAsync(Table("population"), "id", "singular_name"));
         Assert.Equal(["customer", "party"], (await Ontology.GetGraphAsync()).ObjectIds);
         Assert.Equal(
             "Population 'customer' is already registered.", await RefusalAsync(() => Ontology.RegisterAsync(Population("customer"))));
@@ -673,14 +735,20 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
     [Fact]
     public async Task TextIsKeptAsItWasWritten()
     {
-        var name = "Kunde „Größe“ <b> & 'x' \"y\"";
+        var name = "Kunden „Größe“ <b> & 'x' \"y\"";
+        var singularName = "Kunde „Größe“ <b> & 'x' \"y\" 日本 😀";
         var documentation = "# Клиент\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n日本語のテキスト 😀\n\n" + new string('z', 60_000);
         var statement = "A customer's \"limit\" is ≥ 0 — always.\nOn a second line.";
-        await RegisterAsync(Population("customer", name: name, documentation: documentation));
+        await RegisterAsync(Population("customer", name: name, documentation: documentation, singularName: singularName));
 
         await RegisterAsync(Rule("limit-is-not-negative", "customer", statement: statement));
 
         Assert.Equal(name, (await Ontology.GetAsync("customer"))!.Definition.Name);
+        Assert.Equal(
+            singularName, Assert.IsType<OntologyPopulationDefinition>((await Ontology.GetAsync("customer"))!.Definition).SingularName);
+        Assert.Equal(
+            singularName,
+            Assert.IsType<OntologyPopulationDefinition>((await Ontology.ListRevisionsAsync("customer"))[0].Definition).SingularName);
         Assert.Equal(documentation, (await Ontology.GetAsync("customer"))!.Definition.Documentation);
         Assert.Equal(statement, Assert.IsType<OntologyRuleDefinition>((await Ontology.GetAsync("limit-is-not-negative"))!.Definition).Statement);
         Assert.Equal(documentation, (await Ontology.ListRevisionsAsync("customer"))[0].Definition.Documentation);
@@ -717,6 +785,22 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
         Assert.Equal(["salesorder--is--sales-order"], graph.GetOutgoingRelations("salesorder"));
     }
 
+    [Fact]
+    public async Task TheLongestNamesFit()
+    {
+        // Letters that take more than one byte each, so that the room is counted in characters.
+        var name = new string('ñ', OntologyObjectDefinition.MaxNameLength);
+        var singularName = new string('é', OntologyObjectDefinition.MaxNameLength);
+
+        await RegisterAsync(Population("customer", name: name, singularName: singularName));
+
+        var customer = Assert.IsType<OntologyPopulationDefinition>((await Ontology.GetAsync("customer"))!.Definition);
+        Assert.Equal(name, customer.Name);
+        Assert.Equal(singularName, customer.SingularName);
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => Ontology.ChangeAsync(Population("customer", name: name, singularName: singularName + "é")));
+    }
+
     // A relation's ID holds two IDs of populations, and what refers to it holds that again.
     [Fact]
     public async Task TheLongestIdsAndTagsFit()
@@ -750,6 +834,10 @@ public abstract class OntologyObjectContractTests(SqlEngineFixture engine) : Ont
         await Ontology.RemoveAsync(relation);
         Assert.Equal([one, other], (await Ontology.GetGraphAsync()).ObjectIds);
     }
+
+    /// <summary>The named columns of every row in a table, in order of the first of them, which is text.</summary>
+    private async Task<object?[][]> InOrderAsync(SqlObjectName table, params string[] columns) =>
+        (await RowsAsync(table, columns)).OrderBy(row => (string)row[0]!, StringComparer.Ordinal).ToArray();
 
     [Fact]
     public async Task TheOntologyNeedsTheDatabaseToBeSetUpAndCreatesNothingOnTheWay()

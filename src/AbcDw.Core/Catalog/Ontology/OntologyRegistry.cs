@@ -57,6 +57,7 @@ internal static class OntologyRegistry
     private static readonly SqlColumnName ChangedBy = new("changed_by");
     private static readonly SqlColumnName RemovedAt = new("removed_at");
     private static readonly SqlColumnName RemovedBy = new("removed_by");
+    private static readonly SqlColumnName SingularName = new("singular_name");
     private static readonly SqlColumnName Membership = new("membership");
     private static readonly SqlColumnName PopulationId = new("population_id");
     private static readonly SqlColumnName ParentId = new("parent_id");
@@ -104,11 +105,12 @@ internal static class OntologyRegistry
             KeyColumns = [Id],
         },
 
-        // What a population says beside that: what its parents and rules say of its members.
+        // What a population says beside that: what one of its members is called, and what its
+        // parents and rules say of its members.
         new SqlTable
         {
             Name = Populations,
-            Columns = [AnId(Id), Text(Membership, 40)],
+            Columns = [AnId(Id), Text(SingularName, OntologyObjectDefinition.MaxNameLength), Text(Membership, 40)],
             KeyColumns = [Id],
             ForeignKeys = [To("fk_population_object", Id, Objects)],
         },
@@ -410,14 +412,20 @@ internal static class OntologyRegistry
         switch (before, after)
         {
             case (OntologyPopulationDefinition was, OntologyPopulationDefinition population):
+                var said = new List<SqlColumnValue>();
+                if (was.SingularName != population.SingularName)
+                {
+                    said.Add(new SqlColumnValue(SingularName, population.SingularName));
+                }
+
                 if (was.Membership != population.Membership)
                 {
-                    yield return new UpdateRowsCommand(
-                        Populations, [new SqlColumnValue(Membership, population.Membership.ToString())])
-                    {
-                        Filters = [Is(Id, id)],
-                        ExpectedRowCount = 1,
-                    };
+                    said.Add(new SqlColumnValue(Membership, population.Membership.ToString()));
+                }
+
+                if (said.Count > 0)
+                {
+                    yield return new UpdateRowsCommand(Populations, said) { Filters = [Is(Id, id)], ExpectedRowCount = 1 };
                 }
 
                 if (!was.SubsetOf.SequenceEqual(population.SubsetOf))
@@ -562,7 +570,9 @@ internal static class OntologyRegistry
         {
             case OntologyPopulationDefinition population:
                 yield return new InsertRowsCommand(
-                    Populations, [Id, Membership], [[population.Id, population.Membership.ToString()]]);
+                    Populations,
+                    [Id, SingularName, Membership],
+                    [[population.Id, population.SingularName, population.Membership.ToString()]]);
                 if (InsertParents(population) is { } parents)
                 {
                     yield return parents;
@@ -760,6 +770,9 @@ internal static class OntologyRegistry
 
     /// <summary>Whether a row of the object table is of an object that was removed.</summary>
     public static bool IsRemoved(RegistryRow row) => row[RemovedAt] is not null;
+
+    /// <summary>What one member of a population is called, as its row of the population table says.</summary>
+    public static string SingularNameOf(RegistryRow row) => row.Text(SingularName);
 
     /// <summary>What the parents and rules of a population say of its members, as its row of the population table says.</summary>
     public static OntologyMembershipKind MembershipOf(RegistryRow row) => Enum.Parse<OntologyMembershipKind>(row.Text(Membership));

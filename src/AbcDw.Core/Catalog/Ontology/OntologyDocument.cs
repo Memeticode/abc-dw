@@ -52,6 +52,7 @@ public static class OntologyDocument
             switch (written)
             {
                 case OntologyPopulationDefinition population:
+                    json.WriteString("singularName", population.SingularName);
                     WriteList(json, "subsetOf", population.SubsetOf);
                     json.WriteString("membership", Word(population.Membership));
                     break;
@@ -108,6 +109,7 @@ public static class OntologyDocument
                 {
                     Id = id,
                     Name = name,
+                    SingularName = Text(root, "singularName"),
                     Documentation = documentation,
                     Domains = domains,
                     Tags = tags,

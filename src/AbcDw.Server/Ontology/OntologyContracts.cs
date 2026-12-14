@@ -14,10 +14,11 @@ namespace AbcDw.Server;
 /// The object's ID. For a relation it is the ID of its source, what it says of the source,
 /// and the ID of its target, joined by two hyphens. For a change it is the one in the path.
 /// </param>
-/// <param name="Name">What the object is called.</param>
+/// <param name="Name">What the object is called. A population is called in the plural, as the collection it is.</param>
 /// <param name="Documentation">What it means, in Markdown.</param>
 /// <param name="Domains">The IDs of the knowledge domains it is filed under.</param>
 /// <param name="Tags">Its tags.</param>
+/// <param name="SingularName">For a population, what one of its members is called. A population has to say it.</param>
 /// <param name="SubsetOf">For a population, the IDs of the populations it is a direct subset of.</param>
 /// <param name="Membership">For a population, Constrained or Exact. Constrained when the request does not say.</param>
 /// <param name="Subject">For a rule, the ID of the population or the relation it is about.</param>
@@ -35,6 +36,7 @@ public sealed record OntologyObjectRequest(
     string? Documentation = null,
     IReadOnlyList<string>? Domains = null,
     IReadOnlyList<string>? Tags = null,
+    string? SingularName = null,
     IReadOnlyList<string>? SubsetOf = null,
     OntologyMembershipKind? Membership = null,
     string? Subject = null,
@@ -60,6 +62,7 @@ public sealed record OntologyObjectRequest(
 
         if (kind is not OntologyObjectKind.Population)
         {
+            Refuse(!string.IsNullOrWhiteSpace(SingularName), "singularName", "population");
             Refuse(SubsetOf is { Count: > 0 }, "subsetOf", "population");
             Refuse(Membership is not null, "membership", "population");
         }
@@ -77,6 +80,7 @@ public sealed record OntologyObjectRequest(
             {
                 Id = id,
                 Name = Name ?? "",
+                SingularName = SingularName ?? "",
                 Documentation = Documentation,
                 Domains = Domains ?? [],
                 Tags = Tags ?? [],
@@ -110,10 +114,11 @@ public sealed record OntologyObjectRequest(
 /// <summary>What the definition of an object says. What its kind does not say is left out.</summary>
 /// <param name="Id">The object's ID.</param>
 /// <param name="Kind">Population, Relation, or Rule.</param>
-/// <param name="Name">What it is called.</param>
+/// <param name="Name">What it is called. A population is called in the plural, as the collection it is.</param>
 /// <param name="Documentation">What it means, in Markdown, or null when nothing was written.</param>
 /// <param name="Domains">The IDs of the knowledge domains it is filed under, in order.</param>
 /// <param name="Tags">Its tags, in order.</param>
+/// <param name="SingularName">For a population, what one of its members is called.</param>
 /// <param name="SubsetOf">For a population, the populations it is a direct subset of, in the order they were written.</param>
 /// <param name="Membership">For a population, Constrained or Exact.</param>
 /// <param name="Source">For a relation, the population it runs from, which its ID says.</param>
@@ -130,6 +135,7 @@ public sealed record OntologyDefinitionDto(
     string? Documentation,
     IReadOnlyList<string> Domains,
     IReadOnlyList<string> Tags,
+    string? SingularName,
     IReadOnlyList<string>? SubsetOf,
     OntologyMembershipKind? Membership,
     string? Source,
@@ -152,6 +158,7 @@ public sealed record OntologyDefinitionDto(
             definition.Documentation,
             definition.Domains,
             definition.Tags,
+            population?.SingularName,
             population?.SubsetOf,
             population?.Membership,
             relation?.Source,
@@ -264,6 +271,7 @@ public sealed record OntologyObjectDto(
 /// <param name="ChangedAt">When something was last done to it.</param>
 /// <param name="ChangedBy">Who did that.</param>
 /// <param name="RemovedAt">When it was removed, or null for an object that is there.</param>
+/// <param name="SingularName">For a population that is there, what one of its members is called.</param>
 /// <param name="Source">For a relation, the population it runs from.</param>
 /// <param name="Predicate">For a relation, what it says of its source.</param>
 /// <param name="Target">For a relation, the population it runs to.</param>
@@ -272,7 +280,7 @@ public sealed record OntologyObjectDto(
 /// <param name="Statement">For a rule that is there, what must hold.</param>
 /// <param name="Match">
 /// Where the words of a search were found, from the plainest to the least plain: ExactId, Id,
-/// Name, Statement, Tag, Domain, Documentation. Null when no words were asked for.
+/// Name, SingularName, Statement, Tag, Domain, Documentation. Null when no words were asked for.
 /// </param>
 /// <param name="Excerpt">For words found in the statement or the documentation, the text around the first of them.</param>
 public sealed record OntologyListItemDto(
@@ -285,6 +293,7 @@ public sealed record OntologyListItemDto(
     DateTimeOffset ChangedAt,
     string? ChangedBy,
     DateTimeOffset? RemovedAt,
+    string? SingularName,
     string? Source,
     string? Predicate,
     string? Target,
@@ -308,6 +317,7 @@ public sealed record OntologyListItemDto(
             listed.ChangedAt,
             listed.ChangedBy,
             listed.RemovedAt,
+            found.SingularName,
             ends?.Source,
             ends?.Predicate,
             ends?.Target,

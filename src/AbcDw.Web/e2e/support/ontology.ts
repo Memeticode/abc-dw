@@ -12,10 +12,17 @@ interface More {
   comment?: string
 }
 
-export const population = (id: string, name: string, more: More & { subsetOf?: string[]; membership?: 'Constrained' | 'Exact' } = {}) => ({
+/** A population, by what it is called and what one of its members is called: `Sales Orders`, each a `Sales Order`. */
+export const population = (
+  id: string,
+  name: string,
+  singularName: string,
+  more: More & { subsetOf?: string[]; membership?: 'Constrained' | 'Exact' } = {},
+) => ({
   kind: 'Population',
   id,
   name,
+  singularName,
   ...more,
 })
 
@@ -67,23 +74,26 @@ export async function registerSales(request: APIRequestContext) {
   await addDomain(request, 'master-data', 'Master Data', 'What every other subject refers to.')
   await register(
     request,
-    population('party', 'Party', {
+    population('party', 'Parties', 'Party', {
       domains: ['master-data'],
       tags: ['core'],
       documentation: '# Party\n\nA person or an organization the business deals with.\n\n- It can be a customer, a supplier, or both.\n- It is known by its **legal name**.',
     }),
-    population('customer', 'Customer', {
+    population('customer', 'Customers', 'Customer', {
       subsetOf: ['party'],
       membership: 'Exact',
       domains: ['sales', 'master-data'],
       tags: ['core'],
       documentation: 'A party that has bought something, or has agreed to.',
     }),
-    population('supplier', 'Supplier', { subsetOf: ['party'], domains: ['master-data'] }),
-    population('key-account', 'Key Account', { subsetOf: ['customer'], domains: ['sales'] }),
-    population('sales-order', 'Sales Order', { domains: ['sales'], documentation: 'An order a customer placed, whether or not it was delivered.' }),
-    population('product', 'Product', { domains: ['master-data'] }),
-    population('employee', 'Employee'),
+    population('supplier', 'Suppliers', 'Supplier', { subsetOf: ['party'], domains: ['master-data'] }),
+    population('key-account', 'Key Accounts', 'Key Account', { subsetOf: ['customer'], domains: ['sales'] }),
+    population('sales-order', 'Sales Orders', 'Sales Order', {
+      domains: ['sales'],
+      documentation: 'An order a customer placed, whether or not it was delivered.',
+    }),
+    population('product', 'Products', 'Product', { domains: ['master-data'] }),
+    population('employee', 'Employees', 'Employee'),
     relation('customer', 'places', 'sales-order', 'Customer places Sales Order', { domains: ['sales'] }),
     relation('sales-order', 'contains', 'product', 'Sales Order contains Product', { domains: ['sales'] }),
     relation('employee', 'manages', 'employee', 'Employee manages Employee'),

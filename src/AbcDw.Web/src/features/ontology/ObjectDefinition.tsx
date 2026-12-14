@@ -82,6 +82,12 @@ export function ObjectDefinition({ object }: { object: OntologyObject }) {
 
           {kind === 'Population' && (
             <>
+              {definition.singularName !== null && (
+                <Fact label="Singular name">
+                  {definition.singularName}
+                  <p className="muted fact-note">What one of its members is called.</p>
+                </Fact>
+              )}
               <Fact label="Subset of">
                 {parents.length === 0 ? (
                   <span className="muted">No other population</span>

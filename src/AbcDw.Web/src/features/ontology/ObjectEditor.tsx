@@ -38,6 +38,13 @@ const Markdown = lazy(() => import('../../components/Markdown').then((module) =>
 const plainIdRule =
   'Lower-case words of letters and digits, joined by single hyphens and starting with a letter, such as sales-order.'
 
+/** What the name of each kind of object is, for the hint under its field. */
+const nameHint: Record<OntologyObjectKind, string> = {
+  Population: 'What the population is called as a whole, such as Sales Orders.',
+  Relation: 'What people call it, such as Customer places Sales Order.',
+  Rule: 'What people call it, such as Sales order has one customer.',
+}
+
 /**
  * The form for an object that is yet to be registered, of the kind the address names. For an
  * object that was removed and is registered again, it starts from what the object said when
@@ -125,6 +132,7 @@ function saysTheSame(draft: OntologyDraft, definition: OntologyDefinition): bool
   return (
     JSON.stringify([
       draft.name,
+      draft.singularName ?? null,
       asRegistered(draft.documentation ?? ''),
       inOrder(draft.domains),
       inOrder(draft.tags),
@@ -135,6 +143,7 @@ function saysTheSame(draft: OntologyDraft, definition: OntologyDefinition): bool
     ]) ===
     JSON.stringify([
       definition.name,
+      definition.singularName,
       definition.documentation,
       inOrder(definition.domains),
       inOrder(definition.tags),
@@ -171,6 +180,7 @@ function Editor({ kind, existing, again, about }: EditorProps) {
 
   const [name, setName] = useState(start?.name ?? '')
   const [nameTyped, setNameTyped] = useState(start !== null)
+  const [singularName, setSingularName] = useState(start?.singularName ?? '')
   const [id, setId] = useState(givenId ?? '')
   const [idTyped, setIdTyped] = useState(false)
   const [documentation, setDocumentation] = useState(start?.documentation ?? '')
@@ -216,7 +226,8 @@ function Editor({ kind, existing, again, about }: EditorProps) {
       subjects: all.filter((each) => each.kind !== 'Rule').map(option),
       // A rule does not refer to itself, and not to what it is about, which it names already.
       references: all.filter((each) => each.id !== ownId && each.id !== subject).map(option),
-      names: new Map(all.map((each) => [each.id, each.name])),
+      // What one member of each population is called, which is what the name of a relation says.
+      singularNames: new Map(populations.map((each) => [each.id, each.singularName ?? each.name])),
       taken: new Set(all.map((each) => each.id)),
     }
   }, [objects.data, existing, ownId, subject])
@@ -225,10 +236,11 @@ function Editor({ kind, existing, again, about }: EditorProps) {
     [allDomains.data],
   )
 
-  // The name of a relation follows what it runs between until one is typed: `Customer places Sales Order`.
+  // The name of a relation follows what it runs between until one is typed, in what one member of
+  // each population is called: `Customer places Sales Order`.
   const suggestedName =
     kind === 'Relation' && source !== null && target !== null && predicate.trim() !== ''
-      ? `${options.names.get(source) ?? source} ${predicate.trim().replaceAll('-', ' ')} ${options.names.get(target) ?? target}`
+      ? `${options.singularNames.get(source) ?? source} ${predicate.trim().replaceAll('-', ' ')} ${options.singularNames.get(target) ?? target}`
       : ''
   const shownName = kind === 'Relation' && !nameTyped ? suggestedName : name
 
@@ -239,7 +251,7 @@ function Editor({ kind, existing, again, about }: EditorProps) {
     documentation: asRegistered(documentation),
     domains,
     tags,
-    ...(kind === 'Population' ? { subsetOf, membership } : {}),
+    ...(kind === 'Population' ? { singularName: singularName.trim(), subsetOf, membership } : {}),
     ...(kind === 'Rule' ? { subject: subject ?? '', statement: statement.trim(), references } : {}),
     ...(fromRevision === undefined ? {} : { fromRevision }),
     comment: comment.trim() === '' ? null : comment.trim(),
@@ -248,6 +260,7 @@ function Editor({ kind, existing, again, about }: EditorProps) {
   // What the form still needs before the server is asked what registering would do. Everything else is the server's to say.
   const missing = [
     draft.name === '' ? 'a name' : '',
+    kind === 'Population' && draft.singularName === '' ? 'a singular name' : '',
     kind !== 'Relation' && draft.id === '' ? 'an ID' : '',
     kind === 'Relation' && source === null ? 'the population it runs from' : '',
     kind === 'Relation' && predicate.trim() === '' ? 'what it says of that population' : '',
@@ -376,7 +389,7 @@ function Editor({ kind, existing, again, about }: EditorProps) {
           </>
         )}
 
-        <div className={kind === 'Relation' ? 'field' : 'field-row even'}>
+        <div className={kind === 'Relation' ? 'field' : kind === 'Population' ? 'field-row thirds' : 'field-row even'}>
           <div className="field">
             <label htmlFor={`${formId}-name`}>Name</label>
             <input
@@ -387,12 +400,32 @@ function Editor({ kind, existing, again, about }: EditorProps) {
               onChange={(event) => {
                 setName(event.target.value)
                 setNameTyped(true)
-                // The ID follows the name until one is typed.
-                if (givenId === null && !idTyped) setId(suggestId(event.target.value))
+                // The ID of a rule follows its name until one is typed. That of a population follows its singular name.
+                if (kind === 'Rule' && givenId === null && !idTyped) setId(suggestId(event.target.value))
               }}
             />
-            <p className="field-hint">What people call it, such as Sales Order. It can be changed at any time.</p>
+            <p className="field-hint">{nameHint[kind]} It can be changed at any time.</p>
           </div>
+          {kind === 'Population' && (
+            <div className="field">
+              <label htmlFor={`${formId}-singular-name`}>Singular name</label>
+              <input
+                id={`${formId}-singular-name`}
+                type="text"
+                value={singularName}
+                maxLength={200}
+                onChange={(event) => {
+                  setSingularName(event.target.value)
+                  // The ID follows what one member is called until one is typed: Sales Order suggests sales-order.
+                  if (givenId === null && !idTyped) setId(suggestId(event.target.value))
+                }}
+              />
+              <p className="field-hint">
+                What one of its members is called, such as Sales Order. The names of relations say it.
+                {givenId === null && ' The ID follows it until one is typed.'}
+              </p>
+            </div>
+          )}
           {kind !== 'Relation' && (
             <div className="field">
               <label htmlFor={`${formId}-id`}>ID</label>

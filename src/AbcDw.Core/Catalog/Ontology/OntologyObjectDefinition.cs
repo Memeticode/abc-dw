@@ -29,7 +29,10 @@ namespace AbcDw;
 /// </remarks>
 public abstract class OntologyObjectDefinition
 {
-    /// <summary>The longest <see cref="Name"/> allowed, in characters.</summary>
+    /// <summary>
+    /// The longest <see cref="Name"/> allowed, in characters, and the longest
+    /// <see cref="OntologyPopulationDefinition.SingularName"/>.
+    /// </summary>
     public const int MaxNameLength = 200;
 
     /// <summary>The longest <see cref="Documentation"/> allowed, in characters.</summary>
@@ -60,7 +63,12 @@ public abstract class OntologyObjectDefinition
     /// </summary>
     public required string Id { get; init; }
 
-    /// <summary>What the object is called where it is shown to people, such as <c>Sales Order</c>.</summary>
+    /// <summary>
+    /// What the object is called where it is shown to people. A population is called as the
+    /// collection it is, in the plural, such as <c>Sales Orders</c>, and says what one of its
+    /// members is called beside it, as its
+    /// <see cref="OntologyPopulationDefinition.SingularName"/>.
+    /// </summary>
     public required string Name { get; init; }
 
     /// <summary>
@@ -96,16 +104,7 @@ public abstract class OntologyObjectDefinition
     public void Check()
     {
         CheckId();
-        if (string.IsNullOrWhiteSpace(Name))
-        {
-            throw new ArgumentException($"{Kind} '{Id}' needs a name.");
-        }
-
-        if (Name.Trim().Length > MaxNameLength)
-        {
-            throw new ArgumentException(
-                $"The name of {Label} has {Name.Trim().Length} characters. The most allowed is {MaxNameLength}.");
-        }
+        CheckName(Name, "name");
 
         if (Documentation is { Length: > MaxDocumentationLength })
         {
@@ -162,6 +161,27 @@ public abstract class OntologyObjectDefinition
             throw new ArgumentException(
                 $"'{Id}' cannot be the ID of a {Kind.ToString().ToLowerInvariant()}. It must be 1 to " +
                 $"{OntologyId.MaxPlainLength} characters: {OntologyId.PlainRule}.");
+        }
+    }
+
+    /// <summary>Checks that a name is given and is no longer than <see cref="MaxNameLength"/>.</summary>
+    /// <param name="name">The name, as it was written.</param>
+    /// <param name="what">Which name it is, for a message, such as <c>name</c> or <c>singular name</c>.</param>
+    /// <param name="says">
+    /// What that name says, for the message that it is missing, such as <c>what one of its
+    /// members is called</c>. Null for a name that needs no telling.
+    /// </param>
+    protected void CheckName(string? name, string what, string? says = null)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException($"{Kind} '{Id}' needs a {what}{(says is null ? "" : $", which says {says}")}.");
+        }
+
+        if (name.Trim().Length > MaxNameLength)
+        {
+            throw new ArgumentException(
+                $"The {what} of {Label} has {name.Trim().Length} characters. The most allowed is {MaxNameLength}.");
         }
     }
 

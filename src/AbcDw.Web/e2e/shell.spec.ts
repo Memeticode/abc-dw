@@ -27,6 +27,8 @@ test('every feature opens its own page', async ({ page }) => {
 
     await expect(page.getByRole('heading', { level: 1, name: feature })).toBeVisible()
     await expect(page).toHaveTitle(new RegExp(`${feature} · AbcDw$`))
+    // What the page asked the server has been answered by then, so that nothing says so is not for want of an answer.
+    await page.waitForLoadState('networkidle')
     await expect(page.getByText('The database is not set up')).toHaveCount(0)
   }
 })
@@ -46,7 +48,7 @@ test('the database a test starts with is set up and holds nothing', async ({ pag
 
 test('what one test registers is not there for another', async ({ request }) => {
   const registered = await request.post('/api/ontology/objects', {
-    data: { kind: 'Population', id: 'customer', name: 'Customer' },
+    data: { kind: 'Population', id: 'customer', name: 'Customers', singularName: 'Customer' },
   })
   expect(registered.status()).toBe(201)
 
@@ -56,7 +58,7 @@ test('what one test registers is not there for another', async ({ request }) => 
 
 test('and the same population can be registered again by the next', async ({ request }) => {
   const registered = await request.post('/api/ontology/objects', {
-    data: { kind: 'Population', id: 'customer', name: 'Customer' },
+    data: { kind: 'Population', id: 'customer', name: 'Customers', singularName: 'Customer' },
   })
 
   expect(registered.status()).toBe(201)

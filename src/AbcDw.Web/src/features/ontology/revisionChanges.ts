@@ -5,6 +5,7 @@ import type { OntologyDefinition } from '../../api/ontology'
 /** A part of a definition that can say something else from one entry to the next. */
 export type DefinitionPart =
   | 'name'
+  | 'singularName'
   | 'subsetOf'
   | 'membership'
   | 'subject'
@@ -17,6 +18,7 @@ export type DefinitionPart =
 /** The parts, in the order they are listed in. */
 const parts: DefinitionPart[] = [
   'name',
+  'singularName',
   'subsetOf',
   'membership',
   'subject',
@@ -30,6 +32,7 @@ const parts: DefinitionPart[] = [
 /** How each part is named in a sentence that says what was changed. */
 export const partSaid: Record<DefinitionPart, string> = {
   name: 'the name',
+  singularName: 'the singular name',
   subsetOf: 'what it is a subset of',
   membership: 'the membership',
   subject: 'what it is about',
