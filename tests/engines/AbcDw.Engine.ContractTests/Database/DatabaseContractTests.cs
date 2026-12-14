@@ -193,6 +193,7 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
         Assert.Equal(
             [
                 "connection", "data_source", "data_source_database", "dataset", "dataset_column", "dataset_column_comment",
+                "data_source_description", "dataset_description",
                 "transformation", "transformation_change", "transformation_revision", "transformation_revision_column",
                 "transformation_column", "transformation_dependency",
                 "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",

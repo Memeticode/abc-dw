@@ -16,7 +16,10 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of data sources.</summary>
     private static readonly string[] SourceTables =
-        ["connection", "data_source", "data_source_database", "dataset", "dataset_column", "dataset_column_comment"];
+    [
+        "connection", "data_source", "data_source_database", "dataset", "dataset_column", "dataset_column_comment",
+        "data_source_description", "dataset_description",
+    ];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of transformations.</summary>
     private static readonly string[] TransformationTables =

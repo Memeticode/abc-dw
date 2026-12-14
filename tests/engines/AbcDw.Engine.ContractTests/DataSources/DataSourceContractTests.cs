@@ -551,6 +551,7 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         Assert.Equal(
             [
                 $"Drop view {source.Schema}.orders if it exists",
+                "Delete the rows filtered on source_id, dataset_id of table data_source_registry.dataset_description",
                 "Delete the rows filtered on source_id, dataset_id of table data_source_registry.dataset_column_comment",
                 "Delete the rows filtered on source_id, dataset_id of table data_source_registry.dataset_column",
                 "Delete the rows filtered on source_id, id of table data_source_registry.dataset",

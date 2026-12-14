@@ -79,6 +79,8 @@ public sealed class AbcDwDatabaseTests
                 "data_source_registry.dataset",
                 "data_source_registry.dataset_column",
                 "data_source_registry.dataset_column_comment",
+                "data_source_registry.data_source_description",
+                "data_source_registry.dataset_description",
                 "transformation_registry.transformation",
                 "transformation_registry.transformation_change",
                 "transformation_registry.transformation_revision",

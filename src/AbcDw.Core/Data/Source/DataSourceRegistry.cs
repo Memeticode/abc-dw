@@ -486,6 +486,10 @@ internal static class DataSourceRegistry
         (string?)row[ChangedBy],
         (string?)row[Comment]);
 
+    /// <summary>The filter that finds the revisions of the description of one dataset.</summary>
+    public static SqlFilter[] DescriptionsOf(string sourceId, string datasetId) =>
+        [Is(SourceId, sourceId), Is(DatasetId, datasetId)];
+
     /// <summary>The filter that finds the rows that say which database the sources on one connection read.</summary>
     public static SqlFilter[] OnConnection(string connectionId) => [Is(ConnectionId, connectionId)];
 
