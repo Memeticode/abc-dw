@@ -32,4 +32,14 @@ public sealed class SqlTable : SqlObject
     /// it once it exists.
     /// </summary>
     public IReadOnlyList<SqlCheck> Checks { get; init; } = [];
+
+    /// <summary>
+    /// What the table holds, in the words of whoever made it, or null for none. It is kept in
+    /// the database with the table, where other tools can find it too. At most
+    /// <see cref="SqlColumnRules.MaxCommentLength"/> characters, and it cannot be empty or only
+    /// spaces: a comment that says nothing is left out. Read from the database, one that says
+    /// nothing, which another tool could have left, is none.
+    /// </summary>
+    /// <remarks><see cref="SetTableCommentCommand"/> gives a table that exists another comment, or takes it away.</remarks>
+    public string? Comment { get; init; }
 }

@@ -103,7 +103,7 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal(DataKinds(countries.Columns), DataKinds(actual.Columns));
         Assert.Equal(countries.KeyColumns, actual.KeyColumns);
 
-        var listed = await References.ListAsync();
+        var listed = (await References.ListAsync()).Select(reference => reference.Id).ToList();
         Assert.Contains(countries.Id, listed);
         Assert.DoesNotContain(countries.AuditTable.Name, listed);
         Assert.Equal(listed.Order(StringComparer.Ordinal), listed);
@@ -175,7 +175,7 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         await new AbcDwDatabase(empty).SetUpAsync();
         Assert.Empty(await references.ListAsync());
         await references.CreateAsync(countries);
-        Assert.Equal([countries.Id], await references.ListAsync());
+        Assert.Equal([new ReferenceDataSummary(countries.Id, null)], await references.ListAsync());
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
 
         Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(countries.Table, SqlObjectKind.Table)));
         Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(countries.AuditTable, SqlObjectKind.Table)));
-        Assert.DoesNotContain(countries.Id, await References.ListAsync());
+        Assert.DoesNotContain(countries.Id, (await References.ListAsync()).Select(reference => reference.Id));
 
         // Nothing is left behind that would stop the same reference from being created again.
         await References.CreateAsync(countries);

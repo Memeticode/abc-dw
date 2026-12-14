@@ -6,7 +6,7 @@ import { ErrorNote, Loading } from '../../components/Feedback'
 import { PlusIcon, SearchIcon } from '../../components/icons'
 import { NewReferenceDialog } from './NewReferenceDialog'
 
-/** The references there are, with a way to find one by name and to create a new one. */
+/** The references there are, with a way to find one by its ID or its description, and to create a new one. */
 export function ReferenceList() {
   const references = useQuery({ queryKey: queryKeys.references, queryFn: listReferences })
   const [search, setSearch] = useState('')
@@ -14,7 +14,10 @@ export function ReferenceList() {
   const navigate = useNavigate()
 
   const wanted = search.trim().toLowerCase()
-  const shown = (references.data ?? []).filter((reference) => reference.id.toLowerCase().includes(wanted))
+  const shown = (references.data ?? []).filter(
+    (reference) =>
+      reference.id.toLowerCase().includes(wanted) || (reference.description ?? '').toLowerCase().includes(wanted),
+  )
 
   return (
     <aside className="list-pane" aria-label="References">
@@ -45,7 +48,9 @@ export function ReferenceList() {
         </div>
       ) : shown.length === 0 ? (
         <p className="list-pane-empty">
-          {references.data.length === 0 ? 'There are no references yet.' : 'No reference has that in its name.'}
+          {references.data.length === 0
+            ? 'There are no references yet.'
+            : 'No reference has that in its ID or its description.'}
         </p>
       ) : (
         <ul className="pane-list">
@@ -54,6 +59,8 @@ export function ReferenceList() {
               <NavLink
                 to={`/reference-data/${encodeURIComponent(reference.id)}`}
                 className={({ isActive }) => (isActive ? 'active' : undefined)}
+                // What a search found it by may be in its description, which pointing at it shows.
+                title={reference.description ?? undefined}
               >
                 {reference.id}
               </NavLink>

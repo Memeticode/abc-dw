@@ -2,8 +2,9 @@ namespace AbcDw;
 
 /// <summary>
 /// The tables that record the connections, the data sources, the database each linked source
-/// reads, their datasets, the columns of each dataset, and every revision of the comments users
-/// gave those columns, in the <see cref="Schema"/> schema, and how a row of each is written and read.
+/// reads, their datasets, the columns of each dataset, every revision of the comments users
+/// gave those columns, and every revision of the descriptions of the sources and the datasets,
+/// in the <see cref="Schema"/> schema, and how a row of each is written and read.
 /// </summary>
 /// <remarks>
 /// The tables are AbcDw's own. They are created when the database is set up, as
@@ -19,6 +20,8 @@ internal static class DataSourceRegistry
     public static readonly SqlObjectName Datasets = new(Schema, "dataset");
     public static readonly SqlObjectName DatasetColumns = new(Schema, "dataset_column");
     public static readonly SqlObjectName ColumnComments = new(Schema, "dataset_column_comment");
+    public static readonly SqlObjectName SourceDescriptions = new(Schema, "data_source_description");
+    public static readonly SqlObjectName DatasetDescriptions = new(Schema, "dataset_description");
 
     private static readonly SqlColumnName Id = new("id");
     private static readonly SqlColumnName Type = new("type");
@@ -47,6 +50,7 @@ internal static class DataSourceRegistry
     private static readonly SqlColumnName ChangedAt = new("changed_at");
     private static readonly SqlColumnName ChangedBy = new("changed_by");
     private static readonly SqlColumnName Comment = new("comment");
+    private static readonly SqlColumnName Description = new("description");
 
     private static readonly SqlColumnName[] ColumnCommentNames =
         [SourceId, DatasetId, ColumnName, Revision, ColumnComment, ChangedAt, ChangedBy, Comment];
@@ -196,6 +200,60 @@ internal static class DataSourceRegistry
                 },
             ],
         },
+
+        // Every revision of the description of each data source, and then of each dataset: what
+        // it said from then on, or null when it was taken away, who changed it, when, and why. A
+        // revision is never changed. The comment a source keeps with the relation behind a
+        // dataset is not here: it is read where the rows are.
+        new SqlTable
+        {
+            Name = SourceDescriptions,
+            Columns =
+            [
+                Text(SourceId, DataSource.MaxIdLength),
+                new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Description, DescriptionRules.MaxLength, isNullable: true),
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
+                Text(Comment, SqlContext.MaxCommentLength, isNullable: true),
+            ],
+            KeyColumns = [SourceId, Revision],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_data_source_description_data_source",
+                    Columns = [SourceId],
+                    ReferencedTable = Sources,
+                    ReferencedColumns = [Id],
+                },
+            ],
+        },
+        new SqlTable
+        {
+            Name = DatasetDescriptions,
+            Columns =
+            [
+                Text(SourceId, DataSource.MaxIdLength),
+                Text(DatasetId, SourceDataset.MaxIdLength),
+                new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Description, DescriptionRules.MaxLength, isNullable: true),
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
+                Text(Comment, SqlContext.MaxCommentLength, isNullable: true),
+            ],
+            KeyColumns = [SourceId, DatasetId, Revision],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_dataset_description_dataset",
+                    Columns = [SourceId, DatasetId],
+                    ReferencedTable = Datasets,
+                    ReferencedColumns = [SourceId, Id],
+                },
+            ],
+        },
     ];
 
     private static SqlColumn Text(SqlColumnName name, int maxLength, bool isNullable = false) =>
@@ -326,11 +384,42 @@ internal static class DataSourceRegistry
         ]]);
 
     /// <summary>
-    /// The commands that remove the record of a dataset: the comments users gave its columns,
-    /// then its columns, then the dataset.
+    /// The command that records a revision of the description of a data source, or of a
+    /// dataset. It fails when there is a revision of that number already, which is what keeps
+    /// two changes that are made at the same moment from both being recorded as the next.
+    /// </summary>
+    public static InsertRowsCommand Record(DataSourceDescriptionRevision revision) => revision.DatasetId is null
+        ? new(
+            SourceDescriptions,
+            [SourceId, Revision, Description, ChangedAt, ChangedBy, Comment],
+            [[
+                revision.SourceId,
+                revision.Revision,
+                revision.Description,
+                revision.ChangedAt,
+                revision.ChangedBy,
+                revision.Comment,
+            ]])
+        : new(
+            DatasetDescriptions,
+            [SourceId, DatasetId, Revision, Description, ChangedAt, ChangedBy, Comment],
+            [[
+                revision.SourceId,
+                revision.DatasetId,
+                revision.Revision,
+                revision.Description,
+                revision.ChangedAt,
+                revision.ChangedBy,
+                revision.Comment,
+            ]]);
+
+    /// <summary>
+    /// The commands that remove the record of a dataset: every revision of its description and
+    /// of the comments users gave its columns, then its columns, then the dataset.
     /// </summary>
     public static IEnumerable<ISqlCommand> DeleteDataset(string sourceId, string id)
     {
+        yield return new DeleteRowsCommand(DatasetDescriptions) { Filters = DescriptionsOf(sourceId, id) };
         yield return new DeleteRowsCommand(ColumnComments) { Filters = CommentsOf(sourceId, id) };
         yield return new DeleteRowsCommand(DatasetColumns) { Filters = [Is(SourceId, sourceId), Is(DatasetId, id)] };
         yield return new DeleteRowsCommand(Datasets)
@@ -363,7 +452,10 @@ internal static class DataSourceRegistry
     /// <summary>The filter that finds one data source.</summary>
     public static SqlFilter[] SourceIs(string id) => [Is(Id, id)];
 
-    /// <summary>The filter that finds the datasets, or the dataset columns, of one data source.</summary>
+    /// <summary>
+    /// The filter that finds what belongs to one data source in a table that has a column for
+    /// it: its datasets, their columns, or the revisions of its description or of theirs.
+    /// </summary>
     public static SqlFilter[] OfSource(string sourceId) => [Is(SourceId, sourceId)];
 
     /// <summary>The filter that finds one dataset.</summary>

@@ -58,6 +58,17 @@ public sealed class DataSource
     /// </summary>
     public string? Database { get; init; }
 
+    /// <summary>
+    /// What the source is and what it holds, in a few sentences of plain text, or null when it
+    /// has not been described. It keeps to <see cref="DescriptionRules"/>.
+    /// </summary>
+    /// <remarks>
+    /// It is kept in the registry, with every revision of it, as a
+    /// <see cref="DataSourceDescriptionRevision"/> each. A source can be created with one, and
+    /// <see cref="DataSourceController.SetDescriptionAsync"/> gives one that exists another.
+    /// </remarks>
+    public string? Description { get; init; }
+
     /// <summary>How the data of the source is reached.</summary>
     public DataSourceType Type => ConnectionId is null ? DataSourceType.ExistingRelations : DataSourceType.LinkedDatabase;
 
@@ -101,11 +112,13 @@ public sealed class DataSource
 
     /// <summary>Checks that the data source can be created.</summary>
     /// <exception cref="ArgumentException">
-    /// An ID is not valid, or a database is named without a connection, or a connection without a database.
+    /// An ID is not valid, the description breaks a rule of <see cref="DescriptionRules"/>, or a
+    /// database is named without a connection, or a connection without a database.
     /// </exception>
     public void Check()
     {
         CheckId(Id);
+        DescriptionRules.Check($"data source '{Id}'", Description);
         if (ConnectionId is null)
         {
             if (Database is not null)

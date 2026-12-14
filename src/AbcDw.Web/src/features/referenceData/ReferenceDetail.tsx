@@ -15,6 +15,7 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { TrashIcon } from '../../components/icons'
 import { DefinitionTab } from './DefinitionTab'
 import { HistoryTab } from './HistoryTab'
+import { ReferenceDescription } from './ReferenceDescription'
 import { RowsTab } from './RowsTab'
 
 // The definition comes first and is what the view opens on: it says what the rows are made of.
@@ -74,6 +75,7 @@ function Loaded({ reference }: { reference: Reference }) {
             {reference.columns.length} {reference.columns.length === 1 ? 'column' : 'columns'} · keyed on{' '}
             {reference.keyColumns.join(', ')} · table <span className="mono">reference.{reference.id}</span>
           </p>
+          <ReferenceDescription reference={reference} />
         </div>
         <button type="button" className="button danger" onClick={() => setDropping(true)}>
           <TrashIcon />

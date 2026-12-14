@@ -30,6 +30,9 @@ export interface Column {
 /** The longest comment a column can have. */
 export const maxColumnCommentLength = 2000
 
+/** The longest description a reference can have. */
+export const maxDescriptionLength = 2000
+
 /**
  * A column as it is asked for when a reference is created, or a column is added or changed.
  * A size that is left out or null is left to the server: text of any length, and 38 digits
@@ -154,10 +157,14 @@ export interface Reference {
   foreignKeys: ReferenceForeignKey[]
   /** The checks of its table, in the order they were given to it. */
   checks: ReferenceCheck[]
+  /** What it holds and what it is for, in plain text, kept as the comment of its table. Null when it has not been described. */
+  description: string | null
 }
 
 export interface ReferenceSummary {
   id: string
+  /** What it holds and what it is for. Null when it has not been described. */
+  description: string | null
 }
 
 /**
@@ -174,6 +181,7 @@ export type DefinitionChangeKind =
   | 'ForeignKeyDropped'
   | 'CheckAdded'
   | 'CheckDropped'
+  | 'DescriptionChanged'
 
 /** A column of a reference as an entry of its definition's history has it. */
 export interface DefinitionColumn {
@@ -185,13 +193,15 @@ export interface DefinitionColumn {
   keyPosition: number | null
 }
 
-/** One entry in the history of a reference's definition, with the columns it had from then on. */
+/** One entry in the history of a reference's definition, with the columns and the description it had from then on. */
 export interface DefinitionChange {
   sequence: number
   kind: DefinitionChangeKind
-  /** Which index or foreign key was added or dropped, in words, told by its columns. Null for the other kinds. */
+  /** Which index, foreign key, or check was added or dropped, in words, told by what it is. Null for the other kinds. */
   detail: string | null
   columns: DefinitionColumn[]
+  /** What the reference was described as from then on. Null when it had no description. */
+  description: string | null
   /** When it was done. Null for `Existing`, which was not done at a known time. */
   changedAt: string | null
   changedBy: string | null
@@ -373,8 +383,17 @@ export const listReferences = () => api.get<ReferenceSummary[]>('/references')
 
 export const getReference = (id: string) => api.get<Reference>(pathOf(id))
 
-export const createReference = (reference: { id: string; columns: NewColumn[]; keyColumns: string[] }, why = '') =>
-  api.post<Reference>('/references', { ...reference, comment: withComment(why) })
+export const createReference = (
+  reference: { id: string; description: string | null; columns: NewColumn[]; keyColumns: string[] },
+  why = '',
+) => api.post<Reference>('/references', { ...reference, comment: withComment(why) })
+
+export const previewSetDescription = (id: string, description: string | null) =>
+  api.put<Preview>(`${pathOf(id)}/description?preview=true`, { description })
+
+/** Gives the reference another description, or none, and answers with the reference as it is afterwards. */
+export const setDescription = (id: string, description: string | null, why = '') =>
+  api.put<Reference>(`${pathOf(id)}/description`, { description, comment: withComment(why) })
 
 export const previewDropReference = (id: string) => api.delete<Preview>(`${pathOf(id)}?preview=true`)
 

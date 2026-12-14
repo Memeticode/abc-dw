@@ -45,7 +45,7 @@ export function TransformationList() {
   const filtering = refreshWanted !== null || validationWanted !== null
   const shown = all.filter(
     (each) =>
-      (each.id.toLowerCase().includes(wanted) || (each.name ?? '').toLowerCase().includes(wanted)) &&
+      [each.id, each.name ?? '', each.description ?? ''].some((text) => text.toLowerCase().includes(wanted)) &&
       (refreshWanted === null || refreshStandingOf(each) === refreshWanted) &&
       (validationWanted === null || validationStandingOf(each) === validationWanted),
   )
@@ -148,10 +148,10 @@ export function TransformationList() {
                 {transformations.data.length === 0
                   ? 'There are no transformations yet.'
                   : !filtering
-                    ? 'No transformation has that in its name.'
+                    ? 'No transformation has that in its ID, its name, or its description.'
                     : wanted === ''
                       ? 'No transformation stands that way.'
-                      : 'No transformation that stands that way has that in its name.'}
+                      : 'No transformation that stands that way has that in its ID, its name, or its description.'}
               </p>
               {filtering && (
                 <button type="button" className="button small" onClick={showEveryOne}>
@@ -166,7 +166,8 @@ export function TransformationList() {
                   <NavLink
                     to={`/data-transformation/transformations/${encodeURIComponent(each.id)}`}
                     className={({ isActive }) => (isActive ? 'active transformation-item' : 'transformation-item')}
-                    title={each.name ?? undefined}
+                    // What it is called and what it is for, which the search finds it by as well as its ID.
+                    title={[each.name, each.description].filter((text) => text !== null).join('\n\n') || undefined}
                   >
                     <StatusDot tone={refreshTone[refreshStandingOf(each)]} label={refreshDotLabel(each)} />
                     <span className="item-body">

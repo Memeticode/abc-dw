@@ -48,6 +48,7 @@ public abstract partial class SqlDbController : ISqlDbController
         DropSchemaCommand c => DropSchemaAsync(c.Schema, cancellationToken),
         CreateTableCommand c => CreateTableAsync(c.Table, cancellationToken),
         AlterTableCommand c => AlterTableAsync(c, cancellationToken),
+        SetTableCommentCommand c => SetTableCommentAsync(c, cancellationToken),
         InsertRowsCommand c => InsertRowsAsync(c, cancellationToken),
         UpsertRowsCommand c => UpsertRowsAsync(c, cancellationToken),
         UpdateRowsCommand c => UpdateRowsAsync(c, cancellationToken),
@@ -91,6 +92,7 @@ public abstract partial class SqlDbController : ISqlDbController
             GetTablesQuery q => (await GetTableNamesAsync(q.Schema, cancellationToken))
                 .OrderBy(name => name.Name, StringComparer.Ordinal)
                 .ToArray(),
+            GetTableCommentsQuery q => await GetCommentsAsync(q.Schema, null, cancellationToken),
             GetIndexQuery q => (await GetIndexesAsync(q.Table, cancellationToken))
                 .FirstOrDefault(index => index.Name == q.Index),
             GetForeignKeyQuery q => (await GetForeignKeysAsync(q.Table, cancellationToken))

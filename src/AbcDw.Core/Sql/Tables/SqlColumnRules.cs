@@ -37,8 +37,9 @@ public static class SqlColumnRules
     public const long DefaultIdentityIncrement = 1;
 
     /// <summary>
-    /// The longest <see cref="SqlColumn.Comment"/> a column can be given, in characters as
-    /// .NET counts them. Every engine can keep that much.
+    /// The longest <see cref="SqlColumn.Comment"/> a column can be given, and the longest
+    /// <see cref="SqlTable.Comment"/> a table can, in characters as .NET counts them. Every
+    /// engine can keep that much.
     /// </summary>
     public const int MaxCommentLength = 2000;
 
@@ -175,8 +176,14 @@ public static class SqlColumnRules
         }
     }
 
-    /// <summary>Checks a column's comment.</summary>
-    /// <param name="label">The column, as messages name it, such as <c>Column 'code' of reference.items</c>.</param>
+    /// <summary>
+    /// Checks the comment of a column, or of a table, which keeps to the same rules and is held
+    /// to the same length.
+    /// </summary>
+    /// <param name="label">
+    /// The column or the table, as messages name it, such as <c>Column 'code' of reference.items</c>
+    /// or <c>Table reference.items</c>.
+    /// </param>
     /// <param name="comment">The comment, or null for none.</param>
     /// <remarks>
     /// A comment that says nothing is left out rather than kept: not every engine can tell an

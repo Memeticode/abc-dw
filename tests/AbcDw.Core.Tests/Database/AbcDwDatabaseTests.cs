@@ -106,6 +106,7 @@ public sealed class AbcDwDatabaseTests
                 "ontology.state",
                 "reference_registry.reference_change",
                 "reference_registry.reference_change_column",
+                "reference_registry.reference_change_description",
                 "reference_registry.reference_check",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
@@ -198,6 +199,10 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation", "created_by"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation", "removed_by"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("validation_check", "checked_by"));
+
+        // An entry of a reference's definition keeps its description whole.
+        Assert.Equal(ReferenceData.MaxIdLength, MaxLength("reference_change_description", "reference_id"));
+        Assert.Equal(DescriptionRules.MaxLength, MaxLength("reference_change_description", "description"));
     }
 
     // A validation is as long as its author makes it, and so is what the database says of one that could not be checked.

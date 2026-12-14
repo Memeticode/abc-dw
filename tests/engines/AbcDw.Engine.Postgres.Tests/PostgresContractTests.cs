@@ -9,6 +9,8 @@ public sealed class PostgresSchemaTests(PostgresFixture postgres) : SchemaContra
 
 public sealed class PostgresTableTests(PostgresFixture postgres) : TableContractTests(postgres);
 
+public sealed class PostgresTableCommentTests(PostgresFixture postgres) : TableCommentContractTests(postgres);
+
 public sealed class PostgresIndexTests(PostgresFixture postgres) : IndexContractTests(postgres);
 
 public sealed class PostgresIndexCommandTests(PostgresFixture postgres) : IndexCommandContractTests(postgres);
@@ -66,6 +68,8 @@ public sealed class PostgresReferenceIndexTests(PostgresFixture postgres) : Refe
 public sealed class PostgresReferenceForeignKeyTests(PostgresFixture postgres) : ReferenceForeignKeyContractTests(postgres);
 
 public sealed class PostgresReferenceCheckTests(PostgresFixture postgres) : ReferenceCheckContractTests(postgres);
+
+public sealed class PostgresReferenceDescriptionTests(PostgresFixture postgres) : ReferenceDescriptionContractTests(postgres);
 
 public sealed class PostgresReferenceDataImportTests(PostgresFixture postgres) : ReferenceDataImportContractTests(postgres);
 

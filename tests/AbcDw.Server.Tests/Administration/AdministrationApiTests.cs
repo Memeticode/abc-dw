@@ -31,7 +31,8 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         ["validation", "validation_change", "validation_result", "validation_check"];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of reference definitions.</summary>
-    private static readonly string[] ReferenceTables = ["reference_change", "reference_change_column", "reference_check"];
+    private static readonly string[] ReferenceTables =
+        ["reference_change", "reference_change_column", "reference_change_description", "reference_check"];
 
     /// <summary>The tables of its own that AbcDw keeps the ontology in.</summary>
     private static readonly string[] OntologyTables =

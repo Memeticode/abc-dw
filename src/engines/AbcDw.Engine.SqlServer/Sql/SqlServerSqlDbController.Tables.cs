@@ -48,20 +48,67 @@ public sealed partial class SqlServerSqlDbController
         // Every name is written as text, which the procedures take without brackets. Quoting
         // the column all the same checks that its name is safe, as for any other statement.
         _ = Quote(column);
+        return CommentSql(
+            table,
+            $", @level2type = N'COLUMN', @level2name = {TextLiteral(column.Name)}",
+            $"COLUMNPROPERTY(OBJECT_ID({TextLiteral(Quote(table))}), {TextLiteral(column.Name)}, 'ColumnId')",
+            comment);
+    }
 
+    // A table's comment is the same extended property, of the table itself, which is a column
+    // of number 0.
+    protected override string TableCommentSql(SqlObjectName table, string? comment) =>
+        CommentSql(table, "", "0", comment);
+
+    /// <summary>The statement that sets or takes away the comment of a table, or of one of its columns.</summary>
+    /// <param name="table">The table.</param>
+    /// <param name="columnLevel">The level that names the column, after those of the schema and the table, or nothing for the table itself.</param>
+    /// <param name="columnId">What finds the number of the column, or 0 for the table itself.</param>
+    /// <param name="comment">The comment, or null to take it away.</param>
+    private string CommentSql(SqlObjectName table, string columnLevel, string columnId, string? comment)
+    {
         var levels =
             $"@level0type = N'SCHEMA', @level0name = {TextLiteral(table.Schema)}, " +
-            $"@level1type = N'TABLE', @level1name = {TextLiteral(table.Name)}, " +
-            $"@level2type = N'COLUMN', @level2name = {TextLiteral(column.Name)}";
+            $"@level1type = N'TABLE', @level1name = {TextLiteral(table.Name)}{columnLevel}";
         var exists =
             $"IF EXISTS (SELECT 1 FROM sys.extended_properties WITH (NOLOCK) WHERE class = 1 AND name = N'{CommentProperty}' " +
             $"AND major_id = OBJECT_ID({TextLiteral(Quote(table))}) " +
-            $"AND minor_id = COLUMNPROPERTY(OBJECT_ID({TextLiteral(Quote(table))}), {TextLiteral(column.Name)}, 'ColumnId'))";
+            $"AND minor_id = {columnId})";
         return comment is null
             ? $"{exists}\n    EXEC sys.sp_dropextendedproperty @name = N'{CommentProperty}', {levels};"
             : $"{exists}\n    EXEC sys.sp_updateextendedproperty @name = N'{CommentProperty}', @value = {TextLiteral(comment)}, {levels};\n" +
               $"ELSE\n    EXEC sys.sp_addextendedproperty @name = N'{CommentProperty}', @value = {TextLiteral(comment)}, {levels};";
     }
+
+    // One table is found by its name, as its columns are, so that reading it inside a batch
+    // passes over the tables other batches are making, as the extended properties are read
+    // without waiting. Every table of a schema is read outside batches, to list them.
+    protected override Task<List<(string Table, string Comment)>> GetTableCommentsAsync(
+        string schema, string? table, CancellationToken cancellationToken) =>
+        table is not null
+            ? ReadAsync(
+                $"""
+                SELECT @name, CAST(ep.value AS nvarchar(4000))
+                FROM sys.extended_properties ep WITH (NOLOCK)
+                WHERE ep.class = 1 AND ep.minor_id = 0 AND ep.name = N'{CommentProperty}'
+                  AND ep.major_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name), N'U')
+                """,
+                reader => (reader.GetString(0), reader.IsDBNull(1) ? "" : reader.GetString(1)),
+                cancellationToken,
+                ("schema", schema),
+                ("name", table))
+            : ReadAsync(
+                $"""
+                SELECT t.name, CAST(ep.value AS nvarchar(4000))
+                FROM sys.tables t
+                JOIN sys.schemas s ON s.schema_id = t.schema_id
+                JOIN sys.extended_properties ep WITH (NOLOCK)
+                  ON ep.class = 1 AND ep.major_id = t.object_id AND ep.minor_id = 0 AND ep.name = N'{CommentProperty}'
+                WHERE s.name = @schema AND t.is_ms_shipped = 0
+                """,
+                reader => (reader.GetString(0), reader.IsDBNull(1) ? "" : reader.GetString(1)),
+                cancellationToken,
+                ("schema", schema));
 
     // SQL Server alters one column in a statement and is told the column's whole type each
     // time, also when only whether it allows null changes. A column whose kind and size stay

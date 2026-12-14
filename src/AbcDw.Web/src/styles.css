@@ -974,6 +974,31 @@ button.tree-toggle:hover {
   font-size: 13px;
 }
 
+/* What a reference holds and what it is for, under its name, with the pencil that changes it. */
+.reference-description {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.detail-header .reference-description p {
+  max-width: 78ch;
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reference-description .icon-button {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.link-button.add-description {
+  margin-top: 6px;
+}
+
 /* The name of an item with its state beside it. */
 .detail-title {
   display: flex;
@@ -2094,6 +2119,16 @@ textarea:disabled {
 .values .old {
   color: var(--muted);
   text-decoration: line-through;
+}
+
+/* A description among other values, such as a reference's in the history of its definition or a
+   transformation's on its Definition tab: text of several lines, as it was written. */
+.description-values dd {
+  white-space: pre-wrap;
+}
+
+.values dd.was {
+  color: var(--muted);
 }
 
 .badge {

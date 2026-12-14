@@ -199,7 +199,7 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
                 "validation", "validation_change", "validation_result", "validation_check",
                 "object", "population", "population_parent", "relation", "rule", "rule_reference", "domain",
                 "object_domain", "object_tag", "object_revision", "state",
-                "reference_change", "reference_change_column", "reference_check",
+                "reference_change", "reference_change_column", "reference_change_description", "reference_check",
             ],
             Names(before.MissingTables));
         Assert.True(after.IsSetUp);
@@ -216,6 +216,15 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
         Assert.Equal("fk_dataset_column_comment_dataset_column", toColumn.Name);
         Assert.Equal("dataset_column", toColumn.ReferencedTable.Name);
         Assert.Equal(["source_id", "dataset_id", "name"], toColumn.ReferencedColumns.Select(column => column.Name));
+
+        // A reference's description is kept for an entry of its definition.
+        var descriptions = await empty.QueryAsync(
+            new GetTableQuery(new("reference_registry", "reference_change_description")));
+        Assert.Equal(["reference_id", "sequence"], descriptions!.KeyColumns.Select(key => key.Name));
+        var toEntry = Assert.Single(descriptions.ForeignKeys);
+        Assert.Equal("fk_reference_change_description_reference_change", toEntry.Name);
+        Assert.Equal("reference_change", toEntry.ReferencedTable.Name);
+        Assert.Equal(["reference_id", "sequence"], toEntry.ReferencedColumns.Select(column => column.Name));
     }
 
     [Fact]

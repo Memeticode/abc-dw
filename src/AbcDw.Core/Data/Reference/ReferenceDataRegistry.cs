@@ -4,9 +4,9 @@ namespace AbcDw;
 
 /// <summary>
 /// The tables that record what was done to the definitions of the references, in the
-/// <see cref="Schema"/> schema: an entry for each change, and the columns the reference had
-/// after it, and the condition of each check a reference was given. And how a row of each is
-/// written and read.
+/// <see cref="Schema"/> schema: an entry for each change, and the columns and the description
+/// the reference had after it, and the condition of each check a reference was given. And how
+/// a row of each is written and read.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -24,6 +24,7 @@ internal static class ReferenceDataRegistry
 
     public static readonly SqlObjectName Changes = new(Schema, "reference_change");
     public static readonly SqlObjectName ChangeColumns = new(Schema, "reference_change_column");
+    public static readonly SqlObjectName ChangeDescriptions = new(Schema, "reference_change_description");
     public static readonly SqlObjectName Checks = new(Schema, "reference_check");
 
     private static readonly SqlColumnName ReferenceId = new("reference_id");
@@ -50,9 +51,12 @@ internal static class ReferenceDataRegistry
     private static readonly SqlColumnName CheckValues = new("check_values");
     private static readonly SqlColumnName Length = new("length");
     private static readonly SqlColumnName OtherColumn = new("other_column");
+    private static readonly SqlColumnName Description = new("description");
 
     private static readonly SqlColumnName[] ChangeColumnNames =
         [ReferenceId, Sequence, Kind, Detail, ChangedAt, ChangedBy, Comment];
+
+    private static readonly SqlColumnName[] DescriptionColumnNames = [ReferenceId, Sequence, Description];
 
     private static readonly SqlColumnName[] ColumnColumnNames =
     [
@@ -118,6 +122,30 @@ internal static class ReferenceDataRegistry
             ],
         },
 
+        // What the reference was described as after each entry. An entry after which it had
+        // no description has no row here.
+        new SqlTable
+        {
+            Name = ChangeDescriptions,
+            Columns =
+            [
+                Text(ReferenceId, ReferenceData.MaxIdLength),
+                new SqlColumn { Name = Sequence, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Description, DescriptionRules.MaxLength),
+            ],
+            KeyColumns = [ReferenceId, Sequence],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_reference_change_description_reference_change",
+                    Columns = [ReferenceId, Sequence],
+                    ReferencedTable = Changes,
+                    ReferencedColumns = [ReferenceId, Sequence],
+                },
+            ],
+        },
+
         // The condition each check of a reference was given, by the check's name. The check
         // itself is part of the reference's table: this is what it asks, in the form it was
         // asked in, so that it can be told in words and written again for a renamed column.
@@ -146,9 +174,9 @@ internal static class ReferenceDataRegistry
 
     /// <summary>
     /// The commands that add an entry to the record of a reference's definition, with its
-    /// columns. The first fails when the reference has an entry of that sequence already,
-    /// which is what keeps two changes that are made at the same moment from both being
-    /// recorded as the next.
+    /// columns and its description. The first fails when the reference has an entry of that
+    /// sequence already, which is what keeps two changes that are made at the same moment from
+    /// both being recorded as the next.
     /// </summary>
     public static IEnumerable<ISqlCommand> Record(ReferenceDataChange change)
     {
@@ -189,15 +217,22 @@ internal static class ReferenceDataRegistry
         {
             yield return new InsertRowsCommand(ChangeColumns, ColumnColumnNames, chunk);
         }
+
+        if (change.Description is not null)
+        {
+            yield return new InsertRowsCommand(
+                ChangeDescriptions, DescriptionColumnNames, [[change.ReferenceId, change.Sequence, change.Description]]);
+        }
     }
 
     /// <summary>
-    /// The commands that remove the record of a reference's definition, the columns before the
-    /// entries, and the conditions of its checks.
+    /// The commands that remove the record of a reference's definition, the columns and the
+    /// descriptions before the entries, and the conditions of its checks.
     /// </summary>
     public static IEnumerable<ISqlCommand> Delete(string id)
     {
         yield return new DeleteRowsCommand(ChangeColumns) { Filters = OfReference(id) };
+        yield return new DeleteRowsCommand(ChangeDescriptions) { Filters = OfReference(id) };
         yield return new DeleteRowsCommand(Changes) { Filters = OfReference(id) };
         yield return new DeleteRowsCommand(Checks) { Filters = OfReference(id) };
     }
@@ -241,16 +276,24 @@ internal static class ReferenceDataRegistry
     /// <summary>The one column of the change table that tells which entries a reference has, without what they hold.</summary>
     public static SqlColumnName[] SequenceColumns { get; } = [Sequence];
 
-    /// <summary>Which entry of its reference a row of either table belongs to.</summary>
+    /// <summary>Which entry of its reference a row of any of the three tables of entries belongs to.</summary>
     public static int SequenceOf(RegistryRow row) => (int)row[Sequence]!;
 
-    /// <summary>The entry a row of the change table records, with the columns that the rows of the column table give it.</summary>
-    public static ReferenceDataChange ToChange(RegistryRow row, IEnumerable<RegistryRow> columns) => new(
+    /// <summary>The description a row of the description table records.</summary>
+    public static string DescriptionOf(RegistryRow row) => row.Text(Description);
+
+    /// <summary>
+    /// The entry a row of the change table records, with the columns that the rows of the
+    /// column table give it, and the description that a row of the description table gives it,
+    /// or none when it has no such row.
+    /// </summary>
+    public static ReferenceDataChange ToChange(RegistryRow row, IEnumerable<RegistryRow> columns, string? description) => new(
         row.Text(ReferenceId),
         SequenceOf(row),
         Enum.Parse<ReferenceDataChangeKind>(row.Text(Kind)),
         (string?)row[Detail],
         columns.Select(ToColumn).ToArray(),
+        description,
         (DateTimeOffset?)row[ChangedAt],
         (string?)row[ChangedBy],
         (string?)row[Comment]);

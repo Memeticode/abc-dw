@@ -71,6 +71,26 @@ public abstract partial class SqlDbController
     /// <param name="comment">The comment, which follows <see cref="SqlColumnRules"/>, or null.</param>
     protected abstract string ColumnCommentSql(SqlObjectName table, SqlColumnName column, string? comment);
 
+    /// <summary>
+    /// The statement that gives a table a comment, in place of any it has, or that takes its
+    /// comment away when <paramref name="comment"/> is null. Like a column's comment, it is
+    /// touched by no other statement.
+    /// </summary>
+    /// <param name="table">The table.</param>
+    /// <param name="comment">The comment, which follows the rules <see cref="SqlTable.Comment"/> lists, or null.</param>
+    protected abstract string TableCommentSql(SqlObjectName table, string? comment);
+
+    /// <summary>
+    /// The comments of the tables of a schema, or of the one table named, each with the name of
+    /// its table, in any order. A table with no comment is not there; one whose comment says
+    /// nothing may be.
+    /// </summary>
+    /// <param name="schema">The schema.</param>
+    /// <param name="table">The name of the one table to read the comment of, or null for every table of the schema.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    protected abstract Task<List<(string Table, string Comment)>> GetTableCommentsAsync(
+        string schema, string? table, CancellationToken cancellationToken);
+
     /// <summary>The tables of a schema, in any order. Empty when the schema does not exist.</summary>
     protected abstract Task<List<SqlObjectName>> GetTableNamesAsync(string schema, CancellationToken cancellationToken);
 
@@ -95,6 +115,7 @@ public abstract partial class SqlDbController
                 $"Table {Label(table.Name)} is created without checks. They are added to it once it exists.");
         }
 
+        SqlColumnRules.CheckComment($"Table {Label(table.Name)}", table.Comment);
         SqlColumnRules.Check(table);
         SqlIndexRules.Check(table);
         SqlForeignKeyRules.Check(table);
@@ -117,12 +138,16 @@ public abstract partial class SqlDbController
             KeyColumns = table.KeyColumns,
             Indexes = table.Indexes,
             ForeignKeys = table.ForeignKeys,
+            Comment = table.Comment,
         };
         await CheckForeignKeysAsync(sized, referenced, cancellationToken);
         await RunInTransactionAsync(CreateTableStatements(sized), cancellationToken);
     }
 
-    /// <summary>The statements that create a table, then give its columns their comments, then create each of its indexes.</summary>
+    /// <summary>
+    /// The statements that create a table, then give it and its columns their comments, then
+    /// create each of its indexes.
+    /// </summary>
     private List<string> CreateTableStatements(SqlTable table)
     {
         var indexed = SqlColumnRules.IndexedColumns(table);
@@ -139,6 +164,11 @@ public abstract partial class SqlDbController
         parts.AddRange(table.ForeignKeys.Select(ForeignKeySql));
 
         var statements = new List<string> { $"CREATE TABLE {Quote(table.Name)} ({string.Join(", ", parts)})" };
+        if (table.Comment is not null)
+        {
+            statements.Add(TableCommentSql(table.Name, table.Comment));
+        }
+
         statements.AddRange(table.Columns
             .Where(column => column.Comment is not null)
             .Select(column => ColumnCommentSql(table.Name, column.Name, column.Comment)));
@@ -161,6 +191,33 @@ public abstract partial class SqlDbController
             Indexes = await GetIndexesAsync(name, cancellationToken),
             ForeignKeys = await GetForeignKeysAsync(name, cancellationToken),
             Checks = await GetChecksAsync(name, cancellationToken),
+            Comment = (await GetCommentsAsync(name.Schema, name.Name, cancellationToken)).GetValueOrDefault(name.Name),
         };
+    }
+
+    /// <summary>
+    /// The comments of the tables of a schema, or of the one table named, by table name,
+    /// leaving out a comment that says nothing, which another tool could have left.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, string>> GetCommentsAsync(
+        string schema, string? table, CancellationToken cancellationToken) =>
+        (await GetTableCommentsAsync(schema, table, cancellationToken))
+            .Where(comment => !string.IsNullOrWhiteSpace(comment.Comment))
+            .ToDictionary(comment => comment.Table, comment => comment.Comment, StringComparer.Ordinal);
+
+    private async Task SetTableCommentAsync(SetTableCommentCommand command, CancellationToken cancellationToken)
+    {
+        var label = Label(command.Table);
+        SqlColumnRules.CheckComment($"Table {label}", command.Comment);
+
+        // Writing the statement checks the table's name, so a name that is not safe is refused
+        // before the database is asked anything.
+        var statement = TableCommentSql(command.Table, command.Comment);
+        if (!await ObjectExistsAsync(command.Table, SqlObjectKind.Table, cancellationToken))
+        {
+            throw new InvalidOperationException($"Cannot give table {label} a comment because it does not exist.");
+        }
+
+        await RunAsync(statement, cancellationToken);
     }
 }

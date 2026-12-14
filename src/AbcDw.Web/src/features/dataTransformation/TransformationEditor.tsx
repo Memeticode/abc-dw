@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { administrationKeys, getDatabase } from '../../api/administration'
 import { ApiError } from '../../api/client'
 import { relationText } from '../../api/dataSources'
+import { maxDescriptionLength } from '../../api/references'
 import {
   changeTransformation,
   getReadable,
@@ -244,12 +245,18 @@ function Editor({ existing }: { existing: Transformation | null }) {
 
         <div className="field">
           <label htmlFor={`${formId}-description`}>Description</label>
-          <input
+          <textarea
             id={`${formId}-description`}
-            type="text"
+            rows={3}
+            maxLength={maxDescriptionLength}
+            aria-describedby={`${formId}-description-hint`}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
+          <p className="field-hint" id={`${formId}-description-hint`}>
+            What it is for, in a few sentences, with line breaks where you want them. It can be left out, and changed at
+            any time.
+          </p>
         </div>
 
         <div className="field">

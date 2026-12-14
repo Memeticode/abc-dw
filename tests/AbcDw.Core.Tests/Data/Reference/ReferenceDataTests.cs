@@ -15,6 +15,38 @@ public sealed class ReferenceDataTests
         KeyColumns = (keyColumns ?? ["code"]).Select(name => new SqlColumnName(name)).ToArray(),
     };
 
+    [Theory]
+    [InlineData(" \n ", "says nothing. Leave it out instead.")]
+    [InlineData("with a \0 in it", "holds a null character, which cannot be kept.")]
+    public void AReferenceCannotBeCreatedWithADescriptionThatSaysNothingOrCannotBeKept(string description, string said)
+    {
+        var countries = new ReferenceData
+        {
+            Id = "countries",
+            Description = description,
+            Columns = [new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String }],
+            KeyColumns = [new("code")],
+        };
+
+        var refusal = Assert.Throws<ArgumentException>(countries.Check);
+
+        Assert.Equal($"The description of reference 'countries' {said}", refusal.Message);
+    }
+
+    [Fact]
+    public void ADescriptionIsAtMostAsLongAsTheCommentOfATableCanBe()
+    {
+        DescriptionRules.Check("reference 'countries'", null);
+        DescriptionRules.Check("reference 'countries'", new string('x', DescriptionRules.MaxLength));
+
+        var refusal = Assert.Throws<ArgumentException>(
+            () => DescriptionRules.Check("reference 'countries'", new string('x', DescriptionRules.MaxLength + 1)));
+
+        Assert.Equal(2000, DescriptionRules.MaxLength);
+        Assert.Equal(SqlColumnRules.MaxCommentLength, DescriptionRules.MaxLength);
+        Assert.Equal("The description of reference 'countries' has 2001 characters. The most allowed is 2000.", refusal.Message);
+    }
+
     [Fact]
     public void AReferenceThatIsGivenIndexesCannotBeCreated()
     {

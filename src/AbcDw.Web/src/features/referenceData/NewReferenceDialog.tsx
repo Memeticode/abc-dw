@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Fragment, useId, useState, type FormEvent } from 'react'
 import { dataKinds, type DataKind } from '../../api/dataKinds'
-import { createReference, maxColumnCommentLength, queryKeys } from '../../api/references'
+import { createReference, maxColumnCommentLength, maxDescriptionLength, queryKeys } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { PlusIcon, TrashIcon } from '../../components/icons'
@@ -48,11 +48,12 @@ interface NewReferenceDialogProps {
   onCreated: (id: string) => void
 }
 
-/** Asks for the ID, columns, and key of a new reference, and creates it. */
+/** Asks for the ID, description, columns, and key of a new reference, and creates it. */
 export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogProps) {
   const queryClient = useQueryClient()
   const formId = useId()
   const [id, setId] = useState('')
+  const [description, setDescription] = useState('')
   const [nextDraftId, setNextDraftId] = useState(1)
   const [columns, setColumns] = useState<ColumnDraft[]>([
     { ...emptyColumn, draftId: 0, isKey: true, isNullable: false },
@@ -63,6 +64,7 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
     mutationFn: () =>
       createReference({
         id: id.trim(),
+        description: description.trim() === '' ? null : description.trim(),
         columns: columns.map((column) => ({
           name: column.name.trim(),
           dataKind: column.dataKind,
@@ -113,6 +115,25 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
             <p className="field-hint" id={`${formId}-id-hint`}>
               Letters, digits, and single underscores, up to 40 characters. The ID names the table, so it
               cannot be changed later.
+            </p>
+          </div>
+
+          <div className="field">
+            <label htmlFor={`${formId}-description`}>
+              <span>Description</span>
+              <span className="field-kind">Optional</span>
+            </label>
+            <textarea
+              id={`${formId}-description`}
+              rows={2}
+              maxLength={maxDescriptionLength}
+              placeholder="What the reference holds and what it is for."
+              aria-describedby={`${formId}-description-hint`}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+            />
+            <p className="field-hint" id={`${formId}-description-hint`}>
+              It is kept in the database as the comment of the reference's table, and can be changed later.
             </p>
           </div>
 

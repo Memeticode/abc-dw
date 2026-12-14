@@ -67,6 +67,20 @@ public sealed class ReferenceData
     public required IReadOnlyList<SqlColumnName> KeyColumns { get; init; }
 
     /// <summary>
+    /// What the reference holds and what it is for, in a few sentences of plain text, or null
+    /// when it has not been described. It keeps to <see cref="DescriptionRules"/>: at most
+    /// <see cref="DescriptionRules.MaxLength"/> characters, and not empty or only spaces, since a
+    /// description that says nothing is left out.
+    /// </summary>
+    /// <remarks>
+    /// It is kept in the database as the comment of the reference's table, where other tools
+    /// find it too, and every entry of the record of the reference's definition keeps what it
+    /// was from then on. A reference can be created with one, and
+    /// <see cref="ReferenceDataController.SetDescriptionAsync"/> gives one that exists another.
+    /// </remarks>
+    public string? Description { get; init; }
+
+    /// <summary>
     /// The indexes of the reference's table beyond the one that keeps its key, as the
     /// database has them: the ones it was given, in the order they were given in, and then
     /// any that were made by other means, in the order of their names.
@@ -254,14 +268,15 @@ public sealed class ReferenceData
 
     /// <summary>Checks that the reference can be created.</summary>
     /// <exception cref="ArgumentException">
-    /// The ID is not valid, there are no columns, a column is listed twice or has a name kept
-    /// for the audit table, there is no key, a key column is listed twice or is not a column,
-    /// a column breaks a rule of <see cref="SqlColumnRules"/>, or the reference is given
-    /// indexes, foreign keys, or checks.
+    /// The ID is not valid, the description breaks a rule of <see cref="DescriptionRules"/>,
+    /// there are no columns, a column is listed twice or has a name kept for the audit table,
+    /// there is no key, a key column is listed twice or is not a column, a column breaks a rule
+    /// of <see cref="SqlColumnRules"/>, or the reference is given indexes, foreign keys, or checks.
     /// </exception>
     public void Check()
     {
         CheckId(Id);
+        DescriptionRules.Check($"reference '{Id}'", Description);
         var label = $"Reference '{Id}'";
 
         if (Indexes.Count > 0)
@@ -324,3 +339,8 @@ public sealed class ReferenceData
         SqlColumnRules.Check(new SqlTable { Name = Table, Columns = Columns, KeyColumns = KeyColumns });
     }
 }
+
+/// <summary>A reference as it is listed: its ID, and what it was described as.</summary>
+/// <param name="Id">The reference's ID.</param>
+/// <param name="Description">What the reference holds and what it is for, or null when it has not been described.</param>
+public sealed record ReferenceDataSummary(string Id, string? Description);

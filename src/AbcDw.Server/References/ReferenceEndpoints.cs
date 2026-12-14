@@ -9,10 +9,11 @@ namespace AbcDw.Server;
 /// <summary>The endpoints for managing references and their rows.</summary>
 /// <remarks>
 /// <list type="table">
-/// <item><term>GET /references</term><description>Lists the references.</description></item>
-/// <item><term>POST /references</term><description>Creates a reference. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
-/// <item><term>GET /references/{id}</term><description>Reads a reference's columns, key, indexes, foreign keys, and checks.</description></item>
+/// <item><term>GET /references</term><description>Lists the references, each with its description.</description></item>
+/// <item><term>POST /references</term><description>Creates a reference, with a description or none. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
+/// <item><term>GET /references/{id}</term><description>Reads a reference's description, columns, key, indexes, foreign keys, and checks.</description></item>
 /// <item><term>DELETE /references/{id}</term><description>Drops a reference, its history, and the history of its definition. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>PUT /references/{id}/description</term><description>Gives a reference another description, or none. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>POST /references/{id}/columns</term><description>Adds, drops, and changes columns. <c>?preview=true</c> shows what that would do, and what it would cost the history. <c>comment</c> in the body says why.</description></item>
 /// <item><term>POST /references/{id}/indexes</term><description>Gives the reference an index, ordered by the columns given and unique or not. AbcDw names it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>DELETE /references/{id}/indexes/{index}</term><description>Takes an index away, by the name the reference reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
@@ -47,6 +48,7 @@ internal static class ReferenceEndpoints
         references.MapPost("/", CreateAsync);
         references.MapGet("/{id}", GetAsync);
         references.MapDelete("/{id}", DropAsync);
+        references.MapPut("/{id}/description", SetDescriptionAsync);
         references.MapPost("/{id}/columns", AlterAsync);
         references.MapPost("/{id}/indexes", AddIndexAsync);
         references.MapDelete("/{id}/indexes/{index}", DropIndexAsync);
@@ -70,8 +72,8 @@ internal static class ReferenceEndpoints
     private static async Task<IResult> ListAsync(
         HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
-        var ids = await new ReferenceDataController(sql).ListAsync(ApiUser.Context(http), cancellationToken);
-        return Results.Ok(ids.Select(id => new ReferenceSummaryDto(id)));
+        var references = await new ReferenceDataController(sql).ListAsync(ApiUser.Context(http), cancellationToken);
+        return Results.Ok(references.Select(ReferenceSummaryDto.From));
     }
 
     private static async Task<IResult> GetAsync(
@@ -106,6 +108,32 @@ internal static class ReferenceEndpoints
         await references.CreateAsync(reference, context, cancellationToken);
         var created = await references.GetAsync(reference.Id, context, cancellationToken);
         return Results.Created($"{AbcDwApi.BasePath}/references/{reference.Id}", ReferenceDto.From(created!));
+    }
+
+    private static async Task<IResult> SetDescriptionAsync(
+        string id,
+        SetReferenceDescriptionRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var references = new ReferenceDataController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        if (await references.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchReference(id);
+        }
+
+        if (preview == true)
+        {
+            var plan = await references.PlanSetDescriptionAsync(id, request.Description, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await references.SetDescriptionAsync(id, request.Description, context, cancellationToken);
+        var described = await references.GetAsync(id, context, cancellationToken);
+        return Results.Ok(ReferenceDto.From(described!));
     }
 
     private static async Task<IResult> AlterAsync(

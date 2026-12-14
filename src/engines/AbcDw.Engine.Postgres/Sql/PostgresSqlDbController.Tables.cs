@@ -19,11 +19,37 @@ public sealed partial class PostgresSqlDbController
     protected override string RenameColumnSql(SqlObjectName table, SqlColumnName column, SqlColumnName to) =>
         $"ALTER TABLE {Quote(table)} RENAME COLUMN {Quote(column)} TO {Quote(to)}";
 
+    protected override string ColumnCommentSql(SqlObjectName table, SqlColumnName column, string? comment) =>
+        $"COMMENT ON COLUMN {Quote(table)}.{Quote(column)} IS {CommentLiteral(comment)}";
+
+    protected override string TableCommentSql(SqlObjectName table, string? comment) =>
+        $"COMMENT ON TABLE {Quote(table)} IS {CommentLiteral(comment)}";
+
     // Written as an escape string, whose backslashes are doubled, so that it reads the same
     // whatever standard_conforming_strings is set to. A comment of null takes it away.
-    protected override string ColumnCommentSql(SqlObjectName table, SqlColumnName column, string? comment) =>
-        $"COMMENT ON COLUMN {Quote(table)}.{Quote(column)} IS " +
-        (comment is null ? "NULL" : $"E'{comment.Replace("\\", "\\\\").Replace("'", "''")}'");
+    private static string CommentLiteral(string? comment) =>
+        comment is null ? "NULL" : $"E'{comment.Replace("\\", "\\\\").Replace("'", "''")}'";
+
+    // A table's comment is kept as the description of the table itself, which is a column's
+    // description with no column.
+    protected override Task<List<(string Table, string Comment)>> GetTableCommentsAsync(
+        string schema, string? table, CancellationToken cancellationToken)
+    {
+        (string, object)[] parameters = table is null
+            ? [("schema", schema), ("kinds", TableKinds)]
+            : [("schema", schema), ("kinds", TableKinds), ("name", table)];
+        return ReadAsync(
+            $"""
+            SELECT c.relname::text, d.description
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_description d ON d.objoid = c.oid AND d.classoid = 'pg_catalog.pg_class'::regclass AND d.objsubid = 0
+            WHERE n.nspname = @schema AND c.relkind::text = ANY (@kinds){(table is null ? "" : " AND c.relname = @name")}
+            """,
+            reader => (reader.GetString(0), reader.GetString(1)),
+            cancellationToken,
+            parameters);
+    }
 
     // PostgreSQL takes every alteration in one statement, and changes whether a column allows
     // null without being told its type again. It converts the values of a column to each of

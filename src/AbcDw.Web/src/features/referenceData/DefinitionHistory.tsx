@@ -23,6 +23,7 @@ const kindLabels: Record<DefinitionChangeKind, string> = {
   ForeignKeyDropped: 'Foreign key dropped',
   CheckAdded: 'Check added',
   CheckDropped: 'Check dropped',
+  DescriptionChanged: 'Description changed',
 }
 
 const kindClasses: Record<DefinitionChangeKind, string> = {
@@ -35,12 +36,13 @@ const kindClasses: Record<DefinitionChangeKind, string> = {
   ForeignKeyDropped: 'event-deleted',
   CheckAdded: 'event-created',
   CheckDropped: 'event-deleted',
+  DescriptionChanged: 'event-updated',
 }
 
 /**
  * What was done to the definition of a reference, the latest first: its creation, and each
- * time columns were added, dropped, or changed, or an index, a foreign key, or a check came or went,
- * with who did it, when, and why.
+ * time columns were added, dropped, or changed, an index, a foreign key, or a check came or
+ * went, or the reference was described otherwise, with who did it, when, and why.
  */
 export function DefinitionHistory({ reference }: { reference: Reference }) {
   const changes = useQuery({
@@ -70,8 +72,9 @@ export function DefinitionHistory({ reference }: { reference: Reference }) {
 
 /**
  * One time something was done to the definition: what, when, by whom, and why, and then what
- * it did. A change to the columns says what it changed, set against the entry before it. The
- * first entry shows the columns as they were then.
+ * it did. A change to the columns says what it changed, and a change to the description what
+ * it said before and after, set against the entry before it. The first entry shows the
+ * description and the columns as they were then.
  */
 function Entry({ change, before }: { change: DefinitionChange; before: DefinitionChange | null }) {
   return (
@@ -96,7 +99,28 @@ function Entry({ change, before }: { change: DefinitionChange; before: Definitio
       )}
 
       {change.kind === 'Created' || change.kind === 'Existing' || before === null ? (
-        <Columns columns={change.columns} />
+        <>
+          {change.description !== null && (
+            <dl className="values description-values">
+              <div>
+                <dt>Description</dt>
+                <dd>{change.description}</dd>
+              </div>
+            </dl>
+          )}
+          <Columns columns={change.columns} />
+        </>
+      ) : change.kind === 'DescriptionChanged' ? (
+        <dl className="values description-values">
+          <div>
+            <dt>Before</dt>
+            <dd className={before.description === null ? 'null' : 'was'}>{before.description ?? 'none'}</dd>
+          </div>
+          <div>
+            <dt>After</dt>
+            <dd className={change.description === null ? 'null' : undefined}>{change.description ?? 'none'}</dd>
+          </div>
+        </dl>
       ) : change.kind === 'ColumnsChanged' ? (
         <>
           <ul className="changes">

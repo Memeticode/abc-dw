@@ -2,8 +2,9 @@ namespace AbcDw;
 
 /// <summary>
 /// One entry in the record of what was done to the definition of a reference: that it was
-/// created, that columns were added, dropped, or changed, or that an index or a foreign key
-/// was added or dropped, by whom, when, and why, with the columns the reference had from then on.
+/// created, that columns were added, dropped, or changed, that an index, a foreign key, or a
+/// check was added or dropped, or that it was described otherwise, by whom, when, and why,
+/// with the columns and the description the reference had from then on.
 /// </summary>
 /// <param name="ReferenceId">The reference's ID.</param>
 /// <param name="Sequence">
@@ -18,6 +19,9 @@ namespace AbcDw;
 /// Null for every other entry.
 /// </param>
 /// <param name="Columns">The columns of the reference from then on, in table order.</param>
+/// <param name="Description">
+/// What the reference was described as from then on, or null when it had no description.
+/// </param>
 /// <param name="ChangedAt">
 /// When it was done. Null for an entry of <see cref="ReferenceDataChangeKind.Existing"/>,
 /// since when the reference came to be as it was then is not known.
@@ -26,10 +30,11 @@ namespace AbcDw;
 /// <param name="Comment">Why, as whoever did it said. Null when nothing was said.</param>
 /// <remarks>
 /// <para>
-/// Every entry holds all the columns and not only those that changed, so that each can be
-/// read by itself, and what a change did is told by setting its entry against the one before
-/// it. Each column says the name it had in the entry before, so a column that was renamed
-/// is told apart from one that was dropped and another that was added.
+/// Every entry holds all the columns and not only those that changed, and the description
+/// whether it changed or not, so that each can be read by itself, and what a change did is
+/// told by setting its entry against the one before it. Each column says the name it had in
+/// the entry before, so a column that was renamed is told apart from one that was dropped and
+/// another that was added.
 /// </para>
 /// <para>
 /// An entry is never changed. The entries of a reference go when it is dropped.
@@ -41,14 +46,15 @@ public sealed record ReferenceDataChange(
     ReferenceDataChangeKind Kind,
     string? Detail,
     IReadOnlyList<ReferenceDataChangeColumn> Columns,
+    string? Description,
     DateTimeOffset? ChangedAt,
     string? ChangedBy,
     string? Comment)
 {
     /// <summary>
     /// The entry that stands for a reference none were recorded of, because it was created
-    /// before its definition was kept: its columns as they are now, with no time and nobody
-    /// who made it.
+    /// before its definition was kept: its columns and its description as they are now, with
+    /// no time and nobody who made it.
     /// </summary>
     /// <param name="reference">The reference as it is in the database.</param>
     public static ReferenceDataChange Unrecorded(ReferenceData reference)
@@ -60,6 +66,7 @@ public sealed record ReferenceDataChange(
             ReferenceDataChangeKind.Existing,
             null,
             ReferenceDataChangeColumn.AllOf(reference, _ => null),
+            reference.Description,
             null,
             null,
             null);
@@ -203,4 +210,10 @@ public enum ReferenceDataChangeKind
 
     /// <summary>A check was dropped. Its detail is its condition in words, or its SQL for one made by other means.</summary>
     CheckDropped,
+
+    /// <summary>
+    /// The reference was given a description, another one in place of the one it had, or none
+    /// in place of one. The entry's description is the one it has from then on.
+    /// </summary>
+    DescriptionChanged,
 }

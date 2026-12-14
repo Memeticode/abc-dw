@@ -46,7 +46,7 @@ public sealed class AbcDwDatabase
             "The validations: what each one checks, its SQL, and what checking it found."),
         new(ReferenceDataRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "What was done to the definition of each reference, with who did it, when, and why, and the columns " +
-            "it had after each change, and the condition of each check it was given."),
+            "and the description it had after each change, and the condition of each check it was given."),
     ];
 
     /// <summary>

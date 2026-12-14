@@ -78,8 +78,8 @@ public sealed record ColumnDto(
 }
 
 /// <summary>
-/// A reference: its ID, its columns in table order, the columns of its key, its indexes, and
-/// its foreign keys.
+/// A reference: its ID, its columns in table order, the columns of its key, its indexes, its
+/// foreign keys, its checks, and its description.
 /// </summary>
 /// <param name="Id">The reference's ID.</param>
 /// <param name="Columns">Its columns in table order.</param>
@@ -101,6 +101,11 @@ public sealed record ColumnDto(
 /// The checks of its table, in the order they were given to it. Like indexes, they are added
 /// once the reference exists, and a request to create one that lists some is refused.
 /// </param>
+/// <param name="Description">
+/// What the reference holds and what it is for, in plain text, or null when it has not been
+/// described. It is kept as the comment of the reference's table. At most 2,000 characters.
+/// Text that is empty or only spaces counts as none.
+/// </param>
 public sealed record ReferenceDto(
     string Id,
     IReadOnlyList<ColumnDto> Columns,
@@ -108,7 +113,8 @@ public sealed record ReferenceDto(
     IReadOnlyList<ReferenceIndexDto>? Indexes = null,
     IReadOnlyList<ReferenceForeignKeyDto>? ForeignKeys = null,
     string? Comment = null,
-    IReadOnlyList<ReferenceCheckDto>? Checks = null)
+    IReadOnlyList<ReferenceCheckDto>? Checks = null,
+    string? Description = null)
 {
     public static ReferenceDto From(ReferenceData reference) => new(
         reference.Id,
@@ -116,11 +122,13 @@ public sealed record ReferenceDto(
         reference.KeyColumns.Select(column => column.Name).ToArray(),
         reference.Indexes.Select(ReferenceIndexDto.From).ToArray(),
         reference.ForeignKeys.Select(ReferenceForeignKeyDto.From).ToArray(),
-        Checks: reference.Checks.Select(check => ReferenceCheckDto.From(check, reference.Columns)).ToArray());
+        Checks: reference.Checks.Select(check => ReferenceCheckDto.From(check, reference.Columns)).ToArray(),
+        Description: reference.Description);
 
     public ReferenceData ToReference() => new()
     {
         Id = Id,
+        Description = string.IsNullOrWhiteSpace(Description) ? null : Description,
         Columns = (Columns ?? []).Select(column => column.ToColumn()).ToArray(),
         KeyColumns = (KeyColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
         Indexes = (Indexes ?? []).Select(index => index.ToIndex()).ToArray(),
@@ -329,19 +337,21 @@ public sealed record AddReferenceCheckRequest([property: JsonRequired] Reference
 
 /// <summary>
 /// One entry in the history of a reference's definition: what was done, by whom, when, and
-/// why, with the columns the reference had from then on.
+/// why, with the columns and the description the reference had from then on.
 /// </summary>
 /// <param name="Sequence">Which entry of the reference this is: 1 for its first, and one more for each that followed.</param>
 /// <param name="Kind">
 /// What was done: <c>Existing</c> for a reference that was there before its definition was
 /// kept, <c>Created</c>, <c>ColumnsChanged</c>, <c>IndexAdded</c>, <c>IndexDropped</c>,
-/// <c>ForeignKeyAdded</c>, <c>ForeignKeyDropped</c>, <c>CheckAdded</c>, or <c>CheckDropped</c>.
+/// <c>ForeignKeyAdded</c>, <c>ForeignKeyDropped</c>, <c>CheckAdded</c>, <c>CheckDropped</c>,
+/// or <c>DescriptionChanged</c>.
 /// </param>
 /// <param name="Detail">
 /// Which index, foreign key, or check was added or dropped, in words: an index or a foreign
 /// key told by its columns, and a check by what it asks. Null for the other kinds.
 /// </param>
 /// <param name="Columns">The columns of the reference from then on, in table order.</param>
+/// <param name="Description">What the reference was described as from then on, or null when it had no description.</param>
 /// <param name="ChangedAt">When it was done. Null for <c>Existing</c>, which was not done at a known time.</param>
 /// <param name="ChangedBy">Who did it, when that was known.</param>
 /// <param name="Comment">Why, when whoever did it said so.</param>
@@ -350,6 +360,7 @@ public sealed record ReferenceDefinitionChangeDto(
     string Kind,
     string? Detail,
     IReadOnlyList<ReferenceDefinitionColumnDto> Columns,
+    string? Description,
     DateTimeOffset? ChangedAt,
     string? ChangedBy,
     string? Comment)
@@ -362,6 +373,7 @@ public sealed record ReferenceDefinitionChangeDto(
             .Select(column => new ReferenceDefinitionColumnDto(
                 ColumnDto.From(column.Column), column.PreviousName?.Name, column.KeyPosition))
             .ToArray(),
+        change.Description,
         change.ChangedAt,
         change.ChangedBy,
         change.Comment);
@@ -377,7 +389,20 @@ public sealed record ReferenceDefinitionChangeDto(
 public sealed record ReferenceDefinitionColumnDto(ColumnDto Column, string? PreviousName, int? KeyPosition);
 
 /// <summary>One entry in the list of references.</summary>
-public sealed record ReferenceSummaryDto(string Id);
+/// <param name="Id">The reference's ID.</param>
+/// <param name="Description">What the reference holds and what it is for, or null when it has not been described.</param>
+public sealed record ReferenceSummaryDto(string Id, string? Description)
+{
+    public static ReferenceSummaryDto From(ReferenceDataSummary reference) => new(reference.Id, reference.Description);
+}
+
+/// <summary>The request to give a reference another description, or to take its description away.</summary>
+/// <param name="Description">
+/// The description, in plain text, or null to take it away. Text that is empty or only spaces
+/// counts as none. At most 2,000 characters.
+/// </param>
+/// <param name="Comment">Why it is described so. Recorded in the history of the reference's definition.</param>
+public sealed record SetReferenceDescriptionRequest(string? Description, string? Comment = null);
 
 /// <summary>Columns to add to a reference, columns to drop from it, and columns to change.</summary>
 /// <param name="Add">Columns to add, after the existing ones.</param>

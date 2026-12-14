@@ -9,6 +9,8 @@ public sealed class SqlServerSchemaTests(SqlServerFixture sqlServer) : SchemaCon
 
 public sealed class SqlServerTableTests(SqlServerFixture sqlServer) : TableContractTests(sqlServer);
 
+public sealed class SqlServerTableCommentTests(SqlServerFixture sqlServer) : TableCommentContractTests(sqlServer);
+
 public sealed class SqlServerIndexTests(SqlServerFixture sqlServer) : IndexContractTests(sqlServer);
 
 public sealed class SqlServerIndexCommandTests(SqlServerFixture sqlServer) : IndexCommandContractTests(sqlServer);
@@ -66,6 +68,8 @@ public sealed class SqlServerReferenceIndexTests(SqlServerFixture sqlServer) : R
 public sealed class SqlServerReferenceForeignKeyTests(SqlServerFixture sqlServer) : ReferenceForeignKeyContractTests(sqlServer);
 
 public sealed class SqlServerReferenceCheckTests(SqlServerFixture sqlServer) : ReferenceCheckContractTests(sqlServer);
+
+public sealed class SqlServerReferenceDescriptionTests(SqlServerFixture sqlServer) : ReferenceDescriptionContractTests(sqlServer);
 
 public sealed class SqlServerReferenceDataImportTests(SqlServerFixture sqlServer) : ReferenceDataImportContractTests(sqlServer);
 

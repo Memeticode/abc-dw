@@ -11,6 +11,9 @@ public static class SqlCommandDescriptions
         CreateTableCommand c =>
             $"Create table {Name(c.Table.Name)} with columns {Columns(c.Table.Columns)}{Extras(c.Table)}",
         AlterTableCommand c => $"Alter table {Name(c.Table)}: {Changes(c)}",
+        SetTableCommentCommand { Comment: { } comment } c =>
+            $"Give table {Name(c.Table)} the comment \"{Shortened(comment)}\"",
+        SetTableCommentCommand c => $"Take the comment of table {Name(c.Table)} away",
         // An index is told by what it is ordered by. Its name is for the database: where an
         // index is named by AbcDw, nobody who reads this has seen the name.
         CreateIndexCommand c =>
@@ -95,7 +98,10 @@ public static class SqlCommandDescriptions
     private static string Columns(IEnumerable<SqlColumn> columns) =>
         string.Join(", ", columns.Select(column => column.Name.Name));
 
-    /// <summary>The indexes and foreign keys of a table, or nothing when it has neither.</summary>
+    /// <summary>
+    /// The indexes and foreign keys of a table, and its comment cut short when it is long, or
+    /// nothing when it has none of them.
+    /// </summary>
     private static string Extras(SqlTable table)
     {
         var indexes = table.Indexes.Count > 0
@@ -104,7 +110,8 @@ public static class SqlCommandDescriptions
         var foreignKeys = table.ForeignKeys.Count > 0
             ? $" and foreign keys {string.Join(", ", table.ForeignKeys.Select(foreignKey => foreignKey.Name))}"
             : "";
-        return indexes + foreignKeys;
+        var comment = table.Comment is { } text ? $", with the comment \"{Shortened(text)}\"" : "";
+        return indexes + foreignKeys + comment;
     }
 
     /// <summary>

@@ -101,14 +101,12 @@ function Loaded({ transformation }: { transformation: Transformation }) {
             <ValidationStatusBadge summary={validations} />
           </div>
           <p className="muted">
-            {transformation.name && <>{transformation.name} · </>}
             published in <span className="mono">{relationText(transformation.table)}</span> · revision{' '}
             {transformation.revision} ·{' '}
             {publication === null
               ? 'never published, so its table is empty'
               : `${publication.rowCount.toLocaleString()} ${publication.rowCount === 1 ? 'row' : 'rows'} published ${when(publication.publishedAt)}`}
           </p>
-          {transformation.description && <p className="muted">{transformation.description}</p>}
         </div>
         <div className="detail-actions">
           <Link className="button" to={`${pathOf(id)}/change`}>
@@ -180,6 +178,20 @@ function Loaded({ transformation }: { transformation: Transformation }) {
               </p>
             </div>
           )}
+
+          {/* What people call it and what it is for, which a change can set without making a new revision. */}
+          <div className="panel facts">
+            <dl className="values description-values">
+              <div>
+                <dt>Name</dt>
+                <dd>{transformation.name ?? <span className="muted">None</span>}</dd>
+              </div>
+              <div>
+                <dt>Description</dt>
+                <dd>{transformation.description ?? <span className="muted">None</span>}</dd>
+              </div>
+            </dl>
+          </div>
 
           <h3>SQL</h3>
           <pre className="sql-text">{transformation.sql}</pre>

@@ -43,6 +43,21 @@ public sealed class SourceDataset
     /// </summary>
     public required IReadOnlyList<SqlColumn> Columns { get; init; }
 
+    /// <summary>
+    /// What the dataset holds and what it is for, in a few sentences of plain text, or null when
+    /// it has not been described. It keeps to <see cref="DescriptionRules"/>.
+    /// </summary>
+    /// <remarks>
+    /// It is the users' own, and is kept in the registry, with every revision of it, as a
+    /// <see cref="DataSourceDescriptionRevision"/> each. The comment the database that supplies
+    /// the rows may keep with the backing relation is the source's: it is read there, as
+    /// <see cref="DataSourceController.GetRelationCommentAsync"/> reads it, and never written.
+    /// A dataset can be registered with a description, and
+    /// <see cref="DataSourceController.SetDatasetDescriptionAsync"/> gives one that is
+    /// registered another.
+    /// </remarks>
+    public string? Description { get; init; }
+
     /// <summary>The view that transformations read: the dataset's ID in the schema of its data source.</summary>
     public SqlObjectName Relation => RelationOf(SourceId, Id);
 
@@ -63,13 +78,15 @@ public sealed class SourceDataset
 
     /// <summary>Checks that the dataset can be registered.</summary>
     /// <exception cref="ArgumentException">
-    /// An ID is not valid, there are no columns, or two columns have the same name. Names that
-    /// differ only in their capitals count as the same, because not every engine tells them apart.
+    /// An ID is not valid, the description breaks a rule of <see cref="DescriptionRules"/>,
+    /// there are no columns, or two columns have the same name. Names that differ only in
+    /// their capitals count as the same, because not every engine tells them apart.
     /// </exception>
     public void Check()
     {
         DataSource.CheckId(SourceId);
         CheckId(Id);
+        DescriptionRules.Check($"dataset '{Id}' of data source '{SourceId}'", Description);
         var label = $"Dataset '{Id}' of data source '{SourceId}'";
 
         if (Columns.Count == 0)
@@ -92,4 +109,5 @@ public sealed class SourceDataset
 /// <param name="SourceId">The ID of the data source the dataset belongs to.</param>
 /// <param name="Id">The dataset's ID.</param>
 /// <param name="BackingRelation">The relation that supplies the rows.</param>
-public sealed record SourceDatasetName(string SourceId, string Id, SqlObjectName BackingRelation);
+/// <param name="Description">What it holds and what it is for, or null when it has not been described.</param>
+public sealed record SourceDatasetName(string SourceId, string Id, SqlObjectName BackingRelation, string? Description = null);
