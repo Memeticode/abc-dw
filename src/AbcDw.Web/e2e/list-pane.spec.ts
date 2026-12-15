@@ -194,11 +194,11 @@ test('a list that was collapsed is collapsed on the next visit, and in the other
   await expect(page.getByRole('heading', { level: 1, name: 'Reference Data' })).toBeVisible()
   await expect(list(page)).toBeHidden()
 
-  await page.getByRole('navigation', { name: 'Features' }).getByRole('link', { name: 'Ontology' }).click()
-  const ontology = page.getByRole('complementary', { name: 'Ontology' })
-  await expect(page.getByRole('heading', { level: 1, name: 'Ontology' })).toBeVisible()
-  await expect(ontology).toBeHidden()
+  await page.getByRole('navigation', { name: 'Features' }).getByRole('link', { name: 'Data Transformation' }).click()
+  const transformations = page.getByRole('complementary', { name: 'Data transformation' })
+  await expect(page.getByRole('heading', { level: 1, name: 'Data Transformation' })).toBeVisible()
+  await expect(transformations).toBeHidden()
 
   await page.getByRole('button', { name: 'Expand the list' }).click()
-  await expect(ontology).toBeVisible()
+  await expect(transformations).toBeVisible()
 })

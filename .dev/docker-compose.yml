@@ -17,13 +17,6 @@
 #
 # What it holds is in seed/source-server. The AbcDw database also gets a schema named landed,
 # with tables to register as datasets, from seed/warehouse/landed.sql.
-#
-# A starter ontology that fits this data is in seed/ontology: customers, products, sales orders
-# with their lines, shipments, and returns, and the accounts, contacts, and activities of a sales
-# team. Nothing here registers it, since an ontology is changed through the application. Once the
-# database is set up and the host runs, register it from the repository root with:
-#
-#   node .dev/seed/ontology/seed.mjs
 name: abcdw-dev
 
 services:

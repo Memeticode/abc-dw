@@ -186,8 +186,8 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
         Assert.True(before.Answers);
         Assert.Equal(
             [
-                "transform", "warehouse", "reference", "validation", "ontology", "mapping", "data_source_registry",
-                "transformation_registry", "validation_registry", "reference_registry",
+                "transform", "warehouse", "reference", "validation", "data_source_registry", "transformation_registry",
+                "validation_registry", "reference_registry",
             ],
             Names(before.MissingSchemas));
         Assert.Equal(
@@ -198,8 +198,6 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
                 "transformation_column", "transformation_dependency",
                 "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
                 "validation", "validation_change", "validation_result", "validation_check",
-                "object", "population", "population_parent", "relation", "rule", "rule_reference", "domain",
-                "object_domain", "object_tag", "object_revision", "state",
                 "reference_change", "reference_change_column", "reference_change_description", "reference_check",
             ],
             Names(before.MissingTables));

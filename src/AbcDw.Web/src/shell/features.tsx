@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { DatabaseIcon, FlowIcon, HierarchyIcon, SlidersIcon, TableIcon } from '../components/icons'
+import { DatabaseIcon, FlowIcon, SlidersIcon, TableIcon } from '../components/icons'
 
 /** A feature of the application: a page of its own, reached from the navigation on the left. */
 export interface Feature {
@@ -15,5 +15,4 @@ export const features: Feature[] = [
   { to: '/reference-data', label: 'Reference Data', icon: <TableIcon /> },
   { to: '/data-sources', label: 'Data Sources', icon: <DatabaseIcon /> },
   { to: '/data-transformation', label: 'Data Transformation', icon: <FlowIcon /> },
-  { to: '/ontology', label: 'Ontology', icon: <HierarchyIcon /> },
 ]

@@ -71,8 +71,7 @@ function Loaded({ reference }: { reference: Reference }) {
         <div>
           <h2 className="mono">{reference.id}</h2>
           <p className="muted">
-            {reference.columns.length} {reference.columns.length === 1 ? 'column' : 'columns'} · keyed on{' '}
-            {reference.keyColumns.join(', ')} · table <span className="mono">reference.{reference.id}</span>
+            table: <span className="mono">reference.{reference.id}</span>
           </p>
         </div>
         <button type="button" className="button danger" onClick={() => setDropping(true)}>

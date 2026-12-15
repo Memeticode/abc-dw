@@ -86,7 +86,8 @@ test('a dataset is described when it is registered and shows the comment the sou
 
   await page.goto('/data-sources/sources/erp/datasets/orders')
   await expect(described(page)).toHaveText('Orders, one row each.')
-  const sourceComment = page.locator('.description-panel .values > div').filter({ hasText: 'Source comment' })
+  const sourceComment = page.locator('.description-panel .source-comment')
+  await expect(sourceComment.locator('dt')).toHaveText('Source comment')
   await expect(sourceComment.locator('dd')).toHaveText('Every order the tills rang up.')
 
   // The form shows the source's comment, which cannot be changed there.

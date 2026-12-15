@@ -9,7 +9,7 @@ namespace AbcDw;
 /// </summary>
 /// <remarks>
 /// The controller knows about SQL objects only. It has no knowledge of transformations,
-/// the ontology, or mappings.
+/// the enterprise model, or mappings.
 /// </remarks>
 public interface ISqlDbController
 {

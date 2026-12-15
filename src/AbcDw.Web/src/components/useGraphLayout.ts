@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { GraphLayout } from './layeredLayout'
 
 /** The graphs whose layout the browser remembers, each by the name its choice is kept under. */
-export type RememberedGraph = 'transformation-graph' | 'ontology-graph'
+export type RememberedGraph = 'transformation-graph'
 
 /** Where the browser keeps which way the graphs of one kind were last laid out. */
 const keyOf = (of: RememberedGraph) => `abcdw.${of}.layout`

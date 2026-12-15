@@ -51,6 +51,7 @@ public sealed class ReferenceApiTests(ApiFixture api) : ApiTests(api)
     [InlineData("""{ "id": "ID", "columns": [{ "name": "code", "dataKind": "String" }], "keyColumns": ["other"] }""", "other")]
     [InlineData("""{ "id": "ID", "columns": [{ "name": "__audit_event", "dataKind": "String" }], "keyColumns": ["__audit_event"] }""", "audit")]
     [InlineData("""{ "id": "has space", "columns": [{ "name": "code", "dataKind": "String" }], "keyColumns": ["code"] }""", "reference ID")]
+    [InlineData("""{ "id": "Ref_Currency", "columns": [{ "name": "code", "dataKind": "String" }], "keyColumns": ["code"] }""", "contain only lower-case ASCII letters")]
     [InlineData("""{ "id": "a__b", "columns": [{ "name": "code", "dataKind": "String" }], "keyColumns": ["code"] }""", "underscores")]
     [InlineData("""{ "columns": [{ "name": "code", "dataKind": "String" }], "keyColumns": ["code"] }""", "reference ID")]
     [InlineData("""{ "id": "ID", "columns": [{ "name": "bad name", "dataKind": "String" }], "keyColumns": ["bad name"] }""", "identifier")]

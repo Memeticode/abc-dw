@@ -184,10 +184,35 @@ public sealed class ReferenceDataTests
     [InlineData("a__b")]
     [InlineData("a_reference_id_that_is_one_character_long")]
     [InlineData("countries\n")]
+    [InlineData("Countries")]
+    [InlineData("ref_Currency_fk")]
+    [InlineData("COUNTRIES")]
     public void InvalidIdIsRejected(string id)
     {
         Assert.Throws<ArgumentException>(() => Countries(id).Check());
         Assert.Throws<ArgumentException>(() => ReferenceData.CheckId(id));
+    }
+
+    [Fact]
+    public void AnIdWithACapitalIsRefusedInWordsThatSayWhatItCanHold()
+    {
+        var refused = Assert.Throws<ArgumentException>(() => ReferenceData.CheckId("ref_Currency"));
+
+        Assert.Equal(
+            "The reference ID 'ref_Currency' must be 1 to 40 characters, start with a lower-case letter or " +
+            "underscore, and contain only lower-case ASCII letters, digits, and underscores.",
+            refused.Message);
+    }
+
+    [Theory]
+    [InlineData("countries")]
+    [InlineData("_countries")]
+    [InlineData("ref_currency_fk")]
+    [InlineData("iso_3166_1")]
+    public void AnIdOfLowerCaseLettersDigitsAndSingleUnderscoresIsAccepted(string id)
+    {
+        ReferenceData.CheckId(id);
+        Countries(id).Check();
     }
 
     [Fact]

@@ -1,12 +1,12 @@
 # AbcDw
 
-AbcDw is a self-hosted data warehouse platform that combines SQL-based data integration and transformation with a business ontology and a semantic mapping layer.
+AbcDw is a self-hosted data warehouse platform that combines SQL-based data integration and transformation with an enterprise model and a semantic mapping layer.
 
 Its goal is to make enterprise data accessible and understandable to engineers, analysts, applications, and AI agents. A consumer should be able to start with a business concept such as **Sales Order**, understand its definition, discover the data that represents it, and determine when that data was refreshed.
 
 AbcDw is designed around relational databases and native SQL rather than a proprietary transformation language. It targets PostgreSQL 17 or later and SQL Server 2025 or later.
 
-> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. Of the data source abstraction, direct registration and federation of PostgreSQL databases are implemented: a table or view of another PostgreSQL server is registered through a connection and read where it is. Of the transformation lifecycle, registering a transformation, changing it, removing it, comparing it with the database, the graph of what the transformations read, and refreshing them in the order they depend on each other, one run at a time, are implemented in the core, on both engines, in the API, and on the Data Transformation page. Of the business ontology, its definitions, registering, changing, and removing them with every revision kept, the graph of what they say of each other, and search are implemented in the core, on both engines, and in the API; its pages are next. SQL Server and file sources, ingestion, semantic mappings, and the semantic query workflow remain roadmap items unless otherwise noted.
+> **Project status:** AbcDw is under active development. This README describes the intended architecture as well as the current implementation. Of the data source abstraction, direct registration and federation of PostgreSQL databases are implemented: a table or view of another PostgreSQL server is registered through a connection and read where it is. Of the transformation lifecycle, registering a transformation, changing it, removing it, comparing it with the database, the graph of what the transformations read, and refreshing them in the order they depend on each other, one run at a time, are implemented in the core, on both engines, in the API, and on the Data Transformation page. The enterprise model is being designed. SQL Server and file sources, ingestion, semantic mappings, and the semantic query workflow remain roadmap items unless otherwise noted.
 
 ## Architecture
 
@@ -15,7 +15,7 @@ A deployment uses one database on the selected engine, managed by an ASP.NET Cor
 | Schema group | Responsibility |
 | --- | --- |
 | Warehouse | Source relations, transformation definitions, published warehouse data, and reference data. |
-| Catalog | Business ontology, semantic mappings, source registration, and planned operational metadata. |
+| Catalog | Enterprise model, semantic mappings, source registration, and planned operational metadata. |
 
 Both groups share one database so that a change touching both is a single transaction: registering a dataset, for example, records it in the catalog and creates its view in the warehouse, and either both happen or neither does. One backup also holds the catalog and the data it describes in the same state, and a SQL user can join the two on either engine. Access can still be granted separately for each group, schema by schema.
 
@@ -30,8 +30,8 @@ flowchart TD
             Reference -.->|Foreign key references| Warehouse
         end
         subgraph Catalog["Catalog schemas"]
-            Ontology["ontology — populations, relations, rules"]
-            Mapping["mapping — semantic bindings"] --> Ontology
+            Model["Enterprise model — planned"]
+            Mapping["Semantic mappings — planned"] --> Model
             Registry["data_source_registry — source registration"]
             Transformations["transformation_registry — transformation registration"]
             Operations["Operational metadata — planned"]
@@ -56,9 +56,7 @@ flowchart TD
 
 ### Catalog schemas
 
-The `ontology` schema holds the business ontology: its populations, relations, and rules, what each says of the others, the knowledge domains and tags they are filed under, every revision of each, and the count of its changes, as described under [Business ontology and semantic mappings](#business-ontology-and-semantic-mappings). Population subset relationships form a directed acyclic graph (DAG), allowing concepts to have multiple parents.
-
-The `mapping` schema is to bind these definitions to warehouse data, using transformation identifiers, member keys, relation endpoint keys, and rule-validation views. It holds no tables yet. The catalog describes what the data means; the warehouse stores the data that represents those meanings.
+The enterprise model and the semantic mappings that bind it to warehouse data are planned, as described under [Enterprise model and semantic mappings](#enterprise-model-and-semantic-mappings), and have no schemas yet. The catalog describes what the data means; the warehouse stores the data that represents those meanings.
 
 The `data_source_registry` schema records the connections, the sources, the database each linked source reads, their datasets, the columns of each dataset, every revision of the comments users gave those columns, and every revision of the descriptions of the sources and the datasets. A connection's password is not recorded there: the database keeps it with the connection's link.
 
@@ -370,157 +368,22 @@ On the Data Transformation page the validations of a transformation are a tab of
 
 Validations of both levels are implemented in the core, on both engines, in the API, and on the Data Transformation page. Validations of datasets and references are planned: a validation is recorded by the kind and the ID of what it checks, so they need no change to the record.
 
-## Business ontology and semantic mappings
+## Enterprise model and semantic mappings
 
 AbcDw separates the business meaning of data from its physical representation.
 
-For example, a **Sales Order** population can be mapped to the `sales_orders` transformation with `order_id` as its member key. A consumer can discover the population's definition and resolve that mapping to the published table `warehouse.sales_orders` without knowing the original ERP system or how its data was acquired.
+The enterprise model is to describe the business: the things it deals in, how they relate, and as much more of what makes it up as it comes to hold. It is to be designed through the API and the pages, and the semantic mappings that bind it to transformations and tables are to hang off it. It is being designed, and nothing of it is built yet.
+
+For example, the **Sales Order** of the enterprise model can be mapped to the `sales_orders` transformation with `order_id` as its key. A consumer can discover what a sales order is and resolve that mapping to the published table `warehouse.sales_orders` without knowing the original ERP system or how its data was acquired.
 
 This is intended to support both human and machine consumers. An AI agent, for example, should be able to discover business concepts, inspect their mappings, determine freshness, and query authorized warehouse data without inventing relationships from physical table names alone.
-
-The ontology is implemented in the core, on both engines, in the API, and in the UI: its definitions, the tables that hold them, registering, changing, and removing them with a record of every revision, the graph of what they say of each other, and search, and the pages where all of that is written, read, and drawn. Mappings to warehouse data are the next piece. The ontology says what the business talks about and stands by itself: nothing in it names a table, and a definition is of use before any data represents it.
-
-### The three kinds of object
-
-| Object | What it is |
-| --- | --- |
-| Population | A collection of things, such as parties, customers, sales orders, or products. |
-| Relation | How the members of one population relate to the members of another, in one direction: a customer places a sales order. |
-| Rule | A statement, in the words of the business, that holds for the members of a population or for what a relation relates. |
-
-There is no other kind. What is called an entity, a class, or an entity type elsewhere is a population here. Every object has an ID, a name, documentation written in Markdown, the knowledge domains it is filed under, tags, and a record of every revision.
-
-For example:
-
-```text
-party                            population
-customer                         population, a subset of party, exact
-sales-order                      population
-customer--places--sales-order    relation, from customer to sales-order
-sales-order-requires-customer    rule about customer--places--sales-order
-                                 "Every sales order must be associated with a customer."
-```
-
-### IDs
-
-An ID of the ontology is no SQL name. A population and a rule have a plain ID: lower-case words of ASCII letters and digits, joined by single hyphens and starting with a letter, such as `sales-order`. The ID of a relation is the ID of its source, what it says of the source, and the ID of its target, joined by two hyphens: `customer--places--sales-order`. So an ID tells by itself whether it is one of a relation, and what a relation runs between is said by its ID and nowhere else.
-
-An ID names one object, whatever its kind: `customer` cannot be a population and a rule. It is set when the object is registered and is never changed. Nothing is put right on the way: `Sales_Order` is refused. A plain ID has at most 72 characters, which is as long as it can be for two IDs of relations, of 220 characters each, to be the key of one row on every engine.
-
-### Populations
-
-A population has two names. Its name is its own, in the plural, as the collection it is: **Sales Orders**. Its singular name says what one of its members is called: **Sales Order**. Both are written, and neither is worked out from the other: **People** are each a **Person**, and the two may be the same word, as they are for **Aircraft**. A population is listed and drawn by its name, and where one member is spoken of, as in the name of a relation, by its singular name: Customer places Sales Order.
-
-A population can be a subset of others, and of several at once: an employee who buys is an employee and a customer. Populations can overlap, and nothing makes them exclude each other. Only what a population is a direct subset of is written. What it is a subset of through others is worked out. No population can be a subset of itself through others: a definition that would close such a circle is refused, and the circle is named.
-
-A population says how its parents and its rules bear on its members, in one of two ways:
-
-| Membership | What it says |
-| --- | --- |
-| Constrained | Every member is a member of each parent and meets each rule of the population. There is more to being a member than is written. |
-| Exact | The members are exactly the things that are members of each parent and meet each rule of the population. |
-
-Both are declarations: nobody works out who the members are from them. A population is exact only as far as its parents are, so under a constrained parent it is told apart within that parent and no further. An exact population with no parent and no rule has nothing to be exact about, and one with one parent and no rule is its parent under another name. Both are saved, since a rule can only be registered once its population is, and the graph notes them, as it notes a parent that follows from another parent. Parents and rules are joined by "and" alone: that every party is a person or an organization, or that two populations share no member, is said in a rule.
-
-### Relations
-
-A relation runs from one population to another, or to the same one, as when an employee manages employees. Both have to be there. Relations may run in circles: only the subsets may not. What a relation runs between is its ID, so it cannot be changed, and a relation between other populations is another relation. Nothing is worked out from a relation: not the one that runs back, and not how many members relate to how many.
-
-### Rules
-
-A rule is an object of its own, with its statement, its documentation, and its history. It is about one thing, a population or a relation, and that is the one place where it is said which rules something has: a population lists none. What a rule is about tells which kind of rule it is, a membership rule when it is about a population and a relation constraint when it is about a relation, and it cannot be changed afterwards. A rule can refer to other objects of any kind, also to other rules, which makes neither depend on the other. A rule is words: nothing runs it, and which data breaks it is for a later piece to say.
-
-### Knowledge domains and tags
-
-A knowledge domain is a subject the objects are filed under, such as sales, accounting, or procurement. It is not a part of the organization: a department is something the business talks about, and so a population. A domain has an ID, a name, and a description. It has to be there before an object is filed under it, and cannot be removed while one is. A tag is a word of its own, such as `master-data`, that is there while an object has it. An object can have several of each, or none. Neither says anything of what the objects mean, and the graph does not read them.
-
-### Registering, changing, and removing
-
-The ontology is kept in the database, and that is the one place where a definition is changed. A change is checked first: that the definition is written as its kind asks, that what it names is there and of the right kind, and that no circle of subsets comes of it. It is then made as one unit, and can be previewed like every other change.
-
-An object is removed only when no other definition names it: a population when nothing is a subset of it, no relation runs from or to it, and no rule is about it or refers to it. What stands in the way is named, and nothing is removed along with something else. An object that is removed keeps its record and its ID. No other object can take the ID, and registering it again, as the kind of object it was, brings the same object back with its history going on.
-
-A change can say which revision of the object it was made from. It is then refused when someone else changed the object since, so that nothing is undone unseen.
-
-The changes to the ontology are counted, and every change moves the count on from what it was when the change was checked. So of two changes that were checked against the same state only one is made, which is what keeps two people from making two populations subsets of each other at the same moment. What takes several reads, such as the graph, is read again when a change was made in between, so it never holds half of a change.
-
-### Revisions
-
-What is done to an object is kept, an entry for each time: that it was registered, each change, that it was removed, and that it was registered again, with who did it, when, and why when that was said. Every entry holds the whole definition as it was from then on, so what a change did is read by setting its entry against the one before it. The number of an object's latest entry is the revision the object is at. A change to the knowledge domains or the tags is an entry like any other, and a definition that is saved as it already is makes none. A rule that is added to a population is an entry of the rule, and the revision of the population stays where it was. What was done to the rules about an object is read from the entries of those rules, also of the ones that were removed since: of a rule that came back about something else, the entries up to its removal.
-
-An entry holds its definition as a document: JSON text with its properties always in the same order, written the same way on every machine, so that two definitions that say the same are the same text. An old entry names other objects by their IDs, and an ID is never given to another object, so what it says can still be followed after what it names was changed or removed. The same document is the form in which definitions can later be handed out and taken in again. The database stays the one place where they are changed.
-
-### The graph
-
-What the definitions say of each other is read as a graph, with an edge for each thing that is said, of one of four kinds:
-
-| Edge | Meaning |
-| --- | --- |
-| Subset | A population is a subset of another. |
-| Relation | A relation runs from one population to another, or to the same one. |
-| Rule subject | A rule is about a population or a relation. |
-| Rule reference | A rule refers to another object. |
-
-The graph tells what a population is a subset of, directly or all the way up, and what is a subset of it, which relations run from and to it, which rules are about an object and which refer to it, what stands in the way of removing an object, and what a change to an object reaches, which is everything whose meaning rests on it. It is a graph of its own and not the one of the transformations, which has one kind of edge and no circle anywhere. The two share how steps are followed from one thing to the next, and nothing else.
-
-### Search
-
-Objects are found by words: in their IDs, their names, the singular names of populations, the statements of rules, their tags, the knowledge domains they are filed under, and their documentation. A word is found where a text holds it, whatever its capitals and also in the middle of another word, and an object is found when it says every word somewhere. Nothing is guessed: no word is taken for one that sounds or means alike.
-
-What is found comes in the order of how plainly it says the words: the object whose ID is what was asked for first, then the ones with the words in their ID, in their name, in their singular name, in their statement, in a tag, in a knowledge domain, and last the ones that say them only in their documentation. An object is placed by the word it says least plainly. A find in a statement or in documentation shows the text around the word. A search can be narrowed to a kind of object, a knowledge domain, and a tag, and without words it lists what is left. The words are compared by AbcDw and not by the database, so both engines find the same objects in the same order.
-
-### The pages
-
-The Ontology page has the populations, the relations, and the rules in three lists, each with a way to define a new one, and under them the way to the knowledge domains and to the graph. A field above the lists searches all of it as the API does, and a find that the ID does not show says where the words were found: the name, the singular name, or the text around them in a statement or the documentation. Two choices narrow the lists to a knowledge domain and to a tag, and a box brings back what was removed.
-
-The page of an object shows what its definition says and, worked out from the other definitions, what they say of it: the rules about it with their statements, the relations from and to a population, its subsets and what it is a subset of through its parents, and the rules that refer to it. What is worth a second look, such as an exact population with nothing to be exact about, stands above that. Documentation is written in Markdown, in a box that tells its parts apart, and shown as a page: headings, lists, tables, links, and emphasis. HTML in it is shown as it was typed.
-
-An object is defined and changed in a form. The ID of a population follows its singular name until one is typed, and the ID of a rule or a knowledge domain its name, and one that is not written as an ID is refused with an offer of one that is. A relation is defined by choosing the two populations and typing what it says of the first, and its ID follows, and its name, in what one member of each population is called. Other objects are chosen by typing part of an ID or a name. Nothing is registered until its steps were shown and confirmed, with what is worth a second look. The form for a change says what the change reaches, sends the revision it was opened on, so that a change made by someone else meanwhile is not undone unseen, and says when there is nothing to change. Removing first shows what names the object, each with the way to it, and offers the removal only when nothing does. An object that was removed keeps its page, from which it is registered again.
-
-The History of an object lists its entries, the latest first. A change shows what it changed: a name as what it was and what it is, a list as what stayed, came, and went, and a statement or documentation set against the text before, word by word. Every entry can also be read as its document. The rules of a population or a relation are objects of their own, so its own entries say nothing of them: what was done to the rules about it stands among its entries, in the order it all happened in, also for the rules that were removed since.
-
-The graph draws a box for each population and each rule, a small box on its line for each relation, and a line for each thing a definition says: a subset to what it is a subset of, a relation from the population it runs from and on to the one it runs to, and a rule to what it is about and to what it refers to. It draws all of it, with the rules left out until they are asked for, or the part within one, two, or three steps of one object, which is how a large ontology is looked at: a box leads to the part around it, the box in the middle to its page, and any object can be put in the middle by typing its name. Populations stand in layers by what they are subsets of, laid out down or across. The layout is the one the graph of the transformations uses.
-
-### The API
-
-The API has the ontology under `/api/ontology`. An object of any kind is under `/objects`, since an ID names one object whatever its kind:
-
-| Request | What it does |
-| --- | --- |
-| `GET /api/ontology` | Says what the ontology holds, in numbers, and how many changes were made to it. |
-| `GET /objects` | Lists the objects, or finds them: `search` for words, `kind`, `domain`, and `tag` to narrow it, `removed=true` for the removed ones as well, and `limit` and `offset` for a part of what was found. |
-| `POST /objects` | Registers a population, a relation, or a rule, as the `kind` of the request says. A relation is registered by its ID, which says what it runs between. `?preview=true` shows what that would do, and what is worth a second look. |
-| `GET /objects/{id}` | Reads an object: its definition, the revision it is at, what other objects say of it, and what is worth a second look. One that was removed is read with what it said when it went. |
-| `PUT /objects/{id}`, `DELETE /objects/{id}` | Changes or removes an object. `fromRevision` says which revision was looked at, and `comment` why. `?preview=true` shows what that would do. |
-| `GET /objects/{id}/revisions` | Reads what was done to it, the latest first, each time with the whole definition, also as the text of its document. |
-| `GET /objects/{id}/rule-revisions` | Reads what was done to the rules about it, the latest first, also to the rules that were removed since. |
-| `GET /objects/{id}/dependents`, `GET /objects/{id}/impact` | Reads what other definitions say of it, which is what stands in the way of removing it, and every object a change to it reaches. |
-| `GET /graph` | Reads what the definitions say of each other: all of it, or with `focus` the part within `steps` steps of one object. |
-| `GET /domains`, `POST /domains`, `GET`, `PUT`, and `DELETE /domains/{id}` | Lists, adds, reads, changes, and removes knowledge domains, each with how many objects are filed under it. |
-| `GET /tags` | Lists the tags, each with how many objects have it. |
-
-A request says what its kind of object can say, and nothing else: a population says both its names, `name` and `singularName`. What the ontology as it is refuses is answered 409 with the reason: an object that others name and that is to be removed, a parent that is not there, a circle of subsets, or a change that another change got in before. Who registered, changed, or removed is the user of the request as the server knows it, never something the request says.
-
-### The tables
-
-| Table | Holds |
-| --- | --- |
-| `ontology.object` | Every object that is or was: its kind, name, documentation, and revision, and who registered, changed, and removed it. |
-| `ontology.population`, `ontology.population_parent` | What one member of a population is called and what the population says of its members, and what it is a direct subset of. |
-| `ontology.relation` | The two populations each relation runs between. |
-| `ontology.rule`, `ontology.rule_reference` | What each rule is about, its statement, and what it refers to. |
-| `ontology.domain`, `ontology.object_domain`, `ontology.object_tag` | The knowledge domains, what is filed under each, and the tags. |
-| `ontology.object_revision` | Every entry of every object, with the definition as a document. |
-| `ontology.state` | The count of the changes. |
-
-A table for each kind of object lets the database itself hold that a parent is a population and that a relation runs between populations. The tables are AbcDw's own: setting the database up creates them, so a database that was set up before they existed needs setting up once more. Setting up adds the tables that are missing and changes none that are there, so a database whose ontology tables were made before populations had singular names needs those tables dropped and set up again, which loses what they held.
 
 ## Users
 
 | Role | Responsibility |
 | --- | --- |
 | System Administrator | Configure the database engine, the database connection, available source types, and access controls. |
-| System Engineer | Register datasets, author transformations and ontology definitions, maintain semantic mappings, and inspect refresh failures. |
+| System Engineer | Register datasets, author transformations and the enterprise model, maintain semantic mappings, and inspect refresh failures. |
 | Consumer | Explore business definitions, lineage, and freshness; access authorized warehouse data through the UI, API, SQL, or BI tools. |
 
 These roles describe the intended product; authentication and authorization are not yet implemented in the development host.
@@ -551,14 +414,6 @@ Open <http://localhost:5080>. On a new database, open **Administration** and set
 
 The host needs two settings: `AbcDw:Engine` (`Postgres` or `SqlServer`) and the `AbcDw` connection string. It does not start without both. For development they are set in `src/AbcDw.Host/appsettings.Development.json`.
 
-The development setup comes with a starter ontology that fits its data: parties, customers, products, sales orders with their lines, shipments, and returns, and the accounts, contacts, and activities of a sales team, with the rules that hold for them. It is written in `.dev/seed/ontology/starter-ontology.mjs`. Once the database is set up and the host is running, register it from the repository root:
-
-```sh
-node .dev/seed/ontology/seed.mjs
-```
-
-The script registers it through the API, as the Ontology page would, so every definition has its history. It adds what is missing and changes nothing that is there: a knowledge domain or an object the ontology has already is left as it is, also one that was changed or removed since, so it can be run again at any time.
-
 **Development only:** the application does not yet provide sign-in and records changes as `test_user_no_auth`. Do not expose this development deployment to other machines.
 
 For live front-end development, leave the host running and execute `npm run dev` from `src/AbcDw.Web`. The development UI runs at <http://localhost:5173> and proxies API calls to the host.
@@ -586,7 +441,7 @@ They need the .NET SDK, Docker, and Microsoft Edge, which they drive as it is in
 
 | Path | Responsibility |
 | --- | --- |
-| `src/AbcDw.Core` | Shared SQL abstractions, reference-data model, data-source model, transformation model, the business ontology, and mapping definitions. |
+| `src/AbcDw.Core` | Shared SQL abstractions, reference-data model, data-source model, and transformation model. |
 | `src/engines` | PostgreSQL and SQL Server implementations. |
 | `src/AbcDw.Server` | Engine-independent HTTP API. |
 | `src/AbcDw.Host` | Executable ASP.NET Core application, engine selection, API hosting, and UI serving. |
@@ -597,6 +452,8 @@ They need the .NET SDK, Docker, and Microsoft Edge, which they drive as it is in
 ## Current status and roadmap
 
 The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift. Connections to other PostgreSQL servers can be made, tried, changed, and dropped on the same page, with the password kept by the database. A source can be made for a database on such a connection, its tables and views discovered, and each registered as a dataset whose view reads the other server through a foreign table. The page of a dataset opens on its definition: its columns as they were registered, and the constraints and indexes of the table that supplies its rows, read where that table is as they are now, with a foreign key leading to the table it refers to. Each of the three can be folded away under its heading. The rows of any dataset can be looked at on its page, a page at a time, sorted, and filtered by its columns as the rows of a reference are, as its view returns them. The page shows connections, sources, and datasets as one tree, as a database client does. Beside what is registered it shows, in grey, the databases of a connection's server that are no source yet and the tables and views of a source that are no dataset yet, and each can be registered from there. A table or view that is not registered can be looked at first: its columns, its constraints and indexes, and its rows, a page at a time, with nothing kept in the database. Several can be registered at once, each under its name in lower case with every column that can be used, and either all of them are registered or none is.
+
+A reference is created with an ID that is also the name of its table in the `reference` schema, and cannot be changed later. The ID is up to 40 characters of lower-case letters, digits, and single underscores, in lower case like the IDs of sources, datasets, and transformations, so that it names the same table on both engines and SQL can name the table without quoting it. An ID with a capital in it is refused, when a reference is created and when one is asked for.
 
 The page of a reference opens on its definition, in the three parts the definition of a dataset has, each of which folds away: its columns, which are added, changed, and dropped there, the constraints on its rows, and the indexes of its table. An index is ordered by one or more columns, each ascending or descending, and can be unique, which keeps two rows from holding the same values in those columns, with null counting as a value. AbcDw names an index itself, from the reference's ID and a number, and the page does not show the name: an index is told by what it is ordered by, also where a change is refused because of one. A column of text needs a max length of at most 450 before an index can be ordered by it, and a column of JSON or binary values cannot be part of one, so that no engine has to cut a column down to index it. A column that an index uses can be renamed, and a text one given a larger max length, and is otherwise left as it is until the index is dropped. The history of the rows of a reference is not indexed this way; adding or dropping an index is an entry in the history of its definition. The API gives the indexes with the reference, adds one at `POST /api/references/{id}/indexes`, and drops one at `DELETE /api/references/{id}/indexes/{name}`, each with `?preview=true`.
 
@@ -620,8 +477,6 @@ Transformations can be registered, changed, and removed through the UI and the A
 
 Validations of a transformation are implemented in the core, on both engines, in the API, and in the UI: checks that a person writes in SQL on the rows of a transformation, each kept as a view that returns what fails it, as an error or a warning. A validation of rows returns the rows that fail, and an aggregate one what is wrong with the rows taken together. Every transformation starts with one, Has rows. A refresh checks them once it has published the rows and records how they went, and nothing they find stops it. On the Data Transformation page they are a tab of their transformation, where they are added, changed, removed, and checked, and where the rows that fail one are read.
 
-The business ontology is implemented in the core, on both engines: populations, relations, and rules are registered, changed, and removed, filed under knowledge domains and tagged, with every revision of each kept, and what they say of each other is read as a graph that tells what a population is a subset of, what stands in the way of removing an object, and what a change reaches. Objects are found by words in what was written of them, and the API has all of it under `/api/ontology`. On the Ontology page the objects are defined, changed, and removed in forms that show what a change would do before it is made, read with what the others say of them and with their history, searched, filed under knowledge domains, and drawn as a graph, all of it or the part around one object. Nothing ties the ontology to the data of the warehouse yet: mappings are the next piece.
-
 Every view of the web application has an address of its own, and the browser's tab says what the address opens: what is open, then the feature it belongs to, then the application, such as `sales · Rows · Data Transformation · AbcDw`. So tabs, the browser's history, and bookmarks tell the views apart.
 
 The following is the current architectural direction, not a completed-feature checklist or a release schedule:
@@ -630,10 +485,10 @@ The following is the current architectural direction, not a completed-feature ch
 2. **Data sources:** direct registration, managed source views, typed dataset contracts, and source schema drift reporting.
 3. **Federation:** PostgreSQL connectivity (implemented) followed by SQL Server connectivity, including packaging required optional extensions.
 4. **Transformation lifecycle:** transformation management, dependency-aware execution, failure isolation, and freshness reporting.
-5. **Semantic access:** ontology and mapping workflows that resolve business concepts to published warehouse data.
+5. **Semantic access:** the enterprise model, and the mapping workflows that resolve business concepts to published warehouse data.
 6. **Physical ingestion:** file support followed by additional connectors as use cases require them.
 
-These are workstreams rather than strict sequential dependencies. The first end-to-end milestone remains making sales-order data available, refreshing downstream warehouse data, and browsing the mapped Sales Order population on both engines. The exact connector scope and release sequencing remain subject to engineering review.
+These are workstreams rather than strict sequential dependencies. The first end-to-end milestone remains making sales-order data available, refreshing downstream warehouse data, and browsing mapped sales orders through the enterprise model on both engines. The exact connector scope and release sequencing remain subject to engineering review.
 
 ## License
 

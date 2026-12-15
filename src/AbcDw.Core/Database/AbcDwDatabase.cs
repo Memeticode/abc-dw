@@ -32,10 +32,6 @@ public sealed class AbcDwDatabase
         new(ReferenceData.Schema, AbcDwSchemaGroup.Warehouse, "Shared, managed reference tables, such as currencies."),
         new(DataValidationView.Schema, AbcDwSchemaGroup.Warehouse,
             "The views of the validations: each returns what fails one check."),
-        new(OntologyRegistry.Schema, AbcDwSchemaGroup.Catalog,
-            "The business ontology: populations, relations, and rules, the knowledge domains and tags they are " +
-            "filed under, and every revision of each."),
-        new("mapping", AbcDwSchemaGroup.Catalog, "The bindings from those definitions to warehouse data."),
         new(DataSourceRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "The connections to other servers, and the data sources with their datasets and the columns of each, " +
             "with every revision of the comments users gave those columns."),
@@ -59,7 +55,6 @@ public sealed class AbcDwDatabase
         .. DataTransformationRegistry.Tables,
         .. DataRefreshRegistry.Tables,
         .. DataValidationRegistry.Tables,
-        .. OntologyRegistry.Tables,
         .. ReferenceDataRegistry.Tables,
     ];
 

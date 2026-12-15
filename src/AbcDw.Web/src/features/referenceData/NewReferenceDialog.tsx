@@ -113,8 +113,8 @@ export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogPro
               onChange={(event) => setId(event.target.value)}
             />
             <p className="field-hint" id={`${formId}-id-hint`}>
-              Letters, digits, and single underscores, up to 40 characters. The ID names the table, so it
-              cannot be changed later.
+              Lower-case letters, digits, and single underscores, up to 40 characters. The ID names the
+              table, so it cannot be changed later.
             </p>
           </div>
 

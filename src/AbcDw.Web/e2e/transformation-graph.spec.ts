@@ -1,8 +1,8 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/app.ts'
 
-// The graph of the transformations. Its layout is the one the graph of the ontology uses as
-// well, so that it still stands each thing past what it reads is checked here, in a browser.
+// The graph of the transformations. That its layout still stands each thing past what it reads
+// is checked here, in a browser.
 
 /** Registers a transformation of one column, which reads what its SQL names. */
 async function registerTransformation(request: APIRequestContext, id: string, sql: string) {

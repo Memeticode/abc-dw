@@ -49,11 +49,6 @@ const views: View[] = [
   { path: '/data-transformation/transformations/:id', says: ({ id }) => [id], tabbed: true },
   { path: '/data-transformation/transformations/:id/change', says: ({ id }) => [id, 'Change'] },
   { path: '/reference-data/:id', says: ({ id }) => [id], tabbed: true },
-  { path: '/ontology/graph', says: () => ['Graph'] },
-  { path: '/ontology/domains', says: () => ['Knowledge Domains'] },
-  { path: '/ontology/new/:kind', says: ({ kind }) => [`New ${kind}`] },
-  { path: '/ontology/objects/:id', says: ({ id }) => [id], tabbed: true },
-  { path: '/ontology/objects/:id/change', says: ({ id }) => [id, 'Change'] },
 ]
 
 /**

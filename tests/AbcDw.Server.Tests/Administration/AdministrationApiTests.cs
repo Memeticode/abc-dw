@@ -10,8 +10,8 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 {
     private static readonly string[] Schemas =
     [
-        "transform", "warehouse", "reference", "validation", "ontology", "mapping", "data_source_registry",
-        "transformation_registry", "validation_registry", "reference_registry",
+        "transform", "warehouse", "reference", "validation", "data_source_registry", "transformation_registry",
+        "validation_registry", "reference_registry",
     ];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of data sources.</summary>
@@ -37,20 +37,12 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     private static readonly string[] ReferenceTables =
         ["reference_change", "reference_change_column", "reference_change_description", "reference_check"];
 
-    /// <summary>The tables of its own that AbcDw keeps the ontology in.</summary>
-    private static readonly string[] OntologyTables =
-    [
-        "object", "population", "population_parent", "relation", "rule", "rule_reference", "domain", "object_domain",
-        "object_tag", "object_revision", "state",
-    ];
-
     /// <summary>Every table of its own that AbcDw keeps, as <c>schema.name</c>, in the order they are created.</summary>
     private static readonly string[] Tables =
     [
         .. SourceTables.Select(table => $"data_source_registry.{table}"),
         .. TransformationTables.Select(table => $"transformation_registry.{table}"),
         .. ValidationTables.Select(table => $"validation_registry.{table}"),
-        .. OntologyTables.Select(table => $"ontology.{table}"),
         .. ReferenceTables.Select(table => $"reference_registry.{table}"),
     ];
 
@@ -92,18 +84,16 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         var schemas = database["schemas"]!.AsArray();
         Assert.Equal(Schemas, schemas.Select(schema => schema!["name"]!.GetValue<string>()));
         Assert.Equal(
-            ["Warehouse", "Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog", "Catalog", "Catalog", "Catalog"],
+            ["Warehouse", "Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog", "Catalog"],
             schemas.Select(schema => schema!["group"]!.GetValue<string>()));
         Assert.All(schemas, schema => Assert.False(string.IsNullOrWhiteSpace(schema!["holds"]!.GetValue<string>())));
 
-        // The ontology and the four registries have tables of AbcDw's own. The other schemas hold what users define.
-        Assert.Equal(OntologyTables, Texts(schemas[4]!["tables"]));
-        Assert.Equal(SourceTables, Texts(schemas[6]!["tables"]));
-        Assert.Equal(TransformationTables, Texts(schemas[7]!["tables"]));
-        Assert.Equal(ValidationTables, Texts(schemas[8]!["tables"]));
-        Assert.Equal(ReferenceTables, Texts(schemas[9]!["tables"]));
-        Assert.All(
-            schemas.Where((_, index) => index is < 4 or 5), schema => Assert.Empty(schema!["tables"]!.AsArray()));
+        // The four registries have tables of AbcDw's own. The other schemas hold what users define.
+        Assert.Equal(SourceTables, Texts(schemas[4]!["tables"]));
+        Assert.Equal(TransformationTables, Texts(schemas[5]!["tables"]));
+        Assert.Equal(ValidationTables, Texts(schemas[6]!["tables"]));
+        Assert.Equal(ReferenceTables, Texts(schemas[7]!["tables"]));
+        Assert.All(schemas.Take(4), schema => Assert.Empty(schema!["tables"]!.AsArray()));
     }
 
     [Fact]
@@ -157,11 +147,10 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     {
         await using var own = await StartApiOverNewDatabaseAsync();
         await own.Sql.ExecuteAsync(new CreateSchemaCommand("warehouse"));
-        await own.Sql.ExecuteAsync(new CreateSchemaCommand("mapping"));
+        await own.Sql.ExecuteAsync(new CreateSchemaCommand("validation_registry"));
         string[] missing =
         [
-            "transform", "reference", "validation", "ontology", "data_source_registry", "transformation_registry",
-            "validation_registry", "reference_registry",
+            "transform", "reference", "validation", "data_source_registry", "transformation_registry", "reference_registry",
         ];
 
         var preview = await PostAsync(own.Client, "/api/administration/database/setup?preview=true");

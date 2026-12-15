@@ -74,7 +74,6 @@ public static class AbcDwApi
         api.MapDataSourceEndpoints();
         api.MapTransformationEndpoints();
         api.MapValidationEndpoints();
-        api.MapOntologyEndpoints();
 
         // A path under /api that no endpoint handles is an error, not a page of the front end.
         api.MapFallback(() => ApiErrors.NotFound("There is no such endpoint."));

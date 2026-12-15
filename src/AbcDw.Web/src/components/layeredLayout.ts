@@ -1,6 +1,6 @@
 // Where the boxes of a graph go when they are drawn in layers: each thing past everything it
-// comes after, so that the lines run the same way. It serves the graph of the transformations
-// and the graph of the ontology, and knows nothing of what either draws in a box.
+// comes after, so that the lines run the same way. It serves the graph of the transformations,
+// and knows nothing of what is drawn in a box.
 
 /**
  * How a drawing is laid out. Across, what comes before something stands beside it and the

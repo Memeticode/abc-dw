@@ -34,10 +34,11 @@ interface DescriptionPanelProps {
 }
 
 /**
- * What something holds and what it is for, at the top of what defines it, with the way to
- * change it beside it, or the way to give it one when it has none. Where the source keeps a
- * comment of its own, it is shown under it. A change is looked over before it is made, and
- * kept with why it was made.
+ * What something holds and what it is for, in a box of its own at the top of what defines it,
+ * with the way to change it at the far right, or the way to give it one when it has none. The
+ * text stands without a label; only the comment the source keeps of its own, shown under it
+ * where there is one, is named. A change is looked over before it is made, and kept with why
+ * it was made.
  */
 export function DescriptionPanel(props: DescriptionPanelProps) {
   const { subject, noun, description, whyIsKeptIn, source, confirmNote, preview, apply, onDone } = props
@@ -46,40 +47,31 @@ export function DescriptionPanel(props: DescriptionPanelProps) {
   const [asked, setAsked] = useState<string | null | undefined>(undefined)
 
   return (
-    <div className="panel facts description-panel">
-      <dl className="values">
-        <div>
-          <dt>Description</dt>
-          <dd>
-            {description === null ? (
-              <button type="button" className="link-button" onClick={() => setEditing(true)}>
-                Add a description
-              </button>
-            ) : (
-              <div className="described">
-                <span className="described-text">{description}</span>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label="Change the description"
-                  title="Change the description"
-                  onClick={() => setEditing(true)}
-                >
-                  <PencilIcon />
-                </button>
-              </div>
-            )}
-          </dd>
+    <div className="panel facts description-panel" role="group" aria-label="Description">
+      {description === null ? (
+        <button type="button" className="link-button" onClick={() => setEditing(true)}>
+          Add a description
+        </button>
+      ) : (
+        <div className="described">
+          <p className="described-text">{description}</p>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Change the description"
+            title="Change the description"
+            onClick={() => setEditing(true)}
+          >
+            <PencilIcon />
+          </button>
         </div>
-        {source && source.comment !== null && (
-          <div>
-            <dt>Source comment</dt>
-            <dd className="described-text" title={`Kept with ${source.keptWith}, and can only be changed there`}>
-              {source.comment}
-            </dd>
-          </div>
-        )}
-      </dl>
+      )}
+      {source && source.comment !== null && (
+        <dl className="source-comment" title={`Kept with ${source.keptWith}, and can only be changed there`}>
+          <dt>Source comment</dt>
+          <dd className="described-text">{source.comment}</dd>
+        </dl>
+      )}
 
       {editing && <EditDescriptionDialog {...props} onClose={() => setEditing(false)} onReview={setAsked} />}
 

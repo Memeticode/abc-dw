@@ -9,7 +9,7 @@ interface ManyPickerProps {
   /** What is chosen, in the order it was chosen in. */
   values: readonly string[]
   onChange: (values: string[]) => void
-  /** What the chosen ones are together, which names the list of them, such as `Populations it is a subset of`. */
+  /** What the chosen ones are together, which names the list of them, such as `Tags`. */
   label: string
   placeholder?: string
   /** What the field says when no option that is left has what was typed. */

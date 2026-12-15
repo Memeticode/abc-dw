@@ -150,7 +150,7 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("orders", orders["name"]!.GetValue<string>());
         Assert.Equal("Table", orders["kind"]!.GetValue<string>());
         Assert.DoesNotContain(relations, each => each!["schema"]!.GetValue<string>() is
-            "reference" or "warehouse" or "transform" or "ontology" or "mapping" or "data_source_registry");
+            "reference" or "warehouse" or "transform" or "data_source_registry");
         Assert.DoesNotContain(relations, each => each!["schema"]!.GetValue<string>().StartsWith("source_"));
     }
 

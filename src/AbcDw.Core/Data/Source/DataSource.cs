@@ -35,8 +35,9 @@ public sealed class DataSource
     public const int MaxIdLength = 56;
 
     /// <summary>
-    /// What the ID of a data source or of a dataset looks like. It has no capitals, so that it
-    /// names the same thing on an engine that tells capitals apart and on one that does not.
+    /// What an ID looks like: of a data source, a connection, a dataset, a transformation, or a
+    /// reference. It has no capitals, so that it names the same thing on an engine that tells
+    /// capitals apart and on one that does not.
     /// </summary>
     internal const string IdPattern = @"^[a-z_][a-z0-9_]*\z";
 

@@ -1,5 +1,5 @@
-// What changed between two texts, as the parts that went, came, and stayed. It serves SQL,
-// and the statements and the documentation of the ontology alike.
+// What changed between two texts, as the parts that went, came, and stayed, such as the SQL of
+// two revisions.
 
 /** A run of the text, and whether it is in both, only in the earlier, or only in the later. */
 export interface DiffPart {

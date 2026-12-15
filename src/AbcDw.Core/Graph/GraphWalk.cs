@@ -5,9 +5,9 @@ namespace AbcDw;
 /// can be reached from some of them, and the way from one back to itself.
 /// </summary>
 /// <remarks>
-/// Each graph of AbcDw says in its own terms what leads to what: a transformation leads to what
-/// its input reads, and a population to the populations it is a subset of. How such steps are
-/// followed is the same for all of them, and is here.
+/// Each graph of AbcDw says in its own terms what leads to what: a transformation, for one,
+/// leads to what its input reads. How such steps are followed is the same for all of them, and
+/// is here.
 /// </remarks>
 internal static class GraphWalk
 {

@@ -44,9 +44,15 @@ public sealed class ReferenceData
 
     /// <summary>
     /// A stable ID that is also the name of the reference's table. It must be at most
-    /// <see cref="MaxIdLength"/> characters, start with a letter or underscore, contain only
-    /// ASCII letters, digits, and underscores, and have no two underscores in a row.
+    /// <see cref="MaxIdLength"/> characters, start with a lower-case letter or underscore,
+    /// contain only lower-case ASCII letters, digits, and underscores, and have no two
+    /// underscores in a row.
     /// </summary>
+    /// <remarks>
+    /// It has no capitals, like the ID of a data source or of a transformation, so that it names
+    /// the same table on an engine that tells capitals apart and on one that does not, and so
+    /// that SQL can name the table without quoting it.
+    /// </remarks>
     public required string Id { get; init; }
 
     /// <summary>
@@ -251,11 +257,11 @@ public sealed class ReferenceData
     /// <exception cref="ArgumentException">The ID breaks a rule listed on <see cref="Id"/>.</exception>
     public static void CheckId(string id)
     {
-        if (string.IsNullOrEmpty(id) || id.Length > MaxIdLength || !Regex.IsMatch(id, SqlIdentifier.Pattern))
+        if (string.IsNullOrEmpty(id) || id.Length > MaxIdLength || !Regex.IsMatch(id, DataSource.IdPattern))
         {
             throw new ArgumentException(
-                $"The reference ID '{id}' must be 1 to {MaxIdLength} characters, start with a letter or " +
-                "underscore, and contain only ASCII letters, digits, and underscores.");
+                $"The reference ID '{id}' must be 1 to {MaxIdLength} characters, start with a lower-case letter " +
+                "or underscore, and contain only lower-case ASCII letters, digits, and underscores.");
         }
 
         if (id.Contains("__", StringComparison.Ordinal))
