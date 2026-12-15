@@ -120,7 +120,8 @@ export function ConnectionFields({ kind, draft, onChange, keepsPassword = false 
         </select>
         <p className="field-hint" id={`${fieldId}-encryption-hint`}>
           Whether what passes between the database and this server, the password included, is encrypted on its
-          way. A server that offers no encryption is only reached with the first. Checking the certificate also
+          way. A server that offers no encryption is only reached with “{encryptionLabels.Prefer}”, and what
+          passes is then not encrypted. Checking the certificate also
           proves who answers: the certificate has to be issued for the server's name by an authority the
           database server's system trusts.
         </p>

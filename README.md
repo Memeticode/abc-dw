@@ -200,7 +200,7 @@ A connection says how what passes between the database and the other server is e
 
 A secret is whatever lets AbcDw into another system: a password, a key, a token. The rule is that AbcDw never keeps one as it was given. Everything that needs a secret has it from the deployment's secret store, by name, and nothing else stores one.
 
-A secret comes from one of two places. The deployment can be **given** secrets from outside, by whoever runs it: the variable `ABCDW_SECRET_ERP_READER` of the host's environment is the secret `erp_reader`, and so is a file named `erp_reader` in the folder that the setting `AbcDw:Secrets:Directory` names, which is how a container platform mounts its secrets. A file is read each time it is asked for, so a secret that is given another value there has it at once, and where there are both a file and a variable the file is the one. AbcDw reads these and changes none. Or a secret is **kept** by AbcDw, typed in under Secrets on the Administration page. A kept secret is encrypted before it is written, with AES-256 in Galois/Counter Mode, under a key that is not in the database: the host is given the key as the setting `AbcDw:Secrets:Key`, which is the variable `AbcDw__Secrets__Key`, or in a file named by `AbcDw:Secrets:KeyFile`. The key is 32 random bytes written as base64, as `openssl rand -base64 32` makes one. What the database holds of a secret is what the key made of it, bound to the secret's name, so a backup of the database, or a copy of it restored into another deployment, gives no secret away without the key, and what was kept of one secret cannot be put in the place of another. A host that is given no key keeps no secret and refuses to: nothing is ever written unencrypted in its place. Only what a secret is now is kept, with nothing of the values it had. The key is to be kept safe apart from the database, since what it encrypted cannot be read without it.
+A secret comes from one of two places. The deployment can be **given** secrets from outside, by whoever runs it: the variable `ABCDW_SECRET_ERP_READER` of the host's environment is the secret `erp_reader`, and so is a file named `erp_reader` in the folder that the setting `AbcDw:Secrets:Directory` names, which is how a container platform mounts its secrets. A file is read each time it is asked for, so a secret that is given another value there has it at once, and where there are both a file and a variable the file is the one. AbcDw reads these and changes none. Or a secret is **kept** by AbcDw, typed in under Secrets on the Administration page. A kept secret is encrypted before it is written, with AES-256 in Galois/Counter Mode, under a key that is not in the database: the host is given the key as the setting `AbcDw:Secrets:Key`, which is the variable `AbcDw__Secrets__Key`, or in a file named by `AbcDw:Secrets:KeyFile`. The key is 32 random bytes written as base64, which [Running locally](#running-locally) shows how to make. What the database holds of a secret is what the key made of it, bound to the secret's name, so a backup of the database, or a copy of it restored into another deployment, gives no secret away without the key, and what was kept of one secret cannot be put in the place of another. A host that is given no key keeps no secret and refuses to: nothing is ever written unencrypted in its place. Only what a secret is now is kept, with nothing of the values it had. The key is to be kept safe apart from the database, since what it encrypted cannot be read without it.
 
 The key can be changed. The host is given the new key, and the old one beside it in `AbcDw:Secrets:PreviousKeys`. What the old key encrypted is still read, what is kept from then on is encrypted with the new one, and Encrypt again on the Administration page moves the rest over, after which the old key is needed no longer.
 
@@ -435,7 +435,23 @@ Open <http://localhost:5080>. On a new database, open **Administration** and set
 
 The host needs two settings: `AbcDw:Engine` (`Postgres` or `SqlServer`) and the `AbcDw` connection string. It does not start without both. For development they are set in `src/AbcDw.Host/appsettings.Development.json`.
 
-To keep secrets, the host also needs a key, which belongs in no file of the repository. Make one with `openssl rand -base64 32` and give it to the host as the variable `AbcDw__Secrets__Key` before starting it. Without one the host runs, keeps no secret, and says so under Secrets on the Administration page. The development database is run by a superuser, which the same page warns about: a deployment that others use is given a login of its own.
+To keep secrets, the host also needs a key, which belongs in no file of the repository: 32 random bytes written as base64. For development, make one once and keep it in .NET's user secrets, a file of settings in your own profile that the host reads when it runs in development, as `dotnet run` does:
+
+```powershell
+# Windows PowerShell or PowerShell
+$bytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+dotnet user-secrets set "AbcDw:Secrets:Key" ([Convert]::ToBase64String($bytes)) --project src/AbcDw.Host | Out-Null
+```
+
+```sh
+# A shell with OpenSSL
+dotnet user-secrets set "AbcDw:Secrets:Key" "$(openssl rand -base64 32)" --project src/AbcDw.Host > /dev/null
+```
+
+The command would print the key it saved, which is why its output is thrown away. After it, `dotnet run --project src/AbcDw.Host` has the key each time, in any terminal. The file is not encrypted: it is kept out of the repository, not kept from someone who can read your profile, which suits a development key and nothing more. `dotnet user-secrets list --project src/AbcDw.Host` shows what is kept, and `dotnet user-secrets remove "AbcDw:Secrets:Key" --project src/AbcDw.Host` forgets it.
+
+The key can be given as the variable `AbcDw__Secrets__Key` instead, which is also how a deployment gives it, or as a file that `AbcDw:Secrets:KeyFile` names. A variable wins over user secrets when both are set. A host that is started with another key cannot read what the first one encrypted, so keep the one you made. Without a key the host runs, keeps no secret, and says so under Secrets on the Administration page. The development database is run by a superuser, which the same page warns about: a deployment that others use is given a login of its own.
 
 **Development only:** the application does not yet provide sign-in and records changes as `test_user_no_auth`. Do not expose this development deployment to other machines.
 

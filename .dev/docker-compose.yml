@@ -7,13 +7,15 @@
 # The host's appsettings.Development.json points at the AbcDw database. Every password here is
 # for these throwaway containers and must not be used anywhere else.
 #
-# To make a connection to the second server on the Data Sources page:
+# To make a connection to the second server, under Connections on the Administration page:
 #
 #   server    source-postgres      (its name on the network the two containers share)
 #   port      5432
 #   database  erp, crm, or postgres
 #   login     source_reader, password source_reader_dev_only    reads erp and crm
 #             erp_reader, password erp_reader_dev_only          reads erp; may not connect to crm
+#   encryption  "Always", or "When the server offers it". Its certificate is self-signed, so
+#               checking the certificate fails, as it should.
 #
 # What it holds is in seed/source-server. The AbcDw database also gets a schema named landed,
 # with tables to register as datasets, from seed/warehouse/landed.sql.
@@ -67,6 +69,18 @@ services:
       POSTGRES_USER: source_admin
       POSTGRES_PASSWORD: source_admin_dev_only
       POSTGRES_DB: postgres
+    # Offers encryption, as a server that others connect to should, with the self-signed
+    # certificate the image comes with. So a connection that is always encrypted, which is what a
+    # new connection is unless told otherwise, reaches it. One that also checks the certificate
+    # does not: nothing vouches for a certificate like this one.
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
+      - -c
+      - ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
     ports:
       # For looking at it with a tool on this machine. AbcDw does not use this port.
       - "127.0.0.1:15433:5432"

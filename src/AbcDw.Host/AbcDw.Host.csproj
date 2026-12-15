@@ -5,6 +5,9 @@
     <RootNamespace>AbcDw.Host</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Where a developer's own settings for the host are kept, outside the repository, such as the
+         key secrets are encrypted with: see `dotnet user-secrets`. They are read in development only. -->
+    <UserSecretsId>70f19748-3d4b-44e6-9c61-fbde53d166a2</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
