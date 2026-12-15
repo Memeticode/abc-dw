@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
 import { NavLink } from 'react-router'
 import { getMe, queryKeys } from '../api/references'
-import { UserIcon, WarehouseIcon } from '../components/icons'
+import { UserIcon } from '../components/icons'
+import { Brand } from './Brand'
+import { colorClassOf, nameOf, shownTagOf, useEnvironment } from './environment'
 import { features } from './features'
 
 /** Where the choice to collapse or expand the navigation is kept between visits. */
@@ -41,6 +43,10 @@ export function FeatureNav() {
   const isNarrow = useSyncExternalStore(subscribeToNarrowWindow, () => narrowWindow.matches)
   const [choice, setChoice] = useState(readChoice)
   const collapsed = choice ?? isNarrow
+  const environment = useEnvironment()
+
+  // Collapsed, only the mark is seen, and a long name is cut short, so pointing at it says all of it.
+  const calledInFull = [nameOf(environment), shownTagOf(environment)].filter((part) => part !== null).join(' · ')
 
   function toggle() {
     // A choice that matches what the window would do anyway is no choice: follow the window again.
@@ -51,16 +57,15 @@ export function FeatureNav() {
 
   return (
     <nav className={collapsed ? 'feature-nav collapsed' : 'feature-nav'} aria-label="Features">
-      {/* The name of the application is also what collapses and expands the navigation. */}
+      {/* What the deployment is called is also what collapses and expands the navigation. */}
       <button
         type="button"
-        className="brand"
+        className={`brand${colorClassOf(environment)}`}
         aria-expanded={!collapsed}
-        title={collapsed ? 'Expand the navigation' : 'Collapse the navigation'}
+        title={`${calledInFull}. ${collapsed ? 'Expand the navigation' : 'Collapse the navigation'}`}
         onClick={toggle}
       >
-        <WarehouseIcon />
-        <span>AbcDw</span>
+        <Brand environment={environment} />
       </button>
       <ul>
         {features.map((feature) => (

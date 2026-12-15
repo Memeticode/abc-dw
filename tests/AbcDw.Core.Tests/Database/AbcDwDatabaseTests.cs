@@ -17,12 +17,13 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(
             ["data_source_registry", "transformation_registry", "validation_registry", "reference_registry"],
             Names(AbcDwSchemaGroup.Catalog));
+        Assert.Equal(["deployment_registry"], Names(AbcDwSchemaGroup.Deployment));
         Assert.Contains(ReferenceData.Schema, Names(AbcDwSchemaGroup.Warehouse));
         Assert.Contains(DataValidationView.Schema, Names(AbcDwSchemaGroup.Warehouse));
     }
 
     [Fact]
-    public void TheWarehouseSchemasAreListedBeforeTheCatalogSchemas()
+    public void TheWarehouseSchemasAreListedBeforeTheCatalogSchemasAndTheDeploymentsOwnLast()
     {
         var groups = AbcDwDatabase.OwnSchemas.Select(schema => schema.Group).ToArray();
 
@@ -99,6 +100,7 @@ public sealed class AbcDwDatabaseTests
                 "reference_registry.reference_change_column",
                 "reference_registry.reference_change_description",
                 "reference_registry.reference_check",
+                "deployment_registry.environment",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -126,6 +128,23 @@ public sealed class AbcDwDatabaseTests
             Assert.All(table.ForeignKeys, foreignKey => Assert.Contains(foreignKey.ReferencedTable, created));
             created.Add(table.Name);
         }
+    }
+
+    [Fact]
+    public void TheEnvironmentHasRoomForTheLongestNameAndTagAndIsKeptRevisionByRevision()
+    {
+        var environment = AbcDwDatabase.OwnTables.Single(table => table.Name.Name == "environment");
+
+        Assert.Equal(["revision"], environment.KeyColumns.Select(key => key.Name));
+        Assert.Equal(DeploymentEnvironment.MaxNameLength, MaxLength("environment", "name"));
+        Assert.Equal(DeploymentEnvironment.MaxTagLength, MaxLength("environment", "tag"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("environment", "changed_by"));
+        Assert.Equal(SqlContext.MaxCommentLength, MaxLength("environment", "comment"));
+        Assert.All(
+            Enum.GetNames<DeploymentColor>(), color => Assert.True(color.Length <= MaxLength("environment", "color")));
+        Assert.Equal(
+            ["name", "tag", "color", "changed_by", "comment"],
+            environment.Columns.Where(column => column.IsNullable).Select(column => column.Name.Name));
     }
 
     [Fact]

@@ -9,7 +9,7 @@ namespace AbcDw;
 /// A deployment keeps everything in one database. A change that touches both what describes
 /// the data and the data itself, such as registering a dataset, which writes a record and
 /// creates a view, is then one transaction, and one backup holds the whole in one state. The
-/// schemas fall into the two groups of <see cref="AbcDwSchemaGroup"/>.
+/// schemas fall into the groups of <see cref="AbcDwSchemaGroup"/>.
 /// </para>
 /// <para>
 /// Setting up is the one place where AbcDw's own schemas and tables come into being. An
@@ -43,6 +43,8 @@ public sealed class AbcDwDatabase
         new(ReferenceDataRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "What was done to the definition of each reference, with who did it, when, and why, and the columns " +
             "and the description it had after each change, and the condition of each check it was given."),
+        new(DeploymentRegistry.Schema, AbcDwSchemaGroup.Deployment,
+            "What the deployment calls itself: every revision of its name, its environment tag, and its colour."),
     ];
 
     /// <summary>
@@ -56,6 +58,7 @@ public sealed class AbcDwDatabase
         .. DataRefreshRegistry.Tables,
         .. DataValidationRegistry.Tables,
         .. ReferenceDataRegistry.Tables,
+        .. DeploymentRegistry.Tables,
     ];
 
     private readonly ISqlDbController _sql;
@@ -191,11 +194,11 @@ public sealed class AbcDwDatabase
 
 /// <summary>A schema AbcDw keeps in its database.</summary>
 /// <param name="Name">The schema's name.</param>
-/// <param name="Group">Which of the two groups the schema belongs to.</param>
+/// <param name="Group">Which of the groups the schema belongs to.</param>
 /// <param name="Holds">What the schema holds, in a sentence.</param>
 public sealed record AbcDwSchema(string Name, AbcDwSchemaGroup Group, string Holds);
 
-/// <summary>The two groups the schemas of the database fall into.</summary>
+/// <summary>The groups the schemas of the database fall into.</summary>
 public enum AbcDwSchemaGroup
 {
     /// <summary>The data of the warehouse, and the views that shape it.</summary>
@@ -203,6 +206,9 @@ public enum AbcDwSchemaGroup
 
     /// <summary>What describes the data: its business meaning, and where it comes from.</summary>
     Catalog,
+
+    /// <summary>What the deployment itself is set to, which is about no data in particular.</summary>
+    Deployment,
 }
 
 /// <summary>What the database looks like at the moment it was asked.</summary>

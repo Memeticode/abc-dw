@@ -26,7 +26,7 @@ public sealed record DatabaseDto(
 
 /// <summary>A schema AbcDw keeps in the database.</summary>
 /// <param name="Name">The schema's name.</param>
-/// <param name="Group">Which of the two groups the schema belongs to.</param>
+/// <param name="Group">Which of the groups the schema belongs to: <c>Warehouse</c>, <c>Catalog</c>, or <c>Deployment</c>.</param>
 /// <param name="Holds">What the schema holds, in a sentence.</param>
 /// <param name="Tables">
 /// The names of the tables of its own that AbcDw keeps in the schema. A table that users
@@ -67,4 +67,52 @@ public sealed record DatabaseStateDto(
         state.Error,
         state.MissingSchemas.Select(schema => schema.Name).ToArray(),
         state.MissingTables.Select(table => RelationNameDto.From(table.Name)).ToArray());
+}
+
+/// <summary>
+/// What the deployment calls itself, as it is shown where the application names itself, with
+/// who gave it that and when.
+/// </summary>
+/// <param name="Name">What the deployment is called, in place of the name of the application, or null when it has no name of its own.</param>
+/// <param name="Tag">Which environment the deployment is, in a word, such as <c>dev</c> or <c>staging</c>, or null when it says none.</param>
+/// <param name="Color">
+/// The colour the deployment is marked with: <c>Red</c>, <c>Orange</c>, <c>Yellow</c>,
+/// <c>Green</c>, <c>Teal</c>, <c>Blue</c>, <c>Purple</c>, <c>Pink</c>, or <c>Gray</c>, or null
+/// when it has none.
+/// </param>
+/// <param name="ShowsTag">Whether the tag is shown where the deployment is named. A tag can be kept and not shown.</param>
+/// <param name="ChangedAt">When it was last changed, or null when it has never been given anything.</param>
+/// <param name="ChangedBy">Who changed it last, when that is known.</param>
+public sealed record EnvironmentDto(
+    string? Name, string? Tag, DeploymentColor? Color, bool ShowsTag, DateTimeOffset? ChangedAt, string? ChangedBy)
+{
+    /// <param name="latest">The latest revision of the environment, or null when there is none.</param>
+    public static EnvironmentDto From(DeploymentEnvironmentRevision? latest)
+    {
+        var environment = latest?.Environment ?? DeploymentEnvironment.None;
+        return new EnvironmentDto(
+            environment.Name, environment.Tag, environment.Color, environment.ShowsTag, latest?.ChangedAt, latest?.ChangedBy);
+    }
+}
+
+/// <summary>
+/// The request to give the deployment another environment. It says all of it: what is left
+/// out, or is empty, is taken away.
+/// </summary>
+/// <param name="Name">What the deployment is to be called. At most 60 characters, on one line.</param>
+/// <param name="Tag">Which environment it is, in a word. At most 20 characters, on one line.</param>
+/// <param name="Color">The colour to mark it with, by its name, or null for none.</param>
+/// <param name="ShowsTag">Whether the tag is to be shown where the deployment is named. Left out, it is.</param>
+/// <param name="Comment">Why it is changed. Recorded with the revision.</param>
+public sealed record SetEnvironmentRequest(
+    string? Name, string? Tag, DeploymentColor? Color = null, bool ShowsTag = true, string? Comment = null)
+{
+    /// <summary>The environment the request asks for, with the spaces around its name and its tag left out.</summary>
+    public DeploymentEnvironment ToEnvironment() => new()
+    {
+        Name = string.IsNullOrWhiteSpace(Name) ? null : Name.Trim(),
+        Tag = string.IsNullOrWhiteSpace(Tag) ? null : Tag.Trim(),
+        Color = Color,
+        ShowsTag = ShowsTag,
+    };
 }

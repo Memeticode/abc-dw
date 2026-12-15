@@ -4,9 +4,14 @@ using Microsoft.AspNetCore.Routing;
 
 namespace AbcDw.Server;
 
-/// <summary>The endpoints that show how a deployment is set up, and that prepare its database.</summary>
+/// <summary>
+/// The endpoints that show how a deployment is set up, that prepare its database, and that
+/// say what the deployment calls itself.
+/// </summary>
 /// <remarks>
 /// <list type="table">
+/// <item><term>GET /administration/environment</term><description>Reads what the deployment calls itself: its name, its environment tag, whether the tag is shown, and its colour, with who changed it last and when.</description></item>
+/// <item><term>PUT /administration/environment</term><description>Gives the deployment another name, tag, and colour, all of them at once: what is left out is taken away. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>GET /administration/database</term><description>Reads the engine and where the settings of the database point. The database is not asked.</description></item>
 /// <item><term>GET /administration/database/state</term><description>Asks the database whether it answers, for its version, and which of AbcDw's schemas and tables it lacks.</description></item>
 /// <item><term>POST /administration/database/setup</term><description>Creates the schemas and tables the database lacks. <c>?preview=true</c> shows what that would do.</description></item>
@@ -38,6 +43,39 @@ internal static class AdministrationEndpoints
         database.MapPost("/setup", SetUpAsync);
         database.MapGet("/connection-kinds", GetConnectionKindsAsync);
         database.MapPost("/connection-kinds/{kind}/enable", EnableConnectionKindAsync);
+
+        var environment = api.MapGroup("/administration/environment");
+        environment.MapGet("/", GetEnvironmentAsync);
+        environment.MapPut("/", SetEnvironmentAsync);
+    }
+
+    private static async Task<IResult> GetEnvironmentAsync(
+        HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var revisions = await new DeploymentEnvironmentController(sql)
+            .GetRevisionsAsync(ApiUser.Context(http), cancellationToken);
+        return Results.Ok(EnvironmentDto.From(revisions.FirstOrDefault()));
+    }
+
+    private static async Task<IResult> SetEnvironmentAsync(
+        SetEnvironmentRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var environments = new DeploymentEnvironmentController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        var environment = request.ToEnvironment();
+        if (preview == true)
+        {
+            var plan = await environments.PlanSetAsync(environment, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await environments.SetAsync(environment, context, cancellationToken);
+        var revisions = await environments.GetRevisionsAsync(context, cancellationToken);
+        return Results.Ok(EnvironmentDto.From(revisions.FirstOrDefault()));
     }
 
     private static async Task<IResult> GetStateAsync(ISqlDbController sql, CancellationToken cancellationToken) =>

@@ -5,8 +5,6 @@ import { expect, test } from './support/app.ts'
 // reference window, in the forms the Definition tab adds them with, and the reference is
 // created with them or not at all, with one entry in the history of its definition.
 
-const shots = process.env.LOOK_DIR
-
 /** Registers a reference of regions, keyed on a short code, through the API. */
 async function createRegions(request: APIRequestContext) {
   const answer = await request.post('/api/references', {
@@ -93,9 +91,6 @@ test('a reference is created with the constraints and indexes picked in New refe
   await index.getByLabel('Column 1 of the index').selectOption('region')
   await index.getByRole('button', { name: 'Add index' }).click()
   await expect(indexes).toHaveCount(2)
-  if (shots) {
-    await page.screenshot({ path: `${shots}/new-reference.png`, fullPage: true })
-  }
   await creating.getByRole('button', { name: 'Remove the index on region' }).click()
   await expect(indexes).toHaveCount(1)
 
@@ -125,9 +120,6 @@ test('a reference is created with the constraints and indexes picked in New refe
     /Check\s*price is at least 0/,
     /Index\s*unique, ordered by rank descending/,
   ])
-  if (shots) {
-    await page.screenshot({ path: `${shots}/history.png`, fullPage: true })
-  }
 })
 
 test('what a new reference cannot be given is said, and nothing is created until it is put right', async ({ page, request }) => {

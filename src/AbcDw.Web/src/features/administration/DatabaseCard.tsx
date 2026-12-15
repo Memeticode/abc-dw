@@ -18,6 +18,7 @@ import { PlusIcon } from '../../components/icons'
 const groups: { group: SchemaGroup; title: string; holds: string }[] = [
   { group: 'Warehouse', title: 'Warehouse schemas', holds: 'The data of the warehouse, and the views that shape it.' },
   { group: 'Catalog', title: 'Catalog schemas', holds: 'What describes the data: its business meaning, and where it comes from.' },
+  { group: 'Deployment', title: 'Deployment schemas', holds: 'What the deployment itself is set to, which is about no data in particular.' },
 ]
 
 /** How many there are of something, such as `1 schema` or `3 tables`. */

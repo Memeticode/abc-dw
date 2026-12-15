@@ -11,7 +11,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     private static readonly string[] Schemas =
     [
         "transform", "warehouse", "reference", "validation", "data_source_registry", "transformation_registry",
-        "validation_registry", "reference_registry",
+        "validation_registry", "reference_registry", "deployment_registry",
     ];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of data sources.</summary>
@@ -44,6 +44,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         .. TransformationTables.Select(table => $"transformation_registry.{table}"),
         .. ValidationTables.Select(table => $"validation_registry.{table}"),
         .. ReferenceTables.Select(table => $"reference_registry.{table}"),
+        "deployment_registry.environment",
     ];
 
     private static async Task<JsonNode> GetAsync(HttpClient client, string path) =>
@@ -84,7 +85,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         var schemas = database["schemas"]!.AsArray();
         Assert.Equal(Schemas, schemas.Select(schema => schema!["name"]!.GetValue<string>()));
         Assert.Equal(
-            ["Warehouse", "Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog", "Catalog"],
+            ["Warehouse", "Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog", "Catalog", "Deployment"],
             schemas.Select(schema => schema!["group"]!.GetValue<string>()));
         Assert.All(schemas, schema => Assert.False(string.IsNullOrWhiteSpace(schema!["holds"]!.GetValue<string>())));
 
@@ -93,6 +94,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(TransformationTables, Texts(schemas[5]!["tables"]));
         Assert.Equal(ValidationTables, Texts(schemas[6]!["tables"]));
         Assert.Equal(ReferenceTables, Texts(schemas[7]!["tables"]));
+        Assert.Equal(["environment"], Texts(schemas[8]!["tables"]));
         Assert.All(schemas.Take(4), schema => Assert.Empty(schema!["tables"]!.AsArray()));
     }
 
@@ -151,6 +153,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         string[] missing =
         [
             "transform", "reference", "validation", "data_source_registry", "transformation_registry", "reference_registry",
+            "deployment_registry",
         ];
 
         var preview = await PostAsync(own.Client, "/api/administration/database/setup?preview=true");

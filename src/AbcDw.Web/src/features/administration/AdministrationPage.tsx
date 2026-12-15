@@ -5,18 +5,37 @@ import { FeatureHeader } from '../../shell/FeatureHeader'
 import { PlannedParts } from '../../shell/PlannedFeature'
 import { ConnectionKindsCard } from './ConnectionKindsCard'
 import { DatabaseCard } from './DatabaseCard'
+import { EnvironmentCard } from './EnvironmentCard'
 
 /**
- * The Administration feature: how the deployment is set up, and who has access to it. Each
- * part of it that is built can be folded away by its heading, and is open to begin with.
+ * The Administration feature: what the deployment calls itself, how it is set up, and who has
+ * access to it. Each part of it that is built can be folded away by its heading, and is open
+ * to begin with.
  */
 export function AdministrationPage() {
   const database = useQuery({ queryKey: administrationKeys.database, queryFn: getDatabase })
 
   return (
     <div className="feature">
-      <FeatureHeader title="Administration" summary="How this deployment is set up, and who has access to it." />
+      <FeatureHeader title="Administration" summary="What this deployment calls itself, how it is set up, and who has access to it." />
       <div className="admin-body">
+        <section aria-labelledby="environment">
+          <details className="section" open>
+            <summary>
+              <h2 id="environment">Environment</h2>
+            </summary>
+            <div className="admin-part">
+              <p className="admin-intro">
+                What this deployment calls itself, so that someone with more than one open can tell at a glance
+                which one they are in. It is shown on the button at the top of the navigation. All of it is
+                optional, and it is kept in the database: one that is restored from another deployment's backup
+                says what that one said until it is changed here.
+              </p>
+              <EnvironmentCard />
+            </div>
+          </details>
+        </section>
+
         <section aria-labelledby="engine-and-database">
           <details className="section" open>
             <summary>

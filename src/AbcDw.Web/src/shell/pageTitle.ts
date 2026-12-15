@@ -2,10 +2,8 @@ import { matchPath } from 'react-router'
 import { features } from './features'
 
 // What the browser's tab says for an address of the application: what is open, the feature it
-// belongs to, and the application, the nearest first, so that the start of it tells tabs apart.
-
-/** The name of the application, which every title ends with. */
-const application = 'AbcDw'
+// belongs to, and what the deployment is called, the nearest first, so that the start of it
+// tells tabs apart, and the end of it tells one deployment's tabs from another's.
 
 /** What stands between the parts of a title. */
 const separator = ' · '
@@ -64,8 +62,11 @@ function tabOf(search: string): string | null {
  * The title for an address: for example `sales · Rows · Data Transformation · AbcDw` for the
  * rows of a transformation, `Reference Data · AbcDw` for a feature's own page, and the
  * application alone before anything is open.
+ *
+ * @param application What every title ends with: the name the deployment goes by, with its
+ * tag where it shows one, such as `Marketing DW (staging)`.
  */
-export function titleOf(pathname: string, search: string): string {
+export function titleOf(pathname: string, search: string, application: string): string {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
   if (path === '/') return application
 
