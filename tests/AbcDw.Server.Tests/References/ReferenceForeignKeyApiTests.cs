@@ -334,27 +334,10 @@ public sealed class ReferenceForeignKeyApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
-    public async Task AReferenceIsCreatedWithoutForeignKeysAndAMissingOneHasNoneToChange()
+    public async Task AReferenceThatDoesNotExistHasNoForeignKeysToChange()
     {
         var regions = await CreateRegionsAsync();
         var id = Unique();
-        var withForeignKeys = $$"""
-            {
-              "id": "{{id}}",
-              "columns": [
-                { "name": "code", "dataKind": "String", "isNullable": false, "maxLength": 10 },
-                { "name": "region", "dataKind": "String", "maxLength": 10 }
-              ],
-              "keyColumns": ["code"],
-              "foreignKeys": [{ "columns": ["region"], "referencedReference": "{{regions}}" }]
-            }
-            """;
-
-        await AssertProblemAsync(
-            await Client.PostAsync("/api/references", Json(withForeignKeys)),
-            HttpStatusCode.BadRequest,
-            $"Reference '{id}' is created without foreign keys. They are added to it once it exists.");
-        await AssertProblemAsync(await Client.GetAsync($"/api/references/{id}"), HttpStatusCode.NotFound);
 
         await AssertProblemAsync(await AddAsync(id, "region", regions), HttpStatusCode.NotFound, $"Reference '{id}' does not exist.");
         await AssertProblemAsync(

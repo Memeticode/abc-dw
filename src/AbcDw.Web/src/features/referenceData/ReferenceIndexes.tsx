@@ -20,6 +20,70 @@ import { AddIndexDialog } from './AddIndexDialog'
 const orderedBy = (columns: IndexColumn[]) =>
   columns.map((column) => (column.isDescending ? `${column.name} descending` : column.name)).join(', ')
 
+interface IndexesTableProps {
+  /** The indexes, of which there is at least one. */
+  indexes: ReferenceIndex[]
+  /**
+   * What taking one away is called on its button: `Drop` for one a reference has, and another
+   * word for one that is only asked for so far.
+   */
+  dropWord: string
+  onDrop: (index: ReferenceIndex) => void
+}
+
+/**
+ * The indexes of a reference as a table: what each is ordered by and whether it is unique,
+ * with a button that takes it away.
+ */
+export function IndexesTable({ indexes, dropWord, onDrop }: IndexesTableProps) {
+  return (
+    <div className="panel">
+      <table className="grid plain definition">
+        <thead>
+          <tr>
+            <th scope="col">
+              <span className="th-label">Ordered by</span>
+            </th>
+            <th scope="col">
+              <span className="th-label">Unique</span>
+            </th>
+            <th scope="col" className="actions">
+              <span className="visually-hidden">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {indexes.map((index) => (
+            <tr key={index.name}>
+              <td className="wrap">
+                <span className="mono">{orderedBy(index.columns)}</span>
+                {index.includedColumns.length > 0 && (
+                  <div>
+                    <span className="muted">also holds</span>{' '}
+                    <span className="mono">{index.includedColumns.join(', ')}</span>
+                  </div>
+                )}
+              </td>
+              <td>{index.isUnique ? 'Yes' : 'No'}</td>
+              <td className="actions">
+                <button
+                  type="button"
+                  className="icon-button danger"
+                  aria-label={`${dropWord} the index on ${orderedBy(index.columns)}`}
+                  title={dropWord}
+                  onClick={() => onDrop(index)}
+                >
+                  <TrashIcon />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 /**
  * The indexes of a reference's table beyond the one that keeps its key, under their heading,
  * with the ways to add one and to drop one. An index is added in a form of its own, opened
@@ -56,50 +120,7 @@ export function ReferenceIndexes({ reference }: { reference: Reference }) {
             <span className="mono">{reference.keyColumns.join(', ')}</span>.
           </p>
         ) : (
-          <div className="panel">
-            <table className="grid plain definition">
-              <thead>
-                <tr>
-                  <th scope="col">
-                    <span className="th-label">Ordered by</span>
-                  </th>
-                  <th scope="col">
-                    <span className="th-label">Unique</span>
-                  </th>
-                  <th scope="col" className="actions">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {reference.indexes.map((index) => (
-                  <tr key={index.name}>
-                    <td className="wrap">
-                      <span className="mono">{orderedBy(index.columns)}</span>
-                      {index.includedColumns.length > 0 && (
-                        <div>
-                          <span className="muted">also holds</span>{' '}
-                          <span className="mono">{index.includedColumns.join(', ')}</span>
-                        </div>
-                      )}
-                    </td>
-                    <td>{index.isUnique ? 'Yes' : 'No'}</td>
-                    <td className="actions">
-                      <button
-                        type="button"
-                        className="icon-button danger"
-                        aria-label={`Drop the index on ${orderedBy(index.columns)}`}
-                        title="Drop"
-                        onClick={() => setDropping(index)}
-                      >
-                        <TrashIcon />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <IndexesTable indexes={reference.indexes} dropWord="Drop" onDrop={setDropping} />
         )}
       </Section>
 

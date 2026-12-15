@@ -121,23 +121,8 @@ public abstract class ReferenceIndexContractTests(SqlEngineFixture engine) : Sql
     }
 
     [Fact]
-    public async Task AReferenceIsCreatedWithoutIndexesAndTakesItsOwnWithItWhenItIsDropped()
+    public async Task AReferenceTakesItsIndexesWithItWhenItIsDropped()
     {
-        var withIndexes = new ReferenceData
-        {
-            Id = Unique("ref"),
-            Columns = [new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, IsNullable = false }],
-            KeyColumns = [new("code")],
-            Indexes = [new SqlIndex { Name = "ix_code", KeyColumns = [By("code")] }],
-        };
-
-        var refusal = await Assert.ThrowsAsync<ArgumentException>(() => References.CreateAsync(withIndexes));
-
-        Assert.Equal(
-            $"Reference '{withIndexes.Id}' is created without indexes. They are added to it once it exists.",
-            refusal.Message);
-        Assert.Null(await References.GetAsync(withIndexes.Id));
-
         // A reference that is dropped leaves no index behind: one of the same ID starts at the first number.
         var products = await CreateProductsAsync();
         await References.AddIndexAsync(products.Id, [By("region")]);

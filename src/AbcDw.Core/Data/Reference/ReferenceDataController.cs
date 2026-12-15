@@ -36,9 +36,31 @@ public sealed class ReferenceDataController(ISqlDbController sql)
 
     /// <summary>
     /// Creates the reference's table, with its description as the table's comment, its audit
-    /// table, and its triggers.
+    /// table, and its triggers, and gives the table the foreign keys, checks, and indexes the
+    /// reference lists, in that order and each kind in the order it is listed in.
     /// </summary>
-    /// <exception cref="ArgumentException">The reference breaks a rule that <see cref="ReferenceData.Check"/> checks.</exception>
+    /// <remarks>
+    /// <para>
+    /// An index, a foreign key, or a check that the reference is created with is the same as
+    /// one that is added to it afterwards, by <see cref="AddIndexAsync"/>,
+    /// <see cref="AddForeignKeyAsync"/>, or <see cref="AddCheckAsync"/>: it is checked the same
+    /// way, in the same words, and named the same way, the first of each kind with the number 1.
+    /// It is all one batch, so a reference is not created without something it was to have.
+    /// </para>
+    /// <para>
+    /// The record of the reference's definition gets one entry for all of it, that the
+    /// reference was created, which lists what it was created with, as
+    /// <see cref="ReferenceDataChange.Detail"/> describes.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// The reference breaks a rule that <see cref="ReferenceData.Check"/> checks, or an index, a
+    /// foreign key, or a check it lists breaks one that adding it to a reference checks.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A reference that a foreign key is to refer to does not exist, or the reference lists
+    /// the same index, foreign key, or check twice.
+    /// </exception>
     /// <exception cref="DatabaseNotSetUpException">The schema that holds the references does not exist.</exception>
     /// <exception cref="SqlBatchException">The database refused a step, for example because the table already exists.</exception>
     public async Task CreateAsync(
@@ -65,6 +87,61 @@ public sealed class ReferenceDataController(ISqlDbController sql)
             Comment = reference.Description,
         };
 
+        // The columns as the database is to hold them, which is what an index, a foreign key,
+        // or a check is checked against, and what the entry of the creation keeps.
+        var columns = SqlColumnRules.Sized(table, _ => null);
+
+        // What the reference is given beyond its columns, one after another. Each is checked
+        // against the reference as it stands with the ones before it, and named after them,
+        // as it is when it is added to a reference that exists.
+        var indexes = new List<SqlIndex>();
+        var foreignKeys = new List<SqlForeignKey>();
+        var checks = new List<ReferenceDataCheck>();
+        ReferenceData Standing() => new()
+        {
+            Id = reference.Id,
+            Columns = columns,
+            KeyColumns = reference.KeyColumns,
+            Description = reference.Description,
+            Indexes = [.. indexes],
+            ForeignKeys = [.. foreignKeys],
+            Checks = [.. checks],
+        };
+
+        var given = new List<ISqlCommand>();
+        var conditions = new List<ISqlCommand>();
+        var createdWith = new List<string>();
+        foreach (var asked in reference.ForeignKeys)
+        {
+            var foreignKey = await NewForeignKeyAsync(
+                Standing(),
+                asked.Columns,
+                ReferenceData.ReferenceOf(asked.ReferencedTable) ?? "",
+                asked.ReferencedColumns.Count == 0 ? null : asked.ReferencedColumns,
+                context,
+                cancellationToken);
+            foreignKeys.Add(foreignKey);
+            given.Add(new CreateForeignKeyCommand(reference.Table, foreignKey));
+            createdWith.Add(ReferenceDataChange.CreatedWith("Foreign key", ReferenceDataChange.Describe(foreignKey)));
+        }
+
+        foreach (var condition in reference.Checks.Select(asked => asked.Condition!))
+        {
+            var (name, words) = NewCheck(Standing(), condition);
+            checks.Add(new ReferenceDataCheck(new SqlCheck(name, [.. condition.Columns], ""), condition));
+            given.Add(new CreateCheckCommand(reference.Table, name, condition));
+            conditions.Add(ReferenceDataRegistry.RecordCheck(reference.Id, name, condition));
+            createdWith.Add(ReferenceDataChange.CreatedWith("Check", words));
+        }
+
+        foreach (var asked in reference.Indexes)
+        {
+            var index = NewIndex(Standing(), asked.KeyColumns, asked.IsUnique);
+            indexes.Add(index);
+            given.Add(new CreateIndexCommand(reference.Table, index));
+            createdWith.Add(ReferenceDataChange.CreatedWith("Index", ReferenceDataChange.Describe(index)));
+        }
+
         // Entries that are there already are of a reference of the same ID that was dropped by
         // other means than AbcDw's. They are not this one's, which begins with being created.
         var leftover = await ReadSequencesAsync(reference.Id, context, cancellationToken);
@@ -72,15 +149,8 @@ public sealed class ReferenceDataController(ISqlDbController sql)
             reference.Id,
             1,
             ReferenceDataChangeKind.Created,
-            null,
-            ReferenceDataChangeColumn.AllOf(
-                new ReferenceData
-                {
-                    Id = reference.Id,
-                    Columns = SqlColumnRules.Sized(table, _ => null),
-                    KeyColumns = reference.KeyColumns,
-                },
-                _ => null),
+            createdWith.Count == 0 ? null : string.Join('\n', createdWith),
+            ReferenceDataChangeColumn.AllOf(Standing(), _ => null),
             reference.Description,
             DateTimeOffset.UtcNow,
             context?.User,
@@ -110,7 +180,12 @@ public sealed class ReferenceDataController(ISqlDbController sql)
             new CreateTableCommand(table),
             new CreateTableCommand(audit),
             .. Triggers(reference),
+            .. given,
             .. leftover.Count > 0 ? ReferenceDataRegistry.Delete(reference.Id) : [],
+
+            // After what is left over has gone, which the conditions of another reference's
+            // checks of the same names would be part of.
+            .. conditions,
             .. ReferenceDataRegistry.Record(created),
         ]);
     }
@@ -463,6 +538,32 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     {
         var reference = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+        var index = NewIndex(reference, columns, isUnique);
+
+        return new BatchCommand(
+        [
+            new CreateIndexCommand(reference.Table, index),
+            .. await RecordAsync(
+                reference,
+                ReferenceDataChangeKind.IndexAdded,
+                ReferenceDataChange.Describe(index),
+                ReferenceDataChangeColumn.AllOf(reference, name => name),
+                reference.Description,
+                context,
+                cancellationToken),
+        ]);
+    }
+
+    /// <summary>
+    /// The index a reference is given, as the reference stands: checked against its columns
+    /// and the indexes it has, and named with the next number after theirs. The reference need
+    /// not be in the database yet.
+    /// </summary>
+    /// <exception cref="ArgumentException">A rule that <see cref="AddIndexAsync"/> lists is broken.</exception>
+    /// <exception cref="InvalidOperationException">The reference already has an index ordered by the same columns in the same way.</exception>
+    private static SqlIndex NewIndex(ReferenceData reference, IReadOnlyList<SqlSort> columns, bool isUnique)
+    {
+        var id = reference.Id;
 
         // Checked here, in the words of the reference: the index has a name that nobody who
         // asked for it has seen, so the table's own refusals, which name it, would say little.
@@ -524,18 +625,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 "Drop that one first to have another in its place.");
         }
 
-        return new BatchCommand(
-        [
-            new CreateIndexCommand(reference.Table, index),
-            .. await RecordAsync(
-                reference,
-                ReferenceDataChangeKind.IndexAdded,
-                ReferenceDataChange.Describe(index),
-                ReferenceDataChangeColumn.AllOf(reference, name => name),
-                reference.Description,
-                context,
-                cancellationToken),
-        ]);
+        return index;
     }
 
     /// <summary>
@@ -671,6 +761,43 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     {
         var reference = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+        var foreignKey = await NewForeignKeyAsync(
+            reference, columns, referencedId, referencedColumns, context, cancellationToken);
+
+        return new BatchCommand(
+        [
+            new CreateForeignKeyCommand(reference.Table, foreignKey),
+            .. await RecordAsync(
+                reference,
+                ReferenceDataChangeKind.ForeignKeyAdded,
+                ReferenceDataChange.Describe(foreignKey),
+                ReferenceDataChangeColumn.AllOf(reference, name => name),
+                reference.Description,
+                context,
+                cancellationToken),
+        ]);
+    }
+
+    /// <summary>
+    /// The foreign key a reference is given, as the reference stands: checked against its
+    /// columns, the key of the reference it refers to, as that one is in the database, and
+    /// the foreign keys it has, and named with the next number after theirs. The reference
+    /// itself need not be in the database yet.
+    /// </summary>
+    /// <exception cref="ArgumentException">A rule that <see cref="AddForeignKeyAsync"/> lists is broken.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The reference referred to does not exist, or the reference already has a foreign key
+    /// from the same columns to the same reference.
+    /// </exception>
+    private async Task<SqlForeignKey> NewForeignKeyAsync(
+        ReferenceData reference,
+        IReadOnlyList<SqlColumnName> columns,
+        string referencedId,
+        IReadOnlyList<SqlColumnName>? referencedColumns,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var id = reference.Id;
 
         // Checked here, in the words of the references: the foreign key has a name that nobody
         // who asked for it has seen, so the table's own refusals, which name it, would say little.
@@ -763,18 +890,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 $"{string.Join(", ", foreignKey.Columns.Select(column => column.Name))} to reference '{referencedId}'.");
         }
 
-        return new BatchCommand(
-        [
-            new CreateForeignKeyCommand(reference.Table, foreignKey),
-            .. await RecordAsync(
-                reference,
-                ReferenceDataChangeKind.ForeignKeyAdded,
-                ReferenceDataChange.Describe(foreignKey),
-                ReferenceDataChangeColumn.AllOf(reference, name => name),
-                reference.Description,
-                context,
-                cancellationToken),
-        ]);
+        return foreignKey;
     }
 
     /// <summary>
@@ -915,6 +1031,32 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         ArgumentNullException.ThrowIfNull(condition);
         var reference = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+        var (name, words) = NewCheck(reference, condition);
+        return new BatchCommand(
+        [
+            new CreateCheckCommand(reference.Table, name, condition),
+            ReferenceDataRegistry.RecordCheck(id, name, condition),
+            .. await RecordAsync(
+                reference,
+                ReferenceDataChangeKind.CheckAdded,
+                words,
+                ReferenceDataChangeColumn.AllOf(reference, column => column),
+                reference.Description,
+                context,
+                cancellationToken),
+        ]);
+    }
+
+    /// <summary>
+    /// The check a reference is given, as the reference stands: its condition checked against
+    /// the reference's columns and the checks it has, the name it gets, with the next number
+    /// after theirs, and what it asks in words. The reference need not be in the database yet.
+    /// </summary>
+    /// <exception cref="ArgumentException">The condition breaks a rule of <see cref="SqlCheckRules"/> for the reference's columns.</exception>
+    /// <exception cref="InvalidOperationException">The reference already has a check that asks the same.</exception>
+    private static (string Name, string Words) NewCheck(ReferenceData reference, SqlCheckCondition condition)
+    {
+        var id = reference.Id;
         SqlCheckRules.Check(reference.Table, reference.Columns, condition);
         var words = SqlCheckRules.Describe(
             condition, reference.Columns.First(column => column.Name == condition.Column).DataKind);
@@ -933,19 +1075,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 .Select(existing => ReferenceData.CheckNumberOf(id, existing.Check.Name) ?? 0)
                 .DefaultIfEmpty(0)
                 .Max());
-        return new BatchCommand(
-        [
-            new CreateCheckCommand(reference.Table, name, condition),
-            ReferenceDataRegistry.RecordCheck(id, name, condition),
-            .. await RecordAsync(
-                reference,
-                ReferenceDataChangeKind.CheckAdded,
-                words,
-                ReferenceDataChangeColumn.AllOf(reference, column => column),
-                reference.Description,
-                context,
-                cancellationToken),
-        ]);
+        return (name, words);
     }
 
     /// <summary>

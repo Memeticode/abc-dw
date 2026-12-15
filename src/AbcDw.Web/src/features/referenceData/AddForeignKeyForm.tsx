@@ -26,6 +26,8 @@ interface AddForeignKeyFormProps {
   onClose: () => void
   /** Called with the foreign key the user asks for, which is then shown and confirmed. */
   onReview: (foreignKey: NewForeignKey) => void
+  /** What the button that hands the foreign key on says. Left out, it is to be looked over next. */
+  submitLabel?: string
 }
 
 /**
@@ -33,7 +35,13 @@ interface AddForeignKeyFormProps {
  * reference to refer to, and for each column of its key the column of this reference that is
  * to refer to it. Nothing is changed here: the foreign key is handed on to be looked over first.
  */
-export function AddForeignKeyForm({ reference, before, onClose, onReview }: AddForeignKeyFormProps) {
+export function AddForeignKeyForm({
+  reference,
+  before,
+  onClose,
+  onReview,
+  submitLabel = 'Review change',
+}: AddForeignKeyFormProps) {
   const formId = useId()
   const [target, setTarget] = useState('')
   const [picked, setPicked] = useState<Record<string, string>>({})
@@ -137,7 +145,7 @@ export function AddForeignKeyForm({ reference, before, onClose, onReview }: AddF
           Cancel
         </button>
         <button type="submit" className="button primary" disabled={!complete}>
-          Review change
+          {submitLabel}
         </button>
       </footer>
     </form>

@@ -347,18 +347,4 @@ public abstract class ReferenceCheckContractTests(SqlEngineFixture engine) : Sql
         var check = Assert.Single((await ReadAsync(products)).Checks);
         Assert.Null(check.Condition);
     }
-
-    [Fact]
-    public async Task AReferenceIsCreatedWithoutChecks()
-    {
-        var refused = await Assert.ThrowsAsync<ArgumentException>(() => References.CreateAsync(new ReferenceData
-        {
-            Id = Unique("prod"),
-            Columns = [Text("code", 10, isNullable: false)],
-            KeyColumns = [new("code")],
-            Checks = [new ReferenceDataCheck(new SqlCheck("ck", [new("code")], "code <> ''"), null)],
-        }));
-
-        Assert.Contains("is created without checks", refused.Message);
-    }
 }

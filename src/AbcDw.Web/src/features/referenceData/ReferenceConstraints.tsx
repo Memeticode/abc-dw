@@ -26,6 +26,126 @@ import { describeCondition } from './checkText'
 /** What a foreign key runs between, as it is said on the page: a foreign key has no other name here. */
 const between = (columns: string[], reference: string) => `${columns.join(', ')} to ${reference}`
 
+interface ConstraintsTableProps {
+  /** The columns of the key, in key order. Empty while a reference that is being put together has none yet. */
+  keyColumns: string[]
+  foreignKeys: ReferenceForeignKey[]
+  checks: ReferenceCheck[]
+  /**
+   * What taking one away is called on its button: `Drop` for one a reference has, and another
+   * word for one that is only asked for so far.
+   */
+  dropWord: string
+  /** Whether the reference a foreign key refers to is a link to its page. Not in a form the link would leave. */
+  linked?: boolean
+  onDropForeignKey: (foreignKey: ReferenceForeignKey) => void
+  onDropCheck: (check: ReferenceCheck) => void
+}
+
+/**
+ * The constraints of a reference as a table: its key, then its foreign keys, then its checks,
+ * each with what it is about and what it asks, and a button that takes it away. The key has
+ * none: a reference keeps its key.
+ */
+export function ConstraintsTable({
+  keyColumns,
+  foreignKeys,
+  checks,
+  dropWord,
+  linked = true,
+  onDropForeignKey,
+  onDropCheck,
+}: ConstraintsTableProps) {
+  return (
+    <div className="panel">
+      <table className="grid plain definition">
+        <thead>
+          <tr>
+            <th scope="col">
+              <span className="th-label">Kind</span>
+            </th>
+            <th scope="col">
+              <span className="th-label">Columns</span>
+            </th>
+            <th scope="col">
+              <span className="th-label">Rule</span>
+            </th>
+            <th scope="col" className="actions">
+              <span className="visually-hidden">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Primary key</td>
+            {keyColumns.length > 0 ? (
+              <td className="mono wrap">{keyColumns.join(', ')}</td>
+            ) : (
+              <td className="muted">No column yet</td>
+            )}
+            <td className="muted">—</td>
+            <td className="actions" />
+          </tr>
+          {foreignKeys.map((foreignKey) => (
+            <tr key={foreignKey.name}>
+              <td>Foreign key</td>
+              <td className="mono wrap">{foreignKey.columns.join(', ')}</td>
+              <td className="wrap">
+                <span className="muted">refers to</span>{' '}
+                {foreignKey.referencedReference === null ? (
+                  <span className="mono">{foreignKey.referencedTable}</span>
+                ) : linked ? (
+                  <Link className="mono" to={`/reference-data/${encodeURIComponent(foreignKey.referencedReference)}`}>
+                    {foreignKey.referencedReference}
+                  </Link>
+                ) : (
+                  <span className="mono">{foreignKey.referencedReference}</span>
+                )}{' '}
+                <span className="mono">({foreignKey.referencedColumns.join(', ')})</span>
+                {foreignKey.cascadesDeletes && (
+                  <div className="muted">Removing a row there removes the rows here that refer to it.</div>
+                )}
+              </td>
+              <td className="actions">
+                <button
+                  type="button"
+                  className="icon-button danger"
+                  aria-label={`${dropWord} the foreign key from ${between(
+                    foreignKey.columns,
+                    foreignKey.referencedReference ?? foreignKey.referencedTable,
+                  )}`}
+                  title={dropWord}
+                  onClick={() => onDropForeignKey(foreignKey)}
+                >
+                  <TrashIcon />
+                </button>
+              </td>
+            </tr>
+          ))}
+          {checks.map((check) => (
+            <tr key={check.name}>
+              <td>Check</td>
+              <td className="mono wrap">{check.columns.join(', ')}</td>
+              <td className={check.condition ? 'wrap' : 'mono wrap'}>{check.description}</td>
+              <td className="actions">
+                <button
+                  type="button"
+                  className="icon-button danger"
+                  aria-label={`${dropWord} the check that ${check.description}`}
+                  title={dropWord}
+                  onClick={() => onDropCheck(check)}
+                >
+                  <TrashIcon />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 /**
  * The constraints on the rows of a reference, under their heading: its key, which it has from
  * the start and keeps, its foreign keys, and its checks, with the ways to add one and to drop
@@ -60,86 +180,14 @@ export function ReferenceConstraints({ reference }: { reference: Reference }) {
           </button>
         }
       >
-        <div className="panel">
-          <table className="grid plain definition">
-            <thead>
-              <tr>
-                <th scope="col">
-                  <span className="th-label">Kind</span>
-                </th>
-                <th scope="col">
-                  <span className="th-label">Columns</span>
-                </th>
-                <th scope="col">
-                  <span className="th-label">Rule</span>
-                </th>
-                <th scope="col" className="actions">
-                  <span className="visually-hidden">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Primary key</td>
-                <td className="mono wrap">{reference.keyColumns.join(', ')}</td>
-                <td className="muted">—</td>
-                <td className="actions" />
-              </tr>
-              {reference.foreignKeys.map((foreignKey) => (
-                <tr key={foreignKey.name}>
-                  <td>Foreign key</td>
-                  <td className="mono wrap">{foreignKey.columns.join(', ')}</td>
-                  <td className="wrap">
-                    <span className="muted">refers to</span>{' '}
-                    {foreignKey.referencedReference !== null ? (
-                      <Link className="mono" to={`/reference-data/${encodeURIComponent(foreignKey.referencedReference)}`}>
-                        {foreignKey.referencedReference}
-                      </Link>
-                    ) : (
-                      <span className="mono">{foreignKey.referencedTable}</span>
-                    )}{' '}
-                    <span className="mono">({foreignKey.referencedColumns.join(', ')})</span>
-                    {foreignKey.cascadesDeletes && (
-                      <div className="muted">Removing a row there removes the rows here that refer to it.</div>
-                    )}
-                  </td>
-                  <td className="actions">
-                    <button
-                      type="button"
-                      className="icon-button danger"
-                      aria-label={`Drop the foreign key from ${between(
-                        foreignKey.columns,
-                        foreignKey.referencedReference ?? foreignKey.referencedTable,
-                      )}`}
-                      title="Drop"
-                      onClick={() => setDropping(foreignKey)}
-                    >
-                      <TrashIcon />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {reference.checks.map((check) => (
-                <tr key={check.name}>
-                  <td>Check</td>
-                  <td className="mono wrap">{check.columns.join(', ')}</td>
-                  <td className={check.condition ? 'wrap' : 'mono wrap'}>{check.description}</td>
-                  <td className="actions">
-                    <button
-                      type="button"
-                      className="icon-button danger"
-                      aria-label={`Drop the check that ${check.description}`}
-                      title="Drop"
-                      onClick={() => setDroppingCheck(check)}
-                    >
-                      <TrashIcon />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ConstraintsTable
+          keyColumns={reference.keyColumns}
+          foreignKeys={reference.foreignKeys}
+          checks={reference.checks}
+          dropWord="Drop"
+          onDropForeignKey={setDropping}
+          onDropCheck={setDroppingCheck}
+        />
       </Section>
 
       {choosing && (

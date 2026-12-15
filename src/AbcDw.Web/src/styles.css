@@ -1710,6 +1710,33 @@ textarea:disabled {
   text-align: center;
 }
 
+/* A part of the form for a new reference beyond its columns, its constraints or its indexes:
+   a heading with the button that adds one beside it, and under it what was added, listed as
+   the page of a reference lists it. */
+.draft-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 18px 0 0;
+}
+
+.draft-part-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.draft-part-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.draft-part > p {
+  margin: 0;
+  font-size: 13px;
+}
+
 /* The box that makes a column an identity column, with where it starts and how it goes on. */
 .identity-cell {
   display: flex;
@@ -2094,6 +2121,16 @@ textarea:disabled {
 .values .old {
   color: var(--muted);
   text-decoration: line-through;
+}
+
+/* What a reference was created with beyond its columns, in the history of its definition,
+   under the columns it was created with. */
+.created-with {
+  margin-top: 10px;
+}
+
+.created-with > div {
+  grid-template-columns: 110px minmax(0, 1fr);
 }
 
 /* A description among other values, such as a reference's in the history of its definition or a

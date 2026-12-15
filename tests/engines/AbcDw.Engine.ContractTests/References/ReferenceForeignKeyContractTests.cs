@@ -195,32 +195,9 @@ public abstract class ReferenceForeignKeyContractTests(SqlEngineFixture engine) 
     }
 
     [Fact]
-    public async Task AReferenceIsCreatedWithoutForeignKeysAndLeavesNoneBehindWhenItIsDropped()
+    public async Task AReferenceLeavesNoForeignKeyBehindWhenItIsDropped()
     {
         var regions = await CreateRegionsAsync();
-        var withForeignKeys = new ReferenceData
-        {
-            Id = Unique("ref"),
-            Columns = [Text("code", 20, isNullable: false), Text("region", 10)],
-            KeyColumns = [new("code")],
-            ForeignKeys =
-            [
-                new SqlForeignKey
-                {
-                    Name = "fk_region",
-                    Columns = [new("region")],
-                    ReferencedTable = regions.Table,
-                    ReferencedColumns = [new("code")],
-                },
-            ],
-        };
-
-        var refusal = await Assert.ThrowsAsync<ArgumentException>(() => References.CreateAsync(withForeignKeys));
-
-        Assert.Equal(
-            $"Reference '{withForeignKeys.Id}' is created without foreign keys. They are added to it once it exists.",
-            refusal.Message);
-        Assert.Null(await References.GetAsync(withForeignKeys.Id));
 
         // A reference that is dropped takes its foreign keys with it: the other one is free
         // to go, and a reference of the same ID starts at the first number.

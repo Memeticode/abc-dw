@@ -86,20 +86,23 @@ public sealed record ColumnDto(
 /// <param name="KeyColumns">The names of the columns of its key, in key order.</param>
 /// <param name="Indexes">
 /// The indexes of its table beyond the one that keeps its key, in the order they were given
-/// to it. A reference is created without any, so a request to create one that lists some is
-/// refused: they are added once it exists.
+/// to it. A request to create a reference can list some, each by its columns and whether it
+/// is unique: the reference is created with them, and AbcDw names them, whatever name the
+/// request gives.
 /// </param>
 /// <param name="ForeignKeys">
-/// The foreign keys of its table, in the order they were given to it. Like indexes, they are
-/// added once the reference exists, and a request to create one that lists some is refused.
+/// The foreign keys of its table, in the order they were given to it. A request to create a
+/// reference can list some, each by its columns and the reference they refer to, with the
+/// columns of that reference's key or without, for its key in key order.
 /// </param>
 /// <param name="Comment">
 /// Why the reference is created, on a request to create one: recorded with the first entry of
 /// its definition. Null in a response.
 /// </param>
 /// <param name="Checks">
-/// The checks of its table, in the order they were given to it. Like indexes, they are added
-/// once the reference exists, and a request to create one that lists some is refused.
+/// The checks of its table, in the order they were given to it. A request to create a
+/// reference can list some, each by its condition: its name, its SQL, and its description
+/// are not read.
 /// </param>
 /// <param name="Description">
 /// What the reference holds and what it is for, in plain text, or null when it has not been
@@ -134,9 +137,11 @@ public sealed record ReferenceDto(
         Indexes = (Indexes ?? []).Select(index => index.ToIndex()).ToArray(),
         ForeignKeys = (ForeignKeys ?? []).Select(foreignKey => foreignKey.ToForeignKey()).ToArray(),
 
-        // Only so that a request that lists them is refused: a reference is created without any.
+        // A check is created from its condition. One that has none is kept as it was given, so
+        // that it is refused in words, and not left out.
         Checks = (Checks ?? [])
-            .Select(check => new ReferenceDataCheck(new SqlCheck(check.Name ?? "", [], check.Definition ?? ""), null))
+            .Select(check => new ReferenceDataCheck(
+                new SqlCheck(check.Name ?? "", [], check.Definition ?? ""), check.Condition?.ToCondition()))
             .ToArray(),
     };
 }
@@ -233,6 +238,10 @@ public sealed record ReferenceForeignKeyDto(
         Columns = (Columns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
         ReferencedTable = ReferenceData.TableOf(ReferencedReference ?? ""),
         ReferencedColumns = (ReferencedColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
+
+        // Kept as it was asked for, so that a foreign key a reference cannot have is refused
+        // and not made as another.
+        OnDelete = CascadesDeletes ? SqlForeignKeyAction.Cascade : SqlForeignKeyAction.NoAction,
     };
 }
 
@@ -348,7 +357,10 @@ public sealed record AddReferenceCheckRequest([property: JsonRequired] Reference
 /// </param>
 /// <param name="Detail">
 /// Which index, foreign key, or check was added or dropped, in words: an index or a foreign
-/// key told by its columns, and a check by what it asks. Null for the other kinds.
+/// key told by its columns, and a check by what it asks. For <c>Created</c>, the indexes,
+/// foreign keys, and checks the reference was created with, one on each line as
+/// <c>Index: </c>, <c>Foreign key: </c>, or <c>Check: </c> and then the same words, or null
+/// when it was created with none. Null for the other kinds.
 /// </param>
 /// <param name="Columns">The columns of the reference from then on, in table order.</param>
 /// <param name="Description">What the reference was described as from then on, or null when it had no description.</param>

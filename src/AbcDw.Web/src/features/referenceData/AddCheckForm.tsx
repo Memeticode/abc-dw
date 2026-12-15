@@ -19,6 +19,8 @@ interface AddCheckFormProps {
   onClose: () => void
   /** Called with the condition the user asks for, which is then shown and confirmed. */
   onReview: (condition: CheckCondition) => void
+  /** What the button that hands the check on says. Left out, it is to be looked over next. */
+  submitLabel?: string
 }
 
 /**
@@ -26,7 +28,7 @@ interface AddCheckFormProps {
  * it is about, what it asks of the column, and the values or the other column that takes.
  * Nothing is changed here: the check is handed on to be looked over first.
  */
-export function AddCheckForm({ reference, before, onClose, onReview }: AddCheckFormProps) {
+export function AddCheckForm({ reference, before, onClose, onReview, submitLabel = 'Review change' }: AddCheckFormProps) {
   const formId = useId()
   const [columnName, setColumnName] = useState('')
   const [ask, setAsk] = useState<Ask | ''>('')
@@ -284,7 +286,7 @@ export function AddCheckForm({ reference, before, onClose, onReview }: AddCheckF
           Cancel
         </button>
         <button type="submit" className="button primary" disabled={!condition}>
-          Review change
+          {submitLabel}
         </button>
       </footer>
     </form>

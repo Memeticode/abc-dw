@@ -93,11 +93,13 @@ public sealed class ReferenceData
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A reference is created without any. <see cref="ReferenceDataController.AddIndexAsync"/>
+    /// A reference can be created with some, and <see cref="ReferenceDataController.AddIndexAsync"/>
     /// adds one to a reference that exists, and <see cref="ReferenceDataController.DropIndexAsync"/>
     /// drops one. The name of an index is given to it there, from the reference's ID and a
     /// number, and tells nothing of the index: what tells one index from another is what it
-    /// is ordered by.
+    /// is ordered by. So an index a reference is created with is given by what it is ordered
+    /// by and whether it is unique, and the name it is given with is not kept. It keeps no
+    /// columns beyond the ones it is ordered by.
     /// </para>
     /// <para>
     /// A column that an index is ordered by holds no JSON and no binary values, and, when it
@@ -113,12 +115,15 @@ public sealed class ReferenceData
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A reference is created without any. <see cref="ReferenceDataController.AddForeignKeyAsync"/>
+    /// A reference can be created with some, and <see cref="ReferenceDataController.AddForeignKeyAsync"/>
     /// adds one to a reference that exists, and <see cref="ReferenceDataController.DropForeignKeyAsync"/>
-    /// drops one. One that is added there refers to the key of another reference, all of it,
+    /// drops one. One that is given there refers to the key of another reference, all of it,
     /// and keeps a row that others refer to from being removed. Its name is given to it there,
     /// from the reference's ID and a number, and tells nothing of it: what tells one foreign
-    /// key from another is which columns refer to which reference.
+    /// key from another is which columns refer to which reference. So a foreign key a
+    /// reference is created with is given by its columns and the table of the reference they
+    /// refer to, with the columns of that reference's key they refer to, or none for its key
+    /// in key order, and the name it is given with is not kept.
     /// </para>
     /// <para>
     /// A column of a foreign key holds the same kind of value as the key column it refers to,
@@ -134,10 +139,12 @@ public sealed class ReferenceData
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A reference is created without any. <see cref="ReferenceDataController.AddCheckAsync"/>
+    /// A reference can be created with some, and <see cref="ReferenceDataController.AddCheckAsync"/>
     /// adds one to a reference that exists, and <see cref="ReferenceDataController.DropCheckAsync"/>
     /// drops one. Its name is given to it there, from the reference's ID and a number, and
-    /// tells nothing of it: what tells one check from another is its condition.
+    /// tells nothing of it: what tells one check from another is its condition. So a check a
+    /// reference is created with is given by its condition, and neither the name nor the SQL
+    /// it is given with is kept.
     /// </para>
     /// <para>
     /// A row that holds null in a column a check reads meets it. A column a check reads cannot
@@ -273,11 +280,19 @@ public sealed class ReferenceData
     }
 
     /// <summary>Checks that the reference can be created.</summary>
+    /// <remarks>
+    /// Of the indexes, foreign keys, and checks it is to be created with, this checks what
+    /// can be told of each by itself. Whether each fits the columns, the other reference, and
+    /// the ones before it is checked when the reference is created, as it is when one is
+    /// added to a reference that exists.
+    /// </remarks>
     /// <exception cref="ArgumentException">
     /// The ID is not valid, the description breaks a rule of <see cref="DescriptionRules"/>,
     /// there are no columns, a column is listed twice or has a name kept for the audit table,
     /// there is no key, a key column is listed twice or is not a column, a column breaks a rule
-    /// of <see cref="SqlColumnRules"/>, or the reference is given indexes, foreign keys, or checks.
+    /// of <see cref="SqlColumnRules"/>, an index keeps columns beyond the ones it is ordered by,
+    /// a foreign key refers to a table that is not a reference's or removes rows along with
+    /// the row they refer to, or a check has no condition.
     /// </exception>
     public void Check()
     {
@@ -285,20 +300,42 @@ public sealed class ReferenceData
         DescriptionRules.Check($"reference '{Id}'", Description);
         var label = $"Reference '{Id}'";
 
-        if (Indexes.Count > 0)
+        // What a reference is given through AbcDw, and nothing an index, a foreign key, or a
+        // check can be besides: one that says more is refused, not made as something less.
+        foreach (var index in Indexes)
         {
-            throw new ArgumentException($"{label} is created without indexes. They are added to it once it exists.");
+            if (index.IncludedColumns.Count > 0)
+            {
+                throw new ArgumentException(
+                    $"{label} cannot be created with an index that keeps columns beyond the ones it is ordered by " +
+                    $"({string.Join(", ", index.IncludedColumns.Select(column => column.Name))}). An index of a " +
+                    "reference is what it is ordered by and whether it is unique.");
+            }
         }
 
-        if (ForeignKeys.Count > 0)
+        foreach (var foreignKey in ForeignKeys)
+        {
+            if (ReferenceOf(foreignKey.ReferencedTable) is null)
+            {
+                throw new ArgumentException(
+                    $"{label} cannot be created with a foreign key to table {foreignKey.ReferencedTable.Schema}." +
+                    $"{foreignKey.ReferencedTable.Name}, which is not the table of a reference. A foreign key refers " +
+                    "to the key of another reference.");
+            }
+
+            if (foreignKey.OnDelete is not SqlForeignKeyAction.NoAction)
+            {
+                throw new ArgumentException(
+                    $"{label} cannot be created with a foreign key that removes its rows along with the row they " +
+                    "refer to. A foreign key of a reference keeps a row that others refer to from being removed.");
+            }
+        }
+
+        if (Checks.Any(check => check.Condition is null))
         {
             throw new ArgumentException(
-                $"{label} is created without foreign keys. They are added to it once it exists.");
-        }
-
-        if (Checks.Count > 0)
-        {
-            throw new ArgumentException($"{label} is created without checks. They are added to it once it exists.");
+                $"{label} cannot be created with a check that is given as SQL. A check is given by its condition: " +
+                "the column it is about and what it asks of the column.");
         }
 
         if (Columns.Count == 0)

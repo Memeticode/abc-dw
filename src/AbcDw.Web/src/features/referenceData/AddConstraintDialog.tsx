@@ -9,12 +9,15 @@ type ConstraintKind = 'foreignKey' | 'check'
 const kindLabels: Record<ConstraintKind, string> = { foreignKey: 'Foreign key', check: 'Check' }
 
 interface AddConstraintDialogProps {
+  /** The reference the constraint is for, of which the forms read the columns. It need not exist yet. */
   reference: Reference
   onClose: () => void
   /** Called with the foreign key the user asks for, which is then shown and confirmed. */
   onReviewForeignKey: (foreignKey: NewForeignKey) => void
   /** Called with the condition of the check the user asks for, which is then shown and confirmed. */
   onReviewCheck: (condition: CheckCondition) => void
+  /** What the button that hands the constraint on says. Left out, the constraint is to be looked over next. */
+  submitLabel?: string
 }
 
 /**
@@ -22,7 +25,13 @@ interface AddConstraintDialogProps {
  * reference or a check of its own rows, and then the form for that kind. A key is not among
  * them: a reference has its key from the start.
  */
-export function AddConstraintDialog({ reference, onClose, onReviewForeignKey, onReviewCheck }: AddConstraintDialogProps) {
+export function AddConstraintDialog({
+  reference,
+  onClose,
+  onReviewForeignKey,
+  onReviewCheck,
+  submitLabel,
+}: AddConstraintDialogProps) {
   const kindId = useId()
   const [kind, setKind] = useState<ConstraintKind>('foreignKey')
 
@@ -44,9 +53,21 @@ export function AddConstraintDialog({ reference, onClose, onReviewForeignKey, on
   return (
     <Dialog title="Add a constraint" onClose={onClose}>
       {kind === 'foreignKey' ? (
-        <AddForeignKeyForm reference={reference} before={choice} onClose={onClose} onReview={onReviewForeignKey} />
+        <AddForeignKeyForm
+          reference={reference}
+          before={choice}
+          onClose={onClose}
+          onReview={onReviewForeignKey}
+          submitLabel={submitLabel}
+        />
       ) : (
-        <AddCheckForm reference={reference} before={choice} onClose={onClose} onReview={onReviewCheck} />
+        <AddCheckForm
+          reference={reference}
+          before={choice}
+          onClose={onClose}
+          onReview={onReviewCheck}
+          submitLabel={submitLabel}
+        />
       )}
     </Dialog>
   )

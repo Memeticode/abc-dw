@@ -48,20 +48,100 @@ public sealed class ReferenceDataTests
     }
 
     [Fact]
-    public void AReferenceThatIsGivenIndexesCannotBeCreated()
+    public void AReferenceCanListWhatItIsToBeCreatedWith()
+    {
+        var cities = new ReferenceData
+        {
+            Id = "cities",
+            Columns =
+            [
+                new SqlColumn { Name = new("name"), DataKind = SqlDataKind.String, MaxLength = 80 },
+                new SqlColumn { Name = new("country"), DataKind = SqlDataKind.String, MaxLength = 2 },
+                new SqlColumn { Name = new("people"), DataKind = SqlDataKind.Int32 },
+            ],
+            KeyColumns = [new("name")],
+
+            // The names say nothing: each is named when the reference is created.
+            Indexes = [new SqlIndex { Name = "", KeyColumns = [new SqlSort(new("country"))], IsUnique = true }],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "",
+                    Columns = [new("country")],
+                    ReferencedTable = ReferenceData.TableOf("countries"),
+                    ReferencedColumns = [],
+                },
+            ],
+            Checks =
+            [
+                new ReferenceDataCheck(
+                    new SqlCheck("", [], ""),
+                    new SqlCheckCondition
+                    {
+                        Kind = SqlCheckKind.Compare,
+                        Column = new("people"),
+                        Comparison = SqlComparison.GreaterThanOrEqual,
+                        Values = ["0"],
+                    }),
+            ],
+        };
+
+        cities.Check();
+    }
+
+    [Fact]
+    public void AnIndexAReferenceIsCreatedWithKeepsNoColumnsBeyondItsOrder()
     {
         var countries = new ReferenceData
         {
             Id = "countries",
-            Columns = [new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String }],
+            Columns =
+            [
+                new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, MaxLength = 2 },
+                new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String, MaxLength = 80 },
+            ],
             KeyColumns = [new("code")],
-            Indexes = [new SqlIndex { Name = "ix_code", KeyColumns = [new SqlSort(new("code"))] }],
+            Indexes =
+            [
+                new SqlIndex { Name = "", KeyColumns = [new SqlSort(new("label"))], IncludedColumns = [new("code")] },
+            ],
         };
 
         var refusal = Assert.Throws<ArgumentException>(countries.Check);
 
         Assert.Equal(
-            "Reference 'countries' is created without indexes. They are added to it once it exists.", refusal.Message);
+            "Reference 'countries' cannot be created with an index that keeps columns beyond the ones it is ordered " +
+            "by (code). An index of a reference is what it is ordered by and whether it is unique.",
+            refusal.Message);
+    }
+
+    [Fact]
+    public void ACheckAReferenceIsCreatedWithIsGivenByItsCondition()
+    {
+        var products = new ReferenceData
+        {
+            Id = "products",
+            Columns = [new SqlColumn { Name = new("price"), DataKind = SqlDataKind.Decimal }],
+            KeyColumns = [new("price")],
+            Checks = [new ReferenceDataCheck(new SqlCheck("ck_price", [new("price")], "price >= 0"), null)],
+        };
+
+        var refusal = Assert.Throws<ArgumentException>(products.Check);
+
+        Assert.Equal(
+            "Reference 'products' cannot be created with a check that is given as SQL. A check is given by its " +
+            "condition: the column it is about and what it asks of the column.",
+            refusal.Message);
+    }
+
+    [Theory]
+    [InlineData("Index", "unique, ordered by code", "Index: unique, ordered by code")]
+    [InlineData("Check", "status is one of 'a\nb', 'c'", "Check: status is one of 'a b', 'c'")]
+    [InlineData("Check", "note is 'two\r\nlines'", "Check: note is 'two lines'")]
+    public void WhatAReferenceWasCreatedWithIsOneLineForEach(string kind, string words, string line)
+    {
+        Assert.Equal(line, ReferenceDataChange.CreatedWith(kind, words));
     }
 
     [Theory]
@@ -81,8 +161,17 @@ public sealed class ReferenceDataTests
         Assert.Equal(reason, ReferenceDataController.WhyNotIndexed(column));
     }
 
-    [Fact]
-    public void AReferenceThatIsGivenForeignKeysCannotBeCreated()
+    [Theory]
+    [InlineData(
+        "warehouse", SqlForeignKeyAction.NoAction,
+        "Reference 'cities' cannot be created with a foreign key to table warehouse.countries, which is not the " +
+        "table of a reference. A foreign key refers to the key of another reference.")]
+    [InlineData(
+        "reference", SqlForeignKeyAction.Cascade,
+        "Reference 'cities' cannot be created with a foreign key that removes its rows along with the row they " +
+        "refer to. A foreign key of a reference keeps a row that others refer to from being removed.")]
+    public void AForeignKeyAReferenceIsCreatedWithIsOneAReferenceCanHave(
+        string schema, SqlForeignKeyAction onDelete, string message)
     {
         var cities = new ReferenceData
         {
@@ -99,16 +188,41 @@ public sealed class ReferenceDataTests
                 {
                     Name = "fk_country",
                     Columns = [new("country")],
-                    ReferencedTable = ReferenceData.TableOf("countries"),
+                    ReferencedTable = new SqlObjectName(schema, "countries"),
                     ReferencedColumns = [new("code")],
+                    OnDelete = onDelete,
                 },
             ],
         };
 
         var refusal = Assert.Throws<ArgumentException>(cities.Check);
 
-        Assert.Equal(
-            "Reference 'cities' is created without foreign keys. They are added to it once it exists.", refusal.Message);
+        Assert.Equal(message, refusal.Message);
+    }
+
+    [Fact]
+    public void AForeignKeyToTheAuditTableOfAReferenceIsNotOneToAReference()
+    {
+        var cities = new ReferenceData
+        {
+            Id = "cities",
+            Columns = [new SqlColumn { Name = new("name"), DataKind = SqlDataKind.String }],
+            KeyColumns = [new("name")],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "",
+                    Columns = [new("name")],
+                    ReferencedTable = ReferenceData.AuditTableOf("countries"),
+                    ReferencedColumns = [],
+                },
+            ],
+        };
+
+        var refusal = Assert.Throws<ArgumentException>(cities.Check);
+
+        Assert.Contains("to table reference.countries__audit, which is not the table of a reference", refusal.Message);
     }
 
     [Theory]

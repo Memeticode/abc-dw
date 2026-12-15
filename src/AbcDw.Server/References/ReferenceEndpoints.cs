@@ -10,7 +10,7 @@ namespace AbcDw.Server;
 /// <remarks>
 /// <list type="table">
 /// <item><term>GET /references</term><description>Lists the references, each with its description.</description></item>
-/// <item><term>POST /references</term><description>Creates a reference, with a description or none. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
+/// <item><term>POST /references</term><description>Creates a reference, with a description or none, and with the foreign keys, checks, and indexes the request lists, all of it or nothing. AbcDw names them. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>GET /references/{id}</term><description>Reads a reference's description, columns, key, indexes, foreign keys, and checks.</description></item>
 /// <item><term>DELETE /references/{id}</term><description>Drops a reference, its history, and the history of its definition. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>PUT /references/{id}/description</term><description>Gives a reference another description, or none. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>

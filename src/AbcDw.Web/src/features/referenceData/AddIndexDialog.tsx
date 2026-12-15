@@ -31,18 +31,21 @@ function whyNotIndexed(column: Column): string | null {
 const noColumn: IndexColumn = { name: '', isDescending: false }
 
 interface AddIndexDialogProps {
+  /** The reference the index is for, of which the form reads the columns. It need not exist yet. */
   reference: Reference
   onClose: () => void
   /** Called with the index the user asks for, which is then shown and confirmed. */
   onReview: (index: NewIndex) => void
+  /** What the button that hands the index on says. Left out, the index is to be looked over next. */
+  submitLabel?: string
 }
 
 /**
  * The form for adding an index to a reference's table: the columns it is ordered by, in
- * order, and whether it is unique. Nothing is changed here: the index is handed on to be
- * looked over first.
+ * order, and whether it is unique. Nothing is changed here: the index is handed on, to be
+ * looked over first, or to be kept with a reference that is still being put together.
  */
-export function AddIndexDialog({ reference, onClose, onReview }: AddIndexDialogProps) {
+export function AddIndexDialog({ reference, onClose, onReview, submitLabel = 'Review change' }: AddIndexDialogProps) {
   const formId = useId()
 
   // The columns picked so far, in order, and whether the index is unique.
@@ -147,7 +150,7 @@ export function AddIndexDialog({ reference, onClose, onReview }: AddIndexDialogP
             Cancel
           </button>
           <button type="submit" className="button primary" disabled={!complete}>
-            Review change
+            {submitLabel}
           </button>
         </footer>
       </form>

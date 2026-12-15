@@ -74,14 +74,15 @@ export function DefinitionHistory({ reference }: { reference: Reference }) {
  * One time something was done to the definition: what, when, by whom, and why, and then what
  * it did. A change to the columns says what it changed, and a change to the description what
  * it said before and after, set against the entry before it. The first entry shows the
- * description and the columns as they were then.
+ * description and the columns as they were then, and for a reference that was created with
+ * constraints or indexes, those.
  */
 function Entry({ change, before }: { change: DefinitionChange; before: DefinitionChange | null }) {
   return (
     <>
       <div className="timeline-head">
         <span className={`badge ${kindClasses[change.kind]}`}>{kindLabels[change.kind]}</span>
-        {change.detail && <span>{change.detail}</span>}
+        {change.detail && change.kind !== 'Created' && <span>{change.detail}</span>}
         {change.changedAt && (
           <time dateTime={change.changedAt} title={change.changedAt}>
             {formatMoment(change.changedAt)}
@@ -109,6 +110,7 @@ function Entry({ change, before }: { change: DefinitionChange; before: Definitio
             </dl>
           )}
           <Columns columns={change.columns} />
+          {change.kind === 'Created' && change.detail && <CreatedWith detail={change.detail} />}
         </>
       ) : change.kind === 'DescriptionChanged' ? (
         <dl className="values description-values">
@@ -135,6 +137,27 @@ function Entry({ change, before }: { change: DefinitionChange; before: Definitio
         </>
       ) : null}
     </>
+  )
+}
+
+/**
+ * The constraints and the indexes a reference was created with, each on a line: what kind of
+ * thing it is, and which one in words. The entry of the creation holds them one on each line,
+ * the kind first and then a colon.
+ */
+function CreatedWith({ detail }: { detail: string }) {
+  return (
+    <dl className="values created-with" aria-label="What it was created with">
+      {detail.split('\n').map((line) => {
+        const colon = line.indexOf(': ')
+        return (
+          <div key={line}>
+            <dt>{colon < 0 ? 'With' : line.slice(0, colon)}</dt>
+            <dd>{colon < 0 ? line : line.slice(colon + 2)}</dd>
+          </div>
+        )
+      })}
+    </dl>
   )
 }
 

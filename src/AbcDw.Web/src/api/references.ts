@@ -383,10 +383,24 @@ export const listReferences = () => api.get<ReferenceSummary[]>('/references')
 
 export const getReference = (id: string) => api.get<Reference>(pathOf(id))
 
-export const createReference = (
-  reference: { id: string; description: string | null; columns: NewColumn[]; keyColumns: string[] },
-  why = '',
-) => api.post<Reference>('/references', { ...reference, comment: withComment(why) })
+/**
+ * A reference as it is asked for: its ID, its description, its columns, and its key, and
+ * the foreign keys, checks, and indexes it is to have from the start, which are created with
+ * it or not at all.
+ */
+export interface NewReference {
+  id: string
+  description: string | null
+  columns: NewColumn[]
+  keyColumns: string[]
+  foreignKeys?: NewForeignKey[]
+  /** Each check by its condition, as a check of a reference is read. */
+  checks?: { condition: CheckCondition }[]
+  indexes?: NewIndex[]
+}
+
+export const createReference = (reference: NewReference, why = '') =>
+  api.post<Reference>('/references', { ...reference, comment: withComment(why) })
 
 export const previewSetDescription = (id: string, description: string | null) =>
   api.put<Preview>(`${pathOf(id)}/description?preview=true`, { description })

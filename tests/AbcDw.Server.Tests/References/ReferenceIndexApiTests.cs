@@ -196,23 +196,9 @@ public sealed class ReferenceIndexApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
-    public async Task AReferenceIsCreatedWithoutIndexesAndAMissingOneHasNoneToChange()
+    public async Task AReferenceThatDoesNotExistHasNoIndexesToChange()
     {
         var id = Unique();
-        var withIndexes = $$"""
-            {
-              "id": "{{id}}",
-              "columns": [{ "name": "code", "dataKind": "String", "isNullable": false }],
-              "keyColumns": ["code"],
-              "indexes": [{ "name": "ix_code", "columns": [{ "name": "code" }] }]
-            }
-            """;
-
-        await AssertProblemAsync(
-            await Client.PostAsync("/api/references", Json(withIndexes)),
-            HttpStatusCode.BadRequest,
-            $"Reference '{id}' is created without indexes. They are added to it once it exists.");
-        await AssertProblemAsync(await Client.GetAsync($"/api/references/{id}"), HttpStatusCode.NotFound);
 
         await AssertProblemAsync(
             await Client.PostAsJsonAsync($"/api/references/{id}/indexes", new { columns = new[] { new { name = "code" } } }),

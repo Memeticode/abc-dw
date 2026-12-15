@@ -69,6 +69,8 @@ public sealed class PostgresReferenceForeignKeyTests(PostgresFixture postgres) :
 
 public sealed class PostgresReferenceCheckTests(PostgresFixture postgres) : ReferenceCheckContractTests(postgres);
 
+public sealed class PostgresReferenceCreationTests(PostgresFixture postgres) : ReferenceCreationContractTests(postgres);
+
 public sealed class PostgresReferenceDescriptionTests(PostgresFixture postgres) : ReferenceDescriptionContractTests(postgres);
 
 public sealed class PostgresReferenceDataImportTests(PostgresFixture postgres) : ReferenceDataImportContractTests(postgres);

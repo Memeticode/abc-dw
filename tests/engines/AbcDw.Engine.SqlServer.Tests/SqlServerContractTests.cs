@@ -69,6 +69,8 @@ public sealed class SqlServerReferenceForeignKeyTests(SqlServerFixture sqlServer
 
 public sealed class SqlServerReferenceCheckTests(SqlServerFixture sqlServer) : ReferenceCheckContractTests(sqlServer);
 
+public sealed class SqlServerReferenceCreationTests(SqlServerFixture sqlServer) : ReferenceCreationContractTests(sqlServer);
+
 public sealed class SqlServerReferenceDescriptionTests(SqlServerFixture sqlServer) : ReferenceDescriptionContractTests(sqlServer);
 
 public sealed class SqlServerReferenceDataImportTests(SqlServerFixture sqlServer) : ReferenceDataImportContractTests(sqlServer);

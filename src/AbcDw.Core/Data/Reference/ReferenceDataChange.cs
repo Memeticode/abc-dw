@@ -16,6 +16,9 @@ namespace AbcDw;
 /// what the index is ordered by and whether it is unique, which columns refer to which
 /// reference, or what the check asks. It is told by what it is and never by its name, which
 /// AbcDw made and nobody has seen.
+/// For the entry of a reference that was created with indexes, foreign keys, or checks, all
+/// of them, one on each line as <see cref="CreatedWith"/> writes it: creating a reference with
+/// what it is to have is one thing done, and so one entry.
 /// Null for every other entry.
 /// </param>
 /// <param name="Columns">The columns of the reference from then on, in table order.</param>
@@ -82,6 +85,20 @@ public sealed record ReferenceDataChange(
         ArgumentNullException.ThrowIfNull(one);
         ArgumentNullException.ThrowIfNull(other);
         return one.Count == other.Count && one.Zip(other).All(pair => pair.First.SameAs(pair.Second));
+    }
+
+    /// <summary>
+    /// One line of what a reference was created with, in the detail of the entry of its
+    /// creation: what kind of thing it is, <c>Index</c>, <c>Foreign key</c>, or <c>Check</c>,
+    /// a colon, and which one, in the words the entry of adding it later would have.
+    /// </summary>
+    /// <param name="kind">The kind of thing, as it is to be read.</param>
+    /// <param name="words">Which one, in words. A line break in them is written as a space.</param>
+    public static string CreatedWith(string kind, string words)
+    {
+        ArgumentNullException.ThrowIfNull(kind);
+        ArgumentNullException.ThrowIfNull(words);
+        return $"{kind}: {words.ReplaceLineEndings(" ")}";
     }
 
     /// <summary>What an index is, in the words of an entry: whether it is unique, and what it is ordered by.</summary>
