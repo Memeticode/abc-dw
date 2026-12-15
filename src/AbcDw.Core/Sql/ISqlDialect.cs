@@ -91,6 +91,14 @@ public interface ISqlDialect
     /// <summary>
     /// The expression for the moment it is evaluated, as a <see cref="SqlDataKind.DateTimeOffset"/> value.
     /// </summary>
+    /// <summary>
+    /// Whether a schema is one the engine keeps for itself, such as its catalog. What is in
+    /// such a schema describes the server, its logins among it, and is no data of anyone's:
+    /// nothing that users point at a table or a view may point there.
+    /// </summary>
+    /// <param name="schema">The schema's name, as the database has it.</param>
+    bool IsSystemSchema(string schema);
+
     string CurrentTimestamp { get; }
 
     /// <summary>

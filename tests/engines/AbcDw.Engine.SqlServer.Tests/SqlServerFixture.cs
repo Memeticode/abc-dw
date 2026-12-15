@@ -50,6 +50,17 @@ public sealed class SqlServerFixture : SqlEngineFixture
 
     public override string WaitSql(int seconds) => $"WAITFOR DELAY '00:00:{seconds:00}';";
 
+    // SQL Server finds these whatever capitals they are written with, so they are refused with any.
+    public override IReadOnlyList<SqlObjectName> CatalogRelations { get; } =
+    [
+        new("sys", "objects"),
+        new("sys", "sql_logins"),
+        new("sys", "dm_exec_sessions"),
+        new("SYS", "objects"),
+        new("INFORMATION_SCHEMA", "TABLES"),
+        new("information_schema", "tables"),
+    ];
+
     public override Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table) => ExecuteAsync(
         $"""
         CREATE TABLE [{table.Schema}].[{table.Name}] (id bigint, outline xml);

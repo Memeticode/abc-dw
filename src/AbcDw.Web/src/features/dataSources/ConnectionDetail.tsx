@@ -1,22 +1,18 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import {
   connectionKeys,
-  dropConnection,
   getConnection,
   getConnectionState,
   kindLabels,
-  previewDropConnection,
   productNames,
   type Connection,
 } from '../../api/connections'
 import { dataSourceKeys, listDataSources } from '../../api/dataSources'
-import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
-import { PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
-import { ChangeConnectionDialog } from './ChangeConnectionDialog'
+import { PlusIcon } from '../../components/icons'
 import { NewDataSourceDialog } from './NewDataSourceDialog'
 
 /** The connection the address names. Opening another connection starts this view afresh. */
@@ -48,11 +44,14 @@ function Detail({ id }: { id: string }) {
   return <Loaded connection={connection.data} />
 }
 
+/**
+ * A connection as someone who registers sources needs it: which server it reaches, and the
+ * databases on that server, each of which can become a source. What it signs in with is not
+ * part of this, and it is not changed or deleted from here: a connection is managed on the
+ * Administration page.
+ */
 function Loaded({ connection }: { connection: Connection }) {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const [changing, setChanging] = useState(false)
-  const [dropping, setDropping] = useState(false)
 
   // The database a new source is being made for, or null when none is.
   const [addingSource, setAddingSource] = useState<string | null>(null)
@@ -78,25 +77,8 @@ function Loaded({ connection }: { connection: Connection }) {
             {kindLabels[connection.kind]} ·{' '}
             <span className="mono">
               {connection.server}:{connection.port}
-            </span>{' '}
-            · as <span className="mono">{connection.login}</span>
+            </span>
           </p>
-        </div>
-        <div className="detail-actions">
-          <button type="button" className="button" onClick={() => setChanging(true)}>
-            <PencilIcon />
-            Change connection
-          </button>
-          <button
-            type="button"
-            className="button danger"
-            disabled={sources.length > 0}
-            title={sources.length > 0 ? 'A connection can be deleted once its sources are deleted' : undefined}
-            onClick={() => setDropping(true)}
-          >
-            <TrashIcon />
-            Delete connection
-          </button>
         </div>
       </header>
 
@@ -127,18 +109,6 @@ function Loaded({ connection }: { connection: Connection }) {
               <dd className="mono">{connection.port}</dd>
             </div>
             <div>
-              <dt>Connects through database</dt>
-              <dd className="mono">{connection.database}</dd>
-            </div>
-            <div>
-              <dt>Login</dt>
-              <dd className="mono">{connection.login}</dd>
-            </div>
-            <div>
-              <dt>Password</dt>
-              <dd className="muted">Kept by the database with the connection. It is not shown.</dd>
-            </div>
-            <div>
               <dt>Version</dt>
               <dd>
                 {state.data?.version ? (
@@ -150,26 +120,13 @@ function Loaded({ connection }: { connection: Connection }) {
             </div>
           </dl>
 
-          {state.isError && <ErrorNote error={state.error} onRetry={() => state.refetch()} />}
-          {state.data && !state.data.reached && (
+          {/* Why it was not reached can name the login, so it is said where the connection is managed. */}
+          {(state.isError || (state.data && !state.data.reached)) && (
             <div className="note error" role="alert">
-              <p>The server was not reached. {state.data.error}</p>
+              <p>The server was not reached. Why is said where connections are managed, on the Administration page.</p>
               <button type="button" className="button small" onClick={() => state.refetch()}>
                 Try again
               </button>
-            </div>
-          )}
-          {state.data && state.data.problems.length > 0 && (
-            <div className="note warning" role="alert">
-              <p>
-                <strong>The database no longer agrees with what was recorded.</strong>
-              </p>
-              <ul>
-                {state.data.problems.map((problem) => (
-                  <li key={problem}>{problem}</li>
-                ))}
-              </ul>
-              <p>Nothing was changed to make up for it. Changing the connection sets both to what you enter.</p>
             </div>
           )}
         </div>
@@ -243,28 +200,6 @@ function Loaded({ connection }: { connection: Connection }) {
             navigate(`/data-sources/sources/${encodeURIComponent(id)}`)
           }}
         />
-      )}
-
-      {changing && <ChangeConnectionDialog connection={connection} onClose={() => setChanging(false)} />}
-
-      {dropping && (
-        <ConfirmChangeDialog
-          title={`Delete connection ${connection.id}`}
-          confirmLabel="Delete connection"
-          danger
-          preview={() => previewDropConnection(connection.id)}
-          apply={() => dropConnection(connection.id)}
-          onClose={() => setDropping(false)}
-          onDone={() => {
-            navigate('/data-sources')
-            void queryClient.invalidateQueries({ queryKey: connectionKeys.all, exact: true })
-          }}
-        >
-          <p>
-            This drops the connection's link from the database, with the password the database kept for it,
-            and the record of the connection. No source is read through it. The server itself is not touched.
-          </p>
-        </ConfirmChangeDialog>
       )}
     </div>
   )

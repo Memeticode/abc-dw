@@ -260,6 +260,8 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
 
     // now() is the time the transaction started, so it would give every change in a
     // transaction the same time.
+    public bool IsSystemSchema(string schema) => SqlLinkRules.IsSystemSchema(SqlLinkKind.Postgres, schema);
+
     public string CurrentTimestamp => "clock_timestamp()";
 
     // A setting cannot hold null, so a context that says nothing is stored as empty text.

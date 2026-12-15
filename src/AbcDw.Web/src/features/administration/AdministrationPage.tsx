@@ -4,6 +4,7 @@ import { ErrorNote, Loading } from '../../components/Feedback'
 import { FeatureHeader } from '../../shell/FeatureHeader'
 import { PlannedParts } from '../../shell/PlannedFeature'
 import { ConnectionKindsCard } from './ConnectionKindsCard'
+import { ConnectionsCard } from './ConnectionsCard'
 import { DatabaseCard } from './DatabaseCard'
 import { EnvironmentCard } from './EnvironmentCard'
 
@@ -65,11 +66,14 @@ export function AdministrationPage() {
             </summary>
             <div className="admin-part">
               <p className="admin-intro">
-                What the database can connect to depends on its engine, on what is installed in it, and on what
-                its login may do. What a kind of connection needs is installed here. The connections themselves
-                are made on the Data Sources page.
+                A connection says how to get into a server that holds data: where it is and which login to
+                use. It is made, changed, and deleted here and nowhere else. The Data Sources page shows the
+                connections there are and registers sources on them. What the database can connect to depends
+                on its engine, on what is installed in it, and on what its login may do, and what a kind of
+                connection needs is installed here too.
               </p>
               <ConnectionKindsCard />
+              <ConnectionsCard />
             </div>
           </details>
         </section>

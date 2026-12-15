@@ -202,6 +202,38 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         Assert.Null(await Sources.GetRelationColumnsAsync(Local, missing));
     }
 
+    // The catalog of a database describes the server: its logins, what each session runs, and
+    // the passwords it keeps for its links. A source is pointed at none of it.
+    [Fact]
+    public async Task ASourceIsNotPointedAtWhatTheDatabaseKeepsForItself()
+    {
+        var source = await CreateSourceAsync();
+
+        foreach (var relation in Engine.CatalogRelations)
+        {
+            var message =
+                $"{relation.Schema}.{relation.Name} is in a schema the database keeps for itself, so it cannot be " +
+                "read or registered as a dataset.";
+
+            async Task RefusedAsync(Func<Task> read) =>
+                Assert.Equal(message, (await Assert.ThrowsAsync<ArgumentException>(read)).Message);
+
+            await RefusedAsync(() => Sources.GetRelationColumnsAsync(source, relation));
+            await RefusedAsync(() => Sources.GetRelationConstraintsAsync(source, relation));
+            await RefusedAsync(() => Sources.GetRelationIndexesAsync(source, relation));
+            await RefusedAsync(() => Sources.GetRelationCommentAsync(source, relation));
+            await RefusedAsync(() => Sources.GetRelationRowsAsync(source, relation, 10));
+            await RefusedAsync(() => Sources.RegisterAsync(source.Id, "kept", relation, [new("name")]));
+            await RefusedAsync(() => Sources.PlanRegisterAsync(source.Id, "kept", relation, [new("name")]));
+        }
+
+        // Nor is any of it among what the source can register.
+        Assert.DoesNotContain(
+            await Sources.GetRegistrableRelationsAsync(source),
+            relation => Controller.Dialect.IsSystemSchema(relation.Name.Schema));
+        Assert.Empty(await Sources.ListDatasetsAsync(source.Id));
+    }
+
     [Fact]
     public async Task ConstraintsAndIndexesOfARelationThatCanBeRegisteredAreRead()
     {

@@ -26,6 +26,8 @@ public sealed class DataTransformationInternalDefinitionTests
             $"LOAD {Quote(into.Name)} ({string.Join(", ", into.Columns.Select(column => column.Name.Name))}) " +
             $"FROM {Quote(from)} BY {string.Join(", ", into.KeyColumns.Select(key => key.Name))};";
 
+        public bool IsSystemSchema(string schema) => false;
+
         public string CurrentTimestamp => "NOW";
 
         public string ContextUser => "USER";

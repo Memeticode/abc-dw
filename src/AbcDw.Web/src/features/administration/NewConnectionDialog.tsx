@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
-import { Link } from 'react-router'
 import {
   connectionKeys,
   createConnection,
@@ -103,9 +102,7 @@ export function NewConnectionDialog({ onClose, onCreated }: NewConnectionDialogP
                 </p>
                 <p>{state.reason}</p>
                 {state.availability === 'CanBeEnabled' && (
-                  <p>
-                    <Link to="/administration">It can be enabled on the Administration page.</Link>
-                  </p>
+                  <p>It can be enabled above the list of connections, where this kind is listed.</p>
                 )}
               </div>
             )}
@@ -141,8 +138,8 @@ export function NewConnectionDialog({ onClose, onCreated }: NewConnectionDialogP
           <p>
             The connection is recorded, and a link named{' '}
             <span className="mono">connection_{request.id}</span> is made in the database, which keeps the
-            password with it. The server itself is not asked anything: whether it answers is shown on the
-            connection's page.
+            password with it. The server itself is not asked anything: whether it answers is shown in the
+            list of connections.
           </p>
         </ConfirmChangeDialog>
       )}

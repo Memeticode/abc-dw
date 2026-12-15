@@ -1,0 +1,147 @@
+import type { APIRequestContext, Page } from '@playwright/test'
+import { expect, test } from './support/app.ts'
+import { readEnvironment } from './support/environment.ts'
+
+// Connections to other servers: made, changed, and deleted on the Administration page and
+// nowhere else, and shown on the Data Sources page with no more than someone who registers
+// sources needs: the kind of server, where it is, and its version, and nothing of its login.
+
+/**
+ * What a connection to the test's own server is made of. The server is reached as the
+ * database reaches itself, so no second server is needed.
+ */
+const itself = () => ({
+  kind: 'Postgres',
+  server: 'localhost',
+  port: 5432,
+  database: 'postgres',
+  login: 'postgres',
+  password: readEnvironment().password,
+})
+
+/** Installs what connections need, which only an administrator does, through the API. */
+async function enableConnections(request: APIRequestContext) {
+  const answer = await request.post('/api/administration/database/connection-kinds/Postgres/enable')
+  expect(answer.status(), await answer.text()).toBe(200)
+}
+
+async function createConnection(request: APIRequestContext, id: string) {
+  await enableConnections(request)
+  const answer = await request.post('/api/connections', { data: { id, ...itself() } })
+  expect(answer.status(), await answer.text()).toBe(201)
+}
+
+/** The part of the Administration page that manages connections. */
+const part = (page: Page) => page.locator('.admin-body > section[aria-labelledby="connection-kinds"]')
+
+const tree = (page: Page) => page.getByRole('complementary', { name: 'Connections, sources, and datasets' })
+
+test('a connection is made, changed, and deleted on the Administration page', async ({ page, request }) => {
+  await enableConnections(request)
+  await page.goto('/administration')
+  await expect(part(page).getByText('There is no connection yet.')).toBeVisible()
+
+  await part(page).getByRole('button', { name: 'New connection' }).click()
+  const creating = page.getByRole('dialog', { name: 'New connection' })
+  await creating.getByLabel('ID').fill('erp_server')
+  await creating.getByLabel('Server').fill('localhost')
+  await creating.getByLabel('Connect through database').fill('postgres')
+  await creating.getByLabel('Login').fill('postgres')
+  await creating.getByLabel('Password').fill(readEnvironment().password)
+  await creating.getByRole('button', { name: 'Review' }).click()
+  await page.getByRole('dialog', { name: 'Create connection erp_server' }).getByRole('button', { name: 'Create connection' }).click()
+  await expect(creating).toBeHidden()
+
+  // It is listed where it was made, with where it goes, as whom, and whether its server answers.
+  const row = part(page).locator('table.connections tbody tr', { hasText: 'erp_server' })
+  await expect(row).toContainText('PostgreSQL server')
+  await expect(row).toContainText('localhost:5432')
+  await expect(row).toContainText('postgres')
+  await expect(row.locator('.badge')).toHaveText('Reachable')
+  await expect(row).toContainText(/PostgreSQL \d+/)
+  await expect(row).toContainText('None')
+
+  // The password is nowhere on the page, here or after it is changed.
+  await expect(page.locator('body')).not.toContainText(readEnvironment().password)
+  await row.getByRole('button', { name: 'Change connection erp_server' }).click()
+  const changing = page.getByRole('dialog', { name: 'Change connection erp_server' })
+  await expect(changing.getByLabel('Server')).toHaveValue('localhost')
+  await expect(changing.getByLabel('New password')).toHaveValue('')
+  await changing.getByLabel('Server').fill('127.0.0.1')
+  await changing.getByRole('button', { name: 'Review' }).click()
+  await page.getByRole('dialog', { name: 'Change connection erp_server' }).last().getByRole('button', { name: 'Change connection' }).click()
+  await expect(row).toContainText('127.0.0.1:5432')
+
+  // One that a source reads through is not deleted, and one that none reads through is.
+  expect(
+    (await request.post('/api/data-sources', { data: { id: 'erp', connectionId: 'erp_server', database: 'postgres' } })).status(),
+  ).toBe(201)
+  await page.reload()
+  await expect(row.getByRole('link', { name: 'erp' })).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Delete connection erp_server' })).toBeDisabled()
+  expect((await request.delete('/api/data-sources/erp')).status()).toBeLessThan(300)
+  await page.reload()
+  await row.getByRole('button', { name: 'Delete connection erp_server' }).click()
+  await page.getByRole('dialog', { name: 'Delete connection erp_server' }).getByRole('button', { name: 'Delete connection' }).click()
+  await expect(part(page).getByText('There is no connection yet.')).toBeVisible()
+  expect(await (await request.get('/api/connections')).json()).toEqual([])
+})
+
+test('the Data Sources page shows a connection without its login, and manages none', async ({ page, request }) => {
+  await createConnection(request, 'erp_server')
+  await page.goto('/data-sources')
+
+  // No connection is made from here: the top of the tree has no button for it.
+  await expect(tree(page).getByRole('heading', { name: 'Connections' })).toBeVisible()
+  await expect(tree(page).locator('.list-pane-header').getByRole('button')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /New connection|^New$/ })).toHaveCount(0)
+
+  await tree(page).getByRole('link', { name: 'erp_server' }).click()
+  await expect(page.getByRole('heading', { level: 2, name: 'erp_server' })).toBeVisible()
+
+  // What is said of it: the kind of server, where it is, and its version, and whether it answers.
+  const server = page.locator('.connection-card', { hasText: 'Server' }).first()
+  await expect(server.locator('dt')).toHaveText(['Kind', 'Server', 'Port', 'Version'])
+  await expect(server.locator('dd')).toHaveText(['PostgreSQL server', 'localhost', '5432', /PostgreSQL \d+/])
+  await expect(server.locator('.badge')).toHaveText('Reachable')
+
+  // And nothing of how it signs in, nor any way to change or delete it.
+  const detail = page.locator('.detail')
+  await expect(detail).not.toContainText(/login/i)
+  await expect(detail).not.toContainText(/password/i)
+  await expect(detail.locator('.detail-header')).not.toContainText('postgres')
+  await expect(detail.getByRole('button', { name: /Change connection|Delete connection/ })).toHaveCount(0)
+
+  // A database of its server still becomes a source from here.
+  const databases = page.locator('.connection-card', { hasText: 'Databases on the server' })
+  await databases.locator('li', { hasText: 'postgres' }).getByRole('button', { name: 'Add as source' }).click()
+  const adding = page.getByRole('dialog').first()
+  await adding.getByLabel('ID').fill('erp')
+  await adding.getByRole('button', { name: /Create source/ }).click()
+  await expect(page.getByRole('heading', { level: 2, name: 'erp' })).toBeVisible()
+  await expect(tree(page).getByRole('link', { name: /^erp\b/ })).toBeVisible()
+})
+
+test('a server that is not reached says why on the Administration page, and only that it was not on Data Sources', async ({
+  page,
+  request,
+}) => {
+  await enableConnections(request)
+  const made = await request.post('/api/connections', {
+    data: { id: 'gone', ...itself(), server: 'no-such-server.invalid', login: 'reader_of_gone' },
+  })
+  expect(made.status(), await made.text()).toBe(201)
+
+  await page.goto('/data-sources/connections/gone')
+  const detail = page.locator('.detail')
+  await expect(detail.locator('.badge').first()).toHaveText('Not reachable', { timeout: 20_000 })
+  await expect(detail.getByRole('alert')).toContainText('The server was not reached.')
+  await expect(detail).not.toContainText('reader_of_gone')
+  await expect(detail).not.toContainText(/could not translate|could not connect/i)
+
+  await page.goto('/administration')
+  const row = part(page).locator('table.connections tbody tr', { hasText: 'gone' }).first()
+  await expect(row.locator('.badge')).toHaveText('Not reachable', { timeout: 20_000 })
+  await expect(row).toContainText('reader_of_gone')
+  await expect(part(page).getByRole('alert')).toContainText(/The server was not reached\. .+/)
+})

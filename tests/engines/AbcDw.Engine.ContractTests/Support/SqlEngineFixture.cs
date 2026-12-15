@@ -106,6 +106,12 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     /// </summary>
     public abstract ISqlDbController CreateUnreachableController();
 
+    /// <summary>
+    /// Some tables and views the engine keeps for itself, in each of the schemas it keeps them
+    /// in: what describes the server, its logins among it, which no source is pointed at.
+    /// </summary>
+    public abstract IReadOnlyList<SqlObjectName> CatalogRelations { get; }
+
     /// <summary>How a routine body refers to one of its parameters, for example <c>@name</c>.</summary>
     public abstract string ParameterReference(string parameterName);
 

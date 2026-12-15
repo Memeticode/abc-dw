@@ -265,6 +265,11 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
     // Not written with AT TIME ZONE. SQL Server answers that with the .NET runtime it carries,
     // which it starts the first time it is needed, and whoever asked first waits meanwhile:
     // seconds on an idle server, and longer than a statement is given on a busy one.
+    // SQL Server tells names apart without their capitals in most databases, so neither is told by them here.
+    public bool IsSystemSchema(string schema) =>
+        string.Equals(schema, "sys", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(schema, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase);
+
     public string CurrentTimestamp => "TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')";
 
     public string ContextUser =>

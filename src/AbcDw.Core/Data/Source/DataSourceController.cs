@@ -247,7 +247,8 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// behind a dataset are read, with their comments, and with those the dataset left out.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    /// The source reads this database, and the relation is in a schema AbcDw keeps for itself.
+    /// The relation is in a schema no source reads from: one AbcDw keeps for itself, in this
+    /// database, or one the database it is in keeps for itself, such as its catalog.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The relation is there and cannot be read, or the database of a linked source could not be read.
@@ -255,13 +256,13 @@ public sealed class DataSourceController(ISqlDbController sql)
     public async Task<IReadOnlyList<SqlRelationColumn>?> GetRelationColumnsAsync(
         DataSource source, SqlObjectName relation, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        await RefuseKeptSchemaAsync(source, relation, context, cancellationToken);
         if (source.ConnectionId is not null)
         {
             return await sql.QueryAsync(
                 new GetLinkRelationColumnsQuery(source.Link, relation), context, cancellationToken);
         }
 
-        RefuseOwnSchema(relation);
         return await sql.QueryAsync(new GetRelationColumnsQuery(relation), context, cancellationToken);
     }
 
@@ -277,8 +278,9 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// a dataset are read: by the relation that supplies its rows.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    /// The relation's schema or name cannot be written, or the source reads this database and
-    /// the relation is in a schema AbcDw keeps for itself.
+    /// The relation's schema or name cannot be written, or the relation is in a schema no
+    /// source reads from: one AbcDw keeps for itself, in this database, or one the database it
+    /// is in keeps for itself, such as its catalog.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The database of a linked source could not be read, or this database lacks what reading
@@ -287,13 +289,13 @@ public sealed class DataSourceController(ISqlDbController sql)
     public async Task<IReadOnlyList<SqlRelationConstraint>?> GetRelationConstraintsAsync(
         DataSource source, SqlObjectName relation, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        await RefuseKeptSchemaAsync(source, relation, context, cancellationToken);
         if (source.ConnectionId is not null)
         {
             return await sql.QueryAsync(
                 new GetLinkRelationConstraintsQuery(source.Link, relation), context, cancellationToken);
         }
 
-        RefuseOwnSchema(relation);
         return await sql.QueryAsync(new GetRelationConstraintsQuery(relation), context, cancellationToken);
     }
 
@@ -306,13 +308,13 @@ public sealed class DataSourceController(ISqlDbController sql)
     public async Task<IReadOnlyList<SqlRelationIndex>?> GetRelationIndexesAsync(
         DataSource source, SqlObjectName relation, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        await RefuseKeptSchemaAsync(source, relation, context, cancellationToken);
         if (source.ConnectionId is not null)
         {
             return await sql.QueryAsync(
                 new GetLinkRelationIndexesQuery(source.Link, relation), context, cancellationToken);
         }
 
-        RefuseOwnSchema(relation);
         return await sql.QueryAsync(new GetRelationIndexesQuery(relation), context, cancellationToken);
     }
 
@@ -330,8 +332,9 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// <param name="context">Who is reading and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <exception cref="ArgumentException">
-    /// The source reads this database and the relation is in a schema AbcDw keeps for itself,
-    /// or a column to sort by is not one that can be read.
+    /// The relation is in a schema no source reads from, one AbcDw keeps for itself, in this
+    /// database, or one the database it is in keeps for itself, such as its catalog, or a
+    /// column to sort by is not one that can be read.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The relation has no column that can be used, or its rows could not be read, with the reason.
@@ -345,6 +348,7 @@ public sealed class DataSourceController(ISqlDbController sql)
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
+        await RefuseKeptSchemaAsync(source, relation, context, cancellationToken);
         if (source.ConnectionId is not null)
         {
             return await sql.QueryAsync(
@@ -1143,18 +1147,19 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// it. The description users give a dataset is kept apart from it, in the registry.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    /// The source reads this database, and the relation is in a schema AbcDw keeps for itself.
+    /// The relation is in a schema no source reads from: one AbcDw keeps for itself, in this
+    /// database, or one the database it is in keeps for itself, such as its catalog.
     /// </exception>
     /// <exception cref="InvalidOperationException">The database of a linked source could not be read.</exception>
     public async Task<string?> GetRelationCommentAsync(
         DataSource source, SqlObjectName relation, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        await RefuseKeptSchemaAsync(source, relation, context, cancellationToken);
         if (source.ConnectionId is not null)
         {
             return await sql.QueryAsync(new GetLinkRelationCommentQuery(source.Link, relation), context, cancellationToken);
         }
 
-        RefuseOwnSchema(relation);
         return await sql.QueryAsync(new GetRelationCommentQuery(relation), context, cancellationToken);
     }
 
@@ -1242,13 +1247,42 @@ public sealed class DataSourceController(ISqlDbController sql)
         return rows.Count == 0 ? null : DataSourceRegistry.ToConnection(rows[0]);
     }
 
-    /// <summary>Refuses a relation of this database that is in a schema AbcDw keeps for itself.</summary>
-    private static void RefuseOwnSchema(SqlObjectName relation)
+    /// <summary>
+    /// Refuses a relation that a source is pointed at and that is in a schema no source reads
+    /// from: one AbcDw keeps for itself, in this database, or one the database it is in keeps
+    /// for itself, such as its catalog, in this database or on another server.
+    /// </summary>
+    /// <remarks>
+    /// The catalog of a database describes the server: its logins, what each session is
+    /// running, and the passwords the database keeps for its links. A list of what a source
+    /// can register never has it, and here a relation that is named outright is held to the same.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The relation is in such a schema.</exception>
+    private async Task RefuseKeptSchemaAsync(
+        DataSource source, SqlObjectName relation, SqlContext? context, CancellationToken cancellationToken)
     {
-        if (IsKeptByAbcDw(relation.Schema))
+        bool isTheDatabasesOwn;
+        if (source.ConnectionId is null)
+        {
+            if (IsKeptByAbcDw(relation.Schema))
+            {
+                throw new ArgumentException(
+                    $"{Label(relation)} is in a schema AbcDw keeps for itself, so it cannot be registered as a dataset.");
+            }
+
+            isTheDatabasesOwn = sql.Dialect.IsSystemSchema(relation.Schema);
+        }
+        else
+        {
+            var connection = await GetConnectionAsync(source.ConnectionId, context, cancellationToken);
+            isTheDatabasesOwn = connection is not null && SqlLinkRules.IsSystemSchema(connection.Kind, relation.Schema);
+        }
+
+        if (isTheDatabasesOwn)
         {
             throw new ArgumentException(
-                $"{Label(relation)} is in a schema AbcDw keeps for itself, so it cannot be registered as a dataset.");
+                $"{Label(relation)} is in a schema the database keeps for itself, so it cannot be read or " +
+                "registered as a dataset.");
         }
     }
 

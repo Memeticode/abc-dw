@@ -25,7 +25,6 @@ import {
   ServerIcon,
   TableIcon,
 } from "../../components/icons";
-import { NewConnectionDialog } from "./NewConnectionDialog";
 import { NewDataSourceDialog } from "./NewDataSourceDialog";
 import { RegisterManyDialog } from "./RegisterManyDialog";
 
@@ -130,7 +129,6 @@ export function SourceTree() {
   });
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(readOpen);
-  const [creatingConnection, setCreatingConnection] = useState(false);
   const [newSource, setNewSource] = useState<NewSource | null>(null);
   const [registeringMany, setRegisteringMany] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -211,14 +209,6 @@ export function SourceTree() {
     >
       <header className="list-pane-header">
         <h2>Connections</h2>
-        <button
-          type="button"
-          className="button primary small"
-          onClick={() => setCreatingConnection(true)}
-        >
-          <PlusIcon />
-          New
-        </button>
       </header>
 
       <label className="search">
@@ -269,16 +259,6 @@ export function SourceTree() {
             <PlusIcon /> registers it.
           </p>
         </>
-      )}
-
-      {creatingConnection && (
-        <NewConnectionDialog
-          onClose={() => setCreatingConnection(false)}
-          onCreated={(id) => {
-            setCreatingConnection(false);
-            navigate(connectionPath(id));
-          }}
-        />
       )}
 
       {allSources

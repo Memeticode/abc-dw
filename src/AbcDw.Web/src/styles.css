@@ -632,6 +632,49 @@ a {
   border-bottom: none;
 }
 
+/* The connections to other servers, on the Administration page: a heading with the button
+   that makes one beside it, and under it the list, in which what is wrong with a connection
+   is said under its row. */
+.connections-part {
+  display: grid;
+  gap: 10px;
+  max-width: 1040px;
+  margin-top: 6px;
+}
+
+.connections-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.connections-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.connections-part > p {
+  font-size: 13px;
+}
+
+.grid.connections td {
+  vertical-align: top;
+}
+
+.grid.connections td .muted {
+  font-size: 12px;
+}
+
+.grid.connections tr.row-note td {
+  padding-top: 0;
+  border-top: none;
+}
+
+.grid.connections tr.row-note .note {
+  margin: 0 0 6px;
+}
+
 /* The kinds of connection: the last cell holds the state and, beside it, what can be done about it. */
 .schemas.kinds {
   border-top: none;

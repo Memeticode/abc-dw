@@ -43,7 +43,7 @@ export function ConnectionKindsCard() {
             <li key={kind.kind}>
               <span>{kindLabels[kind.kind]}</span>
               <span className="muted">
-                {kind.reason ?? 'Connections of this kind can be made on the Data Sources page.'}
+                {kind.reason ?? 'Connections of this kind can be made below.'}
               </span>
               <span className="kind-state">
                 {kind.availability === 'Available' ? (

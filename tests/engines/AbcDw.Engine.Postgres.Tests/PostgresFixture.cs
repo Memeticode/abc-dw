@@ -55,6 +55,16 @@ public sealed class PostgresFixture : SqlEngineFixture
 
     public override string WaitSql(int seconds) => $"PERFORM pg_sleep({seconds});";
 
+    public override IReadOnlyList<SqlObjectName> CatalogRelations { get; } =
+    [
+        new("pg_catalog", "pg_roles"),
+        new("pg_catalog", "pg_user_mappings"),
+        new("pg_catalog", "pg_shadow"),
+        new("pg_catalog", "pg_stat_activity"),
+        new("information_schema", "tables"),
+        new("information_schema", "user_mapping_options"),
+    ];
+
     public override Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table) => ExecuteAsync(
         $"""
         CREATE TABLE "{table.Schema}"."{table.Name}" (id bigint, outline point);

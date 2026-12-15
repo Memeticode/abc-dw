@@ -32,6 +32,21 @@ public static class SqlLinkRules
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "The kind of link is not known."),
     };
 
+    /// <summary>
+    /// Whether a schema of the server a link of the kind goes to is one that server keeps for
+    /// itself, such as its catalog. What is in such a schema describes the server, its logins
+    /// among it, and is not read through a link as data.
+    /// </summary>
+    /// <param name="kind">The kind of link.</param>
+    /// <param name="schema">The schema's name, as the other server has it.</param>
+    public static bool IsSystemSchema(SqlLinkKind kind, string schema) => kind switch
+    {
+        // PostgreSQL keeps every name that begins with pg_ for schemas of its own.
+        SqlLinkKind.Postgres =>
+            schema is "information_schema" || schema.StartsWith("pg_", StringComparison.Ordinal),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "The kind of link is not known."),
+    };
+
     /// <summary>What a link of the kind goes to, as it is written in messages.</summary>
     public static string Describe(SqlLinkKind kind) => kind switch
     {

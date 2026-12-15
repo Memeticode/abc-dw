@@ -185,6 +185,8 @@ public sealed class DataValidationTests
 
         public string LoadSql(SqlObjectName from, SqlTable into) => throw new NotSupportedException();
 
+        public bool IsSystemSchema(string schema) => false;
+
         public string CurrentTimestamp => throw new NotSupportedException();
 
         public string ContextUser => throw new NotSupportedException();

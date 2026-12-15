@@ -40,11 +40,11 @@ export function DataSourcesHome() {
   return (
     <div className="explainer">
       <h2>Nothing selected</h2>
-      <p>Pick a connection, a source, or a dataset on the left, or make a new connection.</p>
+      <p>Pick a connection, a source, or a dataset on the left.</p>
       <p>
-        A <strong>connection</strong> says how to get into a server that holds data: where it is and which
-        login to use. It is made once, however many sources are later read from that server. The database
-        keeps the password with the connection. AbcDw passes it on, keeps no copy, and never shows it. This
+        A <strong>connection</strong> says how to get into a server that holds data. It is made once,
+        however many sources are later read from that server, and it is made, changed, and deleted on the
+        Administration page: here it is shown, with the databases of its server, and read through. This
         database is a connection that is built in.
       </p>
       <p>

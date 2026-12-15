@@ -6,6 +6,23 @@ namespace AbcDw.Core.Tests.Sql.Links;
 
 public sealed class SqlLinkRulesTests
 {
+    [Theory]
+    [InlineData("pg_catalog", true)]
+    [InlineData("pg_toast", true)]
+    [InlineData("pg_temp_3", true)]
+    [InlineData("information_schema", true)]
+    [InlineData("public", false)]
+    [InlineData("landed", false)]
+    [InlineData("pgbench", false)]
+    [InlineData("page_views", false)]
+    // A schema that only looks like one of them by its capitals is a schema of someone's own.
+    [InlineData("PG_CATALOG", false)]
+    [InlineData("Information_Schema", false)]
+    public void TheSchemasAPostgresServerKeepsForItselfAreItsCatalogAndEveryOneNamedForIt(string schema, bool isKept)
+    {
+        Assert.Equal(isKept, SqlLinkRules.IsSystemSchema(SqlLinkKind.Postgres, schema));
+    }
+
     private static SqlLink Link(
         string name = "connection_pg01",
         string server = "db01.example.com",
