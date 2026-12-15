@@ -198,6 +198,44 @@ public sealed partial class PostgresSqlDbController
         return columns.Select(column => column.Column).ToList();
     }
 
+    // The relation is found first, and its comment is then asked for by its number, which the
+    // other server is sent, so that only that one row of its pg_description comes back.
+    protected override Task<string?> ReadLinkRelationCommentAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
+        ThroughLinkAsync(
+            link,
+            async () =>
+            {
+                var found = await ReadAsync(
+                    """
+                    SELECT c.oid::bigint
+                    FROM pg_temp.abcdw_remote_class c
+                    JOIN pg_temp.abcdw_remote_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = @schema AND c.relname = @name AND c.relkind::text = ANY (@kinds)
+                    """,
+                    reader => reader.GetInt64(0),
+                    cancellationToken,
+                    ("schema", relation.Schema),
+                    ("name", relation.Name),
+                    ("kinds", ReadableKinds));
+                if (found.Count == 0)
+                {
+                    return null;
+                }
+
+                var comments = await ReadAsync(
+                    """
+                    SELECT d.description
+                    FROM pg_temp.abcdw_remote_description d
+                    WHERE d.objoid = @relation::oid AND d.classoid = 'pg_catalog.pg_class'::regclass AND d.objsubid = 0
+                    """,
+                    reader => reader.GetString(0),
+                    cancellationToken,
+                    ("relation", found[0]));
+                return comments.FirstOrDefault();
+            },
+            cancellationToken);
+
     /// <summary>A column of a relation in another database, and how its type is written in this one.</summary>
     private sealed record RemoteColumn(SqlCatalogColumn Column, string TypeSql);
 

@@ -53,6 +53,12 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     public abstract Task CommentOnColumnAsync(SqlObjectName relation, string column, string comment);
 
     /// <summary>
+    /// Gives a table or view itself a comment directly in the database, as a tool other than
+    /// AbcDw would, for the tests of comments the source keeps.
+    /// </summary>
+    public abstract Task CommentOnRelationAsync(SqlObjectName relation, string comment);
+
+    /// <summary>
     /// Creates a database of its own on the same server, with nothing of AbcDw's in it, and
     /// returns a controller that reaches it. The caller disposes the controller.
     /// </summary>

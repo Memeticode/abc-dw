@@ -85,6 +85,8 @@ public sealed class SqlServerDataSourceTests(SqlServerFixture sqlServer) : DataS
 
 public sealed class SqlServerDatasetColumnCommentTests(SqlServerFixture sqlServer) : DatasetColumnCommentContractTests(sqlServer);
 
+public sealed class SqlServerDataSourceDescriptionTests(SqlServerFixture sqlServer) : DataSourceDescriptionContractTests(sqlServer);
+
 public sealed class SqlServerLinkContractTests(SqlServerFixture sqlServer) : LinkContractTests(sqlServer);
 
 public sealed class SqlServerDataConnectionContractTests(SqlServerFixture sqlServer) : DataConnectionContractTests(sqlServer);

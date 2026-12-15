@@ -8,11 +8,14 @@ import {
   getDataset,
   getDatasetRows,
   previewRemoveDataset,
+  previewSetDatasetDescription,
   relationText,
   removeDataset,
+  setDatasetDescription,
   type Dataset,
 } from '../../api/dataSources'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
+import { DescriptionPanel } from '../../components/DescriptionPanel'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon, TrashIcon } from '../../components/icons'
 import { ConstraintsAndIndexes } from './ConstraintsAndIndexes'
@@ -168,6 +171,27 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             </div>
           )}
 
+          <DescriptionPanel
+            subject={dataset.id}
+            noun="dataset"
+            description={dataset.description}
+            placeholder="What the dataset holds and what it is for."
+            keptIn="It is kept in AbcDw, with every revision of it."
+            whyIsKeptIn="the history of the dataset"
+            source={{
+              comment: dataset.sourceComment,
+              keptWith: linked && source.data ? `${backing} in database ${source.data.database}` : backing,
+            }}
+            preview={(description) => previewSetDatasetDescription(dataset.sourceId, dataset.id, description)}
+            apply={(description, why) => setDatasetDescription(dataset.sourceId, dataset.id, description, why)}
+            onDone={() => {
+              // The dataset, its history, and the list of the source's datasets, which shows it.
+              void queryClient.invalidateQueries({ queryKey: dataSourceKeys.source(dataset.sourceId) })
+              // The tree finds datasets by their descriptions too.
+              void queryClient.invalidateQueries({ queryKey: dataSourceKeys.all, exact: true })
+            }}
+          />
+
           <DatasetColumns dataset={dataset} view={view} backing={backing} />
 
           {source.isError ? (
@@ -210,8 +234,8 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
         >
           <p>
             This drops the view <span className="mono">{view}</span>
-            {linked && ', the linked table it reads through,'} and the record of the dataset, with the user comments
-            on its columns and their history. <span className="mono">{backing}</span>, which it reads, is left as it
+            {linked && ', the linked table it reads through,'} and the record of the dataset, with its description, the
+            user comments on its columns, and their history. <span className="mono">{backing}</span>, which it reads, is left as it
             is, with every row in it.
           </p>
         </ConfirmChangeDialog>

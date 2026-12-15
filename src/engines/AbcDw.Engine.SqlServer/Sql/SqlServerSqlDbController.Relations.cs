@@ -49,6 +49,27 @@ public sealed partial class SqlServerSqlDbController
             .ToDictionary(each => each.Column, each => each.Comment!, StringComparer.Ordinal);
     }
 
+    // A comment on the relation itself is the extended property with no column's number. It is
+    // found by the relation's own number and read without waiting on locks, as the comments of
+    // its columns are.
+    protected override async Task<string?> ReadRelationCommentAsync(
+        SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        var comments = await ReadAsync(
+            $"""
+            SELECT CAST(ep.value AS nvarchar(4000))
+            FROM sys.extended_properties ep WITH (NOLOCK)
+            JOIN sys.objects o ON o.object_id = ep.major_id
+            WHERE ep.class = 1 AND ep.major_id = {RelationId} AND ep.minor_id = 0
+              AND ep.name = N'{CommentProperty}' AND o.type IN ({InTypes([.. ReadableTypes, .. SynonymTypes])})
+            """,
+            reader => reader.IsDBNull(0) ? null : reader.GetString(0),
+            cancellationToken,
+            ("schema", relation.Schema),
+            ("name", relation.Name));
+        return comments.FirstOrDefault();
+    }
+
     // Constraints and indexes
     //
     // Each read below starts from what SQL Server finds by the relation's own number, and the

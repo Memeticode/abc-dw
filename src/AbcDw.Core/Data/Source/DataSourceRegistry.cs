@@ -353,9 +353,13 @@ internal static class DataSourceRegistry
         }
     }
 
-    /// <summary>The commands that remove the record of a data source, the database it reads first.</summary>
+    /// <summary>
+    /// The commands that remove the record of a data source: every revision of its description,
+    /// the database it reads, then the source.
+    /// </summary>
     public static IEnumerable<ISqlCommand> DeleteSource(string id)
     {
+        yield return new DeleteRowsCommand(SourceDescriptions) { Filters = [Is(SourceId, id)] };
         yield return new DeleteRowsCommand(SourceDatabases) { Filters = [Is(SourceId, id)] };
         yield return new DeleteRowsCommand(Sources)
         {
@@ -490,24 +494,49 @@ internal static class DataSourceRegistry
     public static SqlFilter[] DescriptionsOf(string sourceId, string datasetId) =>
         [Is(SourceId, sourceId), Is(DatasetId, datasetId)];
 
+    /// <summary>The revision a row of the data source description table records.</summary>
+    public static DataSourceDescriptionRevision ToSourceDescription(RegistryRow row) => new(
+        row.Text(SourceId),
+        null,
+        (int)row[Revision]!,
+        (string?)row[Description],
+        (DateTimeOffset)row[ChangedAt]!,
+        (string?)row[ChangedBy],
+        (string?)row[Comment]);
+
+    /// <summary>The revision a row of the dataset description table records.</summary>
+    public static DataSourceDescriptionRevision ToDatasetDescription(RegistryRow row) => new(
+        row.Text(SourceId),
+        row.Text(DatasetId),
+        (int)row[Revision]!,
+        (string?)row[Description],
+        (DateTimeOffset)row[ChangedAt]!,
+        (string?)row[ChangedBy],
+        (string?)row[Comment]);
+
     /// <summary>The filter that finds the rows that say which database the sources on one connection read.</summary>
     public static SqlFilter[] OnConnection(string connectionId) => [Is(ConnectionId, connectionId)];
 
     /// <summary>
     /// The data sources that rows of the data source table record, each with the connection
-    /// and database that a row of the source database table gives it, when there is one.
+    /// and database that a row of the source database table gives it, when there is one, and
+    /// the description the latest of its rows of the source description table gives it.
     /// </summary>
-    public static IEnumerable<DataSource> ToSources(IEnumerable<RegistryRow> sources, IEnumerable<RegistryRow> databases)
+    public static IEnumerable<DataSource> ToSources(
+        IEnumerable<RegistryRow> sources, IEnumerable<RegistryRow> databases, IEnumerable<RegistryRow> descriptions)
     {
         var databaseOf = databases.ToDictionary(row => row.Text(SourceId));
+        var descriptionsOf = descriptions.Select(ToSourceDescription).ToLookup(revision => revision.SourceId);
         return sources.Select(row =>
         {
-            var database = databaseOf.GetValueOrDefault(row.Text(Id));
+            var id = row.Text(Id);
+            var database = databaseOf.GetValueOrDefault(id);
             return new DataSource
             {
-                Id = row.Text(Id),
+                Id = id,
                 ConnectionId = database?.Text(ConnectionId),
                 Database = database?.Text(DatabaseName),
+                Description = DataSourceDescriptionRevision.CurrentOf(descriptionsOf[id]),
             };
         });
     }
@@ -516,23 +545,37 @@ internal static class DataSourceRegistry
     public static (string SourceId, string Database) ToSourceDatabase(RegistryRow row) =>
         (row.Text(SourceId), row.Text(DatabaseName));
 
-    /// <summary>The dataset a row of the dataset table records, with the columns that belong to it.</summary>
-    public static SourceDataset ToDataset(RegistryRow row, IEnumerable<RegistryRow> columns) => new()
+    /// <summary>
+    /// The dataset a row of the dataset table records, with the columns that belong to it and
+    /// the description the latest of the revisions of its description gives it.
+    /// </summary>
+    /// <param name="row">The row of the dataset table.</param>
+    /// <param name="columns">Its rows of the dataset column table.</param>
+    /// <param name="descriptions">Its rows of the dataset description table, or none where its description is not wanted.</param>
+    public static SourceDataset ToDataset(
+        RegistryRow row, IEnumerable<RegistryRow> columns, IEnumerable<RegistryRow> descriptions) => new()
     {
         SourceId = row.Text(SourceId),
         Id = row.Text(Id),
         BackingRelation = new SqlObjectName(row.Text(BackingSchema), row.Text(BackingName)),
         Columns = columns.Select(ToColumn).ToArray(),
+        Description = DataSourceDescriptionRevision.CurrentOf(descriptions.Select(ToDatasetDescription)),
     };
 
-    /// <summary>The dataset a row of the dataset table records, without its columns.</summary>
-    public static SourceDatasetName ToDatasetName(RegistryRow row) => new(
-        row.Text(SourceId), row.Text(Id), new SqlObjectName(row.Text(BackingSchema), row.Text(BackingName)));
+    /// <summary>
+    /// The dataset a row of the dataset table records, without its columns, with the
+    /// description the latest of its rows of the dataset description table gives it.
+    /// </summary>
+    public static SourceDatasetName ToDatasetName(RegistryRow row, IEnumerable<RegistryRow> descriptions) => new(
+        row.Text(SourceId),
+        row.Text(Id),
+        new SqlObjectName(row.Text(BackingSchema), row.Text(BackingName)),
+        DataSourceDescriptionRevision.CurrentOf(descriptions.Select(ToDatasetDescription)));
 
     /// <summary>The source and dataset a row of the dataset table records.</summary>
     public static (string SourceId, string DatasetId) KeyOf(RegistryRow dataset) => (dataset.Text(SourceId), dataset.Text(Id));
 
-    /// <summary>The source and dataset a row of the dataset column table belongs to.</summary>
+    /// <summary>The source and dataset a row of the dataset column table, or of the dataset description table, belongs to.</summary>
     public static (string SourceId, string DatasetId) DatasetOf(RegistryRow column) => (column.Text(SourceId), column.Text(DatasetId));
 
     private static SqlColumn ToColumn(RegistryRow row) => new()

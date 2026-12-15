@@ -15,6 +15,39 @@ public sealed class DataSourceTests
         Assert.Equal(DataSourceType.ExistingRelations, erp.Type);
     }
 
+    [Theory]
+    [InlineData(" \n ", "says nothing. Leave it out instead.")]
+    [InlineData("with a \0 in it", "holds a null character, which cannot be kept.")]
+    public void ASourceOrADatasetCannotBeMadeWithADescriptionThatSaysNothingOrCannotBeKept(string description, string said)
+    {
+        var source = new DataSource { Id = "erp", Description = description };
+        var dataset = new SourceDataset
+        {
+            SourceId = "erp",
+            Id = "orders",
+            BackingRelation = new("sales", "orders"),
+            Columns = [new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.Int64 }],
+            Description = description,
+        };
+
+        Assert.Equal($"The description of data source 'erp' {said}", Assert.Throws<ArgumentException>(source.Check).Message);
+        Assert.Equal(
+            $"The description of dataset 'orders' of data source 'erp' {said}",
+            Assert.Throws<ArgumentException>(dataset.Check).Message);
+    }
+
+    [Fact]
+    public void TheDescriptionASourceOrADatasetHasIsWhatItsLatestRevisionSays()
+    {
+        var at = DateTimeOffset.UtcNow;
+        DataSourceDescriptionRevision Revision(int number, string? said) => new("erp", null, number, said, at, null, null);
+
+        Assert.Null(DataSourceDescriptionRevision.CurrentOf([]));
+        Assert.Equal("The tills.", DataSourceDescriptionRevision.CurrentOf([Revision(2, "The tills."), Revision(1, "Tills.")]));
+        Assert.Equal("The tills.", DataSourceDescriptionRevision.CurrentOf([Revision(1, "Tills."), Revision(2, "The tills.")]));
+        Assert.Null(DataSourceDescriptionRevision.CurrentOf([Revision(1, "Tills."), Revision(2, null)]));
+    }
+
     [Fact]
     public void ALinkedSourceHasALinkAndASecondSchemaMadeFromItsId()
     {

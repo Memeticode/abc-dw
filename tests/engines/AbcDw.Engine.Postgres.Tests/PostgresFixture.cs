@@ -64,6 +64,17 @@ public sealed class PostgresFixture : SqlEngineFixture
     public override Task CommentOnColumnAsync(SqlObjectName relation, string column, string comment) => ExecuteAsync(
         $"""COMMENT ON COLUMN "{relation.Schema}"."{relation.Name}"."{column}" IS '{comment.Replace("'", "''")}'""");
 
+    public override Task CommentOnRelationAsync(SqlObjectName relation, string comment) => ExecuteAsync(
+        $"""
+        DO $$ BEGIN
+          EXECUTE format('COMMENT ON %s %I.%I IS %L',
+            CASE (SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = '{relation.Schema}' AND c.relname = '{relation.Name}')
+              WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END,
+            '{relation.Schema}', '{relation.Name}', '{comment.Replace("'", "''")}');
+        END $$
+        """);
+
     /// <summary>Runs SQL directly, for setup that PostgreSQL-only tests need.</summary>
     /// <param name="sql">The statements to run, as the superuser of the container.</param>
     /// <param name="database">The database to run them in, or null for the one the controller under test uses.</param>

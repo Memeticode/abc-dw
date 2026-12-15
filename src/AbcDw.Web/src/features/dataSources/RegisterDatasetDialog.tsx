@@ -13,8 +13,10 @@ import {
   type RelationKind,
   type RelationName,
 } from '../../api/dataSources'
+import { maxDescriptionLength } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
+import { commentToSend } from '../referenceData/values'
 
 const kindLabels: Record<RelationKind, string> = {
   Table: 'table',
@@ -61,6 +63,7 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
   const formId = useId()
   const [relation, setRelation] = useState<RelationName | null>(picked ?? null)
   const [id, setId] = useState(picked ? suggestId(picked) : '')
+  const [description, setDescription] = useState('')
   // Whether the dataset is to have each column, for the ones the user has ticked or unticked.
   // Left alone, it has every column that can be part of one.
   const [choices, setChoices] = useState<Record<string, boolean>>({})
@@ -106,6 +109,7 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
         id: id.trim(),
         backingRelation: { schema: relation.schema, name: relation.name },
         columns: included.map((column) => column.name),
+        description: commentToSend(description),
       })
     }
   }
@@ -186,6 +190,25 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                     {source.schema}.{id.trim() === '' ? 'ID' : id.trim()}
                   </span>
                   , so the ID cannot be changed later. It need not be the name of the table or view.
+                </p>
+              </div>
+
+              <div className="field">
+                <label htmlFor={`${formId}-description`}>
+                  <span>Description</span>
+                  <span className="field-kind">Optional</span>
+                </label>
+                <textarea
+                  id={`${formId}-description`}
+                  rows={2}
+                  maxLength={maxDescriptionLength}
+                  placeholder="What the dataset holds and what it is for."
+                  aria-describedby={`${formId}-description-hint`}
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                />
+                <p className="field-hint" id={`${formId}-description-hint`}>
+                  Kept in AbcDw, with every revision of it, and can be changed later.
                 </p>
               </div>
             </>

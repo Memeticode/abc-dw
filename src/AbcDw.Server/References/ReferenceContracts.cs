@@ -396,14 +396,6 @@ public sealed record ReferenceSummaryDto(string Id, string? Description)
     public static ReferenceSummaryDto From(ReferenceDataSummary reference) => new(reference.Id, reference.Description);
 }
 
-/// <summary>The request to give a reference another description, or to take its description away.</summary>
-/// <param name="Description">
-/// The description, in plain text, or null to take it away. Text that is empty or only spaces
-/// counts as none. At most 2,000 characters.
-/// </param>
-/// <param name="Comment">Why it is described so. Recorded in the history of the reference's definition.</param>
-public sealed record SetReferenceDescriptionRequest(string? Description, string? Comment = null);
-
 /// <summary>Columns to add to a reference, columns to drop from it, and columns to change.</summary>
 /// <param name="Add">Columns to add, after the existing ones.</param>
 /// <param name="Drop">The names of the columns to drop.</param>

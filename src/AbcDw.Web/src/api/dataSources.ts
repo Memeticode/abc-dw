@@ -27,9 +27,11 @@ export interface DataSourceSummary {
   connectionId: string | null
   /** The database on the connection's server that the source reads, or null when it reads this database. */
   database: string | null
+  /** What the source is and what it holds, or null when it has not been described. */
+  description: string | null
   datasetCount: number
-  /** Its datasets, in order of their IDs, each with the relation that supplies its rows. */
-  datasets: { id: string; backingRelation: RelationName }[]
+  /** Its datasets, in order of their IDs, each with the relation that supplies its rows and its description. */
+  datasets: { id: string; backingRelation: RelationName; description: string | null }[]
 }
 
 export interface DatasetSummary {
@@ -39,6 +41,8 @@ export interface DatasetSummary {
   /** The relation that supplies the rows. */
   backingRelation: RelationName
   columnCount: number
+  /** What the dataset holds and what it is for, or null when it has not been described. */
+  description: string | null
 }
 
 export interface DataSource {
@@ -47,6 +51,8 @@ export interface DataSource {
   schema: string
   connectionId: string | null
   database: string | null
+  /** What the source is and what it holds, or null when it has not been described. */
+  description: string | null
   datasets: DatasetSummary[]
 }
 
@@ -55,6 +61,8 @@ export interface NewDataSource {
   id: string
   connectionId?: string
   database?: string
+  /** What the source is and what it holds, or null for none. */
+  description?: string | null
 }
 
 /** What a source looks like at the moment it was asked. */
@@ -134,6 +142,8 @@ export interface RegisterDatasetRequest {
   backingRelation: RelationName
   /** The names of the columns of the relation that the dataset is to have, in order. Each keeps its name. */
   columns: string[]
+  /** What the dataset holds and what it is for, or null for none. */
+  description?: string | null
 }
 
 export interface DatasetColumn {
@@ -159,6 +169,13 @@ export interface Dataset {
   id: string
   relation: RelationName
   backingRelation: RelationName
+  /** What the dataset holds and what it is for, in the users' words, or null when it has not been described. */
+  description: string | null
+  /**
+   * The comment the source keeps with the relation behind the dataset, as it is now, or null
+   * when it has none or could not be read. It is the source's, and AbcDw never changes it.
+   */
+  sourceComment: string | null
   columns: DatasetColumn[]
   /**
    * The columns of the relation that supplies the rows that the dataset does not have, as they
@@ -184,6 +201,18 @@ export interface DatasetColumnComment {
   comment: string | null
 }
 
+/** A revision of the description of a data source or of a dataset. */
+export interface DescriptionRevision {
+  /** Which revision of the description it is, from 1. */
+  revision: number
+  /** What the description said from then on, or null when this revision took it away. */
+  description: string | null
+  changedAt: string
+  changedBy: string | null
+  /** Why the revision was made, when whoever made it said so. */
+  comment: string | null
+}
+
 /**
  * Which page of rows to read, in which order, and which rows are wanted, as for the rows of a
  * reference. Without a sort they come in the order of the first column. The rows of a table
@@ -202,6 +231,7 @@ export const dataSourceKeys = {
   all: ['data-sources'] as const,
   source: (id: string) => ['data-sources', id] as const,
   definition: (id: string) => ['data-sources', id, 'definition'] as const,
+  descriptions: (id: string) => ['data-sources', id, 'descriptions'] as const,
   state: (id: string) => ['data-sources', id, 'state'] as const,
   relations: (id: string) => ['data-sources', id, 'relations'] as const,
   relationColumns: (id: string, relation: RelationName) =>
@@ -214,6 +244,8 @@ export const dataSourceKeys = {
   // Under the dataset's own key, so that a change to a comment makes both stale in one go.
   datasetColumnComments: (id: string, datasetId: string) =>
     ['data-sources', id, 'datasets', datasetId, 'column-comments'] as const,
+  datasetDescriptions: (id: string, datasetId: string) =>
+    ['data-sources', id, 'datasets', datasetId, 'descriptions'] as const,
   // Not under the dataset's own key: the rows are read apart from what was registered.
   datasetRows: (id: string, datasetId: string, request: RowsPageRequest) =>
     ['data-sources', id, 'dataset-rows', datasetId, request] as const,
@@ -235,6 +267,17 @@ export const getDataSource = (id: string) => api.get<DataSource>(pathOf(id))
 export const getDataSourceState = (id: string) => api.get<DataSourceState>(`${pathOf(id)}/state`)
 
 export const createDataSource = (source: NewDataSource) => api.post<DataSource>('/data-sources', source)
+
+/** What giving a source another description would do. Null, or empty text, takes it away. */
+export const previewSetSourceDescription = (id: string, description: string | null) =>
+  api.put<Preview>(`${pathOf(id)}/description?preview=true`, { description })
+
+/** Gives a source another description, or takes it away, as a new revision kept with why. */
+export const setSourceDescription = (id: string, description: string | null, why = '') =>
+  api.put<void>(`${pathOf(id)}/description`, { description, comment: why.trim() === '' ? undefined : why })
+
+/** Every revision of the description of a source, the latest first. */
+export const getSourceDescriptions = (id: string) => api.get<DescriptionRevision[]>(`${pathOf(id)}/descriptions`)
 
 export const previewDropDataSource = (id: string) => api.delete<Preview>(`${pathOf(id)}?preview=true`)
 
@@ -266,6 +309,21 @@ export const registerDataset = (id: string, request: RegisterDatasetRequest) =>
   api.post<Dataset>(`${pathOf(id)}/datasets`, request)
 
 export const getDataset = (id: string, datasetId: string) => api.get<Dataset>(datasetPathOf(id, datasetId))
+
+/** What giving a dataset another description would do. Null, or empty text, takes it away. */
+export const previewSetDatasetDescription = (id: string, datasetId: string, description: string | null) =>
+  api.put<Preview>(`${datasetPathOf(id, datasetId)}/description?preview=true`, { description })
+
+/** Gives a dataset another description, or takes it away, as a new revision kept with why. */
+export const setDatasetDescription = (id: string, datasetId: string, description: string | null, why = '') =>
+  api.put<void>(`${datasetPathOf(id, datasetId)}/description`, {
+    description,
+    comment: why.trim() === '' ? undefined : why,
+  })
+
+/** Every revision of the description of a dataset, the latest first. */
+export const getDatasetDescriptions = (id: string, datasetId: string) =>
+  api.get<DescriptionRevision[]>(`${datasetPathOf(id, datasetId)}/descriptions`)
 
 const columnCommentPathOf = (id: string, datasetId: string, column: string) =>
   `${datasetPathOf(id, datasetId)}/columns/${encodeURIComponent(column)}/comment`

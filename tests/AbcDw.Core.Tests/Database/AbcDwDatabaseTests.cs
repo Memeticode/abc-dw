@@ -156,6 +156,15 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(SqlColumnRules.MaxCommentLength, MaxLength("dataset_column_comment", "column_comment"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("dataset_column_comment", "changed_by"));
         Assert.Equal(SqlContext.MaxCommentLength, MaxLength("dataset_column_comment", "comment"));
+        Assert.Equal(DataSource.MaxIdLength, MaxLength("data_source_description", "source_id"));
+        Assert.Equal(DescriptionRules.MaxLength, MaxLength("data_source_description", "description"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("data_source_description", "changed_by"));
+        Assert.Equal(SqlContext.MaxCommentLength, MaxLength("data_source_description", "comment"));
+        Assert.Equal(DataSource.MaxIdLength, MaxLength("dataset_description", "source_id"));
+        Assert.Equal(SourceDataset.MaxIdLength, MaxLength("dataset_description", "dataset_id"));
+        Assert.Equal(DescriptionRules.MaxLength, MaxLength("dataset_description", "description"));
+        Assert.Equal(SqlContext.MaxUserLength, MaxLength("dataset_description", "changed_by"));
+        Assert.Equal(SqlContext.MaxCommentLength, MaxLength("dataset_description", "comment"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("data_source", "created_by"));
         Assert.Equal(SqlContext.MaxUserLength, MaxLength("dataset", "created_by"));
         Assert.Equal(DataConnection.MaxIdLength, MaxLength("connection", "id"));

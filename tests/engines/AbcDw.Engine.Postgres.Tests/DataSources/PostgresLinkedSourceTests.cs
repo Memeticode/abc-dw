@@ -234,6 +234,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
                 $"Drop schema source_{source.Id} if it exists",
                 $"Drop schema remote_{source.Id} if it exists",
                 $"Drop link source_{source.Id} if it exists",
+                "Delete the rows filtered on source_id of table data_source_registry.data_source_description",
                 "Delete the rows filtered on source_id of table data_source_registry.data_source_database",
                 "Delete the rows filtered on id of table data_source_registry.data_source",
             ],
@@ -347,7 +348,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         var source = await CreateSourceAsync();
 
-        await Sources.RegisterAsync(source.Id, "items", Items, [new("id"), new("label")], new SqlContext { User = "ada" });
+        await Sources.RegisterAsync(source.Id, "items", Items, [new("id"), new("label")], context: new SqlContext { User = "ada" });
 
         var dataset = await Sources.GetDatasetAsync(source.Id, "items");
         Assert.Equal(Items, dataset!.BackingRelation);
@@ -551,6 +552,46 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         Assert.All(
             (await Controller.QueryAsync(new GetRelationColumnsQuery(source.LinkedTableOf("items"))))!,
             column => Assert.Null(column.Comment));
+    }
+
+    [Fact]
+    public async Task TheCommentOfATableOrAViewThereIsReadOnTheOtherServer()
+    {
+        await RemoteAsync(
+            $"""
+            COMMENT ON TABLE public.items IS 'What is on the shelves.
+            One row each.';
+            CREATE VIEW public.item_labels AS SELECT id, label FROM public.items;
+            COMMENT ON VIEW public.item_labels IS '   ';
+            CREATE VIEW public.item_ids AS SELECT id FROM public.items;
+            COMMENT ON VIEW public.item_ids IS 'The numbers of the items.';
+            GRANT SELECT ON public.item_labels, public.item_ids TO "{_reader.Name}";
+            """);
+        var source = await RegisterItemsAsync();
+        await Sources.SetDatasetDescriptionAsync(source.Id, "items", "Our own words.");
+
+        Assert.Equal("What is on the shelves.\nOne row each.", await Sources.GetRelationCommentAsync(source, Items));
+        Assert.Equal("The numbers of the items.", await Sources.GetRelationCommentAsync(source, new SqlObjectName("public", "item_ids")));
+
+        // A comment that says nothing is none, and so is that of what is not there.
+        Assert.Null(await Sources.GetRelationCommentAsync(source, new SqlObjectName("public", "item_labels")));
+        Assert.Null(await Sources.GetRelationCommentAsync(source, new SqlObjectName("public", "nothing")));
+
+        // Nothing here has it: not the dataset's view, nor its linked table.
+        Assert.Null(await Controller.QueryAsync(new GetRelationCommentQuery(SourceDataset.RelationOf(source.Id, "items"))));
+        Assert.Null(await Controller.QueryAsync(new GetRelationCommentQuery(source.LinkedTableOf("items"))));
+    }
+
+    [Fact]
+    public async Task TheCommentOfARelationThereIsNotReadWhenTheOtherServerCannotBeReached()
+    {
+        var nowhere = SqlEngineFixture.Unique("nowhere");
+        var source = await CreateSourceAsync(nowhere);
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sources.GetRelationCommentAsync(source, Items));
+
+        Assert.StartsWith($"Database {nowhere} on {postgres.ServerAddress} could not be read.", refusal.Message);
     }
 
     [Fact]

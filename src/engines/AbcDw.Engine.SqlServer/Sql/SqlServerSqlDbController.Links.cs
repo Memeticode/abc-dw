@@ -43,6 +43,10 @@ public sealed partial class SqlServerSqlDbController
         SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
         throw NoLinks(link.Kind);
 
+    protected override Task<string?> ReadLinkRelationCommentAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
+        throw NoLinks(link.Kind);
+
     protected override Task<SqlRowSet?> ReadLinkRowsAsync(
         SqlLink link, GetLinkRowsQuery query, CancellationToken cancellationToken) =>
         throw NoLinks(link.Kind);

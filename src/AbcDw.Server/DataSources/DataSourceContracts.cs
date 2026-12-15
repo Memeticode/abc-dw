@@ -10,19 +10,28 @@ namespace AbcDw.Server;
 /// <param name="Schema">The schema that holds the view of each of its datasets.</param>
 /// <param name="ConnectionId">The connection it is read through, or null when it reads this database.</param>
 /// <param name="Database">The database on the connection's server that it reads, or null when it reads this database.</param>
+/// <param name="Description">What it is and what it holds, or null when it has not been described.</param>
 /// <param name="DatasetCount">How many datasets are registered under it.</param>
-/// <param name="Datasets">Those datasets, in order of their IDs, each with the relation it reads.</param>
+/// <param name="Datasets">Those datasets, in order of their IDs, each with the relation it reads and its description.</param>
 public sealed record DataSourceSummaryDto(
     string Id,
     DataSourceType Type,
     string Schema,
     string? ConnectionId,
     string? Database,
+    string? Description,
     int DatasetCount,
     IReadOnlyList<DatasetNameDto> Datasets);
 
-/// <summary>A dataset as it is listed with every data source: its ID and the relation that supplies its rows.</summary>
-public sealed record DatasetNameDto(string Id, RelationNameDto BackingRelation);
+/// <summary>
+/// A dataset as it is listed with every data source: its ID, the relation that supplies its
+/// rows, and its description, or null when it has none.
+/// </summary>
+public sealed record DatasetNameDto(string Id, RelationNameDto BackingRelation, string? Description)
+{
+    public static DatasetNameDto From(SourceDatasetName dataset) =>
+        new(dataset.Id, RelationNameDto.From(dataset.BackingRelation), dataset.Description);
+}
 
 /// <summary>A data source with its datasets, in order of their IDs.</summary>
 /// <param name="Id">The data source's ID.</param>
@@ -30,6 +39,7 @@ public sealed record DatasetNameDto(string Id, RelationNameDto BackingRelation);
 /// <param name="Schema">The schema that holds the view of each of its datasets.</param>
 /// <param name="ConnectionId">The connection it is read through, or null when it reads this database.</param>
 /// <param name="Database">The database on the connection's server that it reads, or null when it reads this database.</param>
+/// <param name="Description">What it is and what it holds, or null when it has not been described.</param>
 /// <param name="Datasets">Its datasets.</param>
 public sealed record DataSourceDto(
     string Id,
@@ -37,6 +47,7 @@ public sealed record DataSourceDto(
     string Schema,
     string? ConnectionId,
     string? Database,
+    string? Description,
     IReadOnlyList<DatasetSummaryDto> Datasets)
 {
     public static DataSourceDto From(DataSource source, IReadOnlyList<SourceDataset> datasets) => new(
@@ -45,6 +56,7 @@ public sealed record DataSourceDto(
         source.Schema,
         source.ConnectionId,
         source.Database,
+        source.Description,
         datasets.Select(DatasetSummaryDto.From).ToArray());
 }
 
@@ -52,7 +64,12 @@ public sealed record DataSourceDto(
 /// <param name="Id">The ID the data source is to have.</param>
 /// <param name="ConnectionId">The connection it is to be read through, or null for a source that reads this database.</param>
 /// <param name="Database">The database on the connection's server that it is to read, when a connection is given.</param>
-public sealed record CreateDataSourceRequest(string? Id, string? ConnectionId = null, string? Database = null);
+/// <param name="Description">
+/// What it is and what it holds, in plain text, or null for none. Text that is empty or only
+/// spaces counts as none.
+/// </param>
+public sealed record CreateDataSourceRequest(
+    string? Id, string? ConnectionId = null, string? Database = null, string? Description = null);
 
 /// <summary>The request to register several relations of a data source at once.</summary>
 /// <param name="Relations">
@@ -83,13 +100,16 @@ public sealed record RelationNameDto([property: JsonRequired] string Schema, [pr
 /// <param name="Relation">The view that transformations read.</param>
 /// <param name="BackingRelation">The relation that supplies the rows.</param>
 /// <param name="ColumnCount">How many columns the dataset has.</param>
-public sealed record DatasetSummaryDto(string Id, RelationNameDto Relation, RelationNameDto BackingRelation, int ColumnCount)
+/// <param name="Description">What it holds and what it is for, or null when it has not been described.</param>
+public sealed record DatasetSummaryDto(
+    string Id, RelationNameDto Relation, RelationNameDto BackingRelation, int ColumnCount, string? Description)
 {
     public static DatasetSummaryDto From(SourceDataset dataset) => new(
         dataset.Id,
         RelationNameDto.From(dataset.Relation),
         RelationNameDto.From(dataset.BackingRelation),
-        dataset.Columns.Count);
+        dataset.Columns.Count,
+        dataset.Description);
 }
 
 /// <summary>A relation in the database that can be registered as a dataset.</summary>
@@ -203,13 +223,23 @@ public sealed record RelationIndexColumnDto(string Expression, bool IsDescending
 /// The names of the columns of the relation that the dataset is to have, in order. Each keeps
 /// its name in the dataset.
 /// </param>
-public sealed record RegisterDatasetRequest(string? Id, RelationNameDto? BackingRelation, IReadOnlyList<string>? Columns);
+/// <param name="Description">
+/// What the dataset holds and what it is for, in plain text, or null for none. Text that is
+/// empty or only spaces counts as none.
+/// </param>
+public sealed record RegisterDatasetRequest(
+    string? Id, RelationNameDto? BackingRelation, IReadOnlyList<string>? Columns, string? Description = null);
 
 /// <summary>A dataset as it was registered, and what no longer agrees with the database.</summary>
 /// <param name="SourceId">The ID of the data source it belongs to.</param>
 /// <param name="Id">The dataset's ID.</param>
 /// <param name="Relation">The view that transformations read.</param>
 /// <param name="BackingRelation">The relation that supplies the rows.</param>
+/// <param name="Description">What it holds and what it is for, in the users' words, or null when it has not been described.</param>
+/// <param name="SourceComment">
+/// The comment the backing relation's database keeps with the relation itself, as it is now,
+/// or null when it has none or could not be read. It is the source's, and AbcDw never changes it.
+/// </param>
 /// <param name="Columns">The columns of the dataset, in order.</param>
 /// <param name="OtherColumns">
 /// The columns of the backing relation that the dataset does not have, as they are now and in
@@ -226,18 +256,22 @@ public sealed record DatasetDto(
     string Id,
     RelationNameDto Relation,
     RelationNameDto BackingRelation,
+    string? Description,
+    string? SourceComment,
     IReadOnlyList<DatasetColumnDto> Columns,
     IReadOnlyList<RelationColumnDto>? OtherColumns,
     IReadOnlyList<string> Problems)
 {
-    /// <param name="dataset">The dataset as it was registered.</param>
+    /// <param name="dataset">The dataset as it was registered, with its description.</param>
     /// <param name="problems">What no longer agrees with the database.</param>
     /// <param name="backing">The columns of the backing relation as they are now, or null when they could not be read.</param>
+    /// <param name="sourceComment">The comment the backing relation keeps with itself now, or null.</param>
     /// <param name="comments">The comment users gave each column now, by the column's name.</param>
     public static DatasetDto From(
         SourceDataset dataset,
         IReadOnlyList<string> problems,
         IReadOnlyList<SqlRelationColumn>? backing,
+        string? sourceComment,
         IReadOnlyDictionary<string, string> comments)
     {
         var registered = dataset.Columns.Select(column => column.Name.Name).ToHashSet(StringComparer.Ordinal);
@@ -246,6 +280,8 @@ public sealed record DatasetDto(
             dataset.Id,
             RelationNameDto.From(dataset.Relation),
             RelationNameDto.From(dataset.BackingRelation),
+            dataset.Description,
+            sourceComment,
             dataset.Columns
                 .Select(column => DatasetColumnDto.From(
                     column,
@@ -310,4 +346,17 @@ public sealed record DatasetColumnCommentDto(
 {
     public static DatasetColumnCommentDto From(SourceDatasetColumnComment revision) => new(
         revision.Column.Name, revision.Revision, revision.Text, revision.ChangedAt, revision.ChangedBy, revision.Comment);
+}
+
+/// <summary>A revision of the description of a data source or of a dataset.</summary>
+/// <param name="Revision">Which revision of the description it is, from 1.</param>
+/// <param name="Description">What the description said from then on, or null when this revision took it away.</param>
+/// <param name="ChangedAt">When the revision was made.</param>
+/// <param name="ChangedBy">Who made it, when that is known.</param>
+/// <param name="Comment">Why it was made, when whoever made it said so.</param>
+public sealed record DescriptionRevisionDto(
+    int Revision, string? Description, DateTimeOffset ChangedAt, string? ChangedBy, string? Comment)
+{
+    public static DescriptionRevisionDto From(DataSourceDescriptionRevision revision) => new(
+        revision.Revision, revision.Description, revision.ChangedAt, revision.ChangedBy, revision.Comment);
 }

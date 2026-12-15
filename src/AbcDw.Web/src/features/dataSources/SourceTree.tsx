@@ -92,14 +92,25 @@ interface Tree {
   registerMany: (sourceId: string) => void;
 }
 
-const matches = (text: string, wanted: string) =>
-  text.toLowerCase().includes(wanted);
+const matches = (text: string | null, wanted: string) =>
+  text !== null && text.toLowerCase().includes(wanted);
+
+/** Whether a source or a dataset is what is being looked for, by its ID or the words of its description. */
+const itselfMatches = (
+  named: { id: string; description: string | null },
+  wanted: string,
+) => matches(named.id, wanted) || matches(named.description, wanted);
 
 /** Whether a source, or one of its datasets, is what is being looked for. */
 const sourceMatches = (source: DataSourceSummary, wanted: string) =>
-  matches(source.id, wanted) ||
-  (source.database !== null && matches(source.database, wanted)) ||
-  source.datasets.some((dataset) => matches(dataset.id, wanted));
+  itselfMatches(source, wanted) ||
+  matches(source.database, wanted) ||
+  source.datasets.some((dataset) => itselfMatches(dataset, wanted));
+
+/** What a row says when it is pointed at: the description, when there is one, and then what it reads. */
+const pointedAt = (description: string | null, reads: string | null) =>
+  [description, reads].filter((text) => text !== null).join("\n\n") ||
+  undefined;
 
 /**
  * Everything there is to read data from, as a tree: connections, the sources on each, and
@@ -249,7 +260,7 @@ export function SourceTree() {
             ))}
             {!showsThisDatabase && shownConnections.length === 0 && (
               <li className="tree-note">
-                Nothing that is registered has that in its name.
+                Nothing that is registered has that in its name or its description.
               </li>
             )}
           </ul>
@@ -538,7 +549,7 @@ function ConnectionBranch({
                 className="tree-note"
                 style={{ "--level": 1 } as CSSProperties}
               >
-                Nothing here has that in its name.
+                Nothing here has that in its name or its description.
               </li>
             )}
         </>
@@ -573,9 +584,9 @@ function SourceBranch({
   tree: Tree;
 }) {
   const branch = sourceBranch(source.id);
-  const found = tree.wanted !== "" && !matches(source.id, tree.wanted);
+  const found = tree.wanted !== "" && !itselfMatches(source, tree.wanted);
   const datasets = found
-    ? source.datasets.filter((dataset) => matches(dataset.id, tree.wanted))
+    ? source.datasets.filter((dataset) => itselfMatches(dataset, tree.wanted))
     : source.datasets;
   const open = tree.isOpen(branch) || (found && datasets.length > 0);
 
@@ -592,7 +603,10 @@ function SourceBranch({
             <Row key={dataset.id} level={2} icon={<TableIcon />}>
               <RowLink
                 to={datasetPath(source.id, dataset.id)}
-                title={`Reads ${relationText(dataset.backingRelation)}`}
+                title={pointedAt(
+                  dataset.description,
+                  `Reads ${relationText(dataset.backingRelation)}`,
+                )}
               >
                 <span className="tree-name">{dataset.id}</span>
               </RowLink>
@@ -605,11 +619,12 @@ function SourceBranch({
       <RowLink
         to={sourcePath(source.id)}
         end
-        title={
+        title={pointedAt(
+          source.description,
           source.database === null
-            ? undefined
-            : `Reads the database ${source.database}`
-        }
+            ? null
+            : `Reads the database ${source.database}`,
+        )}
       >
         <span className="tree-name">{source.id}</span>
         <span className="tree-meta">

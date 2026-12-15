@@ -974,31 +974,6 @@ button.tree-toggle:hover {
   font-size: 13px;
 }
 
-/* What a reference holds and what it is for, under its name, with the pencil that changes it. */
-.reference-description {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  margin-top: 6px;
-}
-
-.detail-header .reference-description p {
-  max-width: 78ch;
-  margin: 4px 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.reference-description .icon-button {
-  flex: none;
-  width: 24px;
-  height: 24px;
-}
-
-.link-button.add-description {
-  margin-top: 6px;
-}
-
 /* The name of an item with its state beside it. */
 .detail-title {
   display: flex;
@@ -2129,6 +2104,26 @@ textarea:disabled {
 
 .values dd.was {
   color: var(--muted);
+}
+
+/* What something holds and what it is for, at the top of what defines it, with the pencil that
+   changes it beside it, and under it the comment the source keeps where there is one. */
+.description-panel .described {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.described-text {
+  max-width: 78ch;
+  white-space: pre-wrap;
+}
+
+.description-panel .described .icon-button {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-top: -3px;
 }
 
 .badge {

@@ -2,8 +2,10 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { useId, useState, type FormEvent } from 'react'
 import { connectionKeys, getConnectionState, listConnections } from '../../api/connections'
 import { createDataSource, dataSourceKeys } from '../../api/dataSources'
+import { maxDescriptionLength } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
+import { commentToSend } from '../referenceData/values'
 
 interface NewDataSourceDialogProps {
   /** The connection the dialog starts with. Left out, it starts with this database. */
@@ -23,6 +25,7 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
   const queryClient = useQueryClient()
   const formId = useId()
   const [id, setId] = useState('')
+  const [description, setDescription] = useState('')
   const [chosenConnection, setChosenConnection] = useState(connectionId ?? '')
   const [chosenDatabase, setChosenDatabase] = useState(database ?? '')
   const linked = chosenConnection !== ''
@@ -39,11 +42,11 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
 
   const create = useMutation({
     mutationFn: () =>
-      createDataSource(
-        linked
-          ? { id: id.trim(), connectionId: chosenConnection, database: chosenDatabase.trim() }
-          : { id: id.trim() },
-      ),
+      createDataSource({
+        id: id.trim(),
+        ...(linked ? { connectionId: chosenConnection, database: chosenDatabase.trim() } : {}),
+        description: commentToSend(description),
+      }),
     onSuccess: async (source) => {
       // A source of this ID that was read before it was deleted is not this one.
       void queryClient.resetQueries({ queryKey: dataSourceKeys.source(source.id) })
@@ -160,6 +163,25 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
               Lower-case letters, digits, and underscores, up to 56 characters. Transformations read its
               datasets from the schema <span className="mono">source_{id.trim() === '' ? 'ID' : id.trim()}</span>,
               so the ID cannot be changed later.
+            </p>
+          </div>
+
+          <div className="field">
+            <label htmlFor={`${formId}-description`}>
+              <span>Description</span>
+              <span className="field-kind">Optional</span>
+            </label>
+            <textarea
+              id={`${formId}-description`}
+              rows={2}
+              maxLength={maxDescriptionLength}
+              placeholder="What the source is and what it holds."
+              aria-describedby={`${formId}-description-hint`}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+            />
+            <p className="field-hint" id={`${formId}-description-hint`}>
+              Kept in AbcDw, with every revision of it, and can be changed later.
             </p>
           </div>
 

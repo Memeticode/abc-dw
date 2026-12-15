@@ -32,6 +32,16 @@ public abstract partial class SqlDbController
         SqlLink link, SqlObjectName relation, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The comment the database at the other end of a link keeps with a relation itself, not
+    /// with one of its columns, whatever kind of relation it is. Null when it has none, or there
+    /// is no such relation. It is called inside a transaction, which it leaves as it found it,
+    /// with names that passed the rules.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The other server could not be reached, with the reason.</exception>
+    protected abstract Task<string?> ReadLinkRelationCommentAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken);
+
+    /// <summary>
     /// One page of the rows of a relation at the other end of a link, with the columns the
     /// model can use, or null when there is no such relation. It is called inside a
     /// transaction, which it leaves as it found it: whatever it made to read with is undone.
@@ -116,6 +126,19 @@ public abstract partial class SqlDbController
         return columns.Count == 0
             ? null
             : columns.Select(column => ToRelationColumn(query.Relation, column, column.Comment)).ToArray();
+    }
+
+    private async Task<string?> GetLinkRelationCommentAsync(
+        GetLinkRelationCommentQuery query, CancellationToken cancellationToken)
+    {
+        SqlLinkRules.CheckName(query.Link);
+        CheckCanBeNamed(query.Relation);
+        string? comment = null;
+        await InTransactionAsync(
+            async () => comment = await ReadLinkRelationCommentAsync(
+                await RequireLinkAsync(query.Link, cancellationToken), query.Relation, cancellationToken),
+            cancellationToken);
+        return Said(comment);
     }
 
     private async Task<IReadOnlyList<SqlRelationConstraint>?> GetLinkRelationConstraintsAsync(

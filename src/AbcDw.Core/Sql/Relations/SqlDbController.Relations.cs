@@ -47,11 +47,26 @@ public abstract partial class SqlDbController
             .ToArray();
     }
 
+    /// <summary>
+    /// The comment the database keeps with a table or view itself, not with one of its columns,
+    /// whatever kind of relation it is. Null when it has none, or there is no such relation. It
+    /// is called with names that passed the rules.
+    /// </summary>
+    protected abstract Task<string?> ReadRelationCommentAsync(SqlObjectName relation, CancellationToken cancellationToken);
+
+    private async Task<string?> GetRelationCommentAsync(SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        CheckCanBeNamed(relation);
+        return Said(await ReadRelationCommentAsync(relation, cancellationToken));
+    }
+
+    /// <summary>A comment as it is reported: none when it says nothing, which another tool could have left.</summary>
+    private static string? Said(string? comment) => string.IsNullOrWhiteSpace(comment) ? null : comment;
+
     /// <summary>A column of a relation as the system catalog describes it, with the comment it was found to have.</summary>
     private SqlRelationColumn ToRelationColumn(SqlObjectName relation, SqlCatalogColumn column, string? comment)
     {
-        // A comment that says nothing, which another tool could have left, is none.
-        comment = string.IsNullOrWhiteSpace(comment) ? null : comment;
+        comment = Said(comment);
         if (!CanBeNamed(column.Name))
         {
             return new SqlRelationColumn(

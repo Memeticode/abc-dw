@@ -112,7 +112,7 @@ internal static class ReferenceEndpoints
 
     private static async Task<IResult> SetDescriptionAsync(
         string id,
-        SetReferenceDescriptionRequest request,
+        SetDescriptionRequest request,
         bool? preview,
         HttpContext http,
         ISqlDbController sql,

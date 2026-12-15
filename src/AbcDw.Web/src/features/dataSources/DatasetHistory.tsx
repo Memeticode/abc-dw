@@ -2,17 +2,26 @@ import { useQuery } from '@tanstack/react-query'
 import {
   dataSourceKeys,
   getDatasetColumnComments,
+  getDatasetDescriptions,
   type Dataset,
   type DatasetColumnComment,
 } from '../../api/dataSources'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { Section } from '../../components/Section'
 import { formatMoment } from '../referenceData/values'
+import { DescriptionHistory } from './DescriptionHistory'
 
-/** What was done to a dataset that is kept: each revision of the users' comments on its columns. */
+/** What was done to a dataset that is kept: each revision of its description, and of the users' comments on its columns. */
 export function DatasetHistory({ dataset }: { dataset: Dataset }) {
   return (
     <div className="detail-body">
+      <Section title="Description">
+        <DescriptionHistory
+          queryKey={dataSourceKeys.datasetDescriptions(dataset.sourceId, dataset.id)}
+          read={() => getDatasetDescriptions(dataset.sourceId, dataset.id)}
+          noun="dataset"
+        />
+      </Section>
       <Section title="Column comments">
         <CommentHistory dataset={dataset} />
       </Section>

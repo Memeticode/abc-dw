@@ -7,9 +7,11 @@ namespace AbcDw.Server;
 /// <summary>The endpoints for managing data sources and the datasets registered under them.</summary>
 /// <remarks>
 /// <list type="table">
-/// <item><term>GET /data-sources</term><description>Lists the data sources, each with the IDs of its datasets and the relation each reads.</description></item>
-/// <item><term>POST /data-sources</term><description>Creates a data source, which reads this database or one database on a connection. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>GET /data-sources</term><description>Lists the data sources, each with its description and the IDs of its datasets, with the relation each reads and its description.</description></item>
+/// <item><term>POST /data-sources</term><description>Creates a data source, which reads this database or one database on a connection, with a description or none. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}</term><description>Reads a data source and its datasets.</description></item>
+/// <item><term>PUT /data-sources/{id}/description</term><description>Gives the data source another description, or takes it away when <c>description</c> is empty, as a new revision. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
+/// <item><term>GET /data-sources/{id}/descriptions</term><description>Reads every revision of the data source's description, the latest first.</description></item>
 /// <item><term>GET /data-sources/{id}/state</term><description>Reaches the database of a linked source and says whether it answered.</description></item>
 /// <item><term>DELETE /data-sources/{id}</term><description>Drops a data source that has no datasets. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}/relations</term><description>Lists the relations that can be registered under the data source.</description></item>
@@ -18,8 +20,10 @@ namespace AbcDw.Server;
 /// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/indexes</term><description>Reads the indexes of such a relation, as the database that holds it has them, in order of their names.</description></item>
 /// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/rows</term><description>Reads a page of such a relation's rows without registering it, with <c>limit</c>, <c>offset</c>, and <c>sort</c> as for a dataset's rows.</description></item>
 /// <item><term>POST /data-sources/{id}/dataset-batches</term><description>Registers several relations at once, each under its name in lower case and with every column that can be used. All are registered or none. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>POST /data-sources/{id}/datasets</term><description>Registers a relation as a dataset. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>GET /data-sources/{id}/datasets/{datasetId}</term><description>Reads a dataset, and what no longer agrees with the database. Each column has the comment users gave it and the one the source keeps with it, and the columns of the backing relation that the dataset does not have come with it.</description></item>
+/// <item><term>POST /data-sources/{id}/datasets</term><description>Registers a relation as a dataset, with a description or none. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>GET /data-sources/{id}/datasets/{datasetId}</term><description>Reads a dataset, and what no longer agrees with the database. It has its description and the comment the source keeps with the relation behind it, each column has the comment users gave it and the one the source keeps with it, and the columns of the backing relation that the dataset does not have come with it.</description></item>
+/// <item><term>PUT /data-sources/{id}/datasets/{datasetId}/description</term><description>Gives the dataset another description, or takes it away when <c>description</c> is empty, as a new revision. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
+/// <item><term>GET /data-sources/{id}/datasets/{datasetId}/descriptions</term><description>Reads every revision of the dataset's description, the latest first.</description></item>
 /// <item><term>PUT /data-sources/{id}/datasets/{datasetId}/columns/{column}/comment</term><description>Gives a column of the dataset a comment of the users' own, or takes it away when <c>text</c> is empty, as a new revision. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>GET /data-sources/{id}/datasets/{datasetId}/column-comments</term><description>Reads every revision of the comments users gave the dataset's columns, the latest first.</description></item>
 /// <item><term>GET /data-sources/{id}/datasets/{datasetId}/rows</term><description>Reads a page of the dataset's rows through its view. <c>limit</c> (50 unless given, at most 1000) and <c>offset</c> page through them, <c>sort</c> orders them, as <c>column</c> or <c>-column</c>, several separated by commas, and <c>filter</c>, which can be given more than once, keeps the rows that meet it, as <c>column:operator:value</c> or <c>column:IsNull</c>, as for a reference's rows.</description></item>
@@ -47,6 +51,8 @@ internal static class DataSourceEndpoints
         sources.MapGet("/", ListAsync);
         sources.MapPost("/", CreateAsync);
         sources.MapGet("/{id}", GetAsync);
+        sources.MapPut("/{id}/description", SetDescriptionAsync);
+        sources.MapGet("/{id}/descriptions", GetDescriptionsAsync);
         sources.MapGet("/{id}/state", GetStateAsync);
         sources.MapDelete("/{id}", DropAsync);
         sources.MapGet("/{id}/relations", GetRelationsAsync);
@@ -57,6 +63,8 @@ internal static class DataSourceEndpoints
         sources.MapPost("/{id}/dataset-batches", RegisterManyAsync);
         sources.MapPost("/{id}/datasets", RegisterAsync);
         sources.MapGet("/{id}/datasets/{datasetId}", GetDatasetAsync);
+        sources.MapPut("/{id}/datasets/{datasetId}/description", SetDatasetDescriptionAsync);
+        sources.MapGet("/{id}/datasets/{datasetId}/descriptions", GetDatasetDescriptionsAsync);
         sources.MapPut("/{id}/datasets/{datasetId}/columns/{column}/comment", SetColumnCommentAsync);
         sources.MapGet("/{id}/datasets/{datasetId}/column-comments", GetColumnCommentsAsync);
         sources.MapGet("/{id}/datasets/{datasetId}/rows", GetRowsAsync);
@@ -77,10 +85,9 @@ internal static class DataSourceEndpoints
             source.Schema,
             source.ConnectionId,
             source.Database,
+            source.Description,
             datasets[source.Id].Count(),
-            datasets[source.Id]
-                .Select(dataset => new DatasetNameDto(dataset.Id, RelationNameDto.From(dataset.BackingRelation)))
-                .ToArray())));
+            datasets[source.Id].Select(DatasetNameDto.From).ToArray())));
     }
 
     private static async Task<IResult> CreateAsync(
@@ -97,6 +104,7 @@ internal static class DataSourceEndpoints
             Id = request.Id ?? "",
             ConnectionId = string.IsNullOrEmpty(request.ConnectionId) ? null : request.ConnectionId,
             Database = string.IsNullOrEmpty(request.Database) ? null : request.Database,
+            Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description,
         };
 
         if (preview == true)
@@ -133,6 +141,45 @@ internal static class DataSourceEndpoints
         }
 
         return Results.Ok(DataSourceDto.From(source, await sources.ListDatasetsAsync(id, context, cancellationToken)));
+    }
+
+    private static async Task<IResult> SetDescriptionAsync(
+        string id,
+        SetDescriptionRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        if (await sources.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchSource(id);
+        }
+
+        if (preview == true)
+        {
+            var plan = await sources.PlanSetDescriptionAsync(id, request.Description, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await sources.SetDescriptionAsync(id, request.Description, context, cancellationToken);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> GetDescriptionsAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        if (await sources.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchSource(id);
+        }
+
+        var revisions = await sources.GetDescriptionsAsync(id, context, cancellationToken);
+        return Results.Ok(revisions.Select(DescriptionRevisionDto.From));
     }
 
     private static async Task<IResult> DropAsync(
@@ -297,14 +344,16 @@ internal static class DataSourceEndpoints
         var datasetId = request.Id ?? "";
         var backing = request.BackingRelation.ToName();
         var columns = (request.Columns ?? []).Select(column => new SqlColumnName(column ?? "")).ToArray();
+        var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description;
 
         if (preview == true)
         {
-            var plan = await sources.PlanRegisterAsync(id, datasetId, backing, columns, context, cancellationToken);
+            var plan = await sources.PlanRegisterAsync(
+                id, datasetId, backing, columns, description, context, cancellationToken);
             return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
         }
 
-        await sources.RegisterAsync(id, datasetId, backing, columns, context, cancellationToken);
+        await sources.RegisterAsync(id, datasetId, backing, columns, description, context, cancellationToken);
         var registered = await sources.GetDatasetAsync(id, datasetId, context, cancellationToken);
         return Results.Created(
             $"{AbcDwApi.BasePath}/data-sources/{id}/datasets/{datasetId}",
@@ -325,7 +374,8 @@ internal static class DataSourceEndpoints
     }
 
     /// <summary>
-    /// A dataset as it was registered, with what no longer agrees with the database, the comment
+    /// A dataset as it was registered, with what no longer agrees with the database, its
+    /// description and the comment the source keeps with the relation behind it, the comment
     /// users gave each column and the one the source keeps with it, and the columns of the
     /// relation it reads that it does not have.
     /// </summary>
@@ -337,11 +387,17 @@ internal static class DataSourceEndpoints
         // The columns behind the dataset are read where the rows are, as they are now. When
         // they cannot be, the problems say why, and the dataset is shown as it was registered.
         IReadOnlyList<SqlRelationColumn>? backing = null;
+        string? sourceComment = null;
         if (await sources.GetAsync(dataset.SourceId, context, cancellationToken) is { } source)
         {
             try
             {
                 backing = await sources.GetRelationColumnsAsync(source, dataset.BackingRelation, context, cancellationToken);
+                if (backing is not null)
+                {
+                    sourceComment = await sources.GetRelationCommentAsync(
+                        source, dataset.BackingRelation, context, cancellationToken);
+                }
             }
             catch (InvalidOperationException)
             {
@@ -350,7 +406,48 @@ internal static class DataSourceEndpoints
         }
 
         var comments = await sources.GetColumnCommentsAsync(dataset.SourceId, dataset.Id, context, cancellationToken);
-        return DatasetDto.From(dataset, problems, backing, SourceDatasetColumnComment.CurrentOf(comments));
+        return DatasetDto.From(dataset, problems, backing, sourceComment, SourceDatasetColumnComment.CurrentOf(comments));
+    }
+
+    private static async Task<IResult> SetDatasetDescriptionAsync(
+        string id,
+        string datasetId,
+        SetDescriptionRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        if (await sources.GetDatasetAsync(id, datasetId, context, cancellationToken) is null)
+        {
+            return NoSuchDataset(id, datasetId);
+        }
+
+        if (preview == true)
+        {
+            var plan = await sources.PlanSetDatasetDescriptionAsync(
+                id, datasetId, request.Description, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await sources.SetDatasetDescriptionAsync(id, datasetId, request.Description, context, cancellationToken);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> GetDatasetDescriptionsAsync(
+        string id, string datasetId, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        if (await sources.GetDatasetAsync(id, datasetId, context, cancellationToken) is null)
+        {
+            return NoSuchDataset(id, datasetId);
+        }
+
+        var revisions = await sources.GetDatasetDescriptionsAsync(id, datasetId, context, cancellationToken);
+        return Results.Ok(revisions.Select(DescriptionRevisionDto.From));
     }
 
     private static async Task<IResult> SetColumnCommentAsync(

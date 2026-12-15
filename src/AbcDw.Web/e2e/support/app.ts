@@ -7,6 +7,8 @@ import { readEnvironment, sql, startHost, templateDatabase } from './environment
 export interface App {
   /** Where its host answers. The addresses a test opens and asks are relative to it. */
   url: string
+  /** The name of its database in the container, for setup that only SQL can do, such as a table a dataset reads. */
+  database: string
 }
 
 interface Fixtures {
@@ -32,7 +34,7 @@ export const test = base.extend<Fixtures>({
     sql(environment, `CREATE DATABASE "${database}" TEMPLATE "${templateDatabase}"`)
     const host = await startHost(environment, database)
     try {
-      await provide({ url: host.url })
+      await provide({ url: host.url, database })
     } finally {
       await host.stop()
     }

@@ -287,7 +287,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             .ToLookup(DataSourceRegistry.DatasetOf);
         foreach (var row in await ReadAllAsync(DataSourceRegistry.Datasets, [], [], context, cancellationToken))
         {
-            var dataset = DataSourceRegistry.ToDataset(row, datasetColumns[DataSourceRegistry.KeyOf(row)]);
+            var dataset = DataSourceRegistry.ToDataset(row, datasetColumns[DataSourceRegistry.KeyOf(row)], []);
             readable.Add((dataset.Relation, dataset.Columns));
         }
 

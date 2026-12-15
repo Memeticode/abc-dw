@@ -1,25 +1,37 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import {
   dataSourceKeys,
   dropDataSource,
   getDataSource,
   getDataSourceState,
+  getSourceDescriptions,
   previewDropDataSource,
   previewRegisterDataset,
+  previewSetSourceDescription,
   registerDataset,
   relationText,
+  setSourceDescription,
   type DataSource,
   type RegisterDatasetRequest,
   type RelationName,
 } from '../../api/dataSources'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
+import { DescriptionPanel } from '../../components/DescriptionPanel'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PlusIcon, TrashIcon } from '../../components/icons'
+import { Section } from '../../components/Section'
+import { DescriptionHistory } from './DescriptionHistory'
 import { RegisterDatasetDialog } from './RegisterDatasetDialog'
 import { RegisterManyDialog } from './RegisterManyDialog'
+
+// The datasets come first and are what the view opens on, with what the source is for above them.
+const tabs = [
+  { id: 'datasets', label: 'Datasets' },
+  { id: 'history', label: 'History' },
+] as const
 
 /** The source the address names. Opening another source starts this view afresh. */
 export function DataSourceDetail() {
@@ -54,6 +66,8 @@ function Loaded({ source }: { source: DataSource }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [dropping, setDropping] = useState(false)
+  const [searchParams] = useSearchParams()
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'datasets'
 
   // The form for registering a dataset stays open under the confirmation, so that a dataset
   // that cannot be registered can be put right without choosing its columns again.
@@ -136,79 +150,125 @@ function Loaded({ source }: { source: DataSource }) {
         </div>
       </header>
 
-      <div className="detail-body">
-        {state.isError && <ErrorNote error={state.error} onRetry={() => state.refetch()} />}
-        {state.data && !state.data.reached && (
-          <div className="note error" role="alert">
-            <p>
-              The database <span className="mono">{source.database}</span> was not reached. {state.data.error}
-            </p>
-            <button type="button" className="button small" onClick={() => state.refetch()}>
-              Try again
-            </button>
-          </div>
-        )}
-        {state.data && state.data.problems.length > 0 && (
-          <div className="note warning" role="alert">
-            <p>
-              <strong>The database no longer agrees with what was recorded.</strong>
-            </p>
-            <ul>
-              {state.data.problems.map((problem) => (
-                <li key={problem}>{problem}</li>
-              ))}
-            </ul>
-            <p>Nothing was changed to make up for it. Changing the connection sets the source's link again.</p>
-          </div>
-        )}
+      <nav className="tabs" aria-label="Views of the source">
+        {tabs.map((candidate) => (
+          <Link
+            key={candidate.id}
+            to={{ search: candidate.id === 'datasets' ? '' : `?tab=${candidate.id}` }}
+            className={candidate.id === tab ? 'active' : undefined}
+            aria-current={candidate.id === tab ? 'page' : undefined}
+          >
+            {candidate.label}
+          </Link>
+        ))}
+      </nav>
 
-        {hasDatasets ? (
-          <div className="panel">
-            <table className="grid plain">
-              <thead>
-                <tr>
-                  <th scope="col">
-                    <span className="th-label">Dataset</span>
-                  </th>
-                  <th scope="col">
-                    <span className="th-label">Read as</span>
-                  </th>
-                  <th scope="col">
-                    <span className="th-label">Rows come from</span>
-                  </th>
-                  <th scope="col" className="num">
-                    <span className="th-label">Columns</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {source.datasets.map((dataset) => (
-                  <tr key={dataset.id}>
-                    <td className="mono">
-                      <Link to={`${path}/datasets/${encodeURIComponent(dataset.id)}`}>{dataset.id}</Link>
-                    </td>
-                    <td className="mono">{relationText(dataset.relation)}</td>
-                    <td className="mono">{relationText(dataset.backingRelation)}</td>
-                    <td className="num">{dataset.columnCount}</td>
-                  </tr>
+      {tab === 'history' && (
+        <div className="detail-body">
+          <Section title="Description">
+            <DescriptionHistory
+              queryKey={dataSourceKeys.descriptions(source.id)}
+              read={() => getSourceDescriptions(source.id)}
+              noun="source"
+            />
+          </Section>
+        </div>
+      )}
+
+      {tab === 'datasets' && (
+        <div className="detail-body">
+          {state.isError && <ErrorNote error={state.error} onRetry={() => state.refetch()} />}
+          {state.data && !state.data.reached && (
+            <div className="note error" role="alert">
+              <p>
+                The database <span className="mono">{source.database}</span> was not reached. {state.data.error}
+              </p>
+              <button type="button" className="button small" onClick={() => state.refetch()}>
+                Try again
+              </button>
+            </div>
+          )}
+          {state.data && state.data.problems.length > 0 && (
+            <div className="note warning" role="alert">
+              <p>
+                <strong>The database no longer agrees with what was recorded.</strong>
+              </p>
+              <ul>
+                {state.data.problems.map((problem) => (
+                  <li key={problem}>{problem}</li>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <EmptyState title="No datasets yet">
-            {linked ? (
-              <>
-                Register a table or view of the database <span className="mono">{source.database}</span>.
-              </>
-            ) : (
-              'Register a table or view that is already in this database.'
-            )}{' '}
-            Transformations then read it from the schema <span className="mono">{source.schema}</span>, under
-            the ID you give it. No rows are copied.
-          </EmptyState>
-        )}
-      </div>
+              </ul>
+              <p>Nothing was changed to make up for it. Changing the connection sets the source's link again.</p>
+            </div>
+          )}
+
+          <DescriptionPanel
+            subject={source.id}
+            noun="source"
+            description={source.description}
+            placeholder="What the source is and what it holds."
+            keptIn="It is kept in AbcDw, with every revision of it."
+            whyIsKeptIn="the history of the source"
+            preview={(description) => previewSetSourceDescription(source.id, description)}
+            apply={(description, why) => setSourceDescription(source.id, description, why)}
+            onDone={() => {
+              void queryClient.invalidateQueries({ queryKey: dataSourceKeys.definition(source.id) })
+              void queryClient.invalidateQueries({ queryKey: dataSourceKeys.descriptions(source.id) })
+              // The tree finds sources by their descriptions too.
+              void queryClient.invalidateQueries({ queryKey: dataSourceKeys.all, exact: true })
+            }}
+          />
+
+          {hasDatasets ? (
+            <div className="panel">
+              <table className="grid plain">
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      <span className="th-label">Dataset</span>
+                    </th>
+                    <th scope="col">
+                      <span className="th-label">Read as</span>
+                    </th>
+                    <th scope="col">
+                      <span className="th-label">Rows come from</span>
+                    </th>
+                    <th scope="col" className="num">
+                      <span className="th-label">Columns</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {source.datasets.map((dataset) => (
+                    <tr key={dataset.id}>
+                      <td className="mono">
+                        <Link to={`${path}/datasets/${encodeURIComponent(dataset.id)}`} title={dataset.description ?? undefined}>
+                          {dataset.id}
+                        </Link>
+                      </td>
+                      <td className="mono">{relationText(dataset.relation)}</td>
+                      <td className="mono">{relationText(dataset.backingRelation)}</td>
+                      <td className="num">{dataset.columnCount}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState title="No datasets yet">
+              {linked ? (
+                <>
+                  Register a table or view of the database <span className="mono">{source.database}</span>.
+                </>
+              ) : (
+                'Register a table or view that is already in this database.'
+              )}{' '}
+              Transformations then read it from the schema <span className="mono">{source.schema}</span>, under
+              the ID you give it. No rows are copied.
+            </EmptyState>
+          )}
+        </div>
+      )}
 
       {(registering || picked) && (
         <RegisterDatasetDialog
@@ -225,7 +285,11 @@ function Loaded({ source }: { source: DataSource }) {
           source={{
             ...source,
             datasetCount: source.datasets.length,
-            datasets: source.datasets.map((dataset) => ({ id: dataset.id, backingRelation: dataset.backingRelation })),
+            datasets: source.datasets.map((dataset) => ({
+              id: dataset.id,
+              backingRelation: dataset.backingRelation,
+              description: dataset.description,
+            })),
           }}
           onClose={() => setRegisteringMany(false)}
         />
@@ -285,7 +349,7 @@ function Loaded({ source }: { source: DataSource }) {
           }}
         >
           <p>
-            This removes the record of the source and its schema,{' '}
+            This removes the record of the source, with its description and the history of it, and its schema,{' '}
             <span className="mono">{source.schema}</span>
             {linked && ', and its link to the other database'}. It has no datasets, so nothing reads from it.
           </p>

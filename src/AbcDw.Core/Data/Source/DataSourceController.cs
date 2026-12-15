@@ -26,6 +26,11 @@ namespace AbcDw;
 /// changed here.
 /// </para>
 /// <para>
+/// A source and a dataset can each have a description, which is the users' own and is kept in
+/// the registry with every revision of it. A dataset also has the comment the source keeps with
+/// the relation behind it, which is read there, as the comments of its columns are, and never written.
+/// </para>
+/// <para>
 /// The registry's own tables are not created here. They are created when the database is set
 /// up, and every method fails with <see cref="DatabaseNotSetUpException"/> until then.
 /// </para>
@@ -45,7 +50,8 @@ public sealed class DataSourceController(ISqlDbController sql)
         await RequireRegistryAsync(context, cancellationToken);
         var rows = await ReadAllAsync(DataSourceRegistry.Sources, [], [], context, cancellationToken);
         var databases = await ReadAllAsync(DataSourceRegistry.SourceDatabases, [], [], context, cancellationToken);
-        return DataSourceRegistry.ToSources(rows, databases)
+        var descriptions = await ReadAllAsync(DataSourceRegistry.SourceDescriptions, [], [], context, cancellationToken);
+        return DataSourceRegistry.ToSources(rows, databases, descriptions)
             .OrderBy(source => source.Id, StringComparer.Ordinal)
             .ToArray();
     }
@@ -60,18 +66,22 @@ public sealed class DataSourceController(ISqlDbController sql)
             DataSourceRegistry.Sources, DataSourceRegistry.SourceIs(id), [], context, cancellationToken);
         var databases = await ReadAllAsync(
             DataSourceRegistry.SourceDatabases, DataSourceRegistry.OfSource(id), [], context, cancellationToken);
-        return DataSourceRegistry.ToSources(rows, databases).FirstOrDefault();
+        var descriptions = await ReadAllAsync(
+            DataSourceRegistry.SourceDescriptions, DataSourceRegistry.OfSource(id), [], context, cancellationToken);
+        return DataSourceRegistry.ToSources(rows, databases, descriptions).FirstOrDefault();
     }
 
     /// <summary>
-    /// Records a data source. Its schema is created with its first dataset. A linked source
+    /// Records a data source, with its description as its first revision when it is given
+    /// one. Its schema is created with its first dataset. A linked source
     /// also gets its link, to its database on the server of its connection, with the login
     /// and password the connection has. The server is not asked anything, so a source whose
     /// database does not answer is made all the same.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// The ID breaks a rule listed on <see cref="DataSource.Id"/>, or what the source says of
-    /// its connection and database breaks a rule.
+    /// The ID breaks a rule listed on <see cref="DataSource.Id"/>, the description breaks a rule
+    /// of <see cref="DescriptionRules"/>, or what the source says of its connection and database
+    /// breaks a rule.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// There is a data source of that ID already, or a schema or link of a name that would be
@@ -104,9 +114,13 @@ public sealed class DataSourceController(ISqlDbController sql)
             }
         }
 
+        ISqlCommand[] described = source.Description is null
+            ? []
+            : [DataSourceRegistry.Record(new DataSourceDescriptionRevision(
+                source.Id, null, 1, source.Description, DateTimeOffset.UtcNow, context?.User, context?.Comment))];
         if (source.ConnectionId is null)
         {
-            return new BatchCommand([.. DataSourceRegistry.Insert(source, context)]);
+            return new BatchCommand([.. DataSourceRegistry.Insert(source, context), .. described]);
         }
 
         var connection = await GetConnectionAsync(source.ConnectionId, context, cancellationToken)
@@ -124,13 +138,15 @@ public sealed class DataSourceController(ISqlDbController sql)
         return new BatchCommand(
         [
             .. DataSourceRegistry.Insert(source, context),
+            .. described,
             new CopyLinkCommand(connection.Link, source.Link, source.Database!),
         ]);
     }
 
     /// <summary>
-    /// Drops a data source and its schema, and the link of a linked source. Its datasets are
-    /// removed first, one by one.
+    /// Drops a data source and its schema, and the link of a linked source, and removes the
+    /// record of it with every revision of its description. Its datasets are removed first,
+    /// one by one.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The data source does not exist, it still has datasets, or its schema holds something
@@ -397,15 +413,19 @@ public sealed class DataSourceController(ISqlDbController sql)
             context,
             cancellationToken);
         var columnsOf = columns.ToLookup(DataSourceRegistry.DatasetOf);
+        var descriptionsOf = (await ReadAllAsync(
+                DataSourceRegistry.DatasetDescriptions, DataSourceRegistry.OfSource(sourceId), [], context, cancellationToken))
+            .ToLookup(DataSourceRegistry.DatasetOf);
         return datasets
-            .Select(row => DataSourceRegistry.ToDataset(row, columnsOf[DataSourceRegistry.KeyOf(row)]))
+            .Select(row => DataSourceRegistry.ToDataset(
+                row, columnsOf[DataSourceRegistry.KeyOf(row)], descriptionsOf[DataSourceRegistry.KeyOf(row)]))
             .OrderBy(dataset => dataset.Id, StringComparer.Ordinal)
             .ToArray();
     }
 
     /// <summary>
-    /// Every dataset there is, by the data source it belongs to, without its columns: its ID
-    /// and the relation it reads. The datasets of each source are in order of their IDs. A data
+    /// Every dataset there is, by the data source it belongs to, without its columns: its ID,
+    /// the relation it reads, and its description. The datasets of each source are in order of their IDs. A data
     /// source with none has none in the answer.
     /// </summary>
     public async Task<ILookup<string, SourceDatasetName>> ListDatasetNamesAsync(
@@ -413,8 +433,10 @@ public sealed class DataSourceController(ISqlDbController sql)
     {
         await RequireRegistryAsync(context, cancellationToken);
         var datasets = await ReadAllAsync(DataSourceRegistry.Datasets, [], [], context, cancellationToken);
+        var descriptionsOf = (await ReadAllAsync(DataSourceRegistry.DatasetDescriptions, [], [], context, cancellationToken))
+            .ToLookup(DataSourceRegistry.DatasetOf);
         return datasets
-            .Select(DataSourceRegistry.ToDatasetName)
+            .Select(row => DataSourceRegistry.ToDatasetName(row, descriptionsOf[DataSourceRegistry.KeyOf(row)]))
             .OrderBy(dataset => dataset.Id, StringComparer.Ordinal)
             .ToLookup(dataset => dataset.SourceId);
     }
@@ -439,7 +461,9 @@ public sealed class DataSourceController(ISqlDbController sql)
             DataSourceRegistry.ColumnOrder,
             context,
             cancellationToken);
-        return DataSourceRegistry.ToDataset(datasets[0], columns);
+        var descriptions = await ReadAllAsync(
+            DataSourceRegistry.DatasetDescriptions, DataSourceRegistry.DescriptionsOf(sourceId, id), [], context, cancellationToken);
+        return DataSourceRegistry.ToDataset(datasets[0], columns, descriptions);
     }
 
     /// <summary>
@@ -456,11 +480,16 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// The columns of the relation that the dataset is to have, in order. Each keeps the name
     /// it has in the relation and gets the data kind it has there.
     /// </param>
+    /// <param name="description">
+    /// What the dataset holds and what it is for, which becomes the first revision of its
+    /// description, or null to register it without one.
+    /// </param>
     /// <param name="context">Who is registering the dataset and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the change.</param>
     /// <exception cref="ArgumentException">
-    /// An ID is not valid, no columns are given, one is given twice, the relation is in a
-    /// schema AbcDw keeps for itself, or a column is not in the relation or cannot be used.
+    /// An ID is not valid, the description breaks a rule of <see cref="DescriptionRules"/>, no
+    /// columns are given, one is given twice, the relation is in a schema AbcDw keeps for
+    /// itself, or a column is not in the relation or cannot be used.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The data source does not exist, the dataset is registered already, there is no such
@@ -475,10 +504,11 @@ public sealed class DataSourceController(ISqlDbController sql)
         string id,
         SqlObjectName backingRelation,
         IReadOnlyList<SqlColumnName> columns,
+        string? description = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(
-            await PlanRegisterAsync(sourceId, id, backingRelation, columns, context, cancellationToken),
+            await PlanRegisterAsync(sourceId, id, backingRelation, columns, description, context, cancellationToken),
             context,
             cancellationToken);
 
@@ -488,6 +518,7 @@ public sealed class DataSourceController(ISqlDbController sql)
         string id,
         SqlObjectName backingRelation,
         IReadOnlyList<SqlColumnName> columns,
+        string? description = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
@@ -510,8 +541,13 @@ public sealed class DataSourceController(ISqlDbController sql)
             Columns = columns
                 .Select(column => Registered(column, Backing(source, backingRelation), available))
                 .ToArray(),
+            Description = description,
         };
         dataset.Check();
+        ISqlCommand[] described = description is null
+            ? []
+            : [DataSourceRegistry.Record(new DataSourceDescriptionRevision(
+                sourceId, id, 1, description, DateTimeOffset.UtcNow, context?.User, context?.Comment))];
 
         // The view is made in place of whatever has its name, so a name that is taken is refused.
         foreach (var kind in new[] { SqlObjectKind.Table, SqlObjectKind.View })
@@ -529,6 +565,7 @@ public sealed class DataSourceController(ISqlDbController sql)
             return new BatchCommand(
             [
                 .. DataSourceRegistry.Insert(dataset, context),
+                .. described,
                 new CreateSchemaCommand(source.Schema),
                 new CreateOrReplaceViewCommand(
                     new SqlView { Name = dataset.Relation, Definition = ViewDefinition(dataset, backingRelation) }),
@@ -546,6 +583,7 @@ public sealed class DataSourceController(ISqlDbController sql)
         return new BatchCommand(
         [
             .. DataSourceRegistry.Insert(dataset, context),
+            .. described,
             new CreateSchemaCommand(source.Schema),
             new CreateSchemaCommand(source.LinkedSchema),
             new CreateLinkedTableCommand(
@@ -646,7 +684,7 @@ public sealed class DataSourceController(ISqlDbController sql)
             }
 
             commands.AddRange(
-                (await PlanRegisterAsync(sourceId, id, relation, columns, context, cancellationToken)).Commands);
+                (await PlanRegisterAsync(sourceId, id, relation, columns, null, context, cancellationToken)).Commands);
         }
 
         return new BatchCommand(commands);
@@ -654,7 +692,7 @@ public sealed class DataSourceController(ISqlDbController sql)
 
     /// <summary>
     /// Removes a dataset: drops its view, its linked table when it has one, and the record of
-    /// it, with every revision of the comments users gave its columns. The relation it reads,
+    /// it, with every revision of its description and of the comments users gave its columns. The relation it reads,
     /// and every row in it, is left as it is.
     /// </summary>
     /// <exception cref="InvalidOperationException">The dataset is not registered, or a view still reads it.</exception>
@@ -966,6 +1004,181 @@ public sealed class DataSourceController(ISqlDbController sql)
                 DateTimeOffset.UtcNow,
                 context?.User,
                 context?.Comment)),
+        ]);
+    }
+
+    // Descriptions
+
+    /// <summary>
+    /// Reads every revision of the description of a data source, the latest first. Empty when
+    /// it was never described, or there is no such source.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="DataSourceDescriptionRevision.CurrentOf"/> tells the description it has now,
+    /// which <see cref="GetAsync"/> gives as well.
+    /// </remarks>
+    public async Task<IReadOnlyList<DataSourceDescriptionRevision>> GetDescriptionsAsync(
+        string sourceId, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataSource.CheckId(sourceId);
+        await RequireRegistryAsync(context, cancellationToken);
+        var rows = await ReadAllAsync(
+            DataSourceRegistry.SourceDescriptions, DataSourceRegistry.OfSource(sourceId), [], context, cancellationToken);
+        return rows.Select(DataSourceRegistry.ToSourceDescription).OrderByDescending(revision => revision.Revision).ToArray();
+    }
+
+    /// <summary>
+    /// Reads every revision of the description of a dataset, the latest first. Empty when it
+    /// was never described, or there is no such dataset.
+    /// </summary>
+    /// <remarks>
+    /// These are the users' own words. The comment the database that supplies the rows may keep
+    /// with the relation behind the dataset is the source's, and is read where the rows are, as
+    /// <see cref="GetRelationCommentAsync"/> reads it.
+    /// </remarks>
+    public async Task<IReadOnlyList<DataSourceDescriptionRevision>> GetDatasetDescriptionsAsync(
+        string sourceId, string datasetId, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataSource.CheckId(sourceId);
+        SourceDataset.CheckId(datasetId);
+        await RequireRegistryAsync(context, cancellationToken);
+        var rows = await ReadAllAsync(
+            DataSourceRegistry.DatasetDescriptions,
+            DataSourceRegistry.DescriptionsOf(sourceId, datasetId),
+            [],
+            context,
+            cancellationToken);
+        return rows.Select(DataSourceRegistry.ToDatasetDescription).OrderByDescending(revision => revision.Revision).ToArray();
+    }
+
+    /// <summary>
+    /// Gives a data source a description in place of the one it has, or takes it away. Each
+    /// time is kept as a revision, with who made it, when, and why, as
+    /// <see cref="GetDescriptionsAsync"/> reads them. Giving a source the description it has
+    /// already changes nothing and records nothing.
+    /// </summary>
+    /// <param name="sourceId">The ID of the data source.</param>
+    /// <param name="description">
+    /// What the source is and what it holds, in plain text, or null to take its description
+    /// away. Text that is empty or only spaces counts as none.
+    /// </param>
+    /// <param name="context">Who changes it and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="ArgumentException">
+    /// The ID is not valid, or the description breaks a rule of <see cref="DescriptionRules"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The data source does not exist.</exception>
+    /// <exception cref="SqlBatchException">Another change to the description was recorded since it was read.</exception>
+    public async Task SetDescriptionAsync(
+        string sourceId, string? description, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanSetDescriptionAsync(sourceId, description, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that give the data source the description, or none when it has it already.</summary>
+    public async Task<BatchCommand> PlanSetDescriptionAsync(
+        string sourceId, string? description, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        description = string.IsNullOrWhiteSpace(description) ? null : description;
+        DataSource.CheckId(sourceId);
+        DescriptionRules.Check($"data source '{sourceId}'", description);
+        if (await GetAsync(sourceId, context, cancellationToken) is null)
+        {
+            throw new InvalidOperationException($"Data source '{sourceId}' does not exist.");
+        }
+
+        var revisions = await GetDescriptionsAsync(sourceId, context, cancellationToken);
+        return NextRevision(sourceId, null, revisions, description, context);
+    }
+
+    /// <summary>
+    /// Gives a dataset a description in place of the one it has, or takes it away, as
+    /// <see cref="SetDescriptionAsync"/> does for a data source. The comment the source keeps
+    /// with the relation behind the dataset is not touched: AbcDw reads it there and never
+    /// writes it.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// An ID is not valid, or the description breaks a rule of <see cref="DescriptionRules"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The dataset is not registered.</exception>
+    /// <exception cref="SqlBatchException">Another change to the description was recorded since it was read.</exception>
+    public async Task SetDatasetDescriptionAsync(
+        string sourceId,
+        string datasetId,
+        string? description,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanSetDatasetDescriptionAsync(sourceId, datasetId, description, context, cancellationToken),
+            context,
+            cancellationToken);
+
+    /// <summary>The commands that give the dataset the description, or none when it has it already.</summary>
+    public async Task<BatchCommand> PlanSetDatasetDescriptionAsync(
+        string sourceId,
+        string datasetId,
+        string? description,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        description = string.IsNullOrWhiteSpace(description) ? null : description;
+        DataSource.CheckId(sourceId);
+        SourceDataset.CheckId(datasetId);
+        DescriptionRules.Check($"dataset '{datasetId}' of data source '{sourceId}'", description);
+        if (await GetDatasetAsync(sourceId, datasetId, context, cancellationToken) is null)
+        {
+            throw new InvalidOperationException($"Dataset '{datasetId}' of data source '{sourceId}' is not registered.");
+        }
+
+        var revisions = await GetDatasetDescriptionsAsync(sourceId, datasetId, context, cancellationToken);
+        return NextRevision(sourceId, datasetId, revisions, description, context);
+    }
+
+    /// <summary>
+    /// Reads the comment that the database that holds a relation a source can read keeps with
+    /// the relation itself, as it is now: the source's own word on a table or view behind a
+    /// dataset. Null when it has none, or there is no such relation.
+    /// </summary>
+    /// <remarks>
+    /// It is read where the relation is, each time, as its columns are, and AbcDw never writes
+    /// it. The description users give a dataset is kept apart from it, in the registry.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// The source reads this database, and the relation is in a schema AbcDw keeps for itself.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The database of a linked source could not be read.</exception>
+    public async Task<string?> GetRelationCommentAsync(
+        DataSource source, SqlObjectName relation, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        if (source.ConnectionId is not null)
+        {
+            return await sql.QueryAsync(new GetLinkRelationCommentQuery(source.Link, relation), context, cancellationToken);
+        }
+
+        RefuseOwnSchema(relation);
+        return await sql.QueryAsync(new GetRelationCommentQuery(relation), context, cancellationToken);
+    }
+
+    /// <summary>
+    /// The batch that records the description as the next revision after those there are, or
+    /// an empty one when it is what the latest of them says already.
+    /// </summary>
+    private static BatchCommand NextRevision(
+        string sourceId,
+        string? datasetId,
+        IReadOnlyList<DataSourceDescriptionRevision> revisions,
+        string? description,
+        SqlContext? context)
+    {
+        if (DataSourceDescriptionRevision.CurrentOf(revisions) == description)
+        {
+            return new BatchCommand([]);
+        }
+
+        var latest = revisions.Count == 0 ? 0 : revisions.Max(revision => revision.Revision);
+        return new BatchCommand(
+        [
+            DataSourceRegistry.Record(new DataSourceDescriptionRevision(
+                sourceId, datasetId, latest + 1, description, DateTimeOffset.UtcNow, context?.User, context?.Comment)),
         ]);
     }
 

@@ -85,6 +85,8 @@ public sealed class PostgresDataSourceTests(PostgresFixture postgres) : DataSour
 
 public sealed class PostgresDatasetColumnCommentTests(PostgresFixture postgres) : DatasetColumnCommentContractTests(postgres);
 
+public sealed class PostgresDataSourceDescriptionTests(PostgresFixture postgres) : DataSourceDescriptionContractTests(postgres);
+
 public sealed class PostgresLinkContractTests(PostgresFixture postgres) : LinkContractTests(postgres);
 
 public sealed class PostgresDataConnectionContractTests(PostgresFixture postgres) : DataConnectionContractTests(postgres);

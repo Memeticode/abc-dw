@@ -1,9 +1,9 @@
 import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from './support/app.ts'
 
-// The description of a reference: what it holds and what it is for, under its ID, given in New
-// reference or with the pencil beside it, kept in the history of its definition, and found by
-// the search of the list.
+// The description of a reference: what it holds and what it is for, at the top of its Definition
+// tab, given in New reference or with the pencil beside it, kept in the history of its
+// definition, and found by the search of the list.
 
 /** Registers a reference keyed on a short code, with a description or none, through the API. */
 async function createReference(request: APIRequestContext, id: string, description: string | null) {
@@ -21,7 +21,7 @@ async function createReference(request: APIRequestContext, id: string, descripti
   expect(answer.status(), await answer.text()).toBe(201)
 }
 
-const description = (page: Page) => page.locator('.detail-header .reference-description p')
+const description = (page: Page) => page.locator('.description-panel .described-text')
 
 test('a reference is described, described otherwise, and left without, each kept in the history of its definition', async ({ page, request }) => {
   await createReference(request, 'currency', null)
@@ -66,6 +66,8 @@ test('a reference is described, described otherwise, and left without, each kept
   await expect(entries.nth(1).locator('.timeline-comment')).toHaveText('Say what it is')
 
   // Emptied, it is taken away, which the history keeps too.
+  const views = page.getByRole('navigation', { name: 'Views of the reference' })
+  await views.getByRole('link', { name: 'Definition' }).click()
   await page.getByRole('button', { name: 'Change the description' }).click()
   await editing.getByLabel('Description').fill('  ')
   await expect(editing.getByText("An empty description takes the reference's away.")).toBeVisible()
@@ -75,6 +77,7 @@ test('a reference is described, described otherwise, and left without, each kept
     .getByRole('button', { name: 'Take description away' })
     .click()
   await expect(page.getByRole('button', { name: 'Add a description' })).toBeVisible()
+  await views.getByRole('link', { name: 'History' }).click()
   await expect(entries).toHaveCount(4)
   await expect(entries.nth(0).locator('.description-values dd').nth(1)).toHaveText('none')
 })
