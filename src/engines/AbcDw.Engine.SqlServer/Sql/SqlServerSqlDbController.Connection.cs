@@ -19,6 +19,13 @@ public sealed partial class SqlServerSqlDbController
 
     private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    // A member of sysadmin is held to no rule of the server, as a superuser is elsewhere.
+    protected override async Task<SqlLogin> GetLoginAsync(CancellationToken cancellationToken) =>
+        (await ReadAsync(
+            "SELECT SUSER_SNAME(), CAST(COALESCE(IS_SRVROLEMEMBER('sysadmin'), 0) AS bit)",
+            reader => new SqlLogin(reader.GetString(0), reader.GetBoolean(1)),
+            cancellationToken))[0];
+
     // The first line of @@VERSION, for example "2025 (RTM-CU11) (KB5129223) - 17.0.5065.9 (X64)".
     protected override async Task<string> GetServerVersionAsync(CancellationToken cancellationToken)
     {

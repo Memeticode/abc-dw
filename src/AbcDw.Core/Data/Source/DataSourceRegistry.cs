@@ -43,6 +43,8 @@ internal static class DataSourceRegistry
     private static readonly SqlColumnName Port = new("port");
     private static readonly SqlColumnName DatabaseName = new("database_name");
     private static readonly SqlColumnName Login = new("login");
+    private static readonly SqlColumnName Encryption = new("encryption");
+    private static readonly SqlColumnName PasswordSecret = new("password_secret");
     private static readonly SqlColumnName ConnectionId = new("connection_id");
     private static readonly SqlColumnName ColumnName = new("column_name");
     private static readonly SqlColumnName Revision = new("revision");
@@ -72,6 +74,15 @@ internal static class DataSourceRegistry
                 Text(Login, SqlLinkRules.MaxNameOnServerLength),
                 new SqlColumn { Name = CreatedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
                 Text(CreatedBy, SqlContext.MaxUserLength, isNullable: true),
+
+                // How the connection is encrypted. A connection that was recorded before this
+                // was kept has none, and is as a connection was then: encrypted when the
+                // server offers it.
+                Text(Encryption, 20, isNullable: true),
+
+                // The name of the secret the connection signs in with, for one that names a
+                // secret. The password itself is not here, whichever way it was given.
+                Text(PasswordSecret, SecretRules.MaxNameLength, isNullable: true),
             ],
             KeyColumns = [Id],
         },
@@ -264,7 +275,7 @@ internal static class DataSourceRegistry
     /// <summary>The command that records a connection.</summary>
     public static InsertRowsCommand Insert(DataConnection connection, SqlContext? context) => new(
         Connections,
-        [Id, Kind, Server, Port, DatabaseName, Login, CreatedAt, CreatedBy],
+        [Id, Kind, Server, Port, DatabaseName, Login, CreatedAt, CreatedBy, Encryption, PasswordSecret],
         [[
             connection.Id,
             connection.Kind.ToString(),
@@ -274,6 +285,8 @@ internal static class DataSourceRegistry
             connection.Login,
             DateTimeOffset.UtcNow,
             context?.User,
+            connection.Encryption.ToString(),
+            connection.PasswordSecret,
         ]]);
 
     /// <summary>The command that records where a connection goes now. Its ID and kind stay as they are.</summary>
@@ -284,6 +297,8 @@ internal static class DataSourceRegistry
             new SqlColumnValue(Port, connection.Port),
             new SqlColumnValue(DatabaseName, connection.Database),
             new SqlColumnValue(Login, connection.Login),
+            new SqlColumnValue(Encryption, connection.Encryption.ToString()),
+            new SqlColumnValue(PasswordSecret, connection.PasswordSecret),
         ])
     {
         Filters = [Is(Id, connection.Id)],
@@ -451,6 +466,10 @@ internal static class DataSourceRegistry
         Port = (int)row[Port]!,
         Database = row.Text(DatabaseName),
         Login = row.Text(Login),
+        Encryption = Enum.TryParse<SqlLinkEncryption>((string?)row[Encryption], out var encryption)
+            ? encryption
+            : SqlLinkEncryption.Prefer,
+        PasswordSecret = (string?)row[PasswordSecret],
     };
 
     /// <summary>The filter that finds one data source.</summary>

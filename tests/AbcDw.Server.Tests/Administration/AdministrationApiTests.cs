@@ -45,6 +45,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         .. ValidationTables.Select(table => $"validation_registry.{table}"),
         .. ReferenceTables.Select(table => $"reference_registry.{table}"),
         "deployment_registry.environment",
+        "deployment_registry.secret",
     ];
 
     private static async Task<JsonNode> GetAsync(HttpClient client, string path) =>
@@ -94,7 +95,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(TransformationTables, Texts(schemas[5]!["tables"]));
         Assert.Equal(ValidationTables, Texts(schemas[6]!["tables"]));
         Assert.Equal(ReferenceTables, Texts(schemas[7]!["tables"]));
-        Assert.Equal(["environment"], Texts(schemas[8]!["tables"]));
+        Assert.Equal(["environment", "secret"], Texts(schemas[8]!["tables"]));
         Assert.All(schemas.Take(4), schema => Assert.Empty(schema!["tables"]!.AsArray()));
     }
 
@@ -121,6 +122,10 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.True(before["answers"]!.GetValue<bool>());
         Assert.Null(before["error"]);
         Assert.Matches(@"^\d+\.\d+", before["version"]!.GetValue<string>());
+
+        // The tests are signed in as the login the server was made with, which is a superuser.
+        Assert.False(string.IsNullOrWhiteSpace(before["login"]!.GetValue<string>()));
+        Assert.True(before["loginIsSuperuser"]!.GetValue<bool>());
         Assert.Equal(Schemas, Texts(before["missingSchemas"]));
         Assert.Equal(Tables, MissingTables(before));
 

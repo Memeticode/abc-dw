@@ -85,6 +85,7 @@ public abstract partial class SqlDbController : ISqlDbController
         object? result = query switch
         {
             GetServerVersionQuery => await GetServerVersionAsync(cancellationToken),
+            GetLoginQuery => await GetLoginAsync(cancellationToken),
             SchemaExistsQuery q => await SchemaExistsAsync(q.Schema, cancellationToken),
             ObjectExistsQuery q => await ObjectExistsAsync(q.Name, q.Kind, cancellationToken),
             GetTableQuery q => await GetTableAsync(q.Name, cancellationToken),

@@ -101,6 +101,7 @@ public sealed class AbcDwDatabaseTests
                 "reference_registry.reference_change_description",
                 "reference_registry.reference_check",
                 "deployment_registry.environment",
+                "deployment_registry.secret",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -327,13 +328,37 @@ public sealed class AbcDwDatabaseTests
             Enum.GetNames<DataRefreshScope>(), name => Assert.InRange(name.Length, 1, MaxLength("refresh_run", "scope")));
     }
 
-    // The database keeps a connection's password with its link. AbcDw's own tables have no place for one.
+    // The database keeps a connection's password with its link, and AbcDw keeps a secret only
+    // as its key sealed it. So of all its tables one column holds anything of a secret, and
+    // that one holds bytes that are not the secret. No column holds a password or a secret as
+    // it was given: the one other column that is named for one holds the name of a secret.
     [Fact]
-    public void NoTableOfItsOwnHasAColumnForAPassword()
+    public void NoTableOfItsOwnHasAColumnForAPasswordOrASecretAsItWasGiven()
     {
-        Assert.DoesNotContain(
-            AbcDwDatabase.OwnTables.SelectMany(table => table.Columns),
-            column => column.Name.Name.Contains("password", StringComparison.OrdinalIgnoreCase)
-                || column.Name.Name.Contains("secret", StringComparison.OrdinalIgnoreCase));
+        var named = AbcDwDatabase.OwnTables
+            .SelectMany(table => table.Columns.Select(column => (Table: table.Name.Name, Column: column)))
+            .Where(each => new[] { "password", "secret", "sealed", "credential", "token", "key_id" }
+                .Any(word => each.Column.Name.Name.Contains(word, StringComparison.OrdinalIgnoreCase)))
+            .Select(each => $"{each.Table}.{each.Column.Name.Name}: {each.Column.DataKind}")
+            .ToArray();
+
+        Assert.Equal(
+            [
+                // The name of the secret a connection signs in with, which is no secret.
+                "connection.password_secret: String",
+
+                // What the key made of a secret, and which key it was.
+                "secret.sealed_value: Binary",
+                "secret.key_id: String",
+            ],
+            named);
+        Assert.Equal(SecretRules.MaxNameLength, MaxLength("connection", "password_secret"));
+        Assert.Equal(SecretRules.MaxNameLength, MaxLength("secret", "name"));
+        Assert.Equal(SecretKey.Create().Id.Length, MaxLength("secret", "key_id"));
+
+        // And the table of secrets keeps what a secret is now, with no place for what it was.
+        Assert.Equal(
+            ["name"],
+            AbcDwDatabase.OwnTables.Single(table => table.Name.Name == "secret").KeyColumns.Select(key => key.Name));
     }
 }

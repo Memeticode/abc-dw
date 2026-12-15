@@ -48,6 +48,11 @@ test('a connection is made, changed, and deleted on the Administration page', as
   await creating.getByLabel('Connect through database').fill('postgres')
   await creating.getByLabel('Login').fill('postgres')
   await creating.getByLabel('Password').fill(readEnvironment().password)
+
+  // A new connection is to be encrypted unless whoever makes it says otherwise. The server
+  // of the tests offers no encryption, so this one is made to take what the server offers.
+  await expect(creating.getByLabel('Encryption')).toHaveValue('Require')
+  await creating.getByLabel('Encryption').selectOption({ label: 'When the server offers it' })
   await creating.getByRole('button', { name: 'Review' }).click()
   await page.getByRole('dialog', { name: 'Create connection erp_server' }).getByRole('button', { name: 'Create connection' }).click()
   await expect(creating).toBeHidden()
@@ -57,6 +62,7 @@ test('a connection is made, changed, and deleted on the Administration page', as
   await expect(row).toContainText('PostgreSQL server')
   await expect(row).toContainText('localhost:5432')
   await expect(row).toContainText('postgres')
+  await expect(row).toContainText('When the server offers it')
   await expect(row.locator('.badge')).toHaveText('Reachable')
   await expect(row).toContainText(/PostgreSQL \d+/)
   await expect(row).toContainText('None')
@@ -71,6 +77,24 @@ test('a connection is made, changed, and deleted on the Administration page', as
   await changing.getByRole('button', { name: 'Review' }).click()
   await page.getByRole('dialog', { name: 'Change connection erp_server' }).last().getByRole('button', { name: 'Change connection' }).click()
   await expect(row).toContainText('127.0.0.1:5432')
+
+  // Told to be encrypted always, it no longer reaches a server that offers no encryption,
+  // and the list says why. Told to take what the server offers again, it does.
+  const reason = part(page).locator('table.connections tr.row-note')
+  await row.getByRole('button', { name: 'Change connection erp_server' }).click()
+  await expect(changing.getByLabel('Encryption')).toHaveValue('Prefer')
+  await changing.getByLabel('Encryption').selectOption({ label: 'Always' })
+  await changing.getByRole('button', { name: 'Review' }).click()
+  await page.getByRole('dialog', { name: 'Change connection erp_server' }).last().getByRole('button', { name: 'Change connection' }).click()
+  await expect(row).toContainText('Always')
+  await expect(row.locator('.badge')).toHaveText('Not reachable')
+  await expect(reason).toContainText('server does not support SSL, but SSL was required')
+  await row.getByRole('button', { name: 'Change connection erp_server' }).click()
+  await changing.getByLabel('Encryption').selectOption({ label: 'When the server offers it' })
+  await changing.getByRole('button', { name: 'Review' }).click()
+  await page.getByRole('dialog', { name: 'Change connection erp_server' }).last().getByRole('button', { name: 'Change connection' }).click()
+  await expect(row.locator('.badge')).toHaveText('Reachable')
+  await expect(reason).toHaveCount(0)
 
   // One that a source reads through is not deleted, and one that none reads through is.
   expect(

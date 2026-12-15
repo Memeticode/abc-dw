@@ -146,7 +146,8 @@ public sealed partial class PostgresSqlDbController
                    (SELECT substr(option, 6) FROM unnest(server.srvoptions) AS option WHERE option LIKE 'port=%'),
                    (SELECT substr(option, 8) FROM unnest(server.srvoptions) AS option WHERE option LIKE 'dbname=%'),
                    (SELECT substr(option, 6) FROM pg_user_mappings mapping, unnest(mapping.umoptions) AS option
-                     WHERE mapping.srvid = server.oid AND mapping.usename = current_user AND option LIKE 'user=%')
+                     WHERE mapping.srvid = server.oid AND mapping.usename = current_user AND option LIKE 'user=%'),
+                   (SELECT substr(option, 9) FROM unnest(server.srvoptions) AS option WHERE option LIKE 'sslmode=%')
             FROM pg_foreign_server server
             JOIN pg_foreign_data_wrapper wrapper ON wrapper.oid = server.srvfdw
             WHERE wrapper.fdwname = 'postgres_fdw' AND server.srvname = @name
@@ -161,6 +162,7 @@ public sealed partial class PostgresSqlDbController
                     : SqlLinkRules.DefaultPort(SqlLinkKind.Postgres),
                 Database = reader.IsDBNull(2) ? "" : reader.GetString(2),
                 User = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                Encryption = EncryptionOf(reader.IsDBNull(4) ? null : reader.GetString(4)),
             },
             cancellationToken,
             ("name", name));
@@ -174,7 +176,53 @@ public sealed partial class PostgresSqlDbController
         """
         SELECT set_config('abcdw.link_name', @name, true), set_config('abcdw.link_server', @server, true),
                set_config('abcdw.link_port', @port, true), set_config('abcdw.link_database', @database, true),
-               set_config('abcdw.link_user', @user, true), set_config('abcdw.link_password', @password, true)
+               set_config('abcdw.link_user', @user, true), set_config('abcdw.link_password', @password, true),
+               set_config('abcdw.link_sslmode', @sslmode, true)
+        """;
+
+    // How a link is encrypted is the option sslmode of its server, as the library that makes
+    // the connection calls it. A link that is to check the server's certificate checks it
+    // against the authorities the system of this database's server trusts, which is the one
+    // place certificates can be looked for without a file being put on that server by hand.
+    private static string SslModeOf(SqlLinkEncryption encryption) => encryption switch
+    {
+        SqlLinkEncryption.Prefer => "prefer",
+        SqlLinkEncryption.Require => "require",
+        SqlLinkEncryption.VerifyFull => "verify-full",
+        _ => throw new ArgumentOutOfRangeException(nameof(encryption), encryption, "A link is not made with this."),
+    };
+
+    // A server that says nothing is as the library has it, which is prefer. Anything this
+    // model does not make, such as a link that was told never to encrypt, is read as other.
+    private static SqlLinkEncryption EncryptionOf(string? sslMode) => sslMode switch
+    {
+        null or "prefer" => SqlLinkEncryption.Prefer,
+        "require" => SqlLinkEncryption.Require,
+        "verify-full" => SqlLinkEncryption.VerifyFull,
+        _ => SqlLinkEncryption.Other,
+    };
+
+    // The options that say how a server's link is encrypted, written to be added to a server
+    // that is being made (existing = NULL) or to change one that is there, whose options are
+    // given: an option is set where the server has it, added where it has none, and the
+    // place to look for authorities is dropped again from a link that no longer checks.
+    private const string EncryptionOptionsSql =
+        """
+        CREATE OR REPLACE FUNCTION pg_temp.abcdw_link_encryption(existing text[]) RETURNS text
+        LANGUAGE sql AS $options$
+            SELECT CASE WHEN existing IS NULL THEN format(', sslmode %L', current_setting('abcdw.link_sslmode'))
+                        WHEN EXISTS (SELECT 1 FROM unnest(existing) AS option WHERE option LIKE 'sslmode=%')
+                            THEN format(', SET sslmode %L', current_setting('abcdw.link_sslmode'))
+                        ELSE format(', ADD sslmode %L', current_setting('abcdw.link_sslmode')) END
+                || CASE WHEN current_setting('abcdw.link_sslmode') = 'verify-full'
+                            THEN CASE WHEN existing IS NULL THEN ', sslrootcert ''system'''
+                                      WHEN EXISTS (SELECT 1 FROM unnest(existing) AS option WHERE option LIKE 'sslrootcert=%')
+                                          THEN ', SET sslrootcert ''system'''
+                                      ELSE ', ADD sslrootcert ''system''' END
+                        WHEN EXISTS (SELECT 1 FROM unnest(existing) AS option WHERE option LIKE 'sslrootcert=%')
+                            THEN ', DROP sslrootcert'
+                        ELSE '' END
+        $options$
         """;
 
     private const string ForgetPasswordSql = "SELECT set_config('abcdw.link_password', '', true)";
@@ -195,9 +243,10 @@ public sealed partial class PostgresSqlDbController
         BEGIN
             EXECUTE format(
                 'CREATE SERVER %I FOREIGN DATA WRAPPER postgres_fdw '
-                    'OPTIONS (host %L, port %L, dbname %L, keep_connections ''off'')',
+                    'OPTIONS (host %L, port %L, dbname %L, keep_connections ''off''%s)',
                 current_setting('abcdw.link_name'), current_setting('abcdw.link_server'),
-                current_setting('abcdw.link_port'), current_setting('abcdw.link_database'));
+                current_setting('abcdw.link_port'), current_setting('abcdw.link_database'),
+                pg_temp.abcdw_link_encryption(NULL));
             BEGIN
                 EXECUTE format(
                     'CREATE USER MAPPING FOR CURRENT_USER SERVER %I OPTIONS (user %L, password %L)',
@@ -215,9 +264,11 @@ public sealed partial class PostgresSqlDbController
         DO $abcdw$
         BEGIN
             EXECUTE format(
-                'ALTER SERVER %I OPTIONS (SET host %L, SET port %L, SET dbname %L)',
+                'ALTER SERVER %I OPTIONS (SET host %L, SET port %L, SET dbname %L%s)',
                 current_setting('abcdw.link_name'), current_setting('abcdw.link_server'),
-                current_setting('abcdw.link_port'), current_setting('abcdw.link_database'));
+                current_setting('abcdw.link_port'), current_setting('abcdw.link_database'),
+                pg_temp.abcdw_link_encryption(
+                    (SELECT srvoptions FROM pg_foreign_server WHERE srvname = current_setting('abcdw.link_name'))));
         END
         $abcdw$
         """;
@@ -250,7 +301,7 @@ public sealed partial class PostgresSqlDbController
     protected override async Task AddLinkAsync(SqlLink link, SqlSecret password, CancellationToken cancellationToken)
     {
         await KeepValuesOutOfTheLogAsync(cancellationToken);
-        await RunAsync(SetLinkSettingsSql, SettingsOf(link, password), cancellationToken);
+        await SetLinkSettingsAsync(link, password, cancellationToken);
         await RunAsync(CreateLinkSql, cancellationToken);
         await RunAsync(ForgetPasswordSql, cancellationToken);
     }
@@ -262,13 +313,41 @@ public sealed partial class PostgresSqlDbController
             await KeepValuesOutOfTheLogAsync(cancellationToken);
         }
 
-        await RunAsync(SetLinkSettingsSql, SettingsOf(link, password), cancellationToken);
+        await SetLinkSettingsAsync(link, password, cancellationToken);
         await RunAsync(ChangeLinkServerSql, cancellationToken);
         await RunAsync(password is null ? ChangeLinkUserSql : ChangeLinkUserAndPasswordSql, cancellationToken);
         if (password is not null)
         {
             await RunAsync(ForgetPasswordSql, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Hands the database what a link is to be made from, for the statements that make or
+    /// change it to read, and makes what writes its encryption options known to them.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The link is to check the other server's certificate, and this database's server is too
+    /// old to look for authorities where its system keeps them.
+    /// </exception>
+    private async Task SetLinkSettingsAsync(SqlLink link, SqlSecret? password, CancellationToken cancellationToken)
+    {
+        if (link.Encryption is SqlLinkEncryption.VerifyFull)
+        {
+            var version = (await ReadAsync(
+                "SELECT current_setting('server_version_num')::int, current_setting('server_version')",
+                reader => (Number: reader.GetInt32(0), Text: reader.GetString(1)),
+                cancellationToken))[0];
+            if (version.Number < 160000)
+            {
+                throw new InvalidOperationException(
+                    "A link can check the other server's certificate from PostgreSQL 16 on, where the certificate " +
+                    $"authorities the system trusts can be used for it. This database's server is {version.Text}.");
+            }
+        }
+
+        await RunAsync(SetLinkSettingsSql, SettingsOf(link, password), cancellationToken);
+        await RunAsync(EncryptionOptionsSql, cancellationToken);
     }
 
     private static SqlParameterValue[] SettingsOf(SqlLink link, SqlSecret? password) =>
@@ -279,6 +358,7 @@ public sealed partial class PostgresSqlDbController
         new("database", SqlDataKind.String, link.Database),
         new("user", SqlDataKind.String, link.User),
         new("password", SqlDataKind.String, password?.Reveal() ?? ""),
+        new("sslmode", SqlDataKind.String, SslModeOf(link.Encryption)),
     ];
 
     /// <summary>

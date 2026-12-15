@@ -50,6 +50,16 @@ public sealed class SqlServerFixture : SqlEngineFixture
 
     public override string WaitSql(int seconds) => $"WAITFOR DELAY '00:00:{seconds:00}';";
 
+    public override async Task<ISqlDbController> CreateControllerOfLimitedLoginAsync()
+    {
+        var login = Unique("login");
+        var password = $"Pw-{Guid.NewGuid():N}!";
+        await ExecuteAsync($"CREATE LOGIN [{login}] WITH PASSWORD = '{password}'; CREATE USER [{login}] FOR LOGIN [{login}];");
+        return new SqlServerSqlDbController(
+            new SqlConnectionStringBuilder(_container.GetConnectionString()) { UserID = login, Password = password }
+                .ConnectionString);
+    }
+
     // SQL Server finds these whatever capitals they are written with, so they are refused with any.
     public override IReadOnlyList<SqlObjectName> CatalogRelations { get; } =
     [

@@ -2817,6 +2817,11 @@ details.section[open] > summary {
   overflow: hidden;
 }
 
+/* Among the fields of a form it is as wide as its buttons, and not as the field. */
+.field > .choice {
+  justify-self: start;
+}
+
 .choice button {
   padding: 5px 12px;
   border: none;

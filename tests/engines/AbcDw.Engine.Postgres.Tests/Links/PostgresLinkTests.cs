@@ -500,7 +500,7 @@ public sealed class PostgresLinkTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
         Assert.Equal(
             $"Create link {link.Name} to a PostgreSQL server at {link.Server}:5432, database {link.Database}, " +
-            $"as {link.User}",
+            $"as {link.User}, encrypted when the server offers it",
             Assert.Single(preview.Steps).Description);
         Assert.Null(await Controller.QueryAsync(new GetLinkQuery(link.Name)));
     }

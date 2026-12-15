@@ -58,13 +58,23 @@ public sealed class ApiFixture : IAsyncLifetime
     }
 
     /// <summary>Runs an API over the database the settings name. The caller disposes it.</summary>
-    public async Task<TestApi> StartApiAsync(string connectionString)
+    /// <param name="connectionString">The settings that connect to the database.</param>
+    /// <param name="secrets">
+    /// What the deployment is given for its secrets: a key, and secrets from outside. Left
+    /// out, it is a deployment that was given neither, which keeps no secret.
+    /// </param>
+    public async Task<TestApi> StartApiAsync(string connectionString, SecretStoreSettings? secrets = null)
     {
         var controller = new PostgresSqlDbController(connectionString);
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        if (secrets is not null)
+        {
+            builder.Services.AddSingleton(secrets);
+        }
+
         builder.Services.AddAbcDwApi();
         builder.Services.AddSingleton<ISqlDbController>(controller);
 

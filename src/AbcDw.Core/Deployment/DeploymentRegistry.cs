@@ -1,18 +1,20 @@
 namespace AbcDw;
 
 /// <summary>
-/// The table that records what the deployment itself is set to, in the <see cref="Schema"/>
-/// schema: every revision of its environment. And how a row of it is written and read.
+/// The tables that record what the deployment itself is set to, in the <see cref="Schema"/>
+/// schema: every revision of its environment, and the secrets it keeps, each as its key
+/// sealed it. And how a row of each is written and read.
 /// </summary>
 /// <remarks>
-/// The table is AbcDw's own. It is created when the database is set up, as
-/// <see cref="AbcDwDatabase"/> describes, and never on the way to changing the environment.
+/// The tables are AbcDw's own. They are created when the database is set up, as
+/// <see cref="AbcDwDatabase"/> describes, and never on the way to changing what they hold.
 /// </remarks>
 internal static class DeploymentRegistry
 {
     public const string Schema = "deployment_registry";
 
     public static readonly SqlObjectName Environments = new(Schema, "environment");
+    public static readonly SqlObjectName Secrets = new(Schema, "secret");
 
     private static readonly SqlColumnName Revision = new("revision");
     private static readonly SqlColumnName Name = new("name");
@@ -22,6 +24,9 @@ internal static class DeploymentRegistry
     private static readonly SqlColumnName ChangedAt = new("changed_at");
     private static readonly SqlColumnName ChangedBy = new("changed_by");
     private static readonly SqlColumnName Comment = new("comment");
+    private static readonly SqlColumnName SealedValue = new("sealed_value");
+    private static readonly SqlColumnName KeyId = new("key_id");
+    private static readonly SqlColumnName Description = new("description");
 
     /// <summary>The longest name of a colour that is kept, which leaves room for colours to come.</summary>
     private const int MaxColorLength = 20;
@@ -47,6 +52,24 @@ internal static class DeploymentRegistry
             ],
             KeyColumns = [Revision],
         },
+
+        // The secrets the deployment keeps. A secret is here as its key sealed it and in no
+        // other form: the key is not in the database. Only what a secret is now is kept, and
+        // nothing of what it was before it was given another value.
+        new SqlTable
+        {
+            Name = Secrets,
+            Columns =
+            [
+                Text(Name, SecretRules.MaxNameLength),
+                new SqlColumn { Name = SealedValue, DataKind = SqlDataKind.Binary, IsNullable = false },
+                Text(KeyId, 16),
+                Text(Description, DescriptionRules.MaxLength, isNullable: true),
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
+            ],
+            KeyColumns = [Name],
+        },
     ];
 
     private static SqlColumn Text(SqlColumnName name, int maxLength, bool isNullable = false) =>
@@ -71,10 +94,48 @@ internal static class DeploymentRegistry
             revision.Comment,
         ]]);
 
-    /// <summary>Checks that the database has the registry's tables, which setting it up creates.</summary>
-    /// <exception cref="DatabaseNotSetUpException">One of the tables is missing.</exception>
-    public static Task RequireAsync(ISqlDbController sql, SqlContext? context, CancellationToken cancellationToken) =>
-        AbcDwDatabase.RequireTablesAsync(sql, Tables.Select(table => table.Name), context, cancellationToken);
+    /// <summary>
+    /// The command that keeps a secret, in place of the one of its name when there is one.
+    /// What it writes of the secret is what the key made of it.
+    /// </summary>
+    public static UpsertRowsCommand Keep(KeptSecret secret) => new(
+        Secrets,
+        [Name, SealedValue, KeyId, Description, ChangedAt, ChangedBy],
+        [[
+            secret.Name,
+            secret.Sealed,
+            secret.Info.KeyId,
+            secret.Info.Description,
+            secret.Info.ChangedAt,
+            secret.Info.ChangedBy,
+        ]]);
+
+    /// <summary>The command that stops keeping a secret.</summary>
+    public static DeleteRowsCommand Forget(string name) => new(Secrets) { Filters = SecretIs(name), ExpectedRowCount = 1 };
+
+    /// <summary>The filter that finds one secret.</summary>
+    public static SqlFilter[] SecretIs(string name) => [new(Name, SqlFilterOperator.Equal, name)];
+
+    /// <summary>The secret a row of the table keeps: what is known of it, and what the key made of it.</summary>
+    public static KeptSecret ToSecret(RegistryRow row) => new(
+        new SecretInfo(
+            row.Text(Name),
+            SecretOrigin.Kept,
+            (string?)row[Description],
+            (DateTimeOffset)row[ChangedAt]!,
+            (string?)row[ChangedBy],
+            row.Text(KeyId)),
+        (byte[])row[SealedValue]!);
+
+    /// <summary>
+    /// Checks that the database has one of the registry's tables, which setting it up creates.
+    /// Each table is asked for by what needs it and nothing else, so that a database that was
+    /// set up before a later table was kept goes on doing what it did.
+    /// </summary>
+    /// <exception cref="DatabaseNotSetUpException">The table is missing.</exception>
+    public static Task RequireAsync(
+        ISqlDbController sql, SqlObjectName table, SqlContext? context, CancellationToken cancellationToken) =>
+        AbcDwDatabase.RequireTablesAsync(sql, [table], context, cancellationToken);
 
     /// <summary>The order the revisions are listed in: the latest first.</summary>
     public static SqlSort[] LatestFirst { get; } = [new(Revision, Descending: true)];

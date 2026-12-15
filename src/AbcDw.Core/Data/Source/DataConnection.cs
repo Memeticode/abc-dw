@@ -53,6 +53,25 @@ public sealed class DataConnection
     /// <summary>The login the connection signs in with on the server.</summary>
     public required string Login { get; init; }
 
+    /// <summary>
+    /// How what passes between the database and the server is protected on its way, the
+    /// password included. A connection that says nothing is encrypted when the server offers
+    /// it, as a connection was before this could be said.
+    /// </summary>
+    public SqlLinkEncryption Encryption { get; init; } = SqlLinkEncryption.Prefer;
+
+    /// <summary>
+    /// The name of the secret whose value the connection signs in with, in the deployment's
+    /// <see cref="SecretStore"/>, or null for a connection whose password was typed when it
+    /// was made or changed.
+    /// </summary>
+    /// <remarks>
+    /// Only the name is recorded. The value is handed to the database when the connection is
+    /// made, and again whenever the secret is given another value, or the connection is told
+    /// to take it again. A password that was typed is recorded nowhere.
+    /// </remarks>
+    public string? PasswordSecret { get; init; }
+
     /// <summary>The name of the link that the database keeps for the connection.</summary>
     public string Link => LinkOf(Id);
 
@@ -79,11 +98,15 @@ public sealed class DataConnection
     {
         CheckId(Id);
         SqlLinkRules.Check(ToLink());
+        if (PasswordSecret is not null)
+        {
+            SecretRules.CheckName(PasswordSecret);
+        }
     }
 
     /// <summary>Where a link goes and the login it signs in with, as it is written in messages.</summary>
     internal static string Describe(SqlLink link) =>
-        $"{link.Server}:{link.Port}, database {link.Database}, as {link.User}";
+        $"{link.Server}:{link.Port}, database {link.Database}, as {link.User}, {SqlLinkRules.Describe(link.Encryption)}";
 
     /// <summary>The link the database keeps for the connection.</summary>
     public SqlLink ToLink() => new()
@@ -94,6 +117,7 @@ public sealed class DataConnection
         Port = Port,
         Database = Database,
         User = Login,
+        Encryption = Encryption,
     };
 }
 

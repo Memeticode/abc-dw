@@ -7,6 +7,7 @@ import { ConnectionKindsCard } from './ConnectionKindsCard'
 import { ConnectionsCard } from './ConnectionsCard'
 import { DatabaseCard } from './DatabaseCard'
 import { EnvironmentCard } from './EnvironmentCard'
+import { SecretsCard } from './SecretsCard'
 
 /**
  * The Administration feature: what the deployment calls itself, how it is set up, and who has
@@ -55,6 +56,22 @@ export function AdministrationPage() {
                   <DatabaseCard database={database.data} />
                 </>
               )}
+            </div>
+          </details>
+        </section>
+
+        <section aria-labelledby="secrets">
+          <details className="section" open>
+            <summary>
+              <h2 id="secrets">Secrets</h2>
+            </summary>
+            <div className="admin-part">
+              <p className="admin-intro">
+                The passwords, keys, and whatever else lets AbcDw into another system. A secret has a name, by
+                which a connection says what it signs in with, and a value, which is never shown and never kept
+                as it was typed.
+              </p>
+              <SecretsCard />
             </div>
           </details>
         </section>

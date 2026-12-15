@@ -81,6 +81,8 @@ public sealed class PostgresDatabaseTests(PostgresFixture postgres) : DatabaseCo
 
 public sealed class PostgresDeploymentEnvironmentTests(PostgresFixture postgres) : DeploymentEnvironmentContractTests(postgres);
 
+public sealed class PostgresSecretStoreTests(PostgresFixture postgres) : SecretStoreContractTests(postgres);
+
 public sealed class PostgresRelationTests(PostgresFixture postgres) : RelationContractTests(postgres);
 
 public sealed class PostgresReadingViewsTests(PostgresFixture postgres) : ReadingViewsContractTests(postgres);

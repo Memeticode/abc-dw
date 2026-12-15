@@ -33,18 +33,21 @@ public sealed partial class PostgresSqlDbController
 
             IF current_setting('abcdw.link_exists') = 'true' THEN
                 EXECUTE format(
-                    'ALTER SERVER %I OPTIONS (SET host %L, SET port %L, SET dbname %L)',
+                    'ALTER SERVER %I OPTIONS (SET host %L, SET port %L, SET dbname %L%s)',
                     current_setting('abcdw.link_name'), current_setting('abcdw.link_server'),
-                    current_setting('abcdw.link_port'), current_setting('abcdw.link_database'));
+                    current_setting('abcdw.link_port'), current_setting('abcdw.link_database'),
+                    pg_temp.abcdw_link_encryption(
+                        (SELECT srvoptions FROM pg_foreign_server WHERE srvname = current_setting('abcdw.link_name'))));
                 EXECUTE format(
                     'ALTER USER MAPPING FOR CURRENT_USER SERVER %I OPTIONS (SET user %L, SET password %L)',
                     current_setting('abcdw.link_name'), current_setting('abcdw.link_user'), secret);
             ELSE
                 EXECUTE format(
                     'CREATE SERVER %I FOREIGN DATA WRAPPER postgres_fdw '
-                        'OPTIONS (host %L, port %L, dbname %L, keep_connections ''off'')',
+                        'OPTIONS (host %L, port %L, dbname %L, keep_connections ''off''%s)',
                     current_setting('abcdw.link_name'), current_setting('abcdw.link_server'),
-                    current_setting('abcdw.link_port'), current_setting('abcdw.link_database'));
+                    current_setting('abcdw.link_port'), current_setting('abcdw.link_database'),
+                    pg_temp.abcdw_link_encryption(NULL));
                 EXECUTE format(
                     'CREATE USER MAPPING FOR CURRENT_USER SERVER %I OPTIONS (user %L, password %L)',
                     current_setting('abcdw.link_name'), current_setting('abcdw.link_user'), secret);
@@ -58,7 +61,7 @@ public sealed partial class PostgresSqlDbController
     protected override async Task DuplicateLinkAsync(
         string from, SqlLink link, bool exists, CancellationToken cancellationToken)
     {
-        await RunAsync(SetLinkSettingsSql, SettingsOf(link, null), cancellationToken);
+        await SetLinkSettingsAsync(link, null, cancellationToken);
         await RunAsync(
             SetLinkOriginSql,
             [new("from", SqlDataKind.String, from), new("exists", SqlDataKind.String, exists ? "true" : "false")],

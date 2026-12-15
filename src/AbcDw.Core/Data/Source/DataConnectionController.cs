@@ -150,6 +150,54 @@ public sealed class DataConnectionController(ISqlDbController sql)
         ]);
     }
 
+    /// <summary>
+    /// Hands the value of a secret to the database for every connection that names the
+    /// secret, as the password each signs in with from now on, and to the links of the
+    /// sources on those connections. Where a connection goes and the rest of what was
+    /// recorded of it stay as they are.
+    /// </summary>
+    /// <param name="secret">The name of the secret.</param>
+    /// <param name="value">The value the secret has now.</param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <remarks>
+    /// It is how a secret that was given another value reaches the connections that sign in
+    /// with it: in one batch with the secret itself when it is kept by AbcDw, so that the two
+    /// never differ, and when asked for one that the deployment is given from outside, which
+    /// AbcDw does not see change.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The name could not be the name of a secret, or the value could not be a password.</exception>
+    public async Task ApplySecretAsync(
+        string secret, SqlSecret value, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanApplySecretAsync(secret, value, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that hand the value to every connection that names the secret. None when no connection does.</summary>
+    public async Task<BatchCommand> PlanApplySecretAsync(
+        string secret, SqlSecret value, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        SecretRules.CheckName(secret);
+        var connections = (await ListAsync(context, cancellationToken))
+            .Where(connection => connection.PasswordSecret == secret)
+            .ToArray();
+        if (connections.Length == 0)
+        {
+            return new BatchCommand([]);
+        }
+
+        SqlLinkRules.CheckPassword(value);
+        var commands = new List<ISqlCommand>();
+        foreach (var connection in connections)
+        {
+            var sources = await GetSourceDatabasesAsync(connection.Id, context, cancellationToken);
+            commands.Add(new AlterLinkCommand(connection.ToLink(), value));
+            commands.AddRange(sources.Select(source =>
+                new CopyLinkCommand(connection.Link, DataSource.LinkOf(source.SourceId), source.Database)));
+        }
+
+        return new BatchCommand(commands);
+    }
+
     /// <summary>Drops a connection: its link, with the password the database kept, and its record.</summary>
     /// <exception cref="InvalidOperationException">
     /// The connection does not exist, a data source is still read through it, or something

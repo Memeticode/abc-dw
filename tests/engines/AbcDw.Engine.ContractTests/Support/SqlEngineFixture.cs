@@ -107,6 +107,12 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     public abstract ISqlDbController CreateUnreachableController();
 
     /// <summary>
+    /// Creates a login that the server holds to its rules, which is no superuser, and returns
+    /// a controller that is signed in as it to the fixture's database. The caller disposes it.
+    /// </summary>
+    public abstract Task<ISqlDbController> CreateControllerOfLimitedLoginAsync();
+
+    /// <summary>
     /// Some tables and views the engine keeps for itself, in each of the schemas it keeps them
     /// in: what describes the server, its logins among it, which no source is pointed at.
     /// </summary>

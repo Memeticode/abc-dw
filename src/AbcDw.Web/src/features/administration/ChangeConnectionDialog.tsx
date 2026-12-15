@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
+import { administrationKeys } from '../../api/administration'
 import {
   changeConnection,
   connectionKeys,
@@ -28,11 +29,22 @@ export function ChangeConnectionDialog({ connection, onClose }: ChangeConnection
   // The change that was asked for and has yet to be confirmed.
   const [change, setChange] = useState<ConnectionChange | null>(null)
 
+  // A secret that is to be signed in with has to be picked. A typed password can be left out.
+  const canReview = hasWhereItGoes(draft) && draft.secret !== ''
+
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (hasWhereItGoes(draft)) {
-      // A password that was not typed is left out, and the database keeps the one it has.
-      setChange({ ...whereItGoes(draft), ...(draft.password === '' ? {} : { password: draft.password }) })
+    if (canReview) {
+      // A secret that was picked is named. A password that was not typed is left out, and
+      // the connection signs in as it did.
+      setChange({
+        ...whereItGoes(draft),
+        ...(draft.secret !== null
+          ? { passwordSecret: draft.secret }
+          : draft.password === ''
+            ? {}
+            : { password: draft.password }),
+      })
     }
   }
 
@@ -48,7 +60,7 @@ export function ChangeConnectionDialog({ connection, onClose }: ChangeConnection
             <button type="button" className="button" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="button primary" disabled={!hasWhereItGoes(draft)}>
+            <button type="submit" className="button primary" disabled={!canReview}>
               Review
             </button>
           </footer>
@@ -65,15 +77,19 @@ export function ChangeConnectionDialog({ connection, onClose }: ChangeConnection
           onDone={() => {
             void queryClient.invalidateQueries({ queryKey: connectionKeys.connection(connection.id) })
             void queryClient.invalidateQueries({ queryKey: connectionKeys.all, exact: true })
+            // Which secret it signs in with, if any, may be another now.
+            void queryClient.invalidateQueries({ queryKey: administrationKeys.secrets })
             onClose()
           }}
         >
           <p>
             The record of the connection and its link in the database are changed together. Everything that
             reads through the connection reads from where it goes after the change.{' '}
-            {change.password === undefined
-              ? 'The database keeps the password it has.'
-              : 'The database keeps the new password in place of the one it has.'}
+            {change.passwordSecret !== undefined
+              ? `It signs in with the value of the secret ${change.passwordSecret} from now on, which is passed to the database. Only the name of the secret is recorded.`
+              : change.password === undefined
+                ? 'It signs in as it did: the database keeps the password it has.'
+                : 'The database keeps the new password in place of the one it has.'}
           </p>
         </ConfirmChangeDialog>
       )}

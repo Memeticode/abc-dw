@@ -207,8 +207,9 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var target = $"{postgres.ServerAddress}:5432, database";
         Assert.Equal(
             [
-                $"Its link goes to {target} {postgres.DatabaseName}, as {_reader.Name}. Its connection, " +
-                $"'{_connection.Id}', says {target} {_remote}, as {_reader.Name}.",
+                $"Its link goes to {target} {postgres.DatabaseName}, as {_reader.Name}, encrypted when the server " +
+                $"offers it. Its connection, '{_connection.Id}', says {target} {_remote}, as {_reader.Name}, " +
+                "encrypted when the server offers it.",
             ],
             repointed.Problems);
 

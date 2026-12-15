@@ -8,8 +8,13 @@ using AbcDw.Server;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// What the deployment is given for its secrets is read before anything else, since the
+// password of the database can be one of them. A mistake in it stops the host here.
+var secrets = SecretSettings.Read(builder.Configuration);
+
+builder.Services.AddSingleton(secrets);
 builder.Services.AddAbcDwApi();
-builder.Services.AddSingleton(_ => DatabaseSettings.CreateController(builder.Configuration));
+builder.Services.AddSingleton(_ => DatabaseSettings.CreateController(builder.Configuration, secrets.Provided));
 
 var app = builder.Build();
 

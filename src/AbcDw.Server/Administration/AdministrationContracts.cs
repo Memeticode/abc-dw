@@ -53,20 +53,29 @@ public sealed record SchemaDto(string Name, AbcDwSchemaGroup Group, string Holds
 /// The tables of its own that AbcDw keeps in the database and that it does not have, each as
 /// schema and name. A table whose schema is missing is missing too.
 /// </param>
+/// <param name="Login">The login AbcDw is signed in as, as the database knows it, or null when the database did not answer.</param>
+/// <param name="LoginIsSuperuser">
+/// Whether that login is one the server holds to no rule: a superuser on PostgreSQL, a member
+/// of <c>sysadmin</c> on SQL Server. SQL that users write runs as the login, so it is to be false.
+/// </param>
 /// <remarks>Both lists are empty when the database did not answer, because nothing is known about it then.</remarks>
 public sealed record DatabaseStateDto(
     bool Answers,
     string? Version,
     string? Error,
     IReadOnlyList<string> MissingSchemas,
-    IReadOnlyList<RelationNameDto> MissingTables)
+    IReadOnlyList<RelationNameDto> MissingTables,
+    string? Login,
+    bool LoginIsSuperuser)
 {
     public static DatabaseStateDto From(AbcDwDatabaseState state) => new(
         state.Answers,
         state.Version,
         state.Error,
         state.MissingSchemas.Select(schema => schema.Name).ToArray(),
-        state.MissingTables.Select(table => RelationNameDto.From(table.Name)).ToArray());
+        state.MissingTables.Select(table => RelationNameDto.From(table.Name)).ToArray(),
+        state.Login?.Name,
+        state.Login?.IsSuperuser ?? false);
 }
 
 /// <summary>

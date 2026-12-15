@@ -96,6 +96,22 @@ export function DatabaseCard({ database }: { database: Database }) {
         </div>
       </dl>
 
+      {answer?.loginIsSuperuser && (
+        <div className="note warning" role="alert">
+          <p>
+            <strong>
+              AbcDw is signed in as <span className="mono">{answer.login}</span>, which is a superuser of the
+              database server.
+            </strong>
+          </p>
+          <p>
+            The SQL of a transformation or a validation runs as this login, with everything the login may do. As
+            a superuser that includes reading files on the database server and every database on it. Give AbcDw a
+            login of its own that is no superuser, and set the host's connection to it.
+          </p>
+        </div>
+      )}
+
       {state.isError && <ErrorNote error={state.error} onRetry={() => state.refetch()} />}
       {state.data && !state.data.answers && (
         <div className="note error" role="alert">

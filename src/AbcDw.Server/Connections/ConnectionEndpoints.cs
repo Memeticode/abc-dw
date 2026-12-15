@@ -13,7 +13,13 @@ namespace AbcDw.Server;
 /// <item><term>GET /connections/{id}/state</term><description>Reaches through a connection, and says what no longer agrees with the database.</description></item>
 /// <item><term>PUT /connections/{id}</term><description>Changes where a connection goes, its login, and its password when one is given. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>DELETE /connections/{id}</term><description>Drops a connection. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /connections/{id}/apply-secret</term><description>Hands the database the value that the secret a connection signs in with has now. For a secret the deployment is given from outside, which AbcDw does not see change. <c>?preview=true</c> shows what that would do.</description></item>
 /// </list>
+/// <para>
+/// A connection signs in with a password that is typed, which goes to the database and is
+/// kept nowhere else, or with a secret of the deployment that is named, whose value is read
+/// where the deployment keeps its secrets and handed to the database the same way.
+/// </para>
 /// <para>
 /// A password comes in with a request and goes to the database, which keeps it with the
 /// connection's link. No answer holds one: not a connection, not a preview, not an error.
@@ -35,6 +41,7 @@ internal static class ConnectionEndpoints
         connections.MapGet("/{id}/state", GetStateAsync);
         connections.MapPut("/{id}", ChangeAsync);
         connections.MapDelete("/{id}", DropAsync);
+        connections.MapPost("/{id}/apply-secret", ApplySecretAsync);
     }
 
     private static async Task<IResult> ListAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
@@ -49,6 +56,7 @@ internal static class ConnectionEndpoints
         bool? test,
         HttpContext http,
         ISqlDbController sql,
+        SecretStoreSettings settings,
         CancellationToken cancellationToken)
     {
         if (request.Kind is not { } kind)
@@ -59,7 +67,8 @@ internal static class ConnectionEndpoints
         var connections = new DataConnectionController(sql);
         var context = ApiUser.Context(http);
         var connection = request.ToConnection(kind);
-        var password = new SqlSecret(request.Password ?? "");
+        var password = await PasswordOfAsync(request.Password, connection.PasswordSecret, sql, settings, context, cancellationToken)
+            ?? new SqlSecret("");
 
         if (test == true)
         {
@@ -103,6 +112,7 @@ internal static class ConnectionEndpoints
         bool? preview,
         HttpContext http,
         ISqlDbController sql,
+        SecretStoreSettings settings,
         CancellationToken cancellationToken)
     {
         var connections = new DataConnectionController(sql);
@@ -113,7 +123,7 @@ internal static class ConnectionEndpoints
         }
 
         var connection = request.ToConnection(current);
-        var password = request.Password is null ? null : new SqlSecret(request.Password);
+        var password = await PasswordOfAsync(request.Password, request.PasswordSecret, sql, settings, context, cancellationToken);
 
         if (preview == true)
         {
@@ -122,6 +132,70 @@ internal static class ConnectionEndpoints
         }
 
         await connections.ChangeAsync(connection, password, context, cancellationToken);
+        return Results.Ok(ConnectionDto.From(connection));
+    }
+
+    /// <summary>
+    /// The password a request gives: the one that was typed, or the value of the secret it
+    /// names, read from the deployment's secrets, or null when it gives neither.
+    /// </summary>
+    /// <exception cref="ArgumentException">The request gives both a typed password and a secret.</exception>
+    /// <exception cref="InvalidOperationException">There is no secret of the name, or it cannot be opened.</exception>
+    private static async Task<SqlSecret?> PasswordOfAsync(
+        string? typed,
+        string? secret,
+        ISqlDbController sql,
+        SecretStoreSettings settings,
+        SqlContext context,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            return typed is null ? null : new SqlSecret(typed);
+        }
+
+        if (!string.IsNullOrEmpty(typed))
+        {
+            throw new ArgumentException(
+                "A connection signs in with a password that is typed, or with a secret that is named, and not with both.");
+        }
+
+        return await new SecretStore(sql, settings).GetAsync(secret.Trim(), context, cancellationToken);
+    }
+
+    /// <summary>
+    /// Hands the database the value the connection's secret has now, as its password. For a
+    /// secret the deployment is given from outside, which AbcDw does not see change.
+    /// </summary>
+    private static async Task<IResult> ApplySecretAsync(
+        string id,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        SecretStoreSettings settings,
+        CancellationToken cancellationToken)
+    {
+        var connections = new DataConnectionController(sql);
+        var context = ApiUser.Context(http);
+        if (await connections.GetAsync(id, context, cancellationToken) is not { } connection)
+        {
+            return NoSuchConnection(id);
+        }
+
+        if (connection.PasswordSecret is not { } secret)
+        {
+            throw new InvalidOperationException(
+                $"Connection '{id}' signs in with a password that was typed, so there is no secret to take it from again.");
+        }
+
+        var value = await new SecretStore(sql, settings).GetAsync(secret, context, cancellationToken);
+        var plan = await connections.PlanChangeAsync(connection, value, context, cancellationToken);
+        if (preview == true)
+        {
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await sql.ExecuteAsync(plan, context, cancellationToken);
         return Results.Ok(ConnectionDto.From(connection));
     }
 

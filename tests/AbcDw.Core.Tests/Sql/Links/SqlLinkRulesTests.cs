@@ -6,6 +6,35 @@ namespace AbcDw.Core.Tests.Sql.Links;
 
 public sealed class SqlLinkRulesTests
 {
+    [Fact]
+    public void ALinkIsEncryptedInOneOfThreeWaysAndSaysNothingElseOfIt()
+    {
+        var link = new SqlLink
+        {
+            Name = "connection_pg01", Kind = SqlLinkKind.Postgres, Server = "db01", Port = 5432, Database = "erp", User = "reader",
+        };
+
+        // A link that says nothing is as a link was before this could be said.
+        Assert.Equal(SqlLinkEncryption.Prefer, link.Encryption);
+        foreach (var encryption in new[] { SqlLinkEncryption.Prefer, SqlLinkEncryption.Require, SqlLinkEncryption.VerifyFull })
+        {
+            SqlLinkRules.Check(link with { Encryption = encryption });
+        }
+
+        // What a link that was changed by other means is read as is nothing to ask for.
+        foreach (var encryption in new[] { SqlLinkEncryption.Other, (SqlLinkEncryption)42 })
+        {
+            var refusal = Assert.Throws<ArgumentException>(() => SqlLinkRules.Check(link with { Encryption = encryption }));
+            Assert.Equal(
+                "A link is encrypted in one of three ways: Prefer, when the other server offers it, Require, always, or " +
+                $"VerifyFull, always and with the server's certificate checked. '{encryption}' is none of them.",
+                refusal.Message);
+        }
+
+        // Two links that differ only in it are not the same link.
+        Assert.NotEqual(link, link with { Encryption = SqlLinkEncryption.Require });
+    }
+
     [Theory]
     [InlineData("pg_catalog", true)]
     [InlineData("pg_toast", true)]
@@ -228,16 +257,23 @@ public sealed class SqlLinkRulesTests
         var link = Link();
 
         Assert.Equal(
-            "Create link connection_pg01 to a PostgreSQL server at db01.example.com:5432, database erp, as reader",
+            "Create link connection_pg01 to a PostgreSQL server at db01.example.com:5432, database erp, as reader, " +
+            "encrypted when the server offers it",
             SqlCommandDescriptions.Describe(new CreateLinkCommand(link, new SqlSecret("p"))));
         Assert.Equal(
             "Change link connection_pg01 to go to a PostgreSQL server at db01.example.com:5432, database erp, " +
-            "as reader, keeping its password",
+            "as reader, encrypted when the server offers it, keeping its password",
             SqlCommandDescriptions.Describe(new AlterLinkCommand(link)));
         Assert.Equal(
             "Change link connection_pg01 to go to a PostgreSQL server at db01.example.com:5432, database erp, " +
-            "as reader, with a new password",
-            SqlCommandDescriptions.Describe(new AlterLinkCommand(link, new SqlSecret("p"))));
+            "as reader, always encrypted, with the server's certificate checked, with a new password",
+            SqlCommandDescriptions.Describe(
+                new AlterLinkCommand(link with { Encryption = SqlLinkEncryption.VerifyFull }, new SqlSecret("p"))));
+        Assert.Equal(
+            "Create link connection_pg01 to a PostgreSQL server at db01.example.com:5432, database erp, as reader, " +
+            "always encrypted",
+            SqlCommandDescriptions.Describe(
+                new CreateLinkCommand(link with { Encryption = SqlLinkEncryption.Require }, new SqlSecret("p"))));
         Assert.Equal("Drop link connection_pg01 if it exists", SqlCommandDescriptions.Describe(new DropLinkCommand("connection_pg01")));
         Assert.Equal(
             "Install what a link to a PostgreSQL server needs",

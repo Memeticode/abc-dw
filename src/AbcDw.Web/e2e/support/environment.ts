@@ -75,10 +75,23 @@ export interface Host {
 }
 
 /**
+ * The key the hosts of the tests encrypt the secrets they keep with: 32 bytes as base64. It
+ * guards nothing but what the tests themselves make up.
+ */
+export const secretKey = 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA='
+
+/**
  * Starts the host over a database of the container, on a port of its own that the machine
  * picks, and answers once it listens. It serves the front end the run built.
+ *
+ * @param settings Variables of the host's environment to set otherwise than a test's host
+ * has them, such as an empty key for a host that is to keep no secret.
  */
-export function startHost(environment: Environment, database: string): Promise<Host> {
+export function startHost(
+  environment: Environment,
+  database: string,
+  settings: Record<string, string> = {},
+): Promise<Host> {
   const child = spawn('dotnet', [path.join(hostDir, 'AbcDw.Host.dll')], {
     cwd: runDir,
     env: {
@@ -86,9 +99,11 @@ export function startHost(environment: Environment, database: string): Promise<H
       AbcDw__Engine: 'Postgres',
       ConnectionStrings__AbcDw:
         `Host=127.0.0.1;Port=${environment.port};Database=${database};Username=postgres;Password=${environment.password}`,
+      AbcDw__Secrets__Key: secretKey,
       ASPNETCORE_URLS: 'http://127.0.0.1:0',
       ASPNETCORE_ENVIRONMENT: 'Production',
       DOTNET_ENVIRONMENT: 'Production',
+      ...settings,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })

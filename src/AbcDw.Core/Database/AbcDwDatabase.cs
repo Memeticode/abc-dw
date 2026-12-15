@@ -103,7 +103,10 @@ public sealed class AbcDwDatabase
                 version,
                 null,
                 await GetMissingSchemasAsync(cancellationToken),
-                await GetMissingTablesAsync(cancellationToken));
+                await GetMissingTablesAsync(cancellationToken))
+            {
+                Login = await _sql.QueryAsync(new GetLoginQuery(), cancellationToken: cancellationToken),
+            };
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -227,6 +230,13 @@ public enum AbcDwSchemaGroup
 public sealed record AbcDwDatabaseState(
     string? Version, string? Error, IReadOnlyList<AbcDwSchema> MissingSchemas, IReadOnlyList<SqlTable> MissingTables)
 {
+    /// <summary>
+    /// The login AbcDw is signed in as, and whether the server holds it to no rule, or null
+    /// when the database did not answer. SQL that users write runs as this login, so one that
+    /// is a superuser lets such SQL read the server's files and every database on the server.
+    /// </summary>
+    public SqlLogin? Login { get; init; }
+
     /// <summary>True when the database answered.</summary>
     public bool Answers => Error is null;
 

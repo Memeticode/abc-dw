@@ -45,6 +45,25 @@ export interface ConnectionKindState {
   definitionsReason: string | null
 }
 
+/**
+ * How what passes between the database and the server is protected on its way, the password
+ * included: `Prefer`, encrypted when the server offers it, `Require`, always encrypted, or
+ * `VerifyFull`, always encrypted and with the server's certificate checked. `Other` is what a
+ * connection has that was given something else by other means; none is made or changed to it.
+ */
+export type ConnectionEncryption = 'Prefer' | 'Require' | 'VerifyFull' | 'Other'
+
+/** The ways a connection can be encrypted, in the order they are offered: the least guarded first. */
+export const encryptions: Exclude<ConnectionEncryption, 'Other'>[] = ['Prefer', 'Require', 'VerifyFull']
+
+/** What each way of encrypting is called on the page. */
+export const encryptionLabels: Record<ConnectionEncryption, string> = {
+  Prefer: 'When the server offers it',
+  Require: 'Always',
+  VerifyFull: "Always, and check the server's certificate",
+  Other: 'Set by other means',
+}
+
 /** A connection as it was recorded: where it goes and the login it signs in with. */
 export interface Connection {
   id: string
@@ -54,25 +73,42 @@ export interface Connection {
   /** The database on the server that the connection itself goes to. */
   database: string
   login: string
+  encryption: ConnectionEncryption
+  /**
+   * The name of the secret the connection signs in with, or null for one whose password was
+   * typed. Never the password, which no answer holds.
+   */
+  passwordSecret: string | null
 }
 
-/** Where a connection is to go, with the password of its login. */
-export interface ConnectionSettings {
+/**
+ * How a connection signs in: with a password that is typed, or with a secret of the
+ * deployment that is named, and never with both.
+ */
+export type ConnectionPassword = { password: string } | { passwordSecret: string }
+
+/** Where a connection is to go, and how its login signs in. */
+export type ConnectionSettings = {
   kind: ConnectionKind
   server: string
   port: number
   database: string
   login: string
-  password: string
-}
+  encryption: ConnectionEncryption
+} & ConnectionPassword
 
-/** Where a connection is to go from now on. A password that is left out is kept as the database has it. */
+/**
+ * Where a connection is to go from now on. With neither a password nor a secret, it signs in
+ * as it did: the database keeps the password it has.
+ */
 export interface ConnectionChange {
   server: string
   port: number
   database: string
   login: string
+  encryption: ConnectionEncryption
   password?: string
+  passwordSecret?: string
 }
 
 /** What reaching the server found. */
@@ -136,6 +172,15 @@ export const previewChangeConnection = (id: string, change: ConnectionChange) =>
   api.put<Preview>(`${pathOf(id)}?preview=true`, change)
 
 export const changeConnection = (id: string, change: ConnectionChange) => api.put<Connection>(pathOf(id), change)
+
+export const previewApplyConnectionSecret = (id: string) =>
+  api.post<Preview>(`${pathOf(id)}/apply-secret?preview=true`)
+
+/**
+ * Hands the database the value the connection's secret has now. For a secret the deployment
+ * is given from outside, which AbcDw does not see change.
+ */
+export const applyConnectionSecret = (id: string) => api.post<Connection>(`${pathOf(id)}/apply-secret`)
 
 export const previewDropConnection = (id: string) => api.delete<Preview>(`${pathOf(id)}?preview=true`)
 

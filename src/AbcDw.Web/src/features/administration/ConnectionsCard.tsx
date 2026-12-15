@@ -1,13 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { administrationKeys } from '../../api/administration'
 import { isNotSetUp } from '../../api/client'
 import {
+  applyConnectionSecret,
   connectionKeys,
   dropConnection,
+  encryptionLabels,
   getConnectionState,
   kindLabels,
   listConnections,
+  previewApplyConnectionSecret,
   previewDropConnection,
   productNames,
   type Connection,
@@ -15,7 +19,7 @@ import {
 import { dataSourceKeys, listDataSources, type DataSourceSummary } from '../../api/dataSources'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
-import { PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
+import { KeyIcon, PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import { ChangeConnectionDialog } from './ChangeConnectionDialog'
 import { NewConnectionDialog } from './NewConnectionDialog'
 
@@ -33,6 +37,7 @@ export function ConnectionsCard() {
   const [creating, setCreating] = useState(false)
   const [changing, setChanging] = useState<Connection | null>(null)
   const [dropping, setDropping] = useState<Connection | null>(null)
+  const [applying, setApplying] = useState<Connection | null>(null)
 
   const connections = useQuery({ queryKey: connectionKeys.all, queryFn: listConnections })
   const sources = useQuery({ queryKey: dataSourceKeys.all, queryFn: listDataSources })
@@ -82,6 +87,9 @@ export function ConnectionsCard() {
                   <span className="th-label">Server</span>
                 </th>
                 <th scope="col">
+                  <span className="th-label">Encrypted</span>
+                </th>
+                <th scope="col">
                   <span className="th-label">Login</span>
                 </th>
                 <th scope="col">
@@ -104,6 +112,7 @@ export function ConnectionsCard() {
                   sourcesAreKnown={sources.isSuccess}
                   onChange={() => setChanging(connection)}
                   onDrop={() => setDropping(connection)}
+                  onApplySecret={() => setApplying(connection)}
                 />
               ))}
             </tbody>
@@ -114,6 +123,26 @@ export function ConnectionsCard() {
       {creating && <NewConnectionDialog onClose={() => setCreating(false)} onCreated={() => setCreating(false)} />}
 
       {changing && <ChangeConnectionDialog connection={changing} onClose={() => setChanging(null)} />}
+
+      {applying && (
+        <ConfirmChangeDialog
+          title={`Take secret ${applying.passwordSecret} again for connection ${applying.id}`}
+          confirmLabel="Take the secret again"
+          preview={() => previewApplyConnectionSecret(applying.id)}
+          apply={() => applyConnectionSecret(applying.id)}
+          onClose={() => setApplying(null)}
+          onDone={() => {
+            void queryClient.invalidateQueries({ queryKey: connectionKeys.connection(applying.id) })
+            setApplying(null)
+          }}
+        >
+          <p>
+            The value the secret <span className="mono">{applying.passwordSecret}</span> has now is passed to the
+            database as the password of this connection and of the sources on it. It is for a secret that was given
+            another value outside AbcDw, which AbcDw does not see happen.
+          </p>
+        </ConfirmChangeDialog>
+      )}
 
       {dropping && (
         <ConfirmChangeDialog
@@ -126,6 +155,8 @@ export function ConnectionsCard() {
           onDone={() => {
             setDropping(null)
             void queryClient.invalidateQueries({ queryKey: connectionKeys.all, exact: true })
+            // The secret it signed in with, if any, is free of it.
+            void queryClient.invalidateQueries({ queryKey: administrationKeys.secrets })
           }}
         >
           <p>
@@ -146,6 +177,8 @@ interface ConnectionRowProps {
   sourcesAreKnown: boolean
   onChange: () => void
   onDrop: () => void
+  /** Called to hand the database the value the connection's secret has now. */
+  onApplySecret: () => void
 }
 
 /**
@@ -153,7 +186,7 @@ interface ConnectionRowProps {
  * answers, which is asked afresh each time the list is opened. What is wrong with it, a server
  * that was not reached or a link that no longer agrees with what was recorded, is said under it.
  */
-function ConnectionRow({ connection, sources, sourcesAreKnown, onChange, onDrop }: ConnectionRowProps) {
+function ConnectionRow({ connection, sources, sourcesAreKnown, onChange, onDrop, onApplySecret }: ConnectionRowProps) {
   const state = useQuery({
     queryKey: connectionKeys.state(connection.id),
     queryFn: () => getConnectionState(connection.id),
@@ -178,7 +211,19 @@ function ConnectionRow({ connection, sources, sourcesAreKnown, onChange, onDrop 
             through <span className="mono">{connection.database}</span>
           </div>
         </td>
-        <td className="mono wrap">{connection.login}</td>
+        <td className="wrap">{encryptionLabels[connection.encryption]}</td>
+        <td className="wrap">
+          <span className="mono">{connection.login}</span>
+          <div className="muted">
+            {connection.passwordSecret === null ? (
+              'with a typed password'
+            ) : (
+              <>
+                with secret <span className="mono">{connection.passwordSecret}</span>
+              </>
+            )}
+          </div>
+        </td>
         <td className="wrap">
           {!sourcesAreKnown ? (
             <span className="muted">Looking…</span>
@@ -212,6 +257,17 @@ function ConnectionRow({ connection, sources, sourcesAreKnown, onChange, onDrop 
           )}
         </td>
         <td className="actions">
+          {connection.passwordSecret !== null && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={`Take the secret again for connection ${connection.id}`}
+              title="Take the secret's value again"
+              onClick={onApplySecret}
+            >
+              <KeyIcon />
+            </button>
+          )}
           <button
             type="button"
             className="icon-button"
@@ -235,7 +291,7 @@ function ConnectionRow({ connection, sources, sourcesAreKnown, onChange, onDrop 
       </tr>
       {(notReached || problems.length > 0) && (
         <tr className="row-note">
-          <td colSpan={6}>
+          <td colSpan={7}>
             {state.isError && <ErrorNote error={state.error} onRetry={() => state.refetch()} />}
             {state.data && !state.data.reached && (
               <div className="note error" role="alert">

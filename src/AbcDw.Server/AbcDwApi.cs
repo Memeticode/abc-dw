@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace AbcDw.Server;
 
@@ -43,6 +44,10 @@ public static class AbcDwApi
             }
         });
 
+        // A host that says nothing of its secrets keeps none and is given none. One that has a
+        // key, or is given secrets from outside, says so before this is called.
+        services.TryAddSingleton(SecretStoreSettings.None);
+
         // What the host does by itself as it starts, beside answering requests.
         services.AddSingleton<HostedRefreshRuns>();
         services.AddHostedService(provider => provider.GetRequiredService<HostedRefreshRuns>());
@@ -69,6 +74,7 @@ public static class AbcDwApi
         api.MapGet("/health", HealthAsync);
         api.MapGet("/me", (HttpContext http) => Results.Ok(ApiUser.Describe(http)));
         api.MapAdministrationEndpoints();
+        api.MapSecretEndpoints();
         api.MapReferenceEndpoints();
         api.MapConnectionEndpoints();
         api.MapDataSourceEndpoints();

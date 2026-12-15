@@ -1,8 +1,17 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useId } from 'react'
-import { kindLabels, productNames, testConnection, type ConnectionKind } from '../../api/connections'
+import { administrationKeys, getSecrets } from '../../api/administration'
+import {
+  encryptionLabels,
+  encryptions,
+  kindLabels,
+  productNames,
+  testConnection,
+  type ConnectionEncryption,
+  type ConnectionKind,
+} from '../../api/connections'
 import { ErrorNote, Loading } from '../../components/Feedback'
-import { hasWhereItGoes, whereItGoes, type ConnectionDraft } from './connectionDraft'
+import { hasPassword, hasWhereItGoes, passwordOf, whereItGoes, type ConnectionDraft } from './connectionDraft'
 
 interface ConnectionFieldsProps {
   kind: ConnectionKind
@@ -22,15 +31,19 @@ export function ConnectionFields({ kind, draft, onChange, keepsPassword = false 
 
   // The password is no part of what the try is remembered by: it is read when the try is made.
   const test = useMutation({
-    mutationFn: () => testConnection({ kind, ...whereItGoes(draft), password: draft.password }),
+    mutationFn: () => testConnection({ kind, ...whereItGoes(draft), ...passwordOf(draft) }),
   })
+
+  // The secrets a connection can sign in with, by name. A value is never read here.
+  const secrets = useQuery({ queryKey: administrationKeys.secrets, queryFn: getSecrets })
+  const names = (secrets.data?.secrets ?? []).map((secret) => secret.name)
 
   const change = (part: Partial<ConnectionDraft>) => {
     test.reset()
     onChange({ ...draft, ...part })
   }
 
-  const canTry = hasWhereItGoes(draft) && draft.password !== '' && !test.isPending
+  const canTry = hasWhereItGoes(draft) && hasPassword(draft) && !test.isPending
 
   return (
     <>
@@ -85,6 +98,34 @@ export function ConnectionFields({ kind, draft, onChange, keepsPassword = false 
         </p>
       </div>
 
+      <div className="field">
+        <label htmlFor={`${fieldId}-encryption`}>Encryption</label>
+        <select
+          id={`${fieldId}-encryption`}
+          value={draft.encryption}
+          aria-describedby={`${fieldId}-encryption-hint`}
+          onChange={(event) => change({ encryption: event.target.value as ConnectionEncryption })}
+        >
+          {/* What a connection was given by other means is shown, and is not something to choose. */}
+          {draft.encryption === 'Other' && (
+            <option value="Other" disabled>
+              {encryptionLabels.Other}
+            </option>
+          )}
+          {encryptions.map((each) => (
+            <option key={each} value={each}>
+              {encryptionLabels[each]}
+            </option>
+          ))}
+        </select>
+        <p className="field-hint" id={`${fieldId}-encryption-hint`}>
+          Whether what passes between the database and this server, the password included, is encrypted on its
+          way. A server that offers no encryption is only reached with the first. Checking the certificate also
+          proves who answers: the certificate has to be issued for the server's name by an authority the
+          database server's system trusts.
+        </p>
+      </div>
+
       <div className="field-row even">
         <div className="field">
           <label htmlFor={`${fieldId}-login`}>Login</label>
@@ -99,6 +140,26 @@ export function ConnectionFields({ kind, draft, onChange, keepsPassword = false 
           />
         </div>
         <div className="field">
+          <span className="field-label" id={`${fieldId}-signs-in`}>
+            Signs in with
+          </span>
+          <div className="choice" role="group" aria-labelledby={`${fieldId}-signs-in`}>
+            <button type="button" aria-pressed={draft.secret === null} onClick={() => change({ secret: null })}>
+              A typed password
+            </button>
+            <button
+              type="button"
+              aria-pressed={draft.secret !== null}
+              onClick={() => change({ secret: draft.secret ?? '', password: '' })}
+            >
+              A secret
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {draft.secret === null ? (
+        <div className="field">
           <label htmlFor={`${fieldId}-password`}>{keepsPassword ? 'New password' : 'Password'}</label>
           <input
             id={`${fieldId}-password`}
@@ -108,20 +169,51 @@ export function ConnectionFields({ kind, draft, onChange, keepsPassword = false 
             aria-describedby={`${fieldId}-password-hint`}
             onChange={(event) => change({ password: event.target.value })}
           />
+          <p className="field-hint" id={`${fieldId}-password-hint`}>
+            {keepsPassword
+              ? 'Leave it empty to keep the password the database has. A new one is passed to the database, which keeps it with the connection.'
+              : 'It is passed to the database, which keeps it with the connection. AbcDw keeps no copy and never shows it again.'}
+          </p>
         </div>
-      </div>
-      <p className="field-hint after-row" id={`${fieldId}-password-hint`}>
-        {keepsPassword
-          ? 'Leave it empty to keep the password the database has. A new one is passed to the database, which keeps it with the connection.'
-          : 'It is passed to the database, which keeps it with the connection. AbcDw keeps no copy and never shows it again.'}
-      </p>
+      ) : (
+        <div className="field">
+          <label htmlFor={`${fieldId}-secret`}>Secret</label>
+          <select
+            id={`${fieldId}-secret`}
+            className="mono"
+            value={draft.secret}
+            disabled={names.length === 0}
+            aria-describedby={`${fieldId}-secret-hint`}
+            onChange={(event) => change({ secret: event.target.value })}
+          >
+            <option value="">{names.length === 0 ? 'There is no secret yet' : 'Choose a secret'}</option>
+            {/* One that is named and no longer there is shown, so that it is not changed by looking at it. */}
+            {draft.secret !== '' && !names.includes(draft.secret) && <option value={draft.secret}>{draft.secret}</option>}
+            {names.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          {secrets.isError && <ErrorNote error={secrets.error} onRetry={() => secrets.refetch()} />}
+          <p className="field-hint" id={`${fieldId}-secret-hint`}>
+            A secret of this deployment, from Secrets on this page. Its value is passed to the database as the
+            password, and again whenever the secret is given another value. Only its name is recorded with the
+            connection.
+          </p>
+        </div>
+      )}
 
       <div className="try-connection">
         <button
           type="button"
           className="button"
           disabled={!canTry}
-          title={keepsPassword && draft.password === '' ? 'Type the password to try where this goes' : undefined}
+          title={
+            keepsPassword && draft.secret === null && draft.password === ''
+              ? 'Type the password to try where this goes'
+              : undefined
+          }
           onClick={() => test.mutate()}
         >
           Test Connection

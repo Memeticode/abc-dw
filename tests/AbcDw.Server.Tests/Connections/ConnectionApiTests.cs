@@ -64,7 +64,8 @@ public sealed class ConnectionApiTests(ApiFixture api) : ApiTests(api), IAsyncLi
         Assert.Equal(_database, created["database"]!.GetValue<string>());
         Assert.Equal(_login, created["login"]!.GetValue<string>());
         Assert.Equal(
-            ["id", "kind", "server", "port", "database", "login"], created.AsObject().Select(property => property.Key));
+            ["id", "kind", "server", "port", "database", "login", "encryption", "passwordSecret"],
+            created.AsObject().Select(property => property.Key));
 
         var read = await GetAsync($"/api/connections/{id}");
         Assert.Equal(created.ToJsonString(), read.ToJsonString());
@@ -124,6 +125,50 @@ public sealed class ConnectionApiTests(ApiFixture api) : ApiTests(api), IAsyncLi
     }
 
     [Fact]
+    public async Task HowAConnectionIsEncryptedIsSaidWhenItIsMadeAndChangedAndKeptWhenItIsNot()
+    {
+        var id = Unique("pg");
+        var settings = new { server = Api.ServerAddress, port = 5432, database = _database, login = _login };
+
+        // A request that says nothing gets what a connection was before this could be said.
+        var made = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/connections", Request(id)), HttpStatusCode.Created);
+        Assert.Equal("Prefer", made["encryption"]!.GetValue<string>());
+
+        // The server the tests reach offers no encryption, so one that requires it is kept and not reached.
+        var required = await ReadAsync(
+            await Client.PutAsJsonAsync($"/api/connections/{id}", new { settings.server, settings.port, settings.database, settings.login, encryption = "Require" }),
+            HttpStatusCode.OK);
+        Assert.Equal("Require", required["encryption"]!.GetValue<string>());
+        var state = await ReadAsync(await Client.GetAsync($"/api/connections/{id}/state"), HttpStatusCode.OK);
+        Assert.False(state["reached"]!.GetValue<bool>());
+        Assert.Contains("server does not support SSL, but SSL was required", state["error"]!.GetValue<string>());
+        Assert.Empty(state["problems"]!.AsArray());
+
+        // A change that says nothing of it leaves it as it is, and trying says what it would find.
+        var kept = await ReadAsync(await Client.PutAsJsonAsync($"/api/connections/{id}", settings), HttpStatusCode.OK);
+        Assert.Equal("Require", kept["encryption"]!.GetValue<string>());
+        Assert.Equal("Require", (await ReadAsync(await Client.GetAsync($"/api/connections/{id}"), HttpStatusCode.OK))["encryption"]!.GetValue<string>());
+        var tried = await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/connections?test=true",
+                new { kind = "Postgres", settings.server, settings.port, settings.database, settings.login, password = _password, encryption = "VerifyFull" }),
+            HttpStatusCode.OK);
+        Assert.False(tried["reached"]!.GetValue<bool>());
+
+        // What a connection can only have by other means is not taken.
+        await AssertProblemAsync(
+            await Client.PutAsJsonAsync($"/api/connections/{id}", new { settings.server, settings.port, settings.database, settings.login, encryption = "Other" }),
+            HttpStatusCode.BadRequest,
+            "A link is encrypted in one of three ways");
+        await AssertProblemAsync(
+            await Client.PostAsync(
+                "/api/connections",
+                new StringContent($$"""{ "id": "{{Unique("pg")}}", "kind": "Postgres", "server": "x", "database": "d", "login": "l", "password": "p", "encryption": "Sometimes" }""", System.Text.Encoding.UTF8, "application/json")),
+            HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task PreviewOfCreatingShowsTheRecordAndTheLinkAndMakesNothing()
     {
         var id = Unique("pg");
@@ -136,7 +181,7 @@ public sealed class ConnectionApiTests(ApiFixture api) : ApiTests(api), IAsyncLi
             [
                 "Insert 1 row into table data_source_registry.connection",
                 $"Create link connection_{id} to a PostgreSQL server at {Api.ServerAddress}:5432, database " +
-                $"{_database}, as {_login}",
+                $"{_database}, as {_login}, encrypted when the server offers it",
             ],
             Texts(preview["steps"], "description"));
         Assert.All(preview["steps"]!.AsArray(), step => Assert.NotEmpty(step!["statements"]!.AsArray()));

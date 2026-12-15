@@ -23,6 +23,12 @@ public sealed partial class PostgresSqlDbController
 
     private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    protected override async Task<SqlLogin> GetLoginAsync(CancellationToken cancellationToken) =>
+        (await ReadAsync(
+            "SELECT current_user::text, rolsuper FROM pg_roles WHERE rolname = current_user",
+            reader => new SqlLogin(reader.GetString(0), reader.GetBoolean(1)),
+            cancellationToken))[0];
+
     // For example "17.5 (Debian 17.5-1.pgdg120+1)".
     protected override async Task<string> GetServerVersionAsync(CancellationToken cancellationToken) =>
         (await ReadAsync(

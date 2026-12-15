@@ -47,6 +47,15 @@ public static class SqlLinkRules
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "The kind of link is not known."),
     };
 
+    /// <summary>How a link is encrypted, as it is written in messages, after where it goes.</summary>
+    public static string Describe(SqlLinkEncryption encryption) => encryption switch
+    {
+        SqlLinkEncryption.Prefer => "encrypted when the server offers it",
+        SqlLinkEncryption.Require => "always encrypted",
+        SqlLinkEncryption.VerifyFull => "always encrypted, with the server's certificate checked",
+        _ => "encrypted in a way AbcDw did not set",
+    };
+
     /// <summary>What a link of the kind goes to, as it is written in messages.</summary>
     public static string Describe(SqlLinkKind kind) => kind switch
     {
@@ -75,6 +84,14 @@ public static class SqlLinkRules
         if (!Enum.IsDefined(link.Kind))
         {
             throw new ArgumentException($"The kind of link '{link.Kind}' is not known.");
+        }
+
+        if (!Enum.IsDefined(link.Encryption) || link.Encryption is SqlLinkEncryption.Other)
+        {
+            throw new ArgumentException(
+                $"A link is encrypted in one of three ways: {SqlLinkEncryption.Prefer}, when the other server offers " +
+                $"it, {SqlLinkEncryption.Require}, always, or {SqlLinkEncryption.VerifyFull}, always and with the " +
+                $"server's certificate checked. '{link.Encryption}' is none of them.");
         }
 
         if (string.IsNullOrEmpty(link.Server) || link.Server.Length > MaxServerLength || !Regex.IsMatch(link.Server, ServerPattern))

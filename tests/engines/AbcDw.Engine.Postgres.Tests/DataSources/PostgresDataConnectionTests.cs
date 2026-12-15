@@ -53,6 +53,99 @@ public sealed class PostgresDataConnectionTests(PostgresFixture postgres) : IAsy
     private Task<string?> CountAsync(string table, string id) =>
         postgres.ScalarAsync($"SELECT count(*) FROM {table} WHERE {(table == "pg_foreign_server" ? "srvname" : "id")} = '{id}'");
 
+    // Signing in with a secret that is named
+
+    [Fact]
+    public async Task AConnectionRecordsTheNameOfTheSecretItSignsInWithAndNeverThePassword()
+    {
+        var named = new DataConnection
+        {
+            Id = SqlEngineFixture.Unique("pg"),
+            Server = postgres.ServerAddress,
+            Port = PostgresFixture.ServerPort,
+            Database = _remote,
+            Login = _reader.Name,
+            PasswordSecret = "erp_reader",
+        };
+        var typed = await CreateAsync();
+
+        await Connections.CreateAsync(named, Password);
+
+        Assert.Equal("erp_reader", (await Connections.GetAsync(named.Id))!.PasswordSecret);
+        Assert.Null((await Connections.GetAsync(typed.Id))!.PasswordSecret);
+        Assert.Equal(
+            "erp_reader",
+            await postgres.ScalarAsync($"SELECT password_secret FROM data_source_registry.connection WHERE id = '{named.Id}'"));
+        Assert.DoesNotContain(
+            _reader.Password,
+            await postgres.ScalarAsync($"SELECT row_to_json(c)::text FROM data_source_registry.connection c WHERE id = '{named.Id}'"));
+
+        // A change says how the connection signs in from then on: with a typed password it names no secret any more.
+        await Connections.ChangeAsync(
+            new DataConnection
+            {
+                Id = named.Id, Server = named.Server, Port = named.Port, Database = named.Database, Login = named.Login,
+            },
+            Password);
+        Assert.Null((await Connections.GetAsync(named.Id))!.PasswordSecret);
+
+        var refusal = await Assert.ThrowsAsync<ArgumentException>(() => Connections.CreateAsync(
+            new DataConnection
+            {
+                Id = SqlEngineFixture.Unique("pg"), Server = named.Server, Port = named.Port, Database = named.Database,
+                Login = named.Login, PasswordSecret = "Not A Name",
+            },
+            Password));
+        Assert.Contains("The secret name 'Not A Name' must be", refusal.Message);
+    }
+
+    [Fact]
+    public async Task ASecretsNewValueReachesEveryConnectionThatNamesItAndItsSourcesAndNoOther()
+    {
+        // Two logins on the other server: one that the secret is the password of, and another.
+        var rotated = await postgres.CreateLoginAsync();
+        var remote = await postgres.CreateDatabaseWithItemsAsync(rotated.Name);
+        DataConnection Named(string secret) => new()
+        {
+            Id = SqlEngineFixture.Unique("pg"),
+            Server = postgres.ServerAddress,
+            Port = PostgresFixture.ServerPort,
+            Database = remote,
+            Login = rotated.Name,
+            PasswordSecret = secret,
+        };
+        var one = Named("erp_reader");
+        var two = Named("erp_reader");
+        var other = await CreateAsync();
+        await Connections.CreateAsync(one, new SqlSecret(rotated.Password));
+        await Connections.CreateAsync(two, new SqlSecret(rotated.Password));
+        var sources = new DataSourceController(Controller);
+        var source = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = one.Id, Database = remote };
+        await sources.CreateAsync(source);
+        Assert.True((await sources.GetStateAsync(source.Id)).Reached);
+
+        // The login is given another password where it lives, and nothing gets in with the old one.
+        await postgres.ExecuteAsync($"ALTER ROLE \"{rotated.Name}\" PASSWORD 'rotated-{rotated.Password}'");
+        Assert.False((await Connections.GetStateAsync(one.Id)).Reached);
+        Assert.False((await sources.GetStateAsync(source.Id)).Reached);
+
+        var plan = await Connections.PlanApplySecretAsync("erp_reader", new SqlSecret($"rotated-{rotated.Password}"));
+        // One change of the link for each connection that names the secret, and one copy for the source.
+        Assert.Equal(2, plan.Commands.Count(command => command is AlterLinkCommand));
+        Assert.Equal(1, plan.Commands.Count(command => command is CopyLinkCommand));
+        Assert.Equal(3, plan.Commands.Count);
+        await Connections.ApplySecretAsync("erp_reader", new SqlSecret($"rotated-{rotated.Password}"));
+
+        Assert.True((await Connections.GetStateAsync(one.Id)).Reached);
+        Assert.True((await Connections.GetStateAsync(two.Id)).Reached);
+        Assert.True((await sources.GetStateAsync(source.Id)).Reached);
+
+        // A connection that names no secret, or another one, is left as it was.
+        Assert.True((await Connections.GetStateAsync(other.Id)).Reached);
+        Assert.Empty((await Connections.PlanApplySecretAsync("crm_reader", new SqlSecret("anything"))).Commands);
+        Assert.DoesNotContain($"rotated-{rotated.Password}", await postgres.ReadServerLogAsync());
+    }
+
     // Making
 
     [Fact]
@@ -90,7 +183,7 @@ public sealed class PostgresDataConnectionTests(PostgresFixture postgres) : IAsy
             [
                 "Insert 1 row into table data_source_registry.connection",
                 $"Create link connection_{connection.Id} to a PostgreSQL server at {connection.Server}:5432, " +
-                $"database {connection.Database}, as {connection.Login}",
+                $"database {connection.Database}, as {connection.Login}, encrypted when the server offers it",
             ],
             preview.Steps.Select(step => step.Description));
         Assert.All(preview.Steps, step => Assert.NotEmpty(step.Statements));
@@ -214,10 +307,10 @@ public sealed class PostgresDataConnectionTests(PostgresFixture postgres) : IAsy
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
         Assert.Equal(
             [
-                "Update server, port, database_name, login in the rows filtered on id of table " +
-                "data_source_registry.connection",
+                "Update server, port, database_name, login, encryption, password_secret in the rows filtered on id " +
+                "of table data_source_registry.connection",
                 $"Change link connection_{connection.Id} to go to a PostgreSQL server at {connection.Server}:5432, " +
-                $"database {other}, as {connection.Login}, keeping its password",
+                $"database {other}, as {connection.Login}, encrypted when the server offers it, keeping its password",
             ],
             preview.Steps.Select(step => step.Description));
         Assert.Equal(_remote, (await Connections.GetAsync(connection.Id))!.Database);
@@ -253,9 +346,10 @@ public sealed class PostgresDataConnectionTests(PostgresFixture postgres) : IAsy
         Assert.True(changed.Reached, changed.Error);
         Assert.Equal(
             [
-                $"Its link goes to {connection.Server}:5432, database {postgres.DatabaseName}, as {connection.Login}. " +
+                $"Its link goes to {connection.Server}:5432, database {postgres.DatabaseName}, as {connection.Login}, " +
+                "encrypted when the server offers it. " +
                 $"The connection was recorded as going to {connection.Server}:5432, database {_remote}, as " +
-                $"{connection.Login}.",
+                $"{connection.Login}, encrypted when the server offers it.",
             ],
             changed.Problems);
 

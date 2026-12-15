@@ -86,7 +86,8 @@ public static class SqlCommandDescriptions
 
     /// <summary>Where a link goes and the login it signs in with. A password is never part of a description.</summary>
     private static string Target(SqlLink link) =>
-        $"{SqlLinkRules.Describe(link.Kind)} at {link.Server}:{link.Port}, database {link.Database}, as {link.User}";
+        $"{SqlLinkRules.Describe(link.Kind)} at {link.Server}:{link.Port}, database {link.Database}, as {link.User}, " +
+        SqlLinkRules.Describe(link.Encryption);
 
     private static string Target(IReadOnlyList<SqlFilter> filters) => filters.Count == 0
         ? "every row"

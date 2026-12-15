@@ -81,6 +81,8 @@ public sealed class SqlServerDatabaseTests(SqlServerFixture sqlServer) : Databas
 
 public sealed class SqlServerDeploymentEnvironmentTests(SqlServerFixture sqlServer) : DeploymentEnvironmentContractTests(sqlServer);
 
+public sealed class SqlServerSecretStoreTests(SqlServerFixture sqlServer) : SecretStoreContractTests(sqlServer);
+
 public sealed class SqlServerRelationTests(SqlServerFixture sqlServer) : RelationContractTests(sqlServer);
 
 public sealed class SqlServerReadingViewsTests(SqlServerFixture sqlServer) : ReadingViewsContractTests(sqlServer);

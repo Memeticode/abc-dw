@@ -28,8 +28,39 @@ public sealed class PostgresFixture : SqlEngineFixture
         await new AbcDwDatabase(_controller).SetUpAsync();
     }
 
+    // A second server, which offers encryption as the first does not, with the certificate
+    // the image comes with: one that no authority issued, and that names no server. It is
+    // started when a test first asks for it.
+    private readonly Lazy<Task<PostgreSqlContainer>> _encrypted = new(async () =>
+    {
+        var container = new PostgreSqlBuilder("postgres:17")
+            .WithCommand(
+                "-c", "ssl=on",
+                "-c", "ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem",
+                "-c", "ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key")
+            .Build();
+        await container.StartAsync();
+        return container;
+    });
+
+    /// <summary>
+    /// Another server, which offers encryption, with a certificate that no authority issued:
+    /// its address as the first server reaches it, and a login with its password.
+    /// </summary>
+    public async Task<(string Address, string Login, string Password)> GetEncryptedServerAsync()
+    {
+        var container = await _encrypted.Value;
+        var settings = new NpgsqlConnectionStringBuilder(container.GetConnectionString());
+        return (container.IpAddress, settings.Username!, settings.Password!);
+    }
+
     public override async ValueTask DisposeAsync()
     {
+        if (_encrypted.IsValueCreated)
+        {
+            await (await _encrypted.Value).DisposeAsync();
+        }
+
         await DisposeOwnDatabasesAsync();
         if (_controller is not null)
         {
@@ -54,6 +85,9 @@ public sealed class PostgresFixture : SqlEngineFixture
     public override string ParameterReference(string parameterName) => parameterName;
 
     public override string WaitSql(int seconds) => $"PERFORM pg_sleep({seconds});";
+
+    public override async Task<ISqlDbController> CreateControllerOfLimitedLoginAsync() =>
+        ControllerFor(await CreateLoginAsync());
 
     public override IReadOnlyList<SqlObjectName> CatalogRelations { get; } =
     [
@@ -156,6 +190,25 @@ public sealed class PostgresFixture : SqlEngineFixture
             """,
             name);
         return name;
+    }
+
+    /// <summary>
+    /// Runs a query directly and returns the first value of each row as text, for what
+    /// PostgreSQL-only tests need to see that the model does not show.
+    /// </summary>
+    public async Task<List<string?>> ReadAsync(string sql, string? database = null)
+    {
+        await using var connection = new NpgsqlConnection(SettingsFor(database).ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var values = new List<string?>();
+        while (await reader.ReadAsync())
+        {
+            values.Add(reader.IsDBNull(0) ? null : reader.GetValue(0).ToString());
+        }
+
+        return values;
     }
 
     /// <summary>Everything the server has written to its log since the container started.</summary>

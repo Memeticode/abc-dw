@@ -41,6 +41,13 @@ export interface DatabaseState {
   missingSchemas: string[]
   /** The tables of AbcDw's own that the database lacks. A table whose schema is missing is missing too. */
   missingTables: { schema: string; name: string }[]
+  /** The login AbcDw is signed in as, as the database knows it, or null when the database did not answer. */
+  login: string | null
+  /**
+   * Whether that login is one the server holds to no rule: a superuser. SQL that users write
+   * runs as the login, so it is to be false.
+   */
+  loginIsSuperuser: boolean
 }
 
 /** The colours a deployment can be marked with, in the order they are offered. */
@@ -76,12 +83,70 @@ export interface Environment extends EnvironmentSettings {
   changedBy: string | null
 }
 
+/**
+ * What is known of a secret of the deployment besides the secret itself, which no answer
+ * holds: a password, a key, or whatever else lets AbcDw into another system.
+ */
+export interface Secret {
+  name: string
+  /** `Kept`: by AbcDw, encrypted, in the database. `Provided`: given to the deployment from outside, as a file or a variable. */
+  origin: 'Kept' | 'Provided'
+  /** What it is for, as whoever kept it said. */
+  description: string | null
+  /** When it was given its value. Null for one that is provided, which AbcDw does not see change. */
+  changedAt: string | null
+  changedBy: string | null
+  /** Whether it is encrypted with the key the deployment encrypts with now. Null for one that is provided. */
+  isUnderCurrentKey: boolean | null
+  /** The IDs of the connections that sign in with it. */
+  usedBy: string[]
+}
+
+/** The deployment's secrets, and whether it can keep any. */
+export interface Secrets {
+  /** Whether the deployment has a key to encrypt secrets with. Without one it keeps none. */
+  canKeep: boolean
+  /** What tells the key from another, which says nothing of the key. Null when there is none. */
+  keyId: string | null
+  /** The folder the deployment is given secrets in as files, or null when it has none. */
+  providedDirectory: string | null
+  secrets: Secret[]
+}
+
+/** The longest name a secret can have. */
+export const maxSecretNameLength = 60
+
+/** The longest secret that is kept, in characters. */
+export const maxSecretLength = 8000
+
 /** The keys under which answers are cached. What the settings say is kept apart from what the database answers. */
 export const administrationKeys = {
   database: ['administration', 'database'] as const,
   databaseState: ['administration', 'database', 'state'] as const,
   environment: ['administration', 'environment'] as const,
+  secrets: ['administration', 'secrets'] as const,
 }
+
+const secretPath = (name: string) => `/administration/secrets/${encodeURIComponent(name)}`
+
+export const getSecrets = () => api.get<Secrets>('/administration/secrets')
+
+export const previewKeepSecret = (name: string, value: string, description: string | null) =>
+  api.put<Preview>(`${secretPath(name)}?preview=true`, { value, description })
+
+/**
+ * Keeps a secret under a name, encrypted, in place of the one kept under it, and hands the
+ * new value to the connections that sign in with it. The value is in no answer.
+ */
+export const keepSecret = (name: string, value: string, description: string | null, why = '') =>
+  api.put<Secret>(secretPath(name), { value, description, comment: why.trim() === '' ? undefined : why })
+
+export const previewForgetSecret = (name: string) => api.delete<Preview>(`${secretPath(name)}?preview=true`)
+
+export const forgetSecret = (name: string) => api.delete<void>(secretPath(name))
+
+/** Encrypts with the current key every secret that an earlier key encrypted, and answers with how many there were. */
+export const sealSecretsAgain = () => api.post<{ sealedAgain: number }>('/administration/secrets/seal-again')
 
 export const getEnvironment = () => api.get<Environment>('/administration/environment')
 

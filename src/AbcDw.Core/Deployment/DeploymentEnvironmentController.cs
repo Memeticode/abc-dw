@@ -33,7 +33,7 @@ public sealed class DeploymentEnvironmentController(ISqlDbController sql)
     public async Task<IReadOnlyList<DeploymentEnvironmentRevision>> GetRevisionsAsync(
         SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        await DeploymentRegistry.RequireAsync(sql, context, cancellationToken);
+        await DeploymentRegistry.RequireAsync(sql, DeploymentRegistry.Environments, context, cancellationToken);
         var rows = await RegistryRow.ReadAllAsync(
             sql, DeploymentRegistry.Environments, [], DeploymentRegistry.LatestFirst, context, cancellationToken);
         return rows.Select(DeploymentRegistry.ToRevision).ToArray();

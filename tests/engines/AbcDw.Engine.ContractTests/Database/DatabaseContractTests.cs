@@ -199,7 +199,7 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
                 "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
                 "validation", "validation_change", "validation_result", "validation_check",
                 "reference_change", "reference_change_column", "reference_change_description", "reference_check",
-                "environment",
+                "environment", "secret",
             ],
             Names(before.MissingTables));
         Assert.True(after.IsSetUp);
@@ -227,6 +227,28 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
         Assert.Equal(["reference_id", "sequence"], toEntry.ReferencedColumns.Select(column => column.Name));
     }
 
+    // SQL that users write runs as the login AbcDw is signed in as, so whether the server holds
+    // that login to any rule is part of what is known of the database.
+    [Fact]
+    public async Task TheStateSaysWhichLoginIsSignedInAndWhetherTheServerHoldsItToNoRule()
+    {
+        // The tests are signed in as the login the server was made with, which is a superuser.
+        var state = await Database().GetStateAsync();
+
+        Assert.NotNull(state.Login);
+        Assert.True(state.Login.IsSuperuser);
+        Assert.False(string.IsNullOrWhiteSpace(state.Login.Name));
+        Assert.Equal(state.Login, await Controller.QueryAsync(new GetLoginQuery()));
+
+        var limited = await Engine.CreateControllerOfLimitedLoginAsync();
+        await using var disposal = limited as IAsyncDisposable;
+        var login = await limited.QueryAsync(new GetLoginQuery());
+
+        Assert.False(login.IsSuperuser);
+        Assert.NotEqual(state.Login.Name, login.Name);
+        Assert.Equal(login, (await DatabaseOf(limited).GetStateAsync()).Login);
+    }
+
     [Fact]
     public async Task ADatabaseThatDoesNotAnswerIsAStateNotAnError()
     {
@@ -239,6 +261,7 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
         Assert.False(state.Answers);
         Assert.False(string.IsNullOrWhiteSpace(state.Error));
         Assert.Null(state.Version);
+        Assert.Null(state.Login);
         Assert.Empty(state.MissingSchemas);
         Assert.Empty(state.MissingTables);
         Assert.False(state.IsSetUp);

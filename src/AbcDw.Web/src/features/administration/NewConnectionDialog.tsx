@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
+import { administrationKeys } from '../../api/administration'
 import {
   connectionKeys,
   createConnection,
@@ -13,7 +14,7 @@ import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { ConnectionFields } from './ConnectionFields'
-import { emptyDraft, hasWhereItGoes, whereItGoes } from './connectionDraft'
+import { emptyDraft, hasPassword, hasWhereItGoes, passwordOf, whereItGoes } from './connectionDraft'
 
 interface NewConnectionDialogProps {
   onClose: () => void
@@ -41,12 +42,12 @@ export function NewConnectionDialog({ onClose, onCreated }: NewConnectionDialogP
   const state = kinds.data?.find((each) => each.kind === kind)
   const canBeMade = state?.availability === 'Available'
 
-  const canReview = canBeMade && id.trim() !== '' && hasWhereItGoes(draft) && draft.password !== ''
+  const canReview = canBeMade && id.trim() !== '' && hasWhereItGoes(draft) && hasPassword(draft)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (canReview) {
-      setRequest({ id: id.trim(), settings: { kind, ...whereItGoes(draft), password: draft.password } })
+      setRequest({ id: id.trim(), settings: { kind, ...whereItGoes(draft), ...passwordOf(draft) } })
     }
   }
 
@@ -132,14 +133,23 @@ export function NewConnectionDialog({ onClose, onCreated }: NewConnectionDialogP
             // A connection of this ID that was read before it was deleted is not this one.
             void queryClient.resetQueries({ queryKey: connectionKeys.connection(request.id) })
             void queryClient.invalidateQueries({ queryKey: connectionKeys.all, exact: true })
+            // The secret it names, when it names one, has one more connection that signs in with it.
+            void queryClient.invalidateQueries({ queryKey: administrationKeys.secrets })
             onCreated(request.id)
           }}
         >
           <p>
             The connection is recorded, and a link named{' '}
             <span className="mono">connection_{request.id}</span> is made in the database, which keeps the
-            password with it. The server itself is not asked anything: whether it answers is shown in the
-            list of connections.
+            password with it.{' '}
+            {'passwordSecret' in request.settings && (
+              <>
+                The password is the value of the secret{' '}
+                <span className="mono">{request.settings.passwordSecret}</span>, of which only the name is
+                recorded.{' '}
+              </>
+            )}
+            The server itself is not asked anything: whether it answers is shown in the list of connections.
           </p>
         </ConfirmChangeDialog>
       )}
