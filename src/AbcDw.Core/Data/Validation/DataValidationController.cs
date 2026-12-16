@@ -655,9 +655,11 @@ public sealed class DataValidationController(ISqlDbController sql)
         // One row is asked for, and with it comes how many there are in all. Of a row of the
         // subject's data, a column that tells it from the others is enough. What an aggregate
         // returns has no such column, so its first row is read as it is.
+        // The view holds SQL a user wrote, so it is read as the engineer's role.
         var count = new GetRowsQuery(DataValidationView.Of(validation).Name, 1)
         {
             Columns = validation.Level == DataValidationLevel.Row ? [target.IdColumns[0]] : [],
+            RunAs = AbcDwRoles.UserSql,
         };
         string? reason;
 
@@ -801,6 +803,9 @@ public sealed class DataValidationController(ISqlDbController sql)
             Columns = view.Columns.Select(column => column.Name).ToArray(),
             Filters = filters ?? [],
             Sorts = sorts is { Count: > 0 } ? sorts : DefaultOrder(validation, target, view),
+
+            // The view holds SQL a user wrote, so it is read as the engineer's role.
+            RunAs = AbcDwRoles.UserSql,
         };
         try
         {

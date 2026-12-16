@@ -12,8 +12,18 @@ namespace AbcDw.Server;
 /// <param name="Database">The database on that server, or null when the settings leave the choice to the server.</param>
 /// <param name="User">The login the settings name, or null when they name none.</param>
 /// <param name="Schemas">The schemas AbcDw keeps in the database, each with the tables of its own it keeps there.</param>
+/// <param name="Roles">
+/// The roles AbcDw keeps in the database, the least first, each with what it may do. Empty
+/// on an engine where SQL is not run as a role.
+/// </param>
 public sealed record DatabaseDto(
-    string Engine, string Name, string? Server, string? Database, string? User, IReadOnlyList<SchemaDto> Schemas)
+    string Engine,
+    string Name,
+    string? Server,
+    string? Database,
+    string? User,
+    IReadOnlyList<SchemaDto> Schemas,
+    IReadOnlyList<RoleDto> Roles)
 {
     public static DatabaseDto From(ISqlDbController sql) => new(
         sql.EngineName,
@@ -21,8 +31,14 @@ public sealed record DatabaseDto(
         sql.Connection.Server,
         sql.Connection.Database,
         sql.Connection.User,
-        AbcDwDatabase.OwnSchemas.Select(SchemaDto.From).ToArray());
+        AbcDwDatabase.OwnSchemas.Select(SchemaDto.From).ToArray(),
+        sql.Dialect.RunsAsRoles ? AbcDwRoles.All.Select(role => new RoleDto(role.Name, role.May)).ToArray() : []);
 }
+
+/// <summary>A role AbcDw keeps in the database, which nobody signs in as.</summary>
+/// <param name="Name">The role's name.</param>
+/// <param name="May">What the role may do, in a sentence.</param>
+public sealed record RoleDto(string Name, string May);
 
 /// <summary>A schema AbcDw keeps in the database.</summary>
 /// <param name="Name">The schema's name.</param>
@@ -58,7 +74,11 @@ public sealed record SchemaDto(string Name, AbcDwSchemaGroup Group, string Holds
 /// Whether that login is one the server holds to no rule: a superuser on PostgreSQL, a member
 /// of <c>sysadmin</c> on SQL Server. SQL that users write runs as the login, so it is to be false.
 /// </param>
-/// <remarks>Both lists are empty when the database did not answer, because nothing is known about it then.</remarks>
+/// <param name="MissingRoles">
+/// The names of the roles AbcDw keeps in the database that it lacks, or that it has given
+/// nothing here. Empty on an engine where SQL is not run as a role.
+/// </param>
+/// <remarks>The lists are empty when the database did not answer, because nothing is known about it then.</remarks>
 public sealed record DatabaseStateDto(
     bool Answers,
     string? Version,
@@ -66,7 +86,8 @@ public sealed record DatabaseStateDto(
     IReadOnlyList<string> MissingSchemas,
     IReadOnlyList<RelationNameDto> MissingTables,
     string? Login,
-    bool LoginIsSuperuser)
+    bool LoginIsSuperuser,
+    IReadOnlyList<string> MissingRoles)
 {
     public static DatabaseStateDto From(AbcDwDatabaseState state) => new(
         state.Answers,
@@ -75,7 +96,8 @@ public sealed record DatabaseStateDto(
         state.MissingSchemas.Select(schema => schema.Name).ToArray(),
         state.MissingTables.Select(table => RelationNameDto.From(table.Name)).ToArray(),
         state.Login?.Name,
-        state.Login?.IsSuperuser ?? false);
+        state.Login?.IsSuperuser ?? false,
+        state.MissingRoles);
 }
 
 /// <summary>

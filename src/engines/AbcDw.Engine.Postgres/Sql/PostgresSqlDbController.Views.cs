@@ -20,6 +20,12 @@ public sealed partial class PostgresSqlDbController
             await RunInTransactionAsync(
                 [$"DROP VIEW {name}", $"CREATE VIEW {name} AS {view.Definition}"], cancellationToken);
         }
+
+        if (view.Owner is { } owner)
+        {
+            // From here on the view reads its tables with the rights of the role, whoever reads the view.
+            await RunAsync($"ALTER VIEW {name} OWNER TO {Quote(owner)}", cancellationToken);
+        }
     }
 
     /// <summary>
@@ -71,12 +77,12 @@ public sealed partial class PostgresSqlDbController
     {
         var definitions = await ReadAsync(
             """
-            SELECT pg_get_viewdef(c.oid, true)
+            SELECT pg_get_viewdef(c.oid, true), pg_get_userbyid(c.relowner)::text
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = @schema AND c.relname = @name AND c.relkind = 'v'
             """,
-            reader => reader.GetString(0),
+            reader => (Definition: reader.GetString(0), Owner: reader.GetString(1)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name));
@@ -89,8 +95,9 @@ public sealed partial class PostgresSqlDbController
         return new SqlView
         {
             Name = name,
-            Definition = definitions[0],
+            Definition = definitions[0].Definition,
             Columns = await GetColumnsAsync(name, ViewKinds, cancellationToken),
+            Owner = definitions[0].Owner,
         };
     }
 

@@ -99,6 +99,15 @@ public interface ISqlDialect
     /// <param name="schema">The schema's name, as the database has it.</param>
     bool IsSystemSchema(string schema);
 
+    /// <summary>
+    /// Whether the engine has roles that nobody signs in as, and can run a statement as one
+    /// in a way that nothing in the statement can undo: what <see cref="CreateRoleCommand"/>,
+    /// <see cref="SqlView.Owner"/>, <see cref="SqlProcedure.RunsAs"/>, and
+    /// <see cref="GetRowsQuery.RunAs"/> are for. On an engine that cannot, those are left out,
+    /// and every statement runs as the login the controller connects with.
+    /// </summary>
+    bool RunsAsRoles { get; }
+
     string CurrentTimestamp { get; }
 
     /// <summary>

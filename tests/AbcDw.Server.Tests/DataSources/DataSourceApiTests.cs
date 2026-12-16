@@ -392,11 +392,12 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
                 "Insert 1 row into table data_source_registry.dataset",
                 "Insert 2 rows into table data_source_registry.dataset_column",
                 $"Create schema source_{source} if it does not exist",
+                $"Let role abcdw_consumer read what schema source_{source} holds",
                 $"Create or replace view source_{source}.orders",
             ],
             Texts(preview["steps"], "description"));
         Assert.Contains(
-            preview["steps"]![3]!["statements"]!.AsArray(),
+            preview["steps"]![4]!["statements"]!.AsArray(),
             sql => sql!.GetValue<string>().Contains($"""SELECT "order_id", "amount" FROM "{schema}"."orders" """.Trim()));
         await AssertProblemAsync(await Client.GetAsync($"/api/data-sources/{source}/datasets/orders"), HttpStatusCode.NotFound);
         Assert.False(await Api.Sql.QueryAsync(new SchemaExistsQuery($"source_{source}")));

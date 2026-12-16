@@ -28,6 +28,8 @@ public sealed class DataTransformationInternalDefinitionTests
 
         public bool IsSystemSchema(string schema) => false;
 
+        public bool RunsAsRoles => false;
+
         public string CurrentTimestamp => "NOW";
 
         public string ContextUser => "USER";

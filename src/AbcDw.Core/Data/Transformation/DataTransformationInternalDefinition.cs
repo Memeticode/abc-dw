@@ -62,7 +62,15 @@ public sealed class DataTransformationInternalDefinition
             KeyColumns = asGiven.KeyColumns,
         };
 
-        InputView = new SqlView { Name = InputViewOf(id), Definition = transformation.InputSql.Trim() };
+        // The input was written by a user. Its view belongs to the engineer's role, so it reads
+        // what that role may read, and the table is loaded from it as that role, so whatever
+        // the input calls has the rights of that role and no others.
+        InputView = new SqlView
+        {
+            Name = InputViewOf(id),
+            Definition = transformation.InputSql.Trim(),
+            Owner = AbcDwRoles.Engineer,
+        };
         CreateProcedure = new SqlProcedure
         {
             Name = CreateProcedureOf(id),
@@ -72,6 +80,7 @@ public sealed class DataTransformationInternalDefinition
         {
             Name = LoadProcedureOf(id),
             Definition = dialect.LoadSql(InputView.Name, OutputTable),
+            RunsAs = AbcDwRoles.Engineer,
         };
         DeleteProcedure = new SqlProcedure
         {

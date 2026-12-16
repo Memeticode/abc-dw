@@ -1,0 +1,335 @@
+using AbcDw.Engine.ContractTests;
+using Xunit;
+
+namespace AbcDw.Engine.Postgres.Tests;
+
+/// <summary>
+/// The roles AbcDw keeps in its database, and that SQL a user wrote runs as the engineer's:
+/// whatever it calls, it reads what that role may read, which is neither the password
+/// PostgreSQL keeps for a link nor a table of AbcDw's own.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The "other server" is the container's own server, reached at its address in the
+/// container's network, where a connection is asked for a password. That password is what
+/// the SQL here tries to read back, by a function of PostgreSQL's that runs SQL of its own.
+/// </para>
+/// <para>
+/// The tests have a database of their own, since they refresh, and one refresh runs at a time.
+/// </para>
+/// </remarks>
+public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
+{
+    private (string Name, string Password) _reader;
+    private DataSource _source = null!;
+    private ISqlDbController? _database;
+
+    private ISqlDbController Controller =>
+        _database ?? throw new InvalidOperationException("The test has not been initialized.");
+
+    private DataTransformationController Transformations => new(Controller);
+
+    private DataRefreshController Refreshes => new(Controller);
+
+    private DataValidationController Validations => new(Controller);
+
+    /// <summary>SQL that reads the password of every link this login has, as one column of text.</summary>
+    private const string LinkPasswords =
+        "query_to_xml($q$SELECT umoptions::text AS o FROM pg_user_mappings$q$, true, false, $e$$e$)::text";
+
+    /// <summary>SQL that reads the hashes of the users' passwords, which no transformation may name.</summary>
+    private const string PasswordHashes =
+        "query_to_xml($q$SELECT password_hash FROM access_registry.user_password$q$, true, false, $e$$e$)::text";
+
+    public async ValueTask InitializeAsync()
+    {
+        _database = await postgres.GetOwnDatabaseAsync(nameof(PostgresRoleTests));
+        _reader = await postgres.CreateLoginAsync();
+        var remote = await postgres.CreateDatabaseWithItemsAsync(_reader.Name);
+        await Controller.ExecuteAsync(new EnableLinkKindCommand(SqlLinkKind.Postgres));
+        var connection = new DataConnection
+        {
+            Id = SqlEngineFixture.Unique("pg"),
+            Server = postgres.ServerAddress,
+            Port = PostgresFixture.ServerPort,
+            Database = postgres.DatabaseName,
+            Login = _reader.Name,
+        };
+        await new DataConnectionController(Controller).CreateAsync(connection, new SqlSecret(_reader.Password));
+        _source = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = connection.Id, Database = remote };
+        var sources = new DataSourceController(Controller);
+        await sources.CreateAsync(_source);
+        await sources.RegisterAsync(_source.Id, "items", new SqlObjectName("public", "items"), [new("id"), new("label")]);
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    /// <summary>Asks the database something directly, as the superuser of the container, in the tests' own database.</summary>
+    private Task<string?> AskAsync(string sql) => postgres.ScalarAsync(sql, Controller.Connection.Database);
+
+    private Task ExecuteAsync(string sql) => postgres.ExecuteAsync(sql, Controller.Connection.Database);
+
+    /// <summary>A transformation over the dataset of the other server, with a third column of text that its SQL says.</summary>
+    private DataTransformation Items(string third = "label") => new()
+    {
+        Id = SqlEngineFixture.Unique("items"),
+        InputSql = $"SELECT id, label, {third} AS note FROM {_source.Schema}.items",
+        Columns =
+        [
+            new SqlColumn { Name = new("id"), DataKind = SqlDataKind.Int32 },
+            new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String },
+            new SqlColumn { Name = new("note"), DataKind = SqlDataKind.String },
+        ],
+        IdColumns = [new("id")],
+    };
+
+    private async Task<string?[]> NotesAsync(string id)
+    {
+        var rows = await Controller.QueryAsync(
+            new GetRowsQuery(DataTransformationInternalDefinition.OutputTableOf(id), 100) { Sorts = [new SqlSort(new("id"))] });
+        return rows.Rows.Select(row => (string?)row[2]).ToArray();
+    }
+
+    // The roles, and what each is given
+
+    [Fact]
+    public async Task SettingADatabaseUpMakesTheThreeRolesEachWithTheOneBeforeItAndNobodySignsInAsOne()
+    {
+        var state = await new AbcDwDatabase(Controller).GetStateAsync();
+        Assert.Empty(state.MissingRoles);
+        Assert.True(state.IsSetUp);
+        Assert.Empty((await new AbcDwDatabase(Controller).PlanSetUpAsync()).Commands);
+        Assert.Equal(["abcdw_consumer", "abcdw_engineer", "abcdw_administrator"], AbcDwRoles.All.Select(role => role.Name));
+
+        Assert.Equal(
+            "abcdw_administrator,abcdw_consumer,abcdw_engineer",
+            await AskAsync("SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles WHERE rolname LIKE 'abcdw\\_%' AND NOT rolcanlogin AND NOT rolsuper"));
+        Assert.Equal("true", await AskAsync("SELECT pg_has_role('abcdw_engineer', 'abcdw_consumer', 'MEMBER')::text"));
+        Assert.Equal("true", await AskAsync("SELECT pg_has_role('abcdw_administrator', 'abcdw_engineer', 'MEMBER')::text"));
+        Assert.Equal("false", await AskAsync("SELECT pg_has_role('abcdw_consumer', 'abcdw_engineer', 'MEMBER')::text"));
+        Assert.Equal("false", await AskAsync("SELECT pg_has_role('abcdw_engineer', 'abcdw_administrator', 'MEMBER')::text"));
+
+        // A database that has nothing yet is told all of it, in words, before any of it is done.
+        var empty = await postgres.CreateEmptyDatabaseAsync();
+        await using var disposal = empty as IAsyncDisposable;
+        var steps = (await new AbcDwDatabase(empty).PlanSetUpAsync()).Commands.Select(SqlCommandDescriptions.Describe).ToArray();
+        Assert.Equal(
+            [
+                "Create role abcdw_consumer if it does not exist",
+                "Create role abcdw_engineer if it does not exist",
+                "Create role abcdw_administrator if it does not exist",
+                "Give role abcdw_consumer to role abcdw_engineer",
+                "Give role abcdw_engineer to role abcdw_administrator",
+                "Give role abcdw_administrator to the login AbcDw connects with",
+                "Let role abcdw_consumer read what schema transform holds",
+                "Let role abcdw_consumer read what schema warehouse holds",
+                "Let role abcdw_consumer read what schema reference holds",
+                "Let role abcdw_consumer read what schema validation holds",
+                "Let role abcdw_engineer change the rows of the tables in schema warehouse",
+                "Let role abcdw_engineer own objects in schema transform",
+                "Let role abcdw_engineer own objects in schema validation",
+                "Create or replace routine transform.up_run_as_engineer, through which SQL is run as role abcdw_engineer",
+            ],
+            steps.SkipWhile(step => !step.StartsWith("Create role", StringComparison.Ordinal)));
+        Assert.Equal(AbcDwRoles.All.Select(role => role.Name), (await new AbcDwDatabase(empty).GetStateAsync()).MissingRoles);
+    }
+
+    [Fact]
+    public async Task AConsumerReadsTheDataSourcesAndTheWarehouseAndAnEngineerAlsoLoadsItAndNeitherReachesWhatIsAbcDwsOwn()
+    {
+        var items = Items();
+        await Transformations.RegisterAsync(items);
+        var table = $"warehouse.{items.Id}";
+        var view = $"transform.v_input_{items.Id}";
+        var dataset = $"{_source.Schema}.items";
+        async Task<bool> MayAsync(string role, string check) => await AskAsync($"SELECT {check.Replace("@", $"'{role}'")}::text") == "true";
+
+        foreach (var role in new[] { "abcdw_consumer", "abcdw_engineer" })
+        {
+            // The data, where it comes from and what was made of it.
+            Assert.True(await MayAsync(role, $"has_table_privilege(@, '{dataset}', 'SELECT')"), $"{role} reads a dataset");
+            Assert.True(await MayAsync(role, $"has_table_privilege(@, '{table}', 'SELECT')"), $"{role} reads a transformation's table");
+            Assert.True(await MayAsync(role, $"has_table_privilege(@, '{view}', 'SELECT')"), $"{role} reads an input view");
+            Assert.True(await MayAsync(role, "has_schema_privilege(@, 'reference', 'USAGE')"), $"{role} reads references");
+
+            // Nothing that describes the data or the deployment, and not the linked tables behind a source's views.
+            foreach (var schema in new[]
+            {
+                "data_source_registry", "transformation_registry", "validation_registry", "reference_registry",
+                "deployment_registry", "access_registry", _source.LinkedSchema,
+            })
+            {
+                Assert.False(await MayAsync(role, $"has_schema_privilege(@, '{schema}', 'USAGE')"), $"{role} is let into {schema}");
+            }
+
+            Assert.False(await MayAsync(role, "has_table_privilege(@, 'access_registry.user_password', 'SELECT')"));
+            Assert.False(await MayAsync(role, "has_table_privilege(@, 'deployment_registry.secret', 'SELECT')"));
+        }
+
+        // Only an engineer changes the rows of the warehouse, and loads a table.
+        Assert.False(await MayAsync("abcdw_consumer", $"has_table_privilege(@, '{table}', 'INSERT, UPDATE, DELETE')"));
+        Assert.True(await MayAsync("abcdw_engineer", $"has_table_privilege(@, '{table}', 'INSERT')"));
+        Assert.True(await MayAsync("abcdw_engineer", $"has_table_privilege(@, '{table}', 'DELETE')"));
+        Assert.False(await MayAsync("abcdw_consumer", $"has_function_privilege(@, 'transform.up_load_{items.Id}()', 'EXECUTE')"));
+        Assert.True(await MayAsync("abcdw_engineer", $"has_function_privilege(@, 'transform.up_load_{items.Id}()', 'EXECUTE')"));
+
+        // The routine SQL is run through is the engineer's, and no consumer's and nobody else's.
+        const string routine = "'transform.up_run_as_engineer(text, text[])'";
+        Assert.Equal("abcdw_engineer", await AskAsync($"SELECT pg_get_userbyid(proowner)::text FROM pg_proc WHERE oid = {routine}::regprocedure"));
+        Assert.False(await MayAsync("abcdw_consumer", $"has_function_privilege(@, {routine}, 'EXECUTE')"));
+        Assert.False(await MayAsync("public", $"has_function_privilege(@, {routine}, 'EXECUTE')"));
+        Assert.True(await MayAsync("abcdw_engineer", $"has_function_privilege(@, {routine}, 'EXECUTE')"));
+
+        // What holds the user's SQL is the engineer's, and the table is loaded as the engineer.
+        Assert.Equal("abcdw_engineer", await AskAsync($"SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = '{view}'::regclass"));
+        Assert.Equal(
+            "abcdw_engineer true",
+            await AskAsync($"SELECT pg_get_userbyid(proowner) || ' ' || prosecdef FROM pg_proc WHERE oid = 'transform.up_load_{items.Id}()'::regprocedure"));
+        Assert.Empty(await Transformations.GetProblemsAsync(items.Id));
+    }
+
+    // SQL that a user wrote
+
+    [Fact]
+    public async Task APreviewReturnsItsRowsAsTheyAreAndReadsNeitherALinksPasswordNorATableOfAbcDwsOwn()
+    {
+        // What is asked of the SQL holds: the password is there for the login AbcDw connects with to read.
+        Assert.Contains(_reader.Password, await AskAsync($"SELECT {LinkPasswords}") ?? "");
+
+        var plain = await Transformations.PreviewRowsAsync($"SELECT id, label, id * 1.5 AS half FROM {_source.Schema}.items ORDER BY id", 10);
+        Assert.Equal(2L, plain.TotalRowCount);
+        Assert.Equal(new object?[][] { [1, "one", 1.5m], [2, "two", 3.0m] }, plain.Rows.Select(row => row.ToArray()));
+
+        // Run as the engineer's role, a function that runs SQL of its own has that role's rights and no others.
+        var asked = await Transformations.PreviewRowsAsync($"SELECT id, {LinkPasswords} AS note FROM {_source.Schema}.items", 10);
+        Assert.Equal(2L, asked.TotalRowCount);
+        Assert.All(asked.Rows, row => Assert.DoesNotContain(_reader.Password, (string)row[1]!));
+        Assert.All(asked.Rows, row => Assert.Contains("xsi:nil", (string)row[1]!));
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Transformations.PreviewRowsAsync($"SELECT id, {PasswordHashes} AS note FROM {_source.Schema}.items", 10));
+        Assert.Contains("permission denied for schema access_registry", refused.Message);
+
+        // Nor can the SQL make itself anyone else first.
+        var noOther = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Transformations.PreviewRowsAsync(
+                $"SELECT id, set_config('role', 'none', true) AS was, {LinkPasswords} AS note FROM {_source.Schema}.items", 10));
+        Assert.Contains("cannot set parameter \"role\" within security-definer function", noOther.Message);
+    }
+
+    [Fact]
+    public async Task ARefreshLoadsATableAsTheEngineerSoWhatItsInputCallsReadsNothingMoreThanAPreviewDoes()
+    {
+        var asking = Items(LinkPasswords);
+        await Transformations.RegisterAsync(asking);
+
+        var loaded = await Refreshes.RefreshAsync(asking.Id);
+
+        Assert.Equal(DataRefreshStatus.Succeeded, loaded.Status);
+        var notes = await NotesAsync(asking.Id);
+        Assert.Equal(2, notes.Length);
+        Assert.All(notes, note => Assert.DoesNotContain(_reader.Password, note!));
+        Assert.All(notes, note => Assert.Contains("xsi:nil", note!));
+
+        // What it may not read at all fails the load, with the reason, and leaves the table empty.
+        var naming = Items(PasswordHashes);
+        await Transformations.RegisterAsync(naming);
+
+        var failed = await Refreshes.RefreshAsync(naming.Id);
+
+        Assert.Equal(DataRefreshStatus.Failed, failed.Status);
+        Assert.Contains("permission denied for schema access_registry", failed.Executions[0].Reason);
+        Assert.Empty(await NotesAsync(naming.Id));
+    }
+
+    [Fact]
+    public async Task AValidationIsCheckedAndItsRowsReadAsTheEngineer()
+    {
+        var items = Items();
+        await Transformations.RegisterAsync(items);
+        await Refreshes.RefreshAsync(items.Id);
+        var subject = DataValidationSubject.Transformation(items.Id);
+
+        // Every row fails it, if the password can be read from where the validation runs.
+        var asking = await Validations.AddAsync(new DataValidation
+        {
+            Subject = subject,
+            Name = "Reads a password",
+            Sql = $"SELECT * FROM warehouse.{items.Id} WHERE {LinkPasswords} LIKE '%password=%'",
+        });
+        var plain = await Validations.AddAsync(new DataValidation
+        {
+            Subject = subject,
+            Name = "No second row",
+            Sql = $"SELECT * FROM warehouse.{items.Id} WHERE id = 2",
+        });
+
+        Assert.Equal((DataValidationOutcome.Passed, 0L), await OutcomeAsync(asking.Number));
+        Assert.Equal((DataValidationOutcome.Failed, 1L), await OutcomeAsync(plain.Number));
+        var failing = await Validations.GetRowsAsync(
+            subject, plain.Number, 10, filters: [new SqlFilter(new("label"), SqlFilterOperator.Contains, "TW")]);
+        Assert.Equal(new object?[][] { [2, "two", "two"] }, failing.Rows.Select(row => row.ToArray()));
+        Assert.Equal("abcdw_engineer", await AskAsync(
+            $"SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = 'validation.{DataValidationView.Of(plain).Name.Name}'::regclass"));
+
+        async Task<(DataValidationOutcome, long?)> OutcomeAsync(int number)
+        {
+            var check = await Validations.CheckAsync(subject, number);
+            return (check.Outcome, check.FailingRows);
+        }
+    }
+
+    // A database that had transformations before it had the roles
+
+    [Fact]
+    public async Task ADatabaseThatWasSetUpBeforeThereWereRolesIsToldSoAndHandsWhatItHasToTheEngineerWhenItIsSetUpAgain()
+    {
+        var asking = Items(LinkPasswords);
+        await Transformations.RegisterAsync(asking);
+        var view = $"transform.v_input_{asking.Id}";
+        var load = $"transform.up_load_{asking.Id}()";
+
+        // As it was before: what holds the user's SQL belongs to the login, the load runs as whoever calls it,
+        // and nothing was given to any role here.
+        await ExecuteAsync(
+            $"""
+            ALTER VIEW {view} OWNER TO CURRENT_USER;
+            ALTER PROCEDURE {load} SECURITY INVOKER;
+            ALTER PROCEDURE {load} RESET ALL;
+            ALTER PROCEDURE {load} OWNER TO CURRENT_USER;
+            DROP FUNCTION transform.up_run_as_engineer(text, text[]);
+            """);
+        try
+        {
+            var database = new AbcDwDatabase(Controller);
+            Assert.Equal(AbcDwRoles.All.Select(role => role.Name), (await database.GetStateAsync()).MissingRoles);
+            Assert.False((await database.GetStateAsync()).IsSetUp);
+
+            // Until it is set up again nothing a user wrote is run, by a preview or by a refresh.
+            var preview = await Assert.ThrowsAsync<DatabaseNotSetUpException>(
+                () => Transformations.PreviewRowsAsync($"SELECT id FROM {_source.Schema}.items", 10));
+            Assert.Contains("role 'abcdw_engineer'", preview.Message);
+            await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => Refreshes.RefreshAsync(asking.Id));
+
+            var steps = (await database.PlanSetUpAsync()).Commands.Select(SqlCommandDescriptions.Describe).ToArray();
+            Assert.Contains($"Let role abcdw_consumer read what schema {_source.Schema} holds", steps);
+            Assert.Contains($"Create or replace view {view}", steps);
+            Assert.Contains($"Create or replace procedure transform.up_load_{asking.Id}", steps);
+            await database.SetUpAsync();
+
+            Assert.True((await database.GetStateAsync()).IsSetUp);
+            Assert.Empty((await database.PlanSetUpAsync()).Commands);
+            Assert.Empty(await Transformations.GetProblemsAsync(asking.Id));
+            Assert.Equal("abcdw_engineer", await AskAsync($"SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = '{view}'::regclass"));
+
+            // And what it had registered is loaded as the engineer from then on.
+            Assert.Equal(DataRefreshStatus.Succeeded, (await Refreshes.RefreshAsync(asking.Id)).Status);
+            Assert.All(await NotesAsync(asking.Id), note => Assert.DoesNotContain(_reader.Password, note!));
+        }
+        finally
+        {
+            // The other tests of the class share the database.
+            await new AbcDwDatabase(Controller).SetUpAsync();
+        }
+    }
+}

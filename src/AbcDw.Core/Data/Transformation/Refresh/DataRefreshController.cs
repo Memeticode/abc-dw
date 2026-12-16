@@ -350,6 +350,9 @@ public sealed class DataRefreshController(ISqlDbController sql)
         await DataRefreshRegistry.RequireAsync(sql, context, cancellationToken);
         await DataValidationRegistry.RequireAsync(sql, context, cancellationToken);
 
+        // A table is loaded as the engineer's role, so nothing is refreshed in a database that lacks the role.
+        await AbcDwRoles.RequireAsync(sql, context, cancellationToken);
+
         // Held until the run has been recorded as ended, or until this host stops.
         var held = await sql.TryLockAsync(DataRefreshRegistry.Lock, cancellationToken)
             ?? throw await RefusalAsync(context, cancellationToken);

@@ -223,6 +223,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         }
 
         await RequireRegistryAsync(context, cancellationToken);
+        await AbcDwRoles.RequireAsync(sql, context, cancellationToken);
         var columns = await sql.QueryAsync(new GetQueryColumnsQuery(inputSql), context, cancellationToken);
         var (_, reads) = await DescribeAsViewAsync(inputSql, context, cancellationToken);
 
@@ -411,6 +412,11 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// returns the first rows it returns, with how many it returns in all. It is for a
     /// statement that has been looked at already and found to read only what it may.
     /// </summary>
+    /// <remarks>
+    /// The statement was written by a user, so the view belongs to the engineer's role and is
+    /// read as that role: what it reads, and whatever it calls, has the rights of that role
+    /// and no others, whatever the login AbcDw connects with may do.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">The database refused to run the statement.</exception>
     /// <exception cref="TimeoutException">The statement ran longer than <see cref="PreviewStatementTimeout"/>.</exception>
     internal async Task<SqlRowSet> ReadAsViewAsync(
@@ -421,8 +427,10 @@ public sealed class DataTransformationController(ISqlDbController sql)
         try
         {
             await batch.ExecuteAsync(
-                new CreateOrReplaceViewCommand(new SqlView { Name = scratch, Definition = inputSql.Trim() }), cancellationToken);
-            return await batch.QueryAsync(new GetRowsQuery(scratch, limit), cancellationToken);
+                new CreateOrReplaceViewCommand(
+                    new SqlView { Name = scratch, Definition = inputSql.Trim(), Owner = AbcDwRoles.Engineer }),
+                cancellationToken);
+            return await batch.QueryAsync(new GetRowsQuery(scratch, limit) { RunAs = AbcDwRoles.UserSql }, cancellationToken);
         }
         catch (DbException refused)
         {
@@ -432,6 +440,42 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
     /// <summary>How long the database is given to return the first rows of SQL that is being looked at.</summary>
     public static TimeSpan PreviewStatementTimeout { get; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The commands that give what holds SQL users wrote to the engineer's role, in a
+    /// database that had transformations before it had the role: the input view of every
+    /// transformation and the view of every validation, as the database has them, and the
+    /// procedure that loads each table, which is made again to run as the role.
+    /// </summary>
+    internal async Task<IReadOnlyList<ISqlCommand>> PlanRunAsEngineerAsync(CancellationToken cancellationToken)
+    {
+        var commands = new List<ISqlCommand>();
+        foreach (var listed in await ListAsync(cancellationToken: cancellationToken))
+        {
+            if (await GetAsync(listed.Id, cancellationToken: cancellationToken) is not { } transformation)
+            {
+                continue;
+            }
+
+            var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+            var views = (await ReadValidationsAsync(transformation.Id, null, cancellationToken))
+                .Select(validation => DataValidationView.Of(validation).Name)
+                .Prepend(objects.InputView.Name);
+            foreach (var name in views)
+            {
+                // A view that is missing is a problem of its own, which is said where the transformation is shown.
+                if (await sql.QueryAsync(new GetViewQuery(name), cancellationToken: cancellationToken) is { } view)
+                {
+                    commands.Add(new CreateOrReplaceViewCommand(
+                        new SqlView { Name = name, Definition = view.Definition, Owner = AbcDwRoles.Engineer }));
+                }
+            }
+
+            commands.Add(new CreateOrReplaceProcedureCommand(objects.LoadProcedure));
+        }
+
+        return commands;
+    }
 
     // Registering and removing
 
@@ -934,6 +978,12 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 {
                     problems.Add($"{what} is not the one AbcDw generates for what is registered.");
                 }
+                else if (sql.Dialect.RunsAsRoles && actual.RunsAs != procedure.RunsAs)
+                {
+                    problems.Add(procedure.RunsAs is { } role
+                        ? $"{what} does not run as role {role}, so what the input calls has the rights of whoever refreshes it."
+                        : $"{what} runs as role {actual.RunsAs}, and is to run as whoever calls it.");
+                }
             }
             catch (NotSupportedException changed)
             {
@@ -958,6 +1008,14 @@ public sealed class DataTransformationController(ISqlDbController sql)
         {
             problems.Add($"Its input view, {name}, is missing.");
             return;
+        }
+
+        // Whom the view belongs to says what it may read.
+        if (sql.Dialect.RunsAsRoles
+            && view.Owner is { } owner
+            && (await sql.QueryAsync(new GetViewQuery(view.Name), context, cancellationToken))?.Owner != owner)
+        {
+            problems.Add($"Its input view, {name}, does not belong to role {owner}, so it reads with the rights of another.");
         }
 
         // What the view returns now. Not every engine stops what a view reads from being

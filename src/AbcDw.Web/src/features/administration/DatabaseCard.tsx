@@ -24,14 +24,14 @@ const groups: { group: SchemaGroup; title: string; holds: string }[] = [
 /** How many there are of something, such as `1 schema` or `3 tables`. */
 const countOf = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
-/** What the database lacks, such as `6 schemas and 3 tables`, or nothing when it lacks nothing. */
+/** What the database lacks, such as `6 schemas, 3 tables and 3 roles`, or nothing when it lacks nothing. */
 function describeMissing(state: DatabaseState): string {
-  return [
+  const parts = [
     state.missingSchemas.length > 0 ? countOf(state.missingSchemas.length, 'schema', 'schemas') : '',
     state.missingTables.length > 0 ? countOf(state.missingTables.length, 'table', 'tables') : '',
-  ]
-    .filter((part) => part !== '')
-    .join(' and ')
+    state.missingRoles.length > 0 ? countOf(state.missingRoles.length, 'role', 'roles') : '',
+  ].filter((part) => part !== '')
+  return parts.length > 2 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts.join(' and ')
 }
 
 /**
@@ -104,11 +104,20 @@ export function DatabaseCard({ database }: { database: Database }) {
               database server.
             </strong>
           </p>
-          <p>
-            The SQL of a transformation or a validation runs as this login, with everything the login may do. As
-            a superuser that includes reading files on the database server and every database on it. Give AbcDw a
-            login of its own that is no superuser, and set the host's connection to it.
-          </p>
+          {database.roles.length > 0 ? (
+            <p>
+              The SQL of a transformation or a validation runs as the role{' '}
+              <span className="mono">abcdw_engineer</span>, not as this login. Everything else AbcDw does it does
+              as this login, which as a superuser is held to no rule of the database server. Give AbcDw a login of
+              its own that is no superuser, and set the host's connection to it.
+            </p>
+          ) : (
+            <p>
+              The SQL of a transformation or a validation runs as this login, with everything the login may do. As
+              a superuser that includes reading files on the database server and every database on it. Give AbcDw
+              a login of its own that is no superuser, and set the host's connection to it.
+            </p>
+          )}
         </div>
       )}
 
@@ -138,6 +147,33 @@ export function DatabaseCard({ database }: { database: Database }) {
         ))}
       </div>
 
+      {database.roles.length > 0 && (
+        <section className="schema-groups" aria-label="Roles">
+          <h4>Roles</h4>
+          <p className="muted">
+            What a consumer, an engineer, and an administrator may do in the database. Nobody signs in as one: a
+            role is given to a login. The SQL that users write runs as the engineer's, whatever the login AbcDw
+            connects with may do, and the login of a person or a tool that queries the warehouse is given the
+            consumer's.
+          </p>
+          <ul className="schemas">
+            {database.roles.map((role) => (
+              <li key={role.name}>
+                <span className="mono">{role.name}</span>
+                <span className="muted">{role.may}</span>
+                {!answer ? (
+                  <span className="badge">{state.isPending ? 'Checking…' : 'Unknown'}</span>
+                ) : answer.missingRoles.includes(role.name) ? (
+                  <span className="badge warn">Missing</span>
+                ) : (
+                  <span className="badge ok">Exists</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {missing !== '' && (
         <div className="set-up">
           <p>
@@ -166,7 +202,8 @@ export function DatabaseCard({ database }: { database: Database }) {
         >
           <p>
             Each schema that is missing is created empty, and each table of AbcDw's own that is missing is
-            created empty in its schema. What the database already has is left as it is.
+            created empty in its schema. Each role that is missing is made and given what it is to have, and what
+            holds SQL that users wrote is made the engineer's. What the database already has is left as it is.
           </p>
         </ConfirmChangeDialog>
       )}

@@ -13,7 +13,7 @@ public sealed partial class PostgresSqlDbController
     private string ParameterList(IReadOnlyList<SqlRoutineParameter> parameters) =>
         string.Join(", ", parameters.Select(parameter => $"{Quote(parameter.Name)} {TypeName(parameter.DataKind)}"));
 
-    protected override Task CreateOrReplaceProcedureAsync(SqlProcedure procedure, CancellationToken cancellationToken)
+    protected override async Task CreateOrReplaceProcedureAsync(SqlProcedure procedure, CancellationToken cancellationToken)
     {
         var statements = procedure.Definition.Trim();
         if (statements.Length > 0 && !statements.EndsWith(';'))
@@ -23,10 +23,27 @@ public sealed partial class PostgresSqlDbController
 
         var wrapped = $"{ProcedureBodyPrefix}{statements}{ProcedureBodySuffix}";
         var tag = DollarTag(wrapped);
-        return RunAsync(
-            $"CREATE OR REPLACE PROCEDURE {Quote(procedure.Name)}({ParameterList(procedure.Parameters)}) " +
-            $"LANGUAGE plpgsql AS {tag}{wrapped}{tag}",
-            cancellationToken);
+        var create =
+            $"CREATE OR REPLACE PROCEDURE {Quote(procedure.Name)}({ParameterList(procedure.Parameters)}) LANGUAGE plpgsql";
+        if (procedure.RunsAs is not { } role)
+        {
+            // Replacing a procedure gives it what is said here and nothing of what it had, so
+            // one that ran as a role and no longer is to runs as its caller again.
+            await RunAsync($"{create} AS {tag}{wrapped}{tag}", cancellationToken);
+            return;
+        }
+
+        var signature =
+            $"{Quote(procedure.Name)}({string.Join(", ", procedure.Parameters.Select(parameter => TypeName(parameter.DataKind)))})";
+        await RunInTransactionAsync(
+        [
+            $"{create} {RunsAsOwner} AS {tag}{wrapped}{tag}",
+            $"ALTER PROCEDURE {signature} OWNER TO {Quote(role)}",
+
+            // Calling it is doing what the role may do, so it is for those who have the role.
+            $"REVOKE ALL ON PROCEDURE {signature} FROM PUBLIC",
+        ],
+        cancellationToken);
     }
 
     protected override async Task CreateOrReplaceFunctionCoreAsync(SqlFunction function, CancellationToken cancellationToken)
@@ -108,7 +125,13 @@ public sealed partial class PostgresSqlDbController
             body = body[ProcedureBodyPrefix.Length..^ProcedureBodySuffix.Length];
         }
 
-        return new SqlProcedure { Name = name, Parameters = routine.Parameters, Definition = body };
+        return new SqlProcedure
+        {
+            Name = name,
+            Parameters = routine.Parameters,
+            Definition = body,
+            RunsAs = routine.RunsAsOwner ? routine.Owner : null,
+        };
     }
 
     protected override async Task<SqlFunction?> GetFunctionAsync(SqlObjectName name, CancellationToken cancellationToken)
@@ -136,7 +159,14 @@ public sealed partial class PostgresSqlDbController
         string Source,
         string ReturnType,
         List<SqlRoutineParameter> Parameters,
-        List<SqlColumn> ReturnColumns);
+        List<SqlColumn> ReturnColumns)
+    {
+        /// <summary>Whether the routine runs with the rights of whom it belongs to, whoever calls it.</summary>
+        public bool RunsAsOwner { get; init; }
+
+        /// <summary>The role or the login the routine belongs to.</summary>
+        public string Owner { get; init; } = "";
+    }
 
     private async Task<Routine?> GetRoutineAsync(
         SqlObjectName name, string routineKind, CancellationToken cancellationToken)
@@ -153,7 +183,9 @@ public sealed partial class PostgresSqlDbController
                        FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]))
                             WITH ORDINALITY AS a (type_oid, position)
                        JOIN pg_type t ON t.oid = a.type_oid
-                       ORDER BY a.position)
+                       ORDER BY a.position),
+                   p.prosecdef,
+                   pg_get_userbyid(p.proowner)::text
             FROM pg_proc p
             JOIN pg_namespace n ON n.oid = p.pronamespace
             JOIN pg_type rt ON rt.oid = p.prorettype
@@ -191,7 +223,11 @@ public sealed partial class PostgresSqlDbController
                     }
                 }
 
-                return new Routine(reader.GetString(0), reader.GetString(1), parameters, returnColumns);
+                return new Routine(reader.GetString(0), reader.GetString(1), parameters, returnColumns)
+                {
+                    RunsAsOwner = reader.GetBoolean(5),
+                    Owner = reader.GetString(6),
+                };
             },
             cancellationToken,
             ("schema", name.Schema),

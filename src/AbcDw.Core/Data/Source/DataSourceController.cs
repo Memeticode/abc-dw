@@ -564,6 +564,14 @@ public sealed class DataSourceController(ISqlDbController sql)
             }
         }
 
+        // A consumer reads the views of a data source, and so does SQL that users write, as
+        // the engineer's role. Neither is given the schema that holds a source's linked tables:
+        // those are read through the views.
+        ISqlCommand[] readable = sql.Dialect.RunsAsRoles
+            ? [new GrantSchemaCommand(source.Schema, AbcDwRoles.Consumer, SqlSchemaAccess.Read)]
+            : [];
+        await AbcDwRoles.RequireAsync(sql, context, cancellationToken);
+
         if (source.ConnectionId is null)
         {
             return new BatchCommand(
@@ -571,6 +579,7 @@ public sealed class DataSourceController(ISqlDbController sql)
                 .. DataSourceRegistry.Insert(dataset, context),
                 .. described,
                 new CreateSchemaCommand(source.Schema),
+                .. readable,
                 new CreateOrReplaceViewCommand(
                     new SqlView { Name = dataset.Relation, Definition = ViewDefinition(dataset, backingRelation) }),
             ]);
@@ -589,6 +598,7 @@ public sealed class DataSourceController(ISqlDbController sql)
             .. DataSourceRegistry.Insert(dataset, context),
             .. described,
             new CreateSchemaCommand(source.Schema),
+            .. readable,
             new CreateSchemaCommand(source.LinkedSchema),
             new CreateLinkedTableCommand(
                 linkedTable,

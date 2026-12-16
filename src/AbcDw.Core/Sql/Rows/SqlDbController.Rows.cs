@@ -29,6 +29,9 @@ public abstract partial class SqlDbController
         /// calling it.
         /// </summary>
         public bool IsFunction { get; init; }
+
+        /// <summary>The role the rows are read as, or null to read them as the login the controller connects with.</summary>
+        public SqlRunAs? RunAs { get; init; }
     }
 
     /// <summary>
@@ -110,7 +113,10 @@ public abstract partial class SqlDbController
         }
 
         return await ReadRowsAsync(
-            new SqlRowsRead(query.Source, columns, where, orderings, values, query.Limit, query.Offset),
+            new SqlRowsRead(query.Source, columns, where, orderings, values, query.Limit, query.Offset)
+            {
+                RunAs = query.RunAs,
+            },
             cancellationToken);
     }
 

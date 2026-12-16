@@ -163,4 +163,40 @@ public sealed class ConnectionSecretApiTests(ApiFixture api) : ApiTests(api), IA
             Assert.DoesNotContain("SCRAM-SHA-256", body);
         }
     }
+
+    // SQL that names nothing it may not read can still call a function that runs SQL of its
+    // own. It is run as the engineer's role, so what such a function reads is what that role
+    // may read: neither the password the database keeps for a link, nor a table of AbcDw's own.
+    [Theory]
+    [InlineData("SELECT query_to_xml($q$SELECT umoptions::text AS o FROM pg_user_mappings$q$, true, false, $e$$e$)::text AS leaked", false)]
+    [InlineData("SELECT query_to_xml($q$SELECT option_value AS o FROM information_schema.user_mapping_options$q$, true, false, $e$$e$)::text AS leaked", false)]
+    [InlineData("SELECT query_to_xml($q$SELECT password_hash FROM access_registry.user_password$q$, true, false, $e$$e$)::text AS leaked", true)]
+    [InlineData("SELECT query_to_xml($q$SELECT login FROM data_source_registry.connection$q$, true, false, $e$$e$)::text AS leaked", true)]
+    [InlineData("SELECT query_to_xml($q$SELECT sealed_value FROM deployment_registry.secret$q$, true, false, $e$$e$)::text AS leaked", true)]
+    [InlineData("SELECT set_config('role', 'none', true) AS was, query_to_xml($q$SELECT umoptions::text AS o FROM pg_user_mappings$q$, true, false, $e$$e$)::text AS leaked", true)]
+    [InlineData("SELECT table_to_xml('access_registry.user_password'::regclass, true, false, '')::text AS leaked", true)]
+    [InlineData("SELECT pg_read_file('/etc/passwd') AS leaked", true)]
+    public async Task SqlThatCallsAFunctionWhichRunsSqlOfItsOwnReadsNothingTheEngineersRoleMayNot(string sql, bool isRefused)
+    {
+        // The login the API connects with can read all of it, which is what the SQL is after.
+        Assert.Contains(_password, await Api.ScalarAsync(
+            "SELECT query_to_xml($q$SELECT umoptions::text AS o FROM pg_user_mappings$q$, true, false, $e$$e$)::text") ?? "");
+
+        var response = await Client.PostAsJsonAsync("/api/transformations/inspect/rows", new { sql });
+
+        var body = await AssertKeepsTheSecretAsync(response);
+        Assert.DoesNotContain(_login, body);
+        Assert.DoesNotContain("pbkdf2", body);
+        if (isRefused)
+        {
+            // By the database, as the role, or by AbcDw before that, for what the SQL names outright.
+            Assert.True(response.StatusCode == HttpStatusCode.Conflict, body);
+            Assert.Matches("permission denied|cannot set parameter|which is not a registered dataset", body);
+        }
+        else
+        {
+            // What it may ask of the catalog it is answered, without what only the login is told.
+            Assert.True(response.StatusCode == HttpStatusCode.OK, body);
+        }
+    }
 }

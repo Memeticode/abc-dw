@@ -57,4 +57,16 @@ public sealed record GetRowsQuery : ISqlQuery<SqlRowSet>
     /// with a sort that is unique per row, or the same row can appear on two pages.
     /// </summary>
     public IReadOnlyList<SqlSort> Sorts { get; init; } = [];
+
+    /// <summary>
+    /// The role the rows are read as, with no rights but the role's, or null to read them as
+    /// the login the controller connects with.
+    /// </summary>
+    /// <remarks>
+    /// A view runs what its SQL calls with the rights of whoever reads the view, whoever
+    /// owns it. So a view that holds SQL someone wrote, who is held to a role, is read as
+    /// that role and never as a login that may do more. An engine whose
+    /// <see cref="ISqlDialect.RunsAsRoles"/> is false reads the rows as the login.
+    /// </remarks>
+    public SqlRunAs? RunAs { get; init; }
 }

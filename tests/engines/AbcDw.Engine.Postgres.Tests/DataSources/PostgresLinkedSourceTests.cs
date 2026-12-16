@@ -389,6 +389,9 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
                 "Insert 1 row into table data_source_registry.dataset",
                 "Insert 2 rows into table data_source_registry.dataset_column",
                 $"Create schema source_{source.Id} if it does not exist",
+
+                // A consumer reads the views of the source, and not the linked tables behind them.
+                $"Let role abcdw_consumer read what schema source_{source.Id} holds",
                 $"Create schema remote_{source.Id} if it does not exist",
 
                 // The linked table has the columns the dataset has, in its order.

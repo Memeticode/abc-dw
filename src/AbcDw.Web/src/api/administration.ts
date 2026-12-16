@@ -28,6 +28,14 @@ export interface Database {
   /** The login the settings name, or null when they name none. A password is never part of this. */
   user: string | null
   schemas: Schema[]
+  /** The roles AbcDw keeps in the database, the least first. Empty on an engine where SQL is not run as a role. */
+  roles: DatabaseRole[]
+}
+
+/** A role AbcDw keeps in the database, which nobody signs in as, and what it may do. */
+export interface DatabaseRole {
+  name: string
+  may: string
 }
 
 /** What the database looks like at the moment it was asked. */
@@ -48,6 +56,8 @@ export interface DatabaseState {
    * runs as the login, so it is to be false.
    */
   loginIsSuperuser: boolean
+  /** The names of the roles the database lacks, or has given nothing here. */
+  missingRoles: string[]
 }
 
 /** The colours a deployment can be marked with, in the order they are offered. */

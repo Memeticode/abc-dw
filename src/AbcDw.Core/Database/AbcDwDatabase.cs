@@ -110,6 +110,7 @@ public sealed class AbcDwDatabase
                 await GetMissingTablesAsync(cancellationToken))
             {
                 Login = await _sql.QueryAsync(new GetLoginQuery(), cancellationToken: cancellationToken),
+                MissingRoles = await GetMissingRolesAsync(cancellationToken),
             };
         }
         catch (Exception error) when (error is not OperationCanceledException)
@@ -120,7 +121,8 @@ public sealed class AbcDwDatabase
 
     /// <summary>
     /// Works out the commands that create what the database lacks: the schemas first, then
-    /// the tables. The batch is empty when it lacks nothing.
+    /// the tables, then the roles of <see cref="AbcDwRoles"/> with what each is given. The
+    /// batch is empty when it lacks nothing.
     /// </summary>
     public async Task<BatchCommand> PlanSetUpAsync(CancellationToken cancellationToken = default)
     {
@@ -130,7 +132,59 @@ public sealed class AbcDwDatabase
         [
             .. schemas.Select(schema => new CreateSchemaCommand(schema.Name)),
             .. tables.Select(table => new CreateTableCommand(table)),
+            .. await PlanRolesAsync(tables, cancellationToken),
         ]);
+    }
+
+    /// <summary>
+    /// The commands that make the roles the database lacks, and give all three what they are
+    /// to have: none when it lacks no role. A database that was set up before there were
+    /// roles has sources and transformations already, so what those need of the roles is
+    /// part of it.
+    /// </summary>
+    private async Task<IReadOnlyList<ISqlCommand>> PlanRolesAsync(
+        IReadOnlyList<SqlTable> missingTables, CancellationToken cancellationToken)
+    {
+        var missing = await GetMissingRolesAsync(cancellationToken);
+        if (missing.Count == 0)
+        {
+            return [];
+        }
+
+        var warehouse = Schemas.Where(schema => schema.Group == AbcDwSchemaGroup.Warehouse).Select(schema => schema.Name);
+
+        // What was registered before, in a database that has the tables that say so.
+        var wasSetUp = missingTables.Count == 0;
+        var sources = new List<string>();
+        if (wasSetUp)
+        {
+            // A source has a schema once it has a dataset.
+            foreach (var source in await new DataSourceController(_sql).ListAsync(cancellationToken: cancellationToken))
+            {
+                if (await _sql.QueryAsync(new SchemaExistsQuery(source.Schema), cancellationToken: cancellationToken))
+                {
+                    sources.Add(source.Schema);
+                }
+            }
+        }
+
+        return
+        [
+            .. missing.Select(role => new CreateRoleCommand(role)),
+            new GrantRoleCommand(AbcDwRoles.Consumer, AbcDwRoles.Engineer),
+            new GrantRoleCommand(AbcDwRoles.Engineer, AbcDwRoles.Administrator),
+            new GrantRoleCommand(AbcDwRoles.Administrator, null),
+
+            // A consumer reads the data sources and the warehouse, and an engineer loads the warehouse's tables.
+            .. warehouse.Concat(sources).Select(schema => new GrantSchemaCommand(schema, AbcDwRoles.Consumer, SqlSchemaAccess.Read)),
+            new GrantSchemaCommand(DataTransformationInternalDefinition.OutputSchema, AbcDwRoles.Engineer, SqlSchemaAccess.Load),
+
+            // The views that hold SQL users wrote, and what loads a table from one, belong to the engineer.
+            new GrantSchemaCommand(DataTransformationInternalDefinition.InputSchema, AbcDwRoles.Engineer, SqlSchemaAccess.Own),
+            new GrantSchemaCommand(DataValidationView.Schema, AbcDwRoles.Engineer, SqlSchemaAccess.Own),
+            new CreateRunAsRoutineCommand(AbcDwRoles.UserSql),
+            .. wasSetUp ? await new DataTransformationController(_sql).PlanRunAsEngineerAsync(cancellationToken) : [],
+        ];
     }
 
     /// <summary>
@@ -166,6 +220,37 @@ public sealed class AbcDwDatabase
                 throw new DatabaseNotSetUpException($"table '{table.Schema}.{table.Name}'");
             }
         }
+    }
+
+    /// <summary>
+    /// The roles the database is to have and lacks. None on an engine that has no such
+    /// roles, and none for a database that is not to hold the schema they work in.
+    /// </summary>
+    /// <remarks>
+    /// A role can belong to the whole server, and be there because another database on the
+    /// server made it. What it is given is given in one database. So a role this database
+    /// has given nothing counts as one it lacks, which the routine SQL is run through tells:
+    /// it is the last thing setting the roles up makes.
+    /// </remarks>
+    private async Task<IReadOnlyList<string>> GetMissingRolesAsync(CancellationToken cancellationToken)
+    {
+        var missing = new List<string>();
+        if (!_sql.Dialect.RunsAsRoles || Schemas.All(schema => schema.Name != AbcDwRoles.UserSql.Routine.Schema))
+        {
+            return missing;
+        }
+
+        var isSetUpHere = await _sql.QueryAsync(
+            new ObjectExistsQuery(AbcDwRoles.UserSql.Routine, SqlObjectKind.Function), cancellationToken: cancellationToken);
+        foreach (var role in AbcDwRoles.All)
+        {
+            if (!isSetUpHere || !await _sql.QueryAsync(new RoleExistsQuery(role.Name), cancellationToken: cancellationToken))
+            {
+                missing.Add(role.Name);
+            }
+        }
+
+        return missing;
     }
 
     private async Task<IReadOnlyList<AbcDwSchema>> GetMissingSchemasAsync(CancellationToken cancellationToken)
@@ -241,9 +326,15 @@ public sealed record AbcDwDatabaseState(
     /// </summary>
     public SqlLogin? Login { get; init; }
 
+    /// <summary>
+    /// The roles of <see cref="AbcDwRoles"/> the database is to have and lacks. Empty on an
+    /// engine that has no such roles, and when the database did not answer.
+    /// </summary>
+    public IReadOnlyList<string> MissingRoles { get; init; } = [];
+
     /// <summary>True when the database answered.</summary>
     public bool Answers => Error is null;
 
     /// <summary>True when the database answered and lacks nothing.</summary>
-    public bool IsSetUp => Answers && MissingSchemas.Count == 0 && MissingTables.Count == 0;
+    public bool IsSetUp => Answers && MissingSchemas.Count == 0 && MissingTables.Count == 0 && MissingRoles.Count == 0;
 }

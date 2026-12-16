@@ -1372,6 +1372,14 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             problems);
     }
 
+    /// <summary>
+    /// What is said of an input view that was made again outside AbcDw, where there are roles:
+    /// it is its maker's and no longer the engineer's, so it reads with the rights of another.
+    /// </summary>
+    private string[] NoLongerTheEngineers(SqlObjectName view) => Dialect.RunsAsRoles
+        ? [$"Its input view, {Label(view)}, does not belong to role abcdw_engineer, so it reads with the rights of another."]
+        : [];
+
     [Fact]
     public async Task AViewThatReturnsOtherColumnsOrReadsSomethingElseIsReported()
     {
@@ -1389,6 +1397,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         Assert.Equal(
             [
+                .. NoLongerTheEngineers(view),
                 $"Its input view, {Label(view)}, no longer returns the registered columns. It returns order_id, amount.",
                 $"Its input view no longer reads {Label(orders.Dataset)}, which it did when it was registered.",
                 $"Its input view now reads {Label(stray)}, which it did not when it was registered.",
@@ -1412,6 +1421,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         Assert.Equal(
             [
+                .. NoLongerTheEngineers(view),
                 "Column 'amount' of its input view now holds Int32 values. It was registered as Decimal.",
                 $"Its input view, {Label(view)}, is not the view its registered SQL defines. It was changed outside AbcDw.",
             ],

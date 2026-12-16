@@ -418,6 +418,9 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
                 "Insert 1 row into table data_source_registry.dataset",
                 "Insert 2 rows into table data_source_registry.dataset_column",
                 $"Create schema {source.Schema} if it does not exist",
+
+                // Where there are roles, a consumer reads what a data source holds.
+                .. Controller.Dialect.RunsAsRoles ? new[] { $"Let role abcdw_consumer read what schema {source.Schema} holds" } : [],
                 $"Create or replace view {source.Schema}.orders",
             ],
             preview.Steps.Select(step => step.Description));

@@ -42,8 +42,11 @@ public sealed class ApiFixture : IAsyncLifetime
     public const string UnreachableConnectionString =
         "Host=127.0.0.1;Port=1;Database=nowhere;Username=nobody;Password=nothing;Timeout=3";
 
+    // Every API a test starts over a database of its own keeps a few connections open, and
+    // the classes run side by side, so the server is told to take more than the hundred it
+    // takes when nobody says.
     private readonly PostgreSqlContainer _container =
-        new PostgreSqlBuilder("postgres:17").WithPassword(Password).Build();
+        new PostgreSqlBuilder("postgres:17").WithPassword(Password).WithCommand("-c", "max_connections=300").Build();
 
     private TestApi? _api;
 
@@ -143,6 +146,18 @@ public sealed class ApiFixture : IAsyncLifetime
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(statement, connection);
         await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
+    /// Asks the shared database one thing in PostgreSQL's own words, as the superuser of the
+    /// container, and answers with the first value of the first row as text.
+    /// </summary>
+    public async Task<string?> ScalarAsync(string statement)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(statement, connection);
+        return (await command.ExecuteScalarAsync())?.ToString();
     }
 
     // What connection tests need: a server to connect to, a login on it, and its log.

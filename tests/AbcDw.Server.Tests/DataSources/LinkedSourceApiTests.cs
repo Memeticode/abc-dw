@@ -334,6 +334,7 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
                 "Insert 1 row into table data_source_registry.dataset",
                 "Insert 2 rows into table data_source_registry.dataset_column",
                 $"Create schema source_{id} if it does not exist",
+                $"Let role abcdw_consumer read what schema source_{id} holds",
                 $"Create schema remote_{id} if it does not exist",
                 $"Create linked table remote_{id}.items, which reads public.items through link source_{id}, with columns id, label",
                 $"Create or replace view source_{id}.items",

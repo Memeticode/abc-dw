@@ -33,6 +33,9 @@ public static class DataValidationView
         {
             Name = NameOf(validation.Subject, validation.Level, validation.Number),
             Definition = validation.Sql.Trim(),
+
+            // Its SQL was written by a user, so it reads what the engineer's role may read and nothing else.
+            Owner = AbcDwRoles.Engineer,
         };
     }
 

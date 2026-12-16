@@ -74,6 +74,10 @@ public abstract partial class SqlDbController : ISqlDbController
         DropLinkCommand c => DropLinkAsync(c.Name, cancellationToken),
         CopyLinkCommand c => CopyLinkAsync(c, cancellationToken),
         CreateLinkedTableCommand c => CreateLinkedTableAsync(c, cancellationToken),
+        CreateRoleCommand c => CreateRoleAsync(c.Role, cancellationToken),
+        GrantRoleCommand c => GrantRoleAsync(c, cancellationToken),
+        GrantSchemaCommand c => GrantSchemaAsync(c, cancellationToken),
+        CreateRunAsRoutineCommand c => CreateRunAsRoutineAsync(c.RunAs, cancellationToken),
         DropLinkedTableCommand c => RemoveLinkedTableAsync(c.Name, cancellationToken),
         _ => throw new NotSupportedException(
             $"The {EngineName} engine does not support the command '{command.GetType().Name}'."),
@@ -87,6 +91,7 @@ public abstract partial class SqlDbController : ISqlDbController
             GetServerVersionQuery => await GetServerVersionAsync(cancellationToken),
             GetLoginQuery => await GetLoginAsync(cancellationToken),
             SchemaExistsQuery q => await SchemaExistsAsync(q.Schema, cancellationToken),
+            RoleExistsQuery q => await RoleExistsAsync(q.Role, cancellationToken),
             ObjectExistsQuery q => await ObjectExistsAsync(q.Name, q.Kind, cancellationToken),
             GetTableQuery q => await GetTableAsync(q.Name, cancellationToken),
             GetColumnChangeConflictsQuery q => await GetColumnChangeConflictsAsync(q, cancellationToken),

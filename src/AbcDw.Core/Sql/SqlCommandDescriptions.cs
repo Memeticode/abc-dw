@@ -45,6 +45,18 @@ public static class SqlCommandDescriptions
             $"{Events(c.Trigger.Events)} on table {Name(c.Trigger.Table)}",
         DropObjectCommand c => $"Drop {c.Kind.ToString().ToLowerInvariant()} {Name(c.Name)} if it exists",
         ExecuteProcedureCommand c => $"Run procedure {Name(c.Procedure)}",
+        CreateRoleCommand c => $"Create role {c.Role} if it does not exist",
+        GrantRoleCommand c => c.Member is null
+            ? $"Give role {c.Role} to the login AbcDw connects with"
+            : $"Give role {c.Role} to role {c.Member}",
+        GrantSchemaCommand c => c.Access switch
+        {
+            SqlSchemaAccess.Read => $"Let role {c.Role} read what schema {c.Schema} holds",
+            SqlSchemaAccess.Load => $"Let role {c.Role} change the rows of the tables in schema {c.Schema}",
+            _ => $"Let role {c.Role} own objects in schema {c.Schema}",
+        },
+        CreateRunAsRoutineCommand c =>
+            $"Create or replace routine {Name(c.RunAs.Routine)}, through which SQL is run as role {c.RunAs.Role}",
         ShareLockCommand c => $"Share lock {c.Name} until the batch ends",
         EnableLinkKindCommand c => $"Install what a link to {SqlLinkRules.Describe(c.Kind)} needs",
         CreateLinkCommand c => $"Create link {c.Link.Name} to {Target(c.Link)}",

@@ -64,11 +64,32 @@ public sealed partial class PostgresSqlDbController
         var from = Quote(read.Source) + (read.IsFunction ? "()" : "");
         var orderBy = read.Orderings.Count > 0 ? $" ORDER BY {string.Join(", ", read.Orderings)}" : "";
         var countSql = $"SELECT count(*) FROM {from}{read.Where}";
-        var rowsSql =
-            $"SELECT {string.Join(", ", read.Columns.Select(column => Quote(column.Name)))} " +
+        var page =
             $"FROM {from}{read.Where}{orderBy} " +
             $"LIMIT {read.Limit.ToString(CultureInfo.InvariantCulture)} " +
             $"OFFSET {read.Offset.ToString(CultureInfo.InvariantCulture)}";
+        var rowsSql = $"SELECT {string.Join(", ", read.Columns.Select(column => Quote(column.Name)))} {page}";
+        IReadOnlyList<SqlParameterValue> countValues = read.Values;
+        IReadOnlyList<SqlParameterValue> rowsValues = read.Values;
+
+        if (read.RunAs is { } runAs)
+        {
+            // Both statements are run through the routine of the role, as they stand, so that
+            // what the source calls has the rights of the role. The routine returns rows of
+            // any shape, so each column is read as the type its kind is read as, and said to be so.
+            const string statement = "abcdw_statement";
+            var typed = read.Columns
+                .Select(column => (Name: Quote(column.Name), Type: PostgresSqlDialect.TypeName(column.DataKind)))
+                .ToList();
+            var rowsThrough = ThroughRoutine(
+                $"SELECT {string.Join(", ", typed.Select(column => $"{column.Name}::{column.Type}"))} {page}", read.Values);
+            var countThrough = ThroughRoutine(countSql, read.Values);
+            rowsSql = RunAsSql(
+                runAs, statement, read.Values, string.Join(", ", typed.Select(column => $"{column.Name} {column.Type}")));
+            countSql = RunAsSql(runAs, statement, read.Values, "total bigint");
+            rowsValues = [.. read.Values, new SqlParameterValue(statement, SqlDataKind.String, rowsThrough)];
+            countValues = [.. read.Values, new SqlParameterValue(statement, SqlDataKind.String, countThrough)];
+        }
 
         if (BatchConnection is { } batchConnection)
         {
@@ -98,7 +119,7 @@ public sealed partial class PostgresSqlDbController
         async Task<long> CountAsync(DbConnection onConnection, DbTransaction? inTransaction)
         {
             await using var count = CreateCommand(onConnection, inTransaction, countSql);
-            AddParameters(count, read.Values);
+            AddParameters(count, countValues);
             return (long)(await count.ExecuteScalarAsync(cancellationToken))!;
         }
 
@@ -106,7 +127,7 @@ public sealed partial class PostgresSqlDbController
         {
             var rows = new List<IReadOnlyList<object?>>();
             await using var select = CreateCommand(onConnection, inTransaction, rowsSql);
-            AddParameters(select, read.Values);
+            AddParameters(select, rowsValues);
             await using var reader = await select.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {

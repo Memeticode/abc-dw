@@ -53,6 +53,7 @@ test('the database a test starts with is set up and holds nothing', async ({ pag
   expect(state.answers).toBe(true)
   expect(state.missingSchemas).toEqual([])
   expect(state.missingTables).toEqual([])
+  expect(state.missingRoles).toEqual([])
   expect(references).toEqual([])
 
   await page.goto('/reference-data')

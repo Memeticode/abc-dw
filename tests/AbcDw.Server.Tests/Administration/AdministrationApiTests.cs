@@ -58,6 +58,31 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         "deployment_registry.secret",
     ];
 
+    /// <summary>
+    /// What setting a database up does after its schemas and tables, in a database that has
+    /// given the roles nothing yet: the three roles, each with the one before it, and what
+    /// each may do in the schemas of the warehouse.
+    /// </summary>
+    private static readonly string[] RoleSteps =
+    [
+        "Create role abcdw_consumer if it does not exist",
+        "Create role abcdw_engineer if it does not exist",
+        "Create role abcdw_administrator if it does not exist",
+        "Give role abcdw_consumer to role abcdw_engineer",
+        "Give role abcdw_engineer to role abcdw_administrator",
+        "Give role abcdw_administrator to the login AbcDw connects with",
+        "Let role abcdw_consumer read what schema transform holds",
+        "Let role abcdw_consumer read what schema warehouse holds",
+        "Let role abcdw_consumer read what schema reference holds",
+        "Let role abcdw_consumer read what schema validation holds",
+        "Let role abcdw_engineer change the rows of the tables in schema warehouse",
+        "Let role abcdw_engineer own objects in schema transform",
+        "Let role abcdw_engineer own objects in schema validation",
+        "Create or replace routine transform.up_run_as_engineer, through which SQL is run as role abcdw_engineer",
+    ];
+
+    private static readonly string[] Roles = ["abcdw_consumer", "abcdw_engineer", "abcdw_administrator"];
+
     private static async Task<JsonNode> GetAsync(HttpClient client, string path) =>
         await ReadAsync(await client.GetAsync(path), HttpStatusCode.OK);
 
@@ -185,15 +210,19 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         var descriptions = Descriptions(preview);
         Assert.Equal(
             missing.Select(schema => $"Create schema {schema} if it does not exist"), descriptions.Take(missing.Length));
-        Assert.Equal(Tables.Length, descriptions.Length - missing.Length);
+        Assert.Equal(Tables.Length + RoleSteps.Length, descriptions.Length - missing.Length);
         Assert.All(
             Tables.Zip(descriptions.Skip(missing.Length)),
             pair => Assert.StartsWith($"Create table {pair.First} with columns ", pair.Second));
+
+        // And last the roles, with what each is given.
+        Assert.Equal(RoleSteps, descriptions.Skip(missing.Length + Tables.Length));
         Assert.All(preview["steps"]!.AsArray(), step => Assert.NotEmpty(step!["statements"]!.AsArray()));
 
         var state = await GetAsync(own.Client, "/api/administration/database/state");
         Assert.Equal(missing, Texts(state["missingSchemas"]));
         Assert.Equal(Tables.Length, MissingTables(state).Length);
+        Assert.Equal(Roles, Texts(state["missingRoles"]));
     }
 
     /// <summary>
@@ -223,12 +252,15 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 
         var preview = await PostAsync(own.Client, "/api/administration/database/setup?preview=true");
         Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
-        Assert.Equal(Tables.Length, Descriptions(preview).Length);
-        Assert.All(Descriptions(preview), description => Assert.StartsWith("Create table ", description));
+        Assert.All(Descriptions(preview).Take(Tables.Length), description => Assert.StartsWith("Create table ", description));
+
+        // No schema is made again. The roles had been given nothing here, so they follow the tables.
+        Assert.Equal(RoleSteps, Descriptions(preview).Skip(Tables.Length));
 
         var after = await PostAsync(own.Client, "/api/administration/database/setup");
         Assert.Empty(Texts(after["missingSchemas"]));
         Assert.Empty(MissingTables(after));
+        Assert.Empty(Texts(after["missingRoles"]));
         Assert.True(await own.Sql.QueryAsync(new ObjectExistsQuery(kept, SqlObjectKind.Table)));
     }
 
