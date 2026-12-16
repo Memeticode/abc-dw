@@ -51,12 +51,37 @@ export function isNotSetUp(error: unknown): error is ApiError {
   return error instanceof ApiError && error.code === 'database-not-set-up'
 }
 
+/**
+ * Whether an error says that nobody is signed in: the session ended, or there never was one.
+ */
+export function isNotSignedIn(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.code === 'not-signed-in'
+}
+
+/**
+ * The header every request carries that is not a GET. A page of another site can make the
+ * browser send a request here with the user's session, and cannot make it send this, so the
+ * API takes no change without it.
+ */
+const requestHeader = { 'X-AbcDw-Request': '1' }
+
+let whenSessionEnds: (() => void) | null = null
+
+/**
+ * Says what to do when the API answers that the session has ended, or that it is for nothing
+ * but choosing another password: whichever request finds that out, the application asks who
+ * is signed in again and shows what follows from the answer.
+ */
+export function onSessionEnded(handler: () => void) {
+  whenSessionEnds = handler
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response
   try {
     response = await fetch(`/api${path}`, {
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: body === undefined ? requestHeader : { ...requestHeader, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -73,6 +98,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
   if (!response.ok) {
     const problem = (json ?? {}) as { title?: string; detail?: string; code?: string; position?: number; length?: number }
+    if (problem.code === 'not-signed-in' || problem.code === 'password-change-required') {
+      whenSessionEnds?.()
+    }
+
     throw new ApiError(
       response.status,
       problem.detail ?? problem.title ?? `The server answered with an error (${response.status}).`,

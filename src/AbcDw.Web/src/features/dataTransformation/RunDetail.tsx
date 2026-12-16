@@ -74,7 +74,7 @@ export function RunDetail() {
         {going && (
           <button
             type="button"
-            className="button danger"
+            className="button danger for-change"
             disabled={cancel.isPending || data.cancelRequestedAt !== null}
             onClick={() => cancel.mutate()}
           >

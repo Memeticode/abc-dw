@@ -31,14 +31,31 @@ const stateFile = path.join(runDir, 'environment.json')
 /** The label every container of the tests has, by which one that was left behind is found. */
 export const containerLabel = 'abcdw.e2e'
 
-/** The database every test's database is a copy of: one that is set up and holds nothing. */
+/**
+ * The database every test's database is a copy of: one that is set up, has an administrator
+ * who is signed in, and holds nothing else.
+ */
 export const templateDatabase = 'abcdw_template'
+
+/** The administrator every test's database has, whom a test is signed in as unless it says otherwise. */
+export const administrator = { name: 'e2e_admin', password: 'only for the browser tests' }
+
+/** The name of the cookie that holds a session's token. */
+export const sessionCookie = 'abcdw_session'
+
+/** The header a request to the API carries that is not a GET, as the front end sends it. */
+export const requestHeader = { 'X-AbcDw-Request': '1' }
 
 /** The container of a run: how it is called, and how its PostgreSQL is reached from this machine. */
 export interface Environment {
   container: string
   port: number
   password: string
+  /**
+   * The token of the session the administrator has in the template, and so in every copy of
+   * it. Empty until the template is made.
+   */
+  session: string
 }
 
 export function writeEnvironment(environment: Environment) {
@@ -70,8 +87,26 @@ export function sql(environment: Environment, statement: string, database = 'pos
 export interface Host {
   /** Where it answers, such as http://127.0.0.1:50123. */
   url: string
+  /** What it has written to its log so far. */
+  log: () => string
   /** Stops it, and answers once it has gone. */
   stop: () => Promise<void>
+}
+
+/**
+ * The setup code a host wrote to its log, by which the first administrator of a deployment
+ * is made. It writes it when someone asks who is signed in and the deployment has nobody to
+ * sign in as, so that is asked first.
+ */
+export async function setupCodeOf(host: Host): Promise<string> {
+  await fetch(`${host.url}/api/session`)
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const written = /setup code to make one: (\S+)/.exec(host.log())
+    if (written) return written[1]
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+
+  throw new Error(`The host wrote no setup code to its log.\n${host.log()}`)
 }
 
 /**
@@ -136,7 +171,7 @@ export function startHost(
       if (listening && !settled) {
         settled = true
         clearTimeout(timer)
-        resolve({ url: listening[1], stop })
+        resolve({ url: listening[1], log: () => written, stop })
       }
     }
     child.stdout.on('data', read)

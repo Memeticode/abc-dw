@@ -23,7 +23,7 @@ export function ReferenceList() {
     <aside className="list-pane" aria-label="References">
       <header className="list-pane-header">
         <h2>References</h2>
-        <button type="button" className="button primary small" onClick={() => setCreating(true)}>
+        <button type="button" className="button primary small for-change" onClick={() => setCreating(true)}>
           <PlusIcon />
           New
         </button>

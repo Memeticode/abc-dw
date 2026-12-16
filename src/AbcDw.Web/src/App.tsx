@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router'
-import { ApiError } from './api/client'
+import { ApiError, onSessionEnded } from './api/client'
+import { sessionKeys } from './api/session'
 import { EmptyState } from './components/Feedback'
 import { AdministrationPage } from './features/administration/AdministrationPage'
 import { ConnectionDetail, ThisDatabaseConnection } from './features/dataSources/ConnectionDetail'
@@ -18,6 +19,9 @@ import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
 import { ReferenceDetail } from './features/referenceData/ReferenceDetail'
 import { DocumentTitle } from './shell/DocumentTitle'
 import { FeatureNav } from './shell/FeatureNav'
+import { ForThoseWhoChange } from './shell/ForThoseWhoChange'
+import { useAllowed } from './shell/session'
+import { SessionGate } from './shell/SessionGate'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -31,64 +35,95 @@ const queryClient = new QueryClient({
   },
 })
 
+// Whichever request is told that the session has ended, who is signed in is asked again, and
+// the gate shows what follows from the answer.
+onSessionEnded(() => void queryClient.invalidateQueries({ queryKey: sessionKeys.session }))
+
 /**
  * The shell of the application: the features on the left, and the page of the feature the
- * address names on the right. A new feature is an entry in the list of features and a route
- * here, and a view that the browser's tab is to name is an entry in pageTitle.
+ * address names on the right, for someone the gate has let in. A new feature is an entry in
+ * the list of features and a route here, and a view that the browser's tab is to name is an
+ * entry in pageTitle.
  */
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <DocumentTitle />
-        <div className="app">
-          <FeatureNav />
-          <main className="app-main">
-            <Routes>
-              <Route index element={<Navigate to="/reference-data" replace />} />
-              <Route path="administration" element={<AdministrationPage />} />
-              <Route path="data-sources" element={<DataSourcesPage />}>
-                <Route index element={<DataSourcesHome />} />
-                {/* The two lists these addresses once opened are now one tree. */}
-                <Route path="sources" element={<Navigate to="/data-sources" replace />} />
-                <Route path="connections" element={<Navigate to="/data-sources" replace />} />
-                <Route path="sources/:sourceId" element={<DataSourceDetail />} />
-                <Route path="sources/:sourceId/datasets/:datasetId" element={<DatasetDetail />} />
-                <Route path="sources/:sourceId/relations/:schema/:name" element={<RelationPreview />} />
-                <Route path="connections/this-database" element={<ThisDatabaseConnection />} />
-                <Route path="connections/:connectionId" element={<ConnectionDetail />} />
-              </Route>
-              <Route path="data-transformation" element={<DataTransformationPage />}>
-                <Route index element={<RefreshRuns />} />
-                <Route path="graph" element={<TransformationGraphView />} />
-                <Route path="new" element={<NewTransformation />} />
-                <Route path="runs/:runId" element={<RunDetail />} />
-                <Route path="transformations/:id" element={<TransformationDetail />} />
-                <Route path="transformations/:id/change" element={<ChangeTransformation />} />
-              </Route>
-              <Route path="reference-data" element={<ReferenceDataPage />}>
-                <Route
-                  index
-                  element={
-                    <EmptyState title="No reference selected">
-                      Pick a reference on the left to see and change its rows, or create a new one.
-                    </EmptyState>
-                  }
-                />
-                <Route path=":id" element={<ReferenceDetail />} />
-              </Route>
+      <SessionGate>
+        <Shell />
+      </SessionGate>
+    </QueryClientProvider>
+  )
+}
+
+function Shell() {
+  // What a role may not do is not offered to it: the styles take away what is marked as being for another.
+  const allowed = useAllowed()
+  const role = `${allowed.change ? '' : ' reads-only'}${allowed.administer ? '' : ' not-administrator'}`
+
+  return (
+    <BrowserRouter>
+      <DocumentTitle />
+      <div className={`app${role}`}>
+        <FeatureNav />
+        <main className="app-main">
+          <Routes>
+            <Route index element={<Navigate to="/reference-data" replace />} />
+            <Route path="administration" element={<AdministrationPage />} />
+            <Route path="data-sources" element={<DataSourcesPage />}>
+              <Route index element={<DataSourcesHome />} />
+              {/* The two lists these addresses once opened are now one tree. */}
+              <Route path="sources" element={<Navigate to="/data-sources" replace />} />
+              <Route path="connections" element={<Navigate to="/data-sources" replace />} />
+              <Route path="sources/:sourceId" element={<DataSourceDetail />} />
+              <Route path="sources/:sourceId/datasets/:datasetId" element={<DatasetDetail />} />
+              <Route path="sources/:sourceId/relations/:schema/:name" element={<RelationPreview />} />
+              <Route path="connections/this-database" element={<ThisDatabaseConnection />} />
+              <Route path="connections/:connectionId" element={<ConnectionDetail />} />
+            </Route>
+            <Route path="data-transformation" element={<DataTransformationPage />}>
+              <Route index element={<RefreshRuns />} />
+              <Route path="graph" element={<TransformationGraphView />} />
               <Route
-                path="*"
+                path="new"
                 element={
-                  <EmptyState title="There is no such page">
-                    <Link to="/reference-data">Go to Reference Data</Link>
+                  <ForThoseWhoChange>
+                    <NewTransformation />
+                  </ForThoseWhoChange>
+                }
+              />
+              <Route path="runs/:runId" element={<RunDetail />} />
+              <Route path="transformations/:id" element={<TransformationDetail />} />
+              <Route
+                path="transformations/:id/change"
+                element={
+                  <ForThoseWhoChange>
+                    <ChangeTransformation />
+                  </ForThoseWhoChange>
+                }
+              />
+            </Route>
+            <Route path="reference-data" element={<ReferenceDataPage />}>
+              <Route
+                index
+                element={
+                  <EmptyState title="No reference selected">
+                    Pick a reference on the left to see and change its rows, or create a new one.
                   </EmptyState>
                 }
               />
-            </Routes>
-          </main>
-        </div>
-      </BrowserRouter>
-    </QueryClientProvider>
+              <Route path=":id" element={<ReferenceDetail />} />
+            </Route>
+            <Route
+              path="*"
+              element={
+                <EmptyState title="There is no such page">
+                  <Link to="/reference-data">Go to Reference Data</Link>
+                </EmptyState>
+              }
+            />
+          </Routes>
+        </main>
+      </div>
+    </BrowserRouter>
   )
 }

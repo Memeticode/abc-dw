@@ -130,16 +130,16 @@ function Loaded({ source }: { source: DataSource }) {
           </p>
         </div>
         <div className="detail-actions">
-          <button type="button" className="button primary" onClick={() => setRegistering(true)}>
+          <button type="button" className="button primary for-change" onClick={() => setRegistering(true)}>
             <PlusIcon />
             Register dataset
           </button>
-          <button type="button" className="button" onClick={() => setRegisteringMany(true)}>
+          <button type="button" className="button for-change" onClick={() => setRegisteringMany(true)}>
             Register several
           </button>
           <button
             type="button"
-            className="button danger"
+            className="button danger for-change"
             disabled={hasDatasets}
             title={hasDatasets ? 'A source can be deleted once its datasets are removed' : undefined}
             onClick={() => setDropping(true)}

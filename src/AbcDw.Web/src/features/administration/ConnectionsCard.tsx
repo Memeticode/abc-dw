@@ -48,7 +48,7 @@ export function ConnectionsCard() {
         <h3>Connections</h3>
         <button
           type="button"
-          className="button primary small"
+          className="button primary small for-administrator"
           disabled={!connections.isSuccess}
           onClick={() => setCreating(true)}
         >
@@ -260,7 +260,7 @@ function ConnectionRow({ connection, sources, sourcesAreKnown, onChange, onDrop,
           {connection.passwordSecret !== null && (
             <button
               type="button"
-              className="icon-button"
+              className="icon-button for-administrator"
               aria-label={`Take the secret again for connection ${connection.id}`}
               title="Take the secret's value again"
               onClick={onApplySecret}
@@ -270,7 +270,7 @@ function ConnectionRow({ connection, sources, sourcesAreKnown, onChange, onDrop,
           )}
           <button
             type="button"
-            className="icon-button"
+            className="icon-button for-administrator"
             aria-label={`Change connection ${connection.id}`}
             title="Change"
             onClick={onChange}
@@ -279,7 +279,7 @@ function ConnectionRow({ connection, sources, sourcesAreKnown, onChange, onDrop,
           </button>
           <button
             type="button"
-            className="icon-button danger"
+            className="icon-button danger for-administrator"
             aria-label={`Delete connection ${connection.id}`}
             title={inUse ? 'A connection can be deleted once its sources are deleted' : 'Delete'}
             disabled={!sourcesAreKnown || inUse}

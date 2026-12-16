@@ -1,7 +1,8 @@
 import { test as base, expect } from '@playwright/test'
-import { readEnvironment, sql, startHost, templateDatabase } from './environment.ts'
+import { readEnvironment, requestHeader, sessionCookie, sql, startHost, templateDatabase } from './environment.ts'
 
-// What a browser test starts from: the application, running over a database of the test's own.
+// What a browser test starts from: the application, running over a database of the test's own,
+// with the test signed in as its administrator.
 
 /** The application as one test has it. */
 export interface App {
@@ -11,8 +12,32 @@ export interface App {
   database: string
 }
 
+/**
+ * What a browser holds that is signed in as the administrator every test's database has: the
+ * cookie of their session. A cookie is for an address whatever its port, so it is good for
+ * the host of every test.
+ */
+export const signedIn = () => ({
+  cookies: [
+    {
+      name: sessionCookie,
+      value: readEnvironment().session,
+      domain: '127.0.0.1',
+      path: '/',
+      expires: -1,
+      httpOnly: true,
+      secure: false,
+      sameSite: 'Strict' as const,
+    },
+  ],
+  origins: [],
+})
+
+/** What a browser holds that is signed in as nobody, for a test of signing in: `test.use({ storageState: signedOut })`. */
+export const signedOut = { cookies: [], origins: [] }
+
 interface Fixtures {
-  /** A host over a database that is set up and holds nothing, both the test's own. */
+  /** A host over a database that is set up, has an administrator, and holds nothing else, both the test's own. */
   app: App
   /** What went wrong in the page without being caught, which no test expects. */
   pageErrors: string[]
@@ -42,6 +67,24 @@ export const test = base.extend<Fixtures>({
 
   baseURL: async ({ app }, provide) => {
     await provide(app.url)
+  },
+
+  // The page and the requests of a test are signed in as the administrator, unless the test says otherwise.
+  // oxlint-disable-next-line no-empty-pattern
+  storageState: async ({}, provide) => {
+    await provide(signedIn())
+  },
+
+  // A request a test sends to the API itself says that it comes from a client of the API, as the
+  // front end's requests do. The page is not given the header: the front end has to send it.
+  request: async ({ playwright, app, storageState }, provide) => {
+    const context = await playwright.request.newContext({
+      baseURL: app.url,
+      extraHTTPHeaders: requestHeader,
+      storageState,
+    })
+    await provide(context)
+    await context.dispose()
   },
 
   // Every test has it, asked for or not: an error nobody caught fails the test that met it.

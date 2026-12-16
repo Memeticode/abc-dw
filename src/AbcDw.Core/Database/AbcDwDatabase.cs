@@ -45,6 +45,9 @@ public sealed class AbcDwDatabase
             "and the description it had after each change, and the condition of each check it was given."),
         new(DeploymentRegistry.Schema, AbcDwSchemaGroup.Deployment,
             "What the deployment calls itself: every revision of its name, its environment tag, and its colour."),
+        new(AccessRegistry.Schema, AbcDwSchemaGroup.Deployment,
+            "Who may sign in: the users and the role of each, what a user signs in with, kept as a hash that " +
+            "cannot be signed in with, and the sessions of those who are signed in."),
     ];
 
     /// <summary>
@@ -59,6 +62,7 @@ public sealed class AbcDwDatabase
         .. DataValidationRegistry.Tables,
         .. ReferenceDataRegistry.Tables,
         .. DeploymentRegistry.Tables,
+        .. AccessRegistry.Tables,
     ];
 
     private readonly ISqlDbController _sql;

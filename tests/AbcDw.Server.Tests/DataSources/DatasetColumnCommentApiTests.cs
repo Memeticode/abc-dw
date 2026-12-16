@@ -128,7 +128,7 @@ public sealed class DatasetColumnCommentApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal([2, 1], revisions.Select(revision => revision!["revision"]!.GetValue<int>()));
         Assert.Equal([null, "Net of tax."], NullableTexts(revisions, "text"));
         Assert.Equal([null, "Agreed with finance"], NullableTexts(revisions, "comment"));
-        Assert.Equal(["test_user_no_auth", "test_user_no_auth"], Texts(revisions, "changedBy"));
+        Assert.Equal([ApiFixture.UserName, ApiFixture.UserName], Texts(revisions, "changedBy"));
         Assert.All(revisions, revision => Assert.True(revision!["changedAt"]!.GetValue<DateTimeOffset>() > DateTimeOffset.UnixEpoch));
 
         // The comment it has already is no change, and the preview says there is nothing to do.

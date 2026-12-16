@@ -66,7 +66,7 @@ public sealed class DataSourceDescriptionApiTests(ApiFixture api) : ApiTests(api
 
         var revisions = (await GetAsync($"/api/data-sources/{source}/descriptions")).AsArray();
         Assert.Equal(1, Assert.Single(revisions)!["revision"]!.GetValue<int>());
-        Assert.Equal("test_user_no_auth", revisions[0]!["changedBy"]!.GetValue<string>());
+        Assert.Equal(ApiFixture.UserName, revisions[0]!["changedBy"]!.GetValue<string>());
         Assert.Single((await GetAsync($"/api/data-sources/{source}/datasets/orders/descriptions")).AsArray());
         Assert.Empty((await GetAsync($"/api/data-sources/{source}/datasets/plain/descriptions")).AsArray());
     }

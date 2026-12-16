@@ -144,7 +144,7 @@ export function DatabaseCard({ database }: { database: Database }) {
             The database lacks {missing}. AbcDw creates nothing in a database on its own: a feature that
             needs what is missing says so until the database is set up here.
           </p>
-          <button type="button" className="button primary" onClick={() => setSettingUp(true)}>
+          <button type="button" className="button primary for-administrator" onClick={() => setSettingUp(true)}>
             <PlusIcon />
             Set up the database
           </button>

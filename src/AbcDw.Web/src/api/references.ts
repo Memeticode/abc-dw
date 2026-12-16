@@ -275,11 +275,6 @@ export interface ColumnChange {
   comment?: string
 }
 
-export interface User {
-  name: string
-  isSignedIn: boolean
-}
-
 /**
  * What an import does about the rows a reference already holds: add every row given and
  * refuse one whose key is there, change the rows whose key is there where their values differ,
@@ -357,7 +352,6 @@ export const shapeOf = (reference: Reference) => reference.columns.map((column) 
  * read before is never shown against the new columns while the new answer is on its way.
  */
 export const queryKeys = {
-  me: ['me'] as const,
   references: ['references'] as const,
   reference: (id: string) => ['references', id] as const,
   definition: (id: string) => ['references', id, 'definition'] as const,
@@ -376,8 +370,6 @@ const withComment = (comment: string) => (comment.trim() === '' ? undefined : co
 
 /** The query that says why, for a change sent without a body, or nothing when nothing was said. */
 const whyQuery = (why: string) => (why.trim() === '' ? '' : `?comment=${encodeURIComponent(why)}`)
-
-export const getMe = () => api.get<User>('/me')
 
 export const listReferences = () => api.get<ReferenceSummary[]>('/references')
 

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './support/app.ts'
-import { readEnvironment, sql, startHost, templateDatabase } from './support/environment.ts'
+import { readEnvironment, requestHeader, sql, startHost, templateDatabase } from './support/environment.ts'
 
 // The deployment's secrets, under Secrets on the Administration page: kept encrypted under a
 // name, never shown again, named by a connection in place of a typed password, and handed on
@@ -41,7 +41,7 @@ test('a secret is kept under a name, is never shown again, and is what a connect
   await expect(row).toContainText('The login the ERP is read with.')
   await expect(row).toContainText('Kept here, encrypted')
   await expect(row).toContainText('Nothing')
-  await expect(row).toContainText('by test_user_no_auth')
+  await expect(row).toContainText('by e2e_admin')
   await expect(page.locator('body')).not.toContainText(password)
 
   // Nor is it anywhere the API answers, or in the database as it was typed.
@@ -125,7 +125,10 @@ test('a deployment that was given no key says so, and keeps no secret', async ({
     await expect(secrets(page).getByRole('button', { name: 'New secret' })).toBeDisabled()
 
     // Nor does it through the API, and nothing of what was sent is written.
-    const refused = await page.request.put('/api/administration/secrets/erp_reader', { data: { value: 'never-to-be-stored' } })
+    const refused = await page.request.put('/api/administration/secrets/erp_reader', {
+      headers: requestHeader,
+      data: { value: 'never-to-be-stored' },
+    })
     expect(refused.status()).toBe(409)
     expect(await refused.text()).not.toContain('never-to-be-stored')
     expect(sql(environment, 'SELECT count(*) FROM deployment_registry.secret', database)).toBe('0')

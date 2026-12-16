@@ -28,7 +28,7 @@ test('the application opens on reference data and lists its features', async ({ 
     'Data Sources',
     'Data Transformation',
   ])
-  await expect(features.getByText('test_user_no_auth')).toBeVisible()
+  await expect(features.getByText('e2e_admin')).toBeVisible()
 })
 
 test('every feature opens its own page', async ({ page }) => {

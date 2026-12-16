@@ -114,7 +114,7 @@ export function SecretsCard() {
         <h3>Secrets</h3>
         <button
           type="button"
-          className="button primary small"
+          className="button primary small for-administrator"
           disabled={!canKeep}
           title={canKeep ? undefined : 'The deployment has no key to encrypt a secret with'}
           onClick={() => setCreating(true)}
@@ -131,7 +131,7 @@ export function SecretsCard() {
             encrypted with a key the deployment had before. Encrypted again with the key it has now, the earlier key
             is no longer needed.
           </p>
-          <button type="button" className="button small" disabled={sealAgain.isPending} onClick={() => sealAgain.mutate()}>
+          <button type="button" className="button small for-administrator" disabled={sealAgain.isPending} onClick={() => sealAgain.mutate()}>
             Encrypt again with the current key
           </button>
           {sealAgain.isError && <ErrorNote error={sealAgain.error} />}
@@ -188,7 +188,7 @@ export function SecretsCard() {
                       <>
                         <button
                           type="button"
-                          className="icon-button"
+                          className="icon-button for-administrator"
                           aria-label={`Give secret ${secret.name} another value`}
                           title="Give it another value"
                           disabled={!canKeep}
@@ -198,7 +198,7 @@ export function SecretsCard() {
                         </button>
                         <button
                           type="button"
-                          className="icon-button danger"
+                          className="icon-button danger for-administrator"
                           aria-label={`Delete secret ${secret.name}`}
                           title={secret.usedBy.length > 0 ? 'A connection still signs in with it' : 'Delete'}
                           disabled={secret.usedBy.length > 0}

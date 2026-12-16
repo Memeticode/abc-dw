@@ -34,7 +34,8 @@ internal static class ConnectionEndpoints
 {
     public static void MapConnectionEndpoints(this IEndpointRouteBuilder api)
     {
-        var connections = api.MapGroup("/connections");
+        // The connections there are head the tree of data sources, which everyone who is signed in sees.
+        var connections = api.MapGroup("/connections").WithMetadata(ApiAccess.ShownToAll);
         connections.MapGet("/", ListAsync);
         connections.MapPost("/", CreateAsync);
         connections.MapGet("/{id}", GetAsync);

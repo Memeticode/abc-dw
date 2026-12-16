@@ -264,11 +264,6 @@ public sealed class ReferenceApiTests(ApiFixture api) : ApiTests(api)
         var health = await GetAsync("/api/health");
         Assert.Equal("ok", health["database"]!.GetValue<string>());
 
-        // There is no sign-in yet, so every request is made by the same stand-in user.
-        var me = await GetAsync("/api/me");
-        Assert.Equal("test_user_no_auth", me["name"]!.GetValue<string>());
-        Assert.False(me["isSignedIn"]!.GetValue<bool>());
-
         await AssertProblemAsync(await Client.GetAsync("/api/no-such-endpoint"), HttpStatusCode.NotFound);
         await AssertProblemAsync(await Client.GetAsync("/api/references/a/b/c/d"), HttpStatusCode.NotFound);
     }

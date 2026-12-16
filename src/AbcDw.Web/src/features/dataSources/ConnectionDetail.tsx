@@ -156,7 +156,7 @@ function Loaded({ connection }: { connection: Connection }) {
                             </span>
                           ))}
                     </span>
-                    <button type="button" className="button small" onClick={() => setAddingSource(database)}>
+                    <button type="button" className="button small for-change" onClick={() => setAddingSource(database)}>
                       <PlusIcon />
                       Add as source
                     </button>

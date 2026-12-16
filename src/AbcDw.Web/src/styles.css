@@ -120,7 +120,82 @@ a {
   white-space: nowrap;
 }
 
+/*
+ * What stands before the application for someone who is not signed in: one box in the middle
+ * of the window, to sign in, to choose a password, or to make the first administrator.
+ */
+
+.gate {
+  display: grid;
+  place-items: start center;
+  height: 100%;
+  padding: 10vh 16px 32px;
+  overflow: auto;
+}
+
+.gate-box {
+  width: min(440px, 100%);
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.gate-brand {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.gate-box h1 {
+  margin: 0 0 16px;
+  font-size: 22px;
+}
+
+.gate-box > p {
+  margin: 0 0 16px;
+}
+
+.gate-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gate-form > .button {
+  justify-self: start;
+}
+
+.gate-form > .field-hint:last-child {
+  margin: 14px 0 0;
+}
+
+.gate-form .note {
+  margin-bottom: 14px;
+}
+
+.gate-actions {
+  display: flex;
+  gap: 8px;
+}
+
 /* The shell: the features on the left, the page of one feature on the right. */
+
+/*
+ * What a role may not do is not offered to it. A button or a link that begins a change says
+ * which role it is for, and the shell says which the user lacks. The API refuses them either way.
+ */
+.app.reads-only .for-change,
+.app.not-administrator .for-administrator {
+  display: none;
+}
+
+/* A group of fields that is one only so that it can be switched off as one: it looks like nothing. */
+fieldset.bare {
+  display: contents;
+}
 
 .app {
   display: grid;
@@ -305,14 +380,47 @@ a {
   outline-color: #ffffff;
 }
 
+/* Who is signed in, at the foot of the navigation, with what they can do about that. */
 .nav-user {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
   margin-top: auto;
-  padding: 12px 10px 4px;
+  padding-top: 8px;
   border-top: 1px solid var(--nav-border);
   font-size: 12px;
+}
+
+.nav-user-who,
+.nav-user button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+}
+
+.nav-user-who {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.nav-user button {
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-user button:hover:not(:disabled) {
+  background: var(--nav-hover);
+  color: #ffffff;
+}
+
+.nav-user .icon {
+  flex: none;
 }
 
 /* The name stays on one line, so the navigation sliding in or out never changes its height. */
@@ -329,7 +437,8 @@ a {
 
 .feature-nav a,
 .feature-nav .brand,
-.nav-user {
+.nav-user-who,
+.nav-user button {
   overflow: hidden;
   white-space: nowrap;
 }
@@ -673,6 +782,15 @@ a {
 
 .grid.connections tr.row-note .note {
   margin: 0 0 6px;
+}
+
+/* The users: a name is read as one word, so it has the room to stand on one line where it can. */
+.grid.users td:first-child {
+  min-width: 14em;
+}
+
+.grid.users .badge {
+  margin-left: 4px;
 }
 
 /* The kinds of connection: the last cell holds the state and, beside it, what can be done about it. */

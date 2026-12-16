@@ -74,7 +74,7 @@ function Loaded({ reference }: { reference: Reference }) {
             table: <span className="mono">reference.{reference.id}</span>
           </p>
         </div>
-        <button type="button" className="button danger" onClick={() => setDropping(true)}>
+        <button type="button" className="button danger for-change" onClick={() => setDropping(true)}>
           <TrashIcon />
           Delete reference
         </button>

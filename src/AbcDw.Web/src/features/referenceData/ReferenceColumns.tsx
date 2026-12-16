@@ -50,7 +50,7 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
       <Section
         title="Columns"
         actions={
-          <button type="button" className="button small" aria-label="Add a column" onClick={() => setAddingColumn(true)}>
+          <button type="button" className="button small for-change" aria-label="Add a column" onClick={() => setAddingColumn(true)}>
             <PlusIcon />
             Add
           </button>
@@ -94,7 +94,7 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
                     <td className="actions">
                       <button
                         type="button"
-                        className="icon-button"
+                        className="icon-button for-change"
                         aria-label={`Edit the column ${column.name}`}
                         title="Edit"
                         onClick={() => setEditing(column)}
@@ -103,7 +103,7 @@ export function ReferenceColumns({ reference }: { reference: Reference }) {
                       </button>
                       <button
                         type="button"
-                        className="icon-button danger"
+                        className="icon-button danger for-change"
                         aria-label={`Drop the column ${column.name}`}
                         title={
                           isKey

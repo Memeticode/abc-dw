@@ -68,7 +68,7 @@ export function IndexesTable({ indexes, dropWord, onDrop }: IndexesTableProps) {
               <td className="actions">
                 <button
                   type="button"
-                  className="icon-button danger"
+                  className="icon-button danger for-change"
                   aria-label={`${dropWord} the index on ${orderedBy(index.columns)}`}
                   title={dropWord}
                   onClick={() => onDrop(index)}
@@ -108,7 +108,7 @@ export function ReferenceIndexes({ reference }: { reference: Reference }) {
       <Section
         title="Indexes"
         actions={
-          <button type="button" className="button small" aria-label="Add an index" onClick={() => setChoosing(true)}>
+          <button type="button" className="button small for-change" aria-label="Add an index" onClick={() => setChoosing(true)}>
             <PlusIcon />
             Add
           </button>

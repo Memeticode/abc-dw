@@ -72,7 +72,7 @@ export function DatasetColumns({ dataset, view, backing }: DatasetColumnsProps) 
                   <td className="actions">
                     <button
                       type="button"
-                      className="icon-button"
+                      className="icon-button for-change"
                       aria-label={`Edit the user comment on ${column.name}`}
                       title="Edit the user comment"
                       onClick={() => setEditing(column)}

@@ -17,7 +17,7 @@ export function RefreshControls({ transformationId }: { transformationId?: strin
 
   return (
     <div className="refresh-controls">
-      <button type="button" className="button primary" onClick={() => setAsking(true)}>
+      <button type="button" className="button primary for-change" onClick={() => setAsking(true)}>
         Refresh…
       </button>
       {asking && (

@@ -13,7 +13,7 @@ namespace AbcDw.Server.Tests;
 /// </summary>
 public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
 {
-    private const string NoUser = "test_user_no_auth";
+    private const string NoUser = ApiFixture.UserName;
 
     private static readonly SqlColumnName[] OrderColumns = [new("order_id"), new("customer"), new("amount")];
 
@@ -529,7 +529,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         var connectionString = await Api.CreateDatabaseAsync();
 
         await using var notSetUp = await Api.StartApiAsync(connectionString);
-        await using var unreachable = await Api.StartApiAsync(ApiFixture.UnreachableConnectionString);
+        await using var unreachable = await Api.StartApiAsync(ApiFixture.UnreachableConnectionString, signedIn: false);
 
         await ReadAsync(await notSetUp.Client.GetAsync("/api/health"), HttpStatusCode.OK);
         await ReadAsync(await unreachable.Client.GetAsync("/api/health"), HttpStatusCode.ServiceUnavailable);

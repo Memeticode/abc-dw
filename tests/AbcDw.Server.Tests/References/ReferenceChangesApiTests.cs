@@ -59,7 +59,7 @@ public sealed class ReferenceChangesApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(
             new[] { null, "Added by mistake", "Use the English name", "Initial load" },
             Column(history, "__audit_event_comment"));
-        Assert.All(Column(history, "__audit_event_by"), user => Assert.Equal("test_user_no_auth", user));
+        Assert.All(Column(history, "__audit_event_by"), user => Assert.Equal(ApiFixture.UserName, user));
         Assert.All(
             Column(history, "__audit_event_at"),
             at => Assert.InRange(DateTimeOffset.Parse(at!), before, DateTimeOffset.UtcNow.AddMinutes(5)));

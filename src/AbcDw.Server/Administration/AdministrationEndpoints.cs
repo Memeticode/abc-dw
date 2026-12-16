@@ -37,14 +37,15 @@ internal static class AdministrationEndpoints
 {
     public static void MapAdministrationEndpoints(this IEndpointRouteBuilder api)
     {
-        var database = api.MapGroup("/administration/database");
+        var database = api.MapGroup("/administration/database").WithMetadata(ApiAccess.Administration);
         database.MapGet("/", (ISqlDbController sql) => Results.Ok(DatabaseDto.From(sql)));
         database.MapGet("/state", GetStateAsync);
         database.MapPost("/setup", SetUpAsync);
         database.MapGet("/connection-kinds", GetConnectionKindsAsync);
         database.MapPost("/connection-kinds/{kind}/enable", EnableConnectionKindAsync);
 
-        var environment = api.MapGroup("/administration/environment");
+        // What the deployment calls itself is shown to everyone who is signed in, at the top of the navigation.
+        var environment = api.MapGroup("/administration/environment").WithMetadata(ApiAccess.ShownToAll);
         environment.MapGet("/", GetEnvironmentAsync);
         environment.MapPut("/", SetEnvironmentAsync);
     }

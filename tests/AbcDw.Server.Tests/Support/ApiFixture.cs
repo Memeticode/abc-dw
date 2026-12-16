@@ -19,14 +19,24 @@ namespace AbcDw.Server.Tests;
 /// throwaway container. The engines are tested apart from the API, so one engine is enough here.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Every test shares one API and its database. A test that needs a database of its own
 /// creates one with <see cref="CreateDatabaseAsync"/> and runs another API over it with
 /// <see cref="StartApiAsync"/>.
+/// </para>
+/// <para>
+/// The client of an API is signed in as <see cref="UserName"/>, an administrator, so that a
+/// test of anything but signing in need not think of it. <see cref="TestApi"/> gives clients
+/// that are signed in as someone else, or as nobody.
+/// </para>
 /// </remarks>
 public sealed class ApiFixture : IAsyncLifetime
 {
     /// <summary>The password of the container's login. No answer of the API may show it.</summary>
     public const string Password = "not-for-showing";
+
+    /// <summary>The administrator the client of an API is signed in as, under whose name its changes are recorded.</summary>
+    public const string UserName = "test_admin";
 
     /// <summary>Settings for a server that is not there. Nothing listens on port 1, so it is refused at once.</summary>
     public const string UnreachableConnectionString =
@@ -39,8 +49,11 @@ public sealed class ApiFixture : IAsyncLifetime
 
     private TestApi Api => _api ?? throw new InvalidOperationException("The fixture has not been initialized.");
 
-    /// <summary>Sends requests to the API.</summary>
+    /// <summary>Sends requests to the API, as <see cref="UserName"/>.</summary>
     public HttpClient Client => Api.Client;
+
+    /// <summary>The API every test shares, for a client that is signed in as someone else, or as nobody.</summary>
+    public TestApi Shared => Api;
 
     /// <summary>The controller the API uses, for setup that the API has no endpoint for.</summary>
     public ISqlDbController Sql => Api.Sql;
@@ -63,16 +76,30 @@ public sealed class ApiFixture : IAsyncLifetime
     /// What the deployment is given for its secrets: a key, and secrets from outside. Left
     /// out, it is a deployment that was given neither, which keeps no secret.
     /// </param>
-    public async Task<TestApi> StartApiAsync(string connectionString, SecretStoreSettings? secrets = null)
+    /// <param name="clock">What tells the API the time, for a test that moves it. Left out, it is the time it is.</param>
+    /// <param name="signedIn">
+    /// Whether the API's client is signed in as <see cref="UserName"/>, for which the database
+    /// is given the tables that keep users, and those alone. False leaves the database as it
+    /// is and the client signed in as nobody.
+    /// </param>
+    public async Task<TestApi> StartApiAsync(
+        string connectionString, SecretStoreSettings? secrets = null, TimeProvider? clock = null, bool signedIn = true)
     {
         var controller = new PostgresSqlDbController(connectionString);
+        var log = new RecordedLog();
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(log);
         if (secrets is not null)
         {
             builder.Services.AddSingleton(secrets);
+        }
+
+        if (clock is not null)
+        {
+            builder.Services.AddSingleton(clock);
         }
 
         builder.Services.AddAbcDwApi();
@@ -81,7 +108,13 @@ public sealed class ApiFixture : IAsyncLifetime
         var app = builder.Build();
         app.MapAbcDwApi();
         await app.StartAsync();
-        return new TestApi(app, controller);
+        var api = new TestApi(app, controller, log);
+        if (signedIn)
+        {
+            await api.SignInAsync();
+        }
+
+        return api;
     }
 
     /// <summary>Creates an empty database in the container and returns the settings that connect to it.</summary>
@@ -161,21 +194,191 @@ public sealed class ApiFixture : IAsyncLifetime
 }
 
 /// <summary>An API running in this process, and the controller it works through.</summary>
-public sealed class TestApi(WebApplication app, PostgresSqlDbController controller) : IAsyncDisposable
+public sealed class TestApi(WebApplication app, PostgresSqlDbController controller, RecordedLog log) : IAsyncDisposable
 {
-    /// <summary>Sends requests to the API.</summary>
-    public HttpClient Client { get; } = app.GetTestClient();
+    /// <summary>The name of the cookie that holds a session's token.</summary>
+    public const string SessionCookie = "abcdw_session";
+
+    /// <summary>The header a request that is not a GET carries.</summary>
+    public const string RequestHeader = "X-AbcDw-Request";
+
+    private readonly List<HttpClient> _others = [];
+
+    /// <summary>
+    /// Sends requests to the API as <see cref="ApiFixture.UserName"/>, an administrator, once
+    /// <see cref="SignInAsync"/> has signed it in.
+    /// </summary>
+    public HttpClient Client { get; } = NewClient(app);
 
     /// <summary>The controller the API uses, for setup and checks that the API has no endpoint for.</summary>
     public ISqlDbController Sql => controller;
 
+    /// <summary>What the host wrote to its log.</summary>
+    public RecordedLog Log => log;
+
+    /// <summary>The setup code the host wrote to its log, by which the first administrator is made.</summary>
+    public string SetupCode =>
+        Log.Messages
+            .Select(message => System.Text.RegularExpressions.Regex.Match(message, @"setup code to make one: (\S+)"))
+            .LastOrDefault(match => match.Success)?.Groups[1].Value
+        ?? throw new InvalidOperationException("The host has not written a setup code to its log.");
+
+    /// <summary>
+    /// Signs <see cref="Client"/> in as an administrator, without a password: the database is
+    /// given the tables that keep users when it lacks them, the user when it lacks them, and
+    /// a session.
+    /// </summary>
+    public async Task SignInAsync() =>
+        Client.DefaultRequestHeaders.Add(
+            "Cookie", $"{SessionCookie}={await BeginSessionAsync(ApiFixture.UserName, UserRole.Administrator)}");
+
+    /// <summary>A client that is signed in as a user of a role, who is added when there is none of the name.</summary>
+    public async Task<HttpClient> SignedInAsAsync(UserRole role, string? name = null)
+    {
+        var client = Anonymous();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie}={await BeginSessionAsync(name ?? $"test_{role.ToString().ToLowerInvariant()}", role)}");
+        return client;
+    }
+
+    /// <summary>A client that is signed in as nobody.</summary>
+    public HttpClient Anonymous()
+    {
+        var client = NewClient(app);
+        _others.Add(client);
+        return client;
+    }
+
+    /// <summary>A client that holds the session an answer gave its cookie for, as a browser would.</summary>
+    public HttpClient Holding(HttpResponseMessage answer)
+    {
+        var client = Anonymous();
+        client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie}={SessionTokenOf(answer)}");
+        return client;
+    }
+
+    /// <summary>The token of the session an answer gave its cookie for.</summary>
+    public static string SessionTokenOf(HttpResponseMessage answer) =>
+        SessionCookieOf(answer).Split(';')[0][(SessionCookie.Length + 1)..];
+
+    /// <summary>The cookie an answer set for a session, with everything it says of how the browser is to keep it.</summary>
+    public static string SessionCookieOf(HttpResponseMessage answer) =>
+        answer.Headers.TryGetValues("Set-Cookie", out var cookies)
+            ? cookies.Single(cookie => cookie.StartsWith($"{SessionCookie}=", StringComparison.Ordinal))
+            : throw new InvalidOperationException("The answer set no cookie.");
+
+    /// <summary>Every endpoint of the API, as its method and its path with something in the place of each parameter.</summary>
+    public IReadOnlyList<(string Method, string Path)> Endpoints =>
+    [
+        .. ((Microsoft.AspNetCore.Routing.IEndpointRouteBuilder)app).DataSources
+            .SelectMany(source => source.Endpoints)
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Where(endpoint => endpoint.RoutePattern.RawText?.StartsWith("/api/", StringComparison.Ordinal) == true)
+            .SelectMany(endpoint =>
+                (endpoint.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.HttpMethodMetadata>()?.HttpMethods ?? [])
+                .Select(method => (method, PathOf(endpoint.RoutePattern.RawText!))))
+            .Distinct()
+            .OrderBy(endpoint => endpoint.Item2, StringComparer.Ordinal)
+            .ThenBy(endpoint => endpoint.method, StringComparer.Ordinal),
+    ];
+
+    // A parameter that is to be a number or an identifier is given one, and any other a name nothing has.
+    private static string PathOf(string pattern) => System.Text.RegularExpressions.Regex.Replace(
+        pattern.TrimEnd('/'),
+        @"\{(\w+)(:(\w+))?\}",
+        parameter => parameter.Groups[3].Value switch
+        {
+            "guid" => "00000000-0000-0000-0000-000000000001",
+            "int" => "1",
+            _ => parameter.Groups[1].Value == "kind" ? "Postgres" : "nothing_of_this_name",
+        });
+
+    private async Task<string> BeginSessionAsync(string name, UserRole role)
+    {
+        // The tables that keep users, and nothing else: the rest of the database is as a test wants it.
+        const string schema = "access_registry";
+        await new AbcDwDatabase(
+            controller,
+            AbcDwDatabase.OwnSchemas.Where(own => own.Name == schema).ToArray(),
+            AbcDwDatabase.OwnTables.Where(own => own.Name.Schema == schema).ToArray()).SetUpAsync();
+
+        var users = new UserController(controller);
+        if (await users.FindAsync(name) is null)
+        {
+            try
+            {
+                await users.AddAsync(name, role);
+            }
+            catch (Exception)
+            {
+                // Another API over the same database may have added the user in the meantime: the next line tells.
+            }
+        }
+
+        return await new UserSessions(controller).StartAsync(await users.GetAsync(name));
+    }
+
+    private static HttpClient NewClient(WebApplication app)
+    {
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add(RequestHeader, "1");
+        return client;
+    }
+
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
+        foreach (var other in _others)
+        {
+            other.Dispose();
+        }
 
         // Stopped as a host is stopped, so that what it is in the middle of is brought to an end.
         await app.StopAsync();
         await app.DisposeAsync();
         await controller.DisposeAsync();
+    }
+}
+
+/// <summary>A clock that stands still until a test moves it, for what depends on how much time has gone by.</summary>
+public sealed class MovableClock : TimeProvider
+{
+    // To the second, so that a time that went through the database and came back is the time it was.
+    private DateTimeOffset _now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+    public override DateTimeOffset GetUtcNow() => _now;
+
+    /// <summary>Lets time go by.</summary>
+    public void Advance(TimeSpan by) => _now += by;
+}
+
+/// <summary>Keeps what a host writes to its log, for a test to read.</summary>
+public sealed class RecordedLog : ILoggerProvider
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _messages = new();
+
+    /// <summary>What was written, in order, each with what went wrong when something did.</summary>
+    public IReadOnlyList<string> Messages => [.. _messages];
+
+    public ILogger CreateLogger(string categoryName) => new Recorder(_messages);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Recorder(System.Collections.Concurrent.ConcurrentQueue<string> messages) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+            {
+                messages.Enqueue(exception is null ? formatter(state, exception) : $"{formatter(state, exception)} {exception}");
+            }
+        }
     }
 }

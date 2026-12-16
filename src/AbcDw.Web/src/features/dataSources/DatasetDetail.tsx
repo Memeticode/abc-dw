@@ -112,7 +112,7 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             · {dataset.columns.length} {dataset.columns.length === 1 ? 'column' : 'columns'}
           </p>
         </div>
-        <button type="button" className="button danger" onClick={() => setRemoving(true)}>
+        <button type="button" className="button danger for-change" onClick={() => setRemoving(true)}>
           <TrashIcon />
           Remove dataset
         </button>

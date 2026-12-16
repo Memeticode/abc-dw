@@ -14,6 +14,7 @@ import { when } from './runText'
 import { useValidationsChanged } from './useValidationsChanged'
 import { SeverityBadge, StandingBadge } from './ValidationBadges'
 import { ValidationDetail } from './ValidationDetail'
+import { ForThoseWhoChange } from '../../shell/ForThoseWhoChange'
 import { ChangeValidation, NewValidation } from './ValidationEditor'
 import { levelText, summaryText, tookText } from './validationText'
 
@@ -27,13 +28,19 @@ export function TransformationValidations({ transformation }: { transformation: 
   const opened = searchParams.get('validation')
 
   if (opened === 'new') {
-    return <NewValidation transformation={transformation} />
+    return (
+      <ForThoseWhoChange>
+        <NewValidation transformation={transformation} />
+      </ForThoseWhoChange>
+    )
   }
 
   if (opened !== null && /^\d{1,4}$/.test(opened)) {
     const number = Number(opened)
     return searchParams.get('change') === 'true' ? (
-      <ChangeValidation transformation={transformation} number={number} />
+      <ForThoseWhoChange>
+        <ChangeValidation transformation={transformation} number={number} />
+      </ForThoseWhoChange>
     ) : (
       <ValidationDetail key={number} transformation={transformation} number={number} />
     )
@@ -101,10 +108,10 @@ function ValidationList({ transformation }: { transformation: Transformation }) 
       <div className="validations-bar">
         <p>{summaryText(summary)}</p>
         <div className="toolbar-actions">
-          <button type="button" className="button" disabled={checkAll.isPending} onClick={() => checkAll.mutate()}>
+          <button type="button" className="button for-change" disabled={checkAll.isPending} onClick={() => checkAll.mutate()}>
             {checkAll.isPending ? 'Checking…' : 'Check all now'}
           </button>
-          <Link className="button primary" to={newValidationPathOf(id)}>
+          <Link className="button primary for-change" to={newValidationPathOf(id)}>
             <PlusIcon />
             Add validation
           </Link>

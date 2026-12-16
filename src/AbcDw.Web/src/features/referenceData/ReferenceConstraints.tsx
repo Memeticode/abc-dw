@@ -109,7 +109,7 @@ export function ConstraintsTable({
               <td className="actions">
                 <button
                   type="button"
-                  className="icon-button danger"
+                  className="icon-button danger for-change"
                   aria-label={`${dropWord} the foreign key from ${between(
                     foreignKey.columns,
                     foreignKey.referencedReference ?? foreignKey.referencedTable,
@@ -130,7 +130,7 @@ export function ConstraintsTable({
               <td className="actions">
                 <button
                   type="button"
-                  className="icon-button danger"
+                  className="icon-button danger for-change"
                   aria-label={`${dropWord} the check that ${check.description}`}
                   title={dropWord}
                   onClick={() => onDropCheck(check)}
@@ -174,7 +174,7 @@ export function ReferenceConstraints({ reference }: { reference: Reference }) {
       <Section
         title="Constraints"
         actions={
-          <button type="button" className="button small" aria-label="Add a constraint" onClick={() => setChoosing(true)}>
+          <button type="button" className="button small for-change" aria-label="Add a constraint" onClick={() => setChoosing(true)}>
             <PlusIcon />
             Add
           </button>

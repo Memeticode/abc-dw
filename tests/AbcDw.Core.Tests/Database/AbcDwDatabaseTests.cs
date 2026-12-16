@@ -17,7 +17,7 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(
             ["data_source_registry", "transformation_registry", "validation_registry", "reference_registry"],
             Names(AbcDwSchemaGroup.Catalog));
-        Assert.Equal(["deployment_registry"], Names(AbcDwSchemaGroup.Deployment));
+        Assert.Equal(["deployment_registry", "access_registry"], Names(AbcDwSchemaGroup.Deployment));
         Assert.Contains(ReferenceData.Schema, Names(AbcDwSchemaGroup.Warehouse));
         Assert.Contains(DataValidationView.Schema, Names(AbcDwSchemaGroup.Warehouse));
     }
@@ -102,6 +102,9 @@ public sealed class AbcDwDatabaseTests
                 "reference_registry.reference_check",
                 "deployment_registry.environment",
                 "deployment_registry.secret",
+                "access_registry.user_account",
+                "access_registry.user_password",
+                "access_registry.user_session",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -350,11 +353,19 @@ public sealed class AbcDwDatabaseTests
                 // What the key made of a secret, and which key it was.
                 "secret.sealed_value: Binary",
                 "secret.key_id: String",
+
+                // The hash of a user's password, which the password cannot be had back from.
+                "user_password.password_hash: String",
+
+                // The hash of the token of a session, which is not the token.
+                "user_session.token_hash: String",
             ],
             named);
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("connection", "password_secret"));
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("secret", "name"));
         Assert.Equal(SecretKey.Create().Id.Length, MaxLength("secret", "key_id"));
+        Assert.True(PasswordHash.Of(new SqlSecret("a password of some length")).Length <= MaxLength("user_password", "password_hash"));
+        Assert.Equal(64, MaxLength("user_session", "token_hash"));
 
         // And the table of secrets keeps what a secret is now, with no place for what it was.
         Assert.Equal(

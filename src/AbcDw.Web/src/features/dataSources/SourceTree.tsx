@@ -25,6 +25,7 @@ import {
   ServerIcon,
   TableIcon,
 } from "../../components/icons";
+import { useAllowed } from "../../shell/session";
 import { NewDataSourceDialog } from "./NewDataSourceDialog";
 import { RegisterManyDialog } from "./RegisterManyDialog";
 
@@ -368,7 +369,7 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <button
       type="button"
-      className="icon-button tree-add"
+      className="icon-button tree-add for-change"
       aria-label={label}
       title={label}
       onClick={onClick}
@@ -447,6 +448,7 @@ function ConnectionBranch({
   sources: DataSourceSummary[];
   tree: Tree;
 }) {
+  const allowed = useAllowed();
   const branch = connectionBranch(connection.id);
   const shown = shownSources(sources, connection.id, tree.wanted);
   const opened = tree.isOpen(branch);
@@ -494,7 +496,7 @@ function ConnectionBranch({
               The server was not reached, so its other databases are not listed.
             </li>
           )}
-          {unregistered.map((database) => (
+          {allowed.change && unregistered.map((database) => (
             <Row
               key={database}
               level={1}

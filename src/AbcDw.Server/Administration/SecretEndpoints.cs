@@ -21,7 +21,7 @@ internal static class SecretEndpoints
 {
     public static void MapSecretEndpoints(this IEndpointRouteBuilder api)
     {
-        var secrets = api.MapGroup("/administration/secrets");
+        var secrets = api.MapGroup("/administration/secrets").WithMetadata(ApiAccess.Administration);
         secrets.MapGet("/", ListAsync);
         secrets.MapPut("/{name}", KeepAsync);
         secrets.MapDelete("/{name}", ForgetAsync);

@@ -81,13 +81,13 @@ export function RowsTab({ reference }: { reference: Reference }) {
       {/* The ways to change the rows first, and under them the filters of what is shown. */}
       <div className="toolbar stacked">
         <div className="toolbar-actions">
-          <button type="button" className="button primary" onClick={() => setEditing({ row: null })}>
+          <button type="button" className="button primary for-change" onClick={() => setEditing({ row: null })}>
             <PlusIcon />
             Add row
           </button>
           <button
             type="button"
-            className="button"
+            className="button for-change"
             title="Type several rows into a grid, or paste them from a spreadsheet"
             onClick={() => setImportingFrom('grid')}
           >
@@ -96,7 +96,7 @@ export function RowsTab({ reference }: { reference: Reference }) {
           </button>
           <button
             type="button"
-            className="button"
+            className="button for-change"
             title="Bring in the rows of a CSV file"
             onClick={() => setImportingFrom('file')}
           >
@@ -128,15 +128,15 @@ export function RowsTab({ reference }: { reference: Reference }) {
             </button>
           ) : (
             <div className="empty-state-actions">
-              <button type="button" className="button primary" onClick={() => setEditing({ row: null })}>
+              <button type="button" className="button primary for-change" onClick={() => setEditing({ row: null })}>
                 <PlusIcon />
                 Add the first row
               </button>
-              <button type="button" className="button" onClick={() => setImportingFrom('grid')}>
+              <button type="button" className="button for-change" onClick={() => setImportingFrom('grid')}>
                 <RowsIcon />
                 Add rows
               </button>
-              <button type="button" className="button" onClick={() => setImportingFrom('file')}>
+              <button type="button" className="button for-change" onClick={() => setImportingFrom('file')}>
                 <UploadIcon />
                 Import file
               </button>
@@ -189,7 +189,7 @@ export function RowsTab({ reference }: { reference: Reference }) {
                     <td className="actions">
                       <button
                         type="button"
-                        className="icon-button"
+                        className="icon-button for-change"
                         aria-label={`Edit the row ${key}`}
                         title="Edit"
                         onClick={() => setEditing({ row: values })}
@@ -207,7 +207,7 @@ export function RowsTab({ reference }: { reference: Reference }) {
                       </button>
                       <button
                         type="button"
-                        className="icon-button danger"
+                        className="icon-button danger for-change"
                         aria-label={`Remove the row ${key}`}
                         title="Remove"
                         onClick={() => setRemoving(values)}

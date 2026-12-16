@@ -8,11 +8,18 @@ namespace AbcDw.Server.Tests;
 /// <summary>Reading how a deployment is set up, and creating what its database lacks, through the API.</summary>
 public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 {
+    /// <summary>
+    /// The schemas a new database of a test lacks: every schema of AbcDw's own but the one that
+    /// keeps users, which the database was given for the test to be signed in.
+    /// </summary>
     private static readonly string[] Schemas =
     [
         "transform", "warehouse", "reference", "validation", "data_source_registry", "transformation_registry",
         "validation_registry", "reference_registry", "deployment_registry",
     ];
+
+    /// <summary>The tables of its own that AbcDw keeps of who may sign in.</summary>
+    private static readonly string[] AccessTables = ["user_account", "user_password", "user_session"];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of data sources.</summary>
     private static readonly string[] SourceTables =
@@ -37,7 +44,10 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     private static readonly string[] ReferenceTables =
         ["reference_change", "reference_change_column", "reference_change_description", "reference_check"];
 
-    /// <summary>Every table of its own that AbcDw keeps, as <c>schema.name</c>, in the order they are created.</summary>
+    /// <summary>
+    /// The tables a new database of a test lacks, as <c>schema.name</c>, in the order they are
+    /// created: every table of AbcDw's own but those that keep users.
+    /// </summary>
     private static readonly string[] Tables =
     [
         .. SourceTables.Select(table => $"data_source_registry.{table}"),
@@ -84,18 +94,22 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(settings.Username, database["user"]!.GetValue<string>());
 
         var schemas = database["schemas"]!.AsArray();
-        Assert.Equal(Schemas, schemas.Select(schema => schema!["name"]!.GetValue<string>()));
+        Assert.Equal([.. Schemas, "access_registry"], schemas.Select(schema => schema!["name"]!.GetValue<string>()));
         Assert.Equal(
-            ["Warehouse", "Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog", "Catalog", "Deployment"],
+            [
+                "Warehouse", "Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog", "Catalog",
+                "Deployment", "Deployment",
+            ],
             schemas.Select(schema => schema!["group"]!.GetValue<string>()));
         Assert.All(schemas, schema => Assert.False(string.IsNullOrWhiteSpace(schema!["holds"]!.GetValue<string>())));
 
-        // The four registries have tables of AbcDw's own. The other schemas hold what users define.
+        // The registries have tables of AbcDw's own. The other schemas hold what users define.
         Assert.Equal(SourceTables, Texts(schemas[4]!["tables"]));
         Assert.Equal(TransformationTables, Texts(schemas[5]!["tables"]));
         Assert.Equal(ValidationTables, Texts(schemas[6]!["tables"]));
         Assert.Equal(ReferenceTables, Texts(schemas[7]!["tables"]));
         Assert.Equal(["environment", "secret"], Texts(schemas[8]!["tables"]));
+        Assert.Equal(AccessTables, Texts(schemas[9]!["tables"]));
         Assert.All(schemas.Take(4), schema => Assert.Empty(schema!["tables"]!.AsArray()));
     }
 
@@ -109,7 +123,9 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
             var body = await (await Client.GetAsync(path)).Content.ReadAsStringAsync();
 
             Assert.DoesNotContain(ApiFixture.Password, body);
-            Assert.DoesNotContain("password", body, StringComparison.OrdinalIgnoreCase);
+
+            // Nor is anything in them called a password. The table that keeps the hashes of users' passwords is named.
+            Assert.DoesNotContain("\"password\"", body, StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -232,28 +248,39 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
-    public async Task ADatabaseThatDoesNotAnswerIsReportedWithWhereItsSettingsPoint()
+    public async Task ADatabaseThatDoesNotAnswerLetsNobodyInAndSaysNoMoreThanThatItDoesNot()
     {
-        await using var own = await Api.StartApiAsync(ApiFixture.UnreachableConnectionString);
+        await using var own = await Api.StartApiAsync(ApiFixture.UnreachableConnectionString, signedIn: false);
 
-        // What the settings say is known without asking the database.
-        var database = await GetAsync(own.Client, "/api/administration/database");
-        Assert.Equal("127.0.0.1:1", database["server"]!.GetValue<string>());
-        Assert.Equal("nowhere", database["database"]!.GetValue<string>());
-        Assert.Equal("nobody", database["user"]!.GetValue<string>());
+        // Whether someone is signed in is for the database to say, so nobody is let in, whatever they hold.
+        var holdingASession = own.Anonymous();
+        holdingASession.DefaultRequestHeaders.Add("Cookie", $"{TestApi.SessionCookie}=a-session-from-before");
+        var answers = new[]
+        {
+            await holdingASession.GetAsync("/api/administration/database"),
+            await holdingASession.GetAsync("/api/administration/database/state"),
+            await holdingASession.GetAsync("/api/administration/database/connection-kinds"),
+            await holdingASession.PostAsync("/api/administration/database/setup", null),
+            await holdingASession.GetAsync("/api/session"),
+            await own.Client.GetAsync("/api/session"),
+            await own.Client.GetAsync("/api/health"),
+        };
 
-        var state = await GetAsync(own.Client, "/api/administration/database/state");
-        Assert.False(state["answers"]!.GetValue<bool>());
-        Assert.False(string.IsNullOrWhiteSpace(state["error"]!.GetValue<string>()));
-        Assert.Null(state["version"]);
-        Assert.Empty(Texts(state["missingSchemas"]));
-        Assert.Empty(MissingTables(state));
+        // Where the settings point, and why the database did not answer, are for the host's log.
+        foreach (var answer in answers)
+        {
+            var body = await answer.Content.ReadAsStringAsync();
+            Assert.True(answer.StatusCode == HttpStatusCode.ServiceUnavailable, $"{answer.RequestMessage!.RequestUri}: {answer.StatusCode} {body}");
+            Assert.Contains("did not answer", body);
+            Assert.DoesNotContain("127.0.0.1", body);
+            Assert.DoesNotContain("nobody", body.Replace("so nobody can be signed in", ""));
+            Assert.DoesNotContain("nowhere", body);
+        }
 
-        await AssertProblemAsync(
-            await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.Conflict);
-        await AssertProblemAsync(
-            await own.Client.PostAsync("/api/administration/database/setup?preview=true", null),
-            HttpStatusCode.Conflict);
+        Assert.Contains(own.Log.Messages, message => message.Contains("the database did not answer"));
+
+        // Someone who holds no session is told to sign in, which asks the database nothing.
+        await AssertProblemAsync(await own.Client.GetAsync("/api/administration/database"), HttpStatusCode.Unauthorized);
     }
 
     // What the database can connect to
@@ -304,15 +331,6 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         await AssertProblemAsync(
             await Client.PostAsync("/api/administration/database/connection-kinds/Oracle/enable", null),
             HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task ADatabaseThatDoesNotAnswerCannotSayWhatItCanConnectTo()
-    {
-        await using var own = await Api.StartApiAsync(ApiFixture.UnreachableConnectionString);
-
-        await AssertProblemAsync(
-            await own.Client.GetAsync("/api/administration/database/connection-kinds"), HttpStatusCode.Conflict);
     }
 
     [Fact]

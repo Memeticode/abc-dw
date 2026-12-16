@@ -48,7 +48,7 @@ test('a deployment is given a name, a tag, and a color, which the navigation and
   await expect(brand(page).locator('.brand-tag')).toHaveText('staging')
   await expect(brand(page)).toHaveClass(/marked env-orange/)
   await expect(page).toHaveTitle('Administration · Marketing DW (staging)')
-  await expect(form(page).getByText(/Last changed .* by test_user_no_auth/)).toBeVisible()
+  await expect(form(page).getByText(/Last changed .* by e2e_admin/)).toBeVisible()
   await expect(form(page).getByRole('button', { name: 'Save' })).toBeDisabled()
 
   // A name and a tag of ordinary length are both there in full, the tag under the name.

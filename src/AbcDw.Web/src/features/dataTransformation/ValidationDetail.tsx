@@ -147,14 +147,14 @@ export function ValidationDetail({ transformation, number }: { transformation: T
         </div>
         {!removed && (
           <div className="detail-actions">
-            <button type="button" className="button" disabled={check.isPending} onClick={() => check.mutate()}>
+            <button type="button" className="button for-change" disabled={check.isPending} onClick={() => check.mutate()}>
               {check.isPending ? 'Checking…' : 'Check now'}
             </button>
             {/* The transformation is changed and removed from the buttons above these, so these say what they are of. */}
-            <Link className="button" to={changeValidationPathOf(id, number)}>
+            <Link className="button for-change" to={changeValidationPathOf(id, number)}>
               Change validation
             </Link>
-            <button type="button" className="button danger" onClick={() => setRemoving(true)}>
+            <button type="button" className="button danger for-change" onClick={() => setRemoving(true)}>
               <TrashIcon />
               Remove validation
             </button>

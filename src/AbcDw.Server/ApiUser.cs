@@ -1,32 +1,49 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 
 namespace AbcDw.Server;
 
-/// <summary>Works out who is making a request.</summary>
+/// <summary>Works out who is making a request, from the session they are signed in with.</summary>
 /// <remarks>
-/// There is no sign-in yet, so every request is made by <see cref="NoAuthUser"/>. Once the
-/// host authenticates requests, the signed-in user's name is used, with no change to the endpoints.
-/// The user is never taken from anything the client can set freely, such as a header or the body.
+/// Who a request is made by is what <see cref="SessionAuthentication"/> found the session of
+/// its cookie to be, and nothing else: never anything the client can set freely, such as a
+/// header or the body.
 /// </remarks>
 internal static class ApiUser
 {
-    /// <summary>The user every request is attributed to while there is no sign-in.</summary>
-    public const string NoAuthUser = "test_user_no_auth";
+    private const string MustChangePasswordClaim = "abcdw:must-change-password";
 
-    /// <summary>The context for an operation run on behalf of a request.</summary>
+    /// <summary>The context for an operation run on behalf of a request: who makes it, and why.</summary>
     /// <param name="http">The request.</param>
     /// <param name="comment">Why the user is making the change, when they said so.</param>
     public static SqlContext Context(HttpContext http, string? comment = null) =>
-        new() { User = Describe(http).Name, Comment = comment };
+        new() { User = NameOf(http.User), Comment = comment };
 
-    /// <summary>Who is making a request, and whether they signed in.</summary>
-    public static UserDto Describe(HttpContext http) =>
-        http.User.Identity is { IsAuthenticated: true, Name: { Length: > 0 } name }
-            ? new UserDto(name, IsSignedIn: true)
-            : new UserDto(NoAuthUser, IsSignedIn: false);
+    /// <summary>Who someone is to AbcDw for as long as a session lasts.</summary>
+    public static ClaimsPrincipal PrincipalOf(UserSession session) => new(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, session.UserName),
+            new Claim(ClaimTypes.Role, session.Role.ToString()),
+            new Claim(MustChangePasswordClaim, session.MustChangePassword ? "true" : "false"),
+        ],
+        SessionAuthentication.SchemeName));
+
+    /// <summary>The name of the user who is signed in, or null when nobody is.</summary>
+    public static string? NameOf(ClaimsPrincipal user) =>
+        user.Identity is { IsAuthenticated: true, Name: { Length: > 0 } name } ? name : null;
+
+    /// <summary>What the user who is signed in may do, or null when nobody is.</summary>
+    public static UserRole? RoleOf(ClaimsPrincipal user) =>
+        NameOf(user) is not null && Enum.TryParse<UserRole>(user.FindFirstValue(ClaimTypes.Role), out var role)
+            ? role
+            : null;
+
+    /// <summary>Whether the user who is signed in may do nothing yet but give themselves another password.</summary>
+    public static bool MustChangePassword(ClaimsPrincipal user) => user.HasClaim(MustChangePasswordClaim, "true");
+
+    /// <summary>Who is signed in, as the API says it, or null when nobody is.</summary>
+    public static SessionUserDto? Describe(ClaimsPrincipal user) =>
+        NameOf(user) is { } name && RoleOf(user) is { } role
+            ? new SessionUserDto(name, role, MustChangePassword(user))
+            : null;
 }
-
-/// <summary>The user a request is made by.</summary>
-/// <param name="Name">The name that changes made by this user are recorded under.</param>
-/// <param name="IsSignedIn">False while there is no sign-in and every request shares one name.</param>
-public sealed record UserDto(string Name, bool IsSignedIn);

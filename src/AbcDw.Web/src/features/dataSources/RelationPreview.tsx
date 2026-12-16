@@ -106,7 +106,7 @@ function Loaded({ source, relation }: { source: DataSource; relation: RelationNa
         </div>
         <button
           type="button"
-          className="button primary"
+          className="button primary for-change"
           onClick={() => navigate(sourcePath, { state: { register: relation } })}
         >
           <PlusIcon />

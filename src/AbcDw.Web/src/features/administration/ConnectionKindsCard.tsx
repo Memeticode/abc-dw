@@ -53,7 +53,7 @@ export function ConnectionKindsCard() {
                     <span className="badge warn">Not enabled</span>
                     <button
                       type="button"
-                      className="button primary small"
+                      className="button primary small for-administrator"
                       onClick={() => setInstalling({ kind: kind.kind, rest: false })}
                     >
                       <PlusIcon />
@@ -79,7 +79,7 @@ export function ConnectionKindsCard() {
                         <span className="badge warn">Not installed</span>
                         <button
                           type="button"
-                          className="button primary small"
+                          className="button primary small for-administrator"
                           onClick={() => setInstalling({ kind: kind.kind, rest: true })}
                         >
                           <PlusIcon />

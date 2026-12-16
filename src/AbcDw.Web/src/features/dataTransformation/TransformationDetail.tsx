@@ -109,10 +109,10 @@ function Loaded({ transformation }: { transformation: Transformation }) {
           </p>
         </div>
         <div className="detail-actions">
-          <Link className="button" to={`${pathOf(id)}/change`}>
+          <Link className="button for-change" to={`${pathOf(id)}/change`}>
             Change
           </Link>
-          <button type="button" className="button danger" onClick={() => setRemoving(true)}>
+          <button type="button" className="button danger for-change" onClick={() => setRemoving(true)}>
             <TrashIcon />
             Remove
           </button>

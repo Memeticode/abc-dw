@@ -1,0 +1,130 @@
+using System.Net;
+using System.Net.Http.Json;
+using Xunit;
+
+namespace AbcDw.Server.Tests;
+
+/// <summary>
+/// That every endpoint of the API asks for someone who is signed in, and for the role its
+/// part of the API takes. The endpoints are read from the API itself, so one that is added
+/// is held to this without anyone thinking of it.
+/// </summary>
+public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
+{
+    /// <summary>The endpoints that are how someone comes to be signed in, and the one that says whether the database answers.</summary>
+    private static readonly (string Method, string Path)[] OpenToAll =
+    [
+        ("GET", "/api/health"),
+        ("GET", "/api/session"),
+        ("POST", "/api/session"),
+        ("DELETE", "/api/session"),
+        ("PUT", "/api/session/password"),
+        ("POST", "/api/setup"),
+    ];
+
+    /// <summary>The parts of the API that say how the deployment is set up, which a consumer does not read.</summary>
+    private static readonly string[] ForEngineersToRead =
+        ["/api/administration/database", "/api/administration/secrets", "/api/administration/users"];
+
+    /// <summary>The parts of the API that only an administrator changes.</summary>
+    private static readonly string[] ForAdministratorsToChange = ["/api/administration/", "/api/connections"];
+
+    private static Task<HttpResponseMessage> SendAsync(HttpClient client, (string Method, string Path) endpoint) =>
+        client.SendAsync(new HttpRequestMessage(new HttpMethod(endpoint.Method), endpoint.Path)
+        {
+            Content = endpoint.Method == "GET" ? null : JsonContent.Create(new { }),
+        });
+
+    private static bool StartsWithAny(string path, string[] parts) =>
+        parts.Any(part => path.StartsWith(part, StringComparison.Ordinal));
+
+    [Fact]
+    public async Task EveryEndpointButThoseForSigningInRefusesWhoeverIsNotSignedIn()
+    {
+        var endpoints = Api.Shared.Endpoints;
+        Assert.True(endpoints.Count > 90, $"Only {endpoints.Count} endpoints were found.");
+        Assert.All(OpenToAll, open => Assert.Contains(open, endpoints));
+
+        // Nobody, and someone who holds what is no session: one that was made up, or has ended.
+        var nobody = Api.Shared.Anonymous();
+        var holdingNothing = Api.Shared.Anonymous();
+        holdingNothing.DefaultRequestHeaders.Add("Cookie", $"{TestApi.SessionCookie}={new string('x', 43)}");
+
+        foreach (var endpoint in endpoints.Except(OpenToAll))
+        {
+            foreach (var client in new[] { nobody, holdingNothing })
+            {
+                var answer = await SendAsync(client, endpoint);
+                var body = await answer.Content.ReadAsStringAsync();
+                Assert.True(
+                    answer.StatusCode == HttpStatusCode.Unauthorized && body.Contains("not-signed-in"),
+                    $"{endpoint.Method} {endpoint.Path} answered {(int)answer.StatusCode} to someone who is not signed in: {body}");
+            }
+        }
+
+        // An address that is no endpoint says no more to them than one that is.
+        await AssertProblemAsync(await nobody.GetAsync("/api/no-such-endpoint"), HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task AConsumerReadsWhatTheWarehouseHoldsAndChangesNothing()
+    {
+        var consumer = await Api.Shared.SignedInAsAsync(UserRole.Consumer);
+
+        foreach (var endpoint in Api.Shared.Endpoints.Except(OpenToAll))
+        {
+            var answer = await SendAsync(consumer, endpoint);
+            var body = await answer.Content.ReadAsStringAsync();
+            var refused = endpoint.Method != "GET" || StartsWithAny(endpoint.Path, ForEngineersToRead);
+            if (refused)
+            {
+                Assert.True(
+                    answer.StatusCode == HttpStatusCode.Forbidden && body.Contains("yours is Consumer"),
+                    $"{endpoint.Method} {endpoint.Path} answered {(int)answer.StatusCode} to a consumer: {body}");
+            }
+            else
+            {
+                Assert.False(
+                    answer.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized,
+                    $"{endpoint.Method} {endpoint.Path} refused a consumer: {body}");
+            }
+        }
+
+        // What everyone is shown of how the deployment is set up: what it calls itself, and the connections there are.
+        await ReadAsync(await consumer.GetAsync("/api/administration/environment"), HttpStatusCode.OK);
+        await ReadAsync(await consumer.GetAsync("/api/connections"), HttpStatusCode.OK);
+        await ReadAsync(await consumer.GetAsync("/api/references"), HttpStatusCode.OK);
+        var session = await ReadAsync(await consumer.GetAsync("/api/session"), HttpStatusCode.OK);
+        Assert.Equal("Consumer", session["user"]!["role"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AnEngineerChangesWhatTheWarehouseHoldsAndOnlyReadsHowTheDeploymentIsSetUp()
+    {
+        var engineer = await Api.Shared.SignedInAsAsync(UserRole.Engineer);
+
+        // Refused before anything of the request is looked at, so that what was sent does not matter.
+        foreach (var endpoint in Api.Shared.Endpoints.Except(OpenToAll)
+            .Where(endpoint => endpoint.Method != "GET" && StartsWithAny(endpoint.Path, ForAdministratorsToChange)))
+        {
+            var answer = await SendAsync(engineer, endpoint);
+            var body = await answer.Content.ReadAsStringAsync();
+            Assert.True(
+                answer.StatusCode == HttpStatusCode.Forbidden && body.Contains("takes the role Administrator"),
+                $"{endpoint.Method} {endpoint.Path} answered {(int)answer.StatusCode} to an engineer: {body}");
+        }
+
+        // How the deployment is set up is theirs to read.
+        foreach (var path in ForEngineersToRead)
+        {
+            await ReadAsync(await engineer.GetAsync(path), HttpStatusCode.OK);
+        }
+
+        // What the warehouse holds is theirs to change, and is recorded under their name.
+        var id = Unique();
+        await ReadAsync(
+            await engineer.PostAsJsonAsync("/api/references", Countries(id)), HttpStatusCode.Created);
+        var changes = await ReadAsync(await engineer.GetAsync($"/api/references/{id}/definition-changes"), HttpStatusCode.OK);
+        Assert.Equal("test_engineer", changes.AsArray()[0]!["changedBy"]!.GetValue<string>());
+    }
+}

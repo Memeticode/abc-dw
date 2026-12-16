@@ -1,17 +1,27 @@
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace AbcDw.Server;
 
 /// <summary>Adds the AbcDw HTTP API to an ASP.NET Core application.</summary>
 /// <remarks>
+/// <para>
 /// The application that hosts the API registers an <see cref="ISqlDbController"/> for the
 /// deployment's database. The API itself knows nothing about which database engine that is.
+/// </para>
+/// <para>
+/// Every endpoint asks for someone who is signed in, and for the role <see cref="ApiAccess"/>
+/// says, but the few that are how someone comes to be signed in, and the one that says
+/// whether the database answers.
+/// </para>
 /// </remarks>
 public static class AbcDwApi
 {
@@ -48,6 +58,24 @@ public static class AbcDwApi
         // key, or is given secrets from outside, says so before this is called.
         services.TryAddSingleton(SecretStoreSettings.None);
 
+        // Who a request is made by is the user whose session its cookie is the token of, and
+        // every endpoint is held to the role it asks for.
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<SetupCode>();
+
+        // Only what telling who a request is made by needs. The whole of ASP.NET Core's
+        // authentication would also keep keys of its own on the host's disk, for cookies it
+        // encrypts itself, and there are none of those here: a session's cookie is a token
+        // that the database knows by its hash.
+        services.AddAuthenticationCore(options => options.DefaultScheme = SessionAuthentication.SchemeName);
+        services.AddWebEncoders();
+        new AuthenticationBuilder(services)
+            .AddScheme<AuthenticationSchemeOptions, SessionAuthentication>(SessionAuthentication.SchemeName, null);
+        services.AddSingleton<IAuthorizationHandler, ApiAccess.Handler>();
+        services.AddAuthorizationBuilder().AddPolicy(
+            ApiAccess.PolicyName,
+            policy => policy.RequireAuthenticatedUser().AddRequirements(new ApiAccess.Requirement()));
+
         // What the host does by itself as it starts, beside answering requests.
         services.AddSingleton<HostedRefreshRuns>();
         services.AddHostedService(provider => provider.GetRequiredService<HostedRefreshRuns>());
@@ -70,10 +98,37 @@ public static class AbcDwApi
                     : StatusCodes.Status500InternalServerError,
             }));
 
-        var api = app.MapGroup(BasePath).AddEndpointFilter(ApiErrors.Filter);
-        api.MapGet("/health", HealthAsync);
-        api.MapGet("/me", (HttpContext http) => Results.Ok(ApiUser.Describe(http)));
+        // A request that changes something says that it comes from a client of the API, which
+        // a page of another site cannot make a browser say for it.
+        app.UseWhen(
+            context => context.Request.Path.StartsWithSegments(BasePath),
+            api => api.Use(async (context, next) =>
+            {
+                var method = context.Request.Method;
+                var reads = HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method);
+                if (reads || context.Request.Headers.ContainsKey(ApiAccess.RequestHeader))
+                {
+                    await next(context);
+                    return;
+                }
+
+                await ApiErrors
+                    .BadRequest(
+                        $"A request that is not a GET carries the header {ApiAccess.RequestHeader}, with any value, " +
+                        "to say that it comes from a client of the API.")
+                    .ExecuteAsync(context);
+            }));
+
+        // Who makes a request is worked out, and the request held to what its endpoint asks,
+        // before anything of the request is read.
+        app.UseAuthentication();
+        app.UseAuthorization();
+
+        var api = app.MapGroup(BasePath).AddEndpointFilter(ApiErrors.Filter).RequireAuthorization(ApiAccess.PolicyName);
+        api.MapGet("/health", HealthAsync).AllowAnonymous();
+        api.MapSessionEndpoints();
         api.MapAdministrationEndpoints();
+        api.MapUserEndpoints();
         api.MapSecretEndpoints();
         api.MapReferenceEndpoints();
         api.MapConnectionEndpoints();
@@ -86,8 +141,12 @@ public static class AbcDwApi
         return app;
     }
 
-    /// <summary>Says whether the API can reach the database.</summary>
-    private static async Task<IResult> HealthAsync(ISqlDbController sql, CancellationToken cancellationToken)
+    /// <summary>
+    /// Says whether the API can reach the database. Anyone may ask, so why it cannot is not
+    /// part of the answer: that is written to the host's log.
+    /// </summary>
+    private static async Task<IResult> HealthAsync(
+        ISqlDbController sql, ILogger<HealthDto> logger, CancellationToken cancellationToken)
     {
         try
         {
@@ -96,10 +155,11 @@ public static class AbcDwApi
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
+            logger.LogWarning(error, "The database did not answer when the health of the host was asked for.");
             return Results.Problem(
                 statusCode: StatusCodes.Status503ServiceUnavailable,
                 title: "The database cannot be reached",
-                detail: error.Message);
+                detail: "The deployment's database did not answer. The host's log says why.");
         }
     }
 }

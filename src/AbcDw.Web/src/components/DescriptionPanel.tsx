@@ -4,6 +4,7 @@ import { maxDescriptionLength } from '../api/references'
 import { commentToSend } from '../features/referenceData/values'
 import { ConfirmChangeDialog } from './ConfirmChangeDialog'
 import { Dialog } from './Dialog'
+import { useAllowed } from '../shell/session'
 import { PencilIcon } from './icons'
 
 interface DescriptionPanelProps {
@@ -43,21 +44,26 @@ interface DescriptionPanelProps {
 export function DescriptionPanel(props: DescriptionPanelProps) {
   const { subject, noun, description, whyIsKeptIn, source, confirmNote, preview, apply, onDone } = props
   const [editing, setEditing] = useState(false)
+  const allowed = useAllowed()
   // The description that is being looked over before it is kept: undefined while there is none, null to take it away.
   const [asked, setAsked] = useState<string | null | undefined>(undefined)
 
   return (
     <div className="panel facts description-panel" role="group" aria-label="Description">
       {description === null ? (
-        <button type="button" className="link-button" onClick={() => setEditing(true)}>
-          Add a description
-        </button>
+        allowed.change ? (
+          <button type="button" className="link-button" onClick={() => setEditing(true)}>
+            Add a description
+          </button>
+        ) : (
+          <p className="muted">It has no description.</p>
+        )
       ) : (
         <div className="described">
           <p className="described-text">{description}</p>
           <button
             type="button"
-            className="icon-button"
+            className="icon-button for-change"
             aria-label="Change the description"
             title="Change the description"
             onClick={() => setEditing(true)}

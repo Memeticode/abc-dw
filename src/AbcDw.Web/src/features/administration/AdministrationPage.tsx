@@ -1,20 +1,35 @@
 import { useQuery } from '@tanstack/react-query'
 import { administrationKeys, getDatabase } from '../../api/administration'
-import { ErrorNote, Loading } from '../../components/Feedback'
+import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { FeatureHeader } from '../../shell/FeatureHeader'
 import { PlannedParts } from '../../shell/PlannedFeature'
+import { useAllowed } from '../../shell/session'
 import { ConnectionKindsCard } from './ConnectionKindsCard'
 import { ConnectionsCard } from './ConnectionsCard'
 import { DatabaseCard } from './DatabaseCard'
 import { EnvironmentCard } from './EnvironmentCard'
 import { SecretsCard } from './SecretsCard'
+import { UsersCard } from './UsersCard'
 
 /**
  * The Administration feature: what the deployment calls itself, how it is set up, and who has
  * access to it. Each part of it that is built can be folded away by its heading, and is open
- * to begin with.
+ * to begin with. An administrator changes what is here, an engineer reads it, and it is not
+ * for a consumer.
  */
 export function AdministrationPage() {
+  const allowed = useAllowed()
+  return allowed.seeAdministration ? (
+    <Administration />
+  ) : (
+    <EmptyState title="Administration is not for your role">
+      How this deployment is set up is read by engineers and changed by administrators. An administrator can give you
+      another role.
+    </EmptyState>
+  )
+}
+
+function Administration() {
   const database = useQuery({ queryKey: administrationKeys.database, queryFn: getDatabase })
 
   return (
@@ -60,6 +75,22 @@ export function AdministrationPage() {
           </details>
         </section>
 
+        <section aria-labelledby="users">
+          <details className="section" open>
+            <summary>
+              <h2 id="users">Users</h2>
+            </summary>
+            <div className="admin-part">
+              <p className="admin-intro">
+                Who may sign in to this deployment, and what each may do. A consumer sees what the warehouse holds,
+                an engineer also changes it, and an administrator also changes what is on this page. What someone
+                changes is recorded under their name.
+              </p>
+              <UsersCard />
+            </div>
+          </details>
+        </section>
+
         <section aria-labelledby="secrets">
           <details className="section" open>
             <summary>
@@ -100,8 +131,9 @@ export function AdministrationPage() {
           <PlannedParts
             parts={[
               {
-                title: 'Access',
-                description: 'Who can sign in, and what each person can see and change.',
+                title: 'Single sign-on',
+                description:
+                  'Signing in with an identity provider the organisation already has, through OpenID Connect or with a Windows account.',
               },
             ]}
           />

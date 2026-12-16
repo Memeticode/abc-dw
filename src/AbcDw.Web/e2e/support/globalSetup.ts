@@ -1,12 +1,16 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import {
+  administrator,
   containerLabel,
   docker,
   hostDir,
   repoRoot,
+  requestHeader,
   run,
   runDir,
+  sessionCookie,
+  setupCodeOf,
   sql,
   startHost,
   templateDatabase,
@@ -21,8 +25,8 @@ const leftBehindAfterMs = 3 * 60 * 60 * 1000
 
 /**
  * Makes what every test needs, once for a run: the host and the front end as they are in the
- * working tree, a PostgreSQL container, and in it a database that is set up and holds
- * nothing, which each test gets a copy of.
+ * working tree, a PostgreSQL container, and in it a database that is set up, has an
+ * administrator who is signed in, and holds nothing else, which each test gets a copy of.
  */
 export default async function globalSetup() {
   mkdirSync(runDir, { recursive: true })
@@ -45,18 +49,31 @@ export default async function globalSetup() {
 
   // What it is mapped to on this machine, such as 127.0.0.1:50432.
   const port = Number(docker('port', container, '5432/tcp').split('\n')[0].split(':').pop())
-  const environment: Environment = { container, port, password }
+  const environment: Environment = { container, port, password, session: '' }
   writeEnvironment(environment)
   await untilItAnswers(environment)
 
-  // Set up through the host, as a deployment is.
+  // Set up through the host, as a deployment is: its first administrator is made with the setup
+  // code from the host's log, which sets the database up and signs them in. The session is in
+  // the database, so every copy of the database has it, and a test is signed in from the start.
   sql(environment, `CREATE DATABASE "${templateDatabase}"`)
   const host = await startHost(environment, templateDatabase)
   try {
-    const answer = await fetch(`${host.url}/api/administration/database/setup`, { method: 'POST' })
+    const answer = await fetch(`${host.url}/api/setup`, {
+      method: 'POST',
+      headers: { ...requestHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: await setupCodeOf(host), ...administrator }),
+    })
     if (!answer.ok) {
-      throw new Error(`Setting the database up was answered ${answer.status}: ${await answer.text()}`)
+      throw new Error(`Setting the deployment up was answered ${answer.status}: ${await answer.text()}`)
     }
+
+    const session = answer.headers.getSetCookie().find((cookie) => cookie.startsWith(`${sessionCookie}=`))
+    if (!session) {
+      throw new Error('Setting the deployment up gave no session.')
+    }
+
+    writeEnvironment({ ...environment, session: session.split(';')[0].slice(sessionCookie.length + 1) })
   } finally {
     // Its connections go with it, and a database can only be copied while nobody is connected to it.
     await host.stop()

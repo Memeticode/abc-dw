@@ -24,7 +24,7 @@ namespace AbcDw.Server.Tests;
 /// </remarks>
 public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
 {
-    private const string NoUser = "test_user_no_auth";
+    private const string NoUser = ApiFixture.UserName;
 
     private const string Validations = "/api/transformations/sales/validations";
 

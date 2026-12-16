@@ -56,7 +56,7 @@ public sealed class ReferenceDefinitionApiTests(ApiFixture api) : ApiTests(api)
 
         var entry = Assert.Single(await DefinitionAsync(id));
         Assert.Equal(("Created", 1), (Text(entry["kind"]), entry["sequence"]!.GetValue<int>()));
-        Assert.Equal(("test_user_no_auth", "Countries we ship to"), (Text(entry["changedBy"]), Text(entry["comment"])));
+        Assert.Equal((ApiFixture.UserName, "Countries we ship to"), (Text(entry["changedBy"]), Text(entry["comment"])));
         Assert.NotNull(entry["changedAt"]);
         Assert.Null(entry["detail"]);
         Assert.Equal(["+code! \"ISO 3166, two letters\"", "+label"], Columns(entry));

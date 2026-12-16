@@ -71,6 +71,8 @@ The `reference_registry` schema records what was done to the definition of each 
 
 The `deployment_registry` schema records what the deployment itself is set to, which is about no data in particular. That is what the deployment calls itself, every revision of its name, its environment tag, whether the tag is shown, and its colour, with who made it and when, and the secrets the deployment keeps, each as its key encrypted it and in no other form, with what was said of it and who gave it its value last.
 
+The `access_registry` schema records who may sign in: the users with the role of each, the password a user signs in with as a hash that the password cannot be had back from, with how often it was got wrong in a row, and the sessions of those who are signed in, each under the hash of its token. Nothing in it can be signed in with as it is kept.
+
 ## Data source abstraction
 
 **Normalize access to data before normalizing the data itself.**
@@ -401,13 +403,46 @@ This is intended to support both human and machine consumers. An AI agent, for e
 
 ## Users
 
-| Role | Responsibility |
-| --- | --- |
-| System Administrator | Configure the database engine, the database connection, available source types, and access controls. |
-| System Engineer | Register datasets, author transformations and the enterprise model, maintain semantic mappings, and inspect refresh failures. |
-| Consumer | Explore business definitions, lineage, and freshness; access authorized warehouse data through the UI, API, SQL, or BI tools. |
+Everyone who uses a deployment signs in, and has one of three roles. Each role may do what the one before it may, and more.
 
-These roles describe the intended product; authentication and authorization are not yet implemented in the development host.
+| Role | May do |
+| --- | --- |
+| Consumer | See what the warehouse holds: the sources and their datasets, the references, the transformations and their validations, the rows of each, where each comes from, and what refreshing did. Change nothing. |
+| Engineer | Also change what the warehouse holds: sources and datasets, references and their rows, transformations and validations, and refresh them. Read how the deployment is set up. |
+| Administrator | Also change the deployment itself: set its database up, say what it calls itself, keep its secrets, make its connections to other servers, and add and change its users. |
+
+What a user changes is recorded under their name, wherever a change is recorded. The roles hold for the whole deployment: there is no permission for one source or one reference. A consumer who reads the warehouse through SQL or a BI tool does so with a login of the database, which AbcDw does not manage.
+
+### Signing in
+
+Users are kept by AbcDw, under Users on the Administration page, where an administrator adds them, gives them another role, keeps them from signing in, gives them another password, and takes them away. A name is 1 to 100 characters of lower-case letters, digits, and `. _ - @`, so it can be an address, and cannot be changed, since it is what changes are recorded under. Nobody changes their own role there or takes themselves away, and the last administrator who may sign in stays one, so a deployment is never left without anyone who can change it.
+
+A user signs in with their name and a password. A password is 12 to 200 characters of any kind, and length is all that is asked of it. It is never kept: what is kept is a hash of it, made with PBKDF2 over HMAC-SHA-256, with a salt of its own, worked through 600,000 times. A password that an administrator chose, for a new user or for one who forgot theirs, is good for signing in once: the user chooses another before they do anything else, and the one they have is asked for whenever they change it. Five wrong passwords in a row hold a user back for 15 minutes, in which not even the right one is taken. Why a name and a password were not taken is never said, so that an answer does not tell which names there are.
+
+Being signed in is a session. Its token is 32 random bytes, which the browser holds in a cookie that scripts cannot read and that the browser sends to no other site and with no request another site started. The database keeps the hash of the token and not the token, so nobody who reads the database has a session. A session is looked up for every request. It ends when its user signs out, when their role changes, when they are kept from signing in or given another password, when it has not been used for 8 hours, and 7 days after it began at the latest.
+
+A deployment that has no administrator who may sign in, as a new one has none, shows a page that makes the first. It asks for a setup code, which the host makes up as it starts and writes to its log: whoever can read the log runs the deployment. The same step creates the schemas and tables of AbcDw's own. The code is another each time the host starts, and is good for nothing once there is an administrator. An only administrator who forgot their password is let in again by whoever runs the database: that user is set to `is_enabled = false` in `access_registry.user_account`, after which the page and the code are there again, and the same name can be taken.
+
+Every endpoint of the API asks for someone who is signed in, but those that are how someone comes to be, and the one that says whether the database answers. A request is made by whoever's session its cookie is the token of, and a request that is not a GET also carries the header `X-AbcDw-Request`, with any value, which a page of another site cannot make a browser send. A request from nobody is answered 401 with the code `not-signed-in`, and one from someone whose role does not allow it 403. Reading takes any role, and changing takes an engineer, except under `/api/administration` and `/api/connections`, where changing takes an administrator, and reading the database, the secrets, and the users takes an engineer. A request that carries SQL to run takes an engineer whatever it does.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/session` | Says who is signed in, and whether the deployment has an administrator to sign in as. |
+| `POST /api/session` | Signs in with `name` and `password`. |
+| `DELETE /api/session` | Signs out. |
+| `PUT /api/session/password` | Gives the user who is signed in another password, with `current` and `replacement`. Every session they have ends, and one begins. |
+| `POST /api/setup` | Makes the first administrator, with `code`, `name`, and `password`, after setting the database up. |
+| `GET /api/administration/users` | Lists the users. Never a password, or anything made of one. |
+| `POST /api/administration/users` | Adds a user, with `name`, `role`, and a `password` to sign in with once. |
+| `PUT /api/administration/users/{name}` | Gives a user another `role`, or lets them sign in or not with `isEnabled`. |
+| `PUT /api/administration/users/{name}/password` | Gives a user another `password` to sign in with once. |
+| `DELETE /api/administration/users/{name}` | Takes a user away. What they did stays recorded under their name. |
+
+What this does not do yet:
+
+- **The host serves plain HTTP.** A password and a session's cookie cross the network as they are. Until the host serves HTTPS itself, it belongs on one's own machine or behind something that does.
+- **An engineer can read what the database's login can read.** SQL that a user writes runs as the login AbcDw connects with. It cannot name a relation outside the sources, the references, and the transformations, but it can call a function that runs SQL of its own, such as PostgreSQL's `query_to_xml`, and through one read the passwords PostgreSQL keeps for its links and the tables of `access_registry`. Until such SQL runs as a login that may read nothing else, the role is for people who are trusted with that.
+- **There is no signing in with an identity provider**, such as OpenID Connect or a Windows account, and **no token for a client that is not a browser**: a script signs in as a user does and keeps the cookie.
 
 ## Running locally
 
@@ -431,7 +466,9 @@ cd ../..
 dotnet run --project src/AbcDw.Host
 ```
 
-Open <http://localhost:5080>. On a new database, open **Administration** and set up the database, which creates the schemas and tables of AbcDw's own. Nothing else creates them: a feature that needs one that is missing says so and points there. The same page shows what the database can connect to, and installs what a kind of connection needs, such as the `postgres_fdw` and `dblink` extensions, when the database's login may.
+Open <http://localhost:5080>. A new deployment has nobody to sign in as, so it opens on **Set up this deployment**: type the setup code the host wrote to its log, which is the terminal `dotnet run` runs in, on a line that says "setup code", and choose a name and a password. That makes you its first administrator, creates the schemas and tables of AbcDw's own, and signs you in, as [Signing in](#signing-in) describes. Others are added under Users on the **Administration** page.
+
+A schema or table that a later version of AbcDw keeps, and a database that was set up before does not have, is created under Engine and database on the Administration page. Nothing else creates them: a feature that needs one that is missing says so and points there. The same page shows what the database can connect to, and installs what a kind of connection needs, such as the `postgres_fdw` and `dblink` extensions, when the database's login may.
 
 The host needs two settings: `AbcDw:Engine` (`Postgres` or `SqlServer`) and the `AbcDw` connection string. It does not start without both. For development they are set in `src/AbcDw.Host/appsettings.Development.json`.
 
@@ -453,7 +490,7 @@ The command would print the key it saved, which is why its output is thrown away
 
 The key can be given as the variable `AbcDw__Secrets__Key` instead, which is also how a deployment gives it, or as a file that `AbcDw:Secrets:KeyFile` names. A variable wins over user secrets when both are set. A host that is started with another key cannot read what the first one encrypted, so keep the one you made. Without a key the host runs, keeps no secret, and says so under Secrets on the Administration page. The development database is run by a superuser, which the same page warns about: a deployment that others use is given a login of its own.
 
-**Development only:** the application does not yet provide sign-in and records changes as `test_user_no_auth`. Do not expose this development deployment to other machines.
+**Not for other machines yet:** the host serves plain HTTP, so a password and the cookie of a session cross the network as they are. Keep it on your own machine, or behind something that serves it over HTTPS.
 
 For live front-end development, leave the host running and execute `npm run dev` from `src/AbcDw.Web`. The development UI runs at <http://localhost:5173> and proxies API calls to the host.
 
@@ -491,6 +528,8 @@ They need the .NET SDK, Docker, and Microsoft Edge, which they drive as it is in
 ## Current status and roadmap
 
 The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. At its top, under Environment, a deployment is given what it calls itself, each part optional: a name, such as Marketing DW, in place of AbcDw; an environment tag, such as dev or staging; and a colour, picked from nine. The button at the top of the navigation shows them, the tag under the name and the button washed in the colour, also when the navigation is collapsed to its icons, and the title of the browser's tab ends with the name and the tag, so that tabs of two deployments are told apart. The tag can be kept without being shown. The form shows the button as it will look before anything is saved, and saving keeps all of it at once: what was emptied is taken away. It is kept in the deployment's database and nowhere else, every revision of it, so a database that is restored from another deployment's backup says what that one said until it is changed, and a database that was set up before it was kept needs setting up again, which adds the table and touches nothing else. Anyone who can open the page can change it until access is built. The API reads it at `GET /api/administration/environment` and changes it at `PUT /api/administration/environment`, with `?preview=true`. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift. Connections to other PostgreSQL servers are made, tried, changed, and dropped on the Administration page, under Connections to other servers, and nowhere else, with the password kept by the database: the list there says where each goes, how it is encrypted, the login it signs in with and whether that is with a typed password or a named secret, the sources read through it, and whether its server answers, with the reason when it does not. Above it, Secrets lists the deployment's secrets by name and keeps, changes, and deletes the ones AbcDw keeps, and says when the deployment has no key to keep any with. The Data Sources page shows the connections and manages none: a connection's page there says the kind of server, the server, the port, and the version, and lists the databases of the server, each of which can become a source, and it says nothing of the login, nor why a server was not reached, which can name it. A source can be made for a database on such a connection, its tables and views discovered, and each registered as a dataset whose view reads the other server through a foreign table. The page of a dataset opens on its definition: its columns as they were registered, and the constraints and indexes of the table that supplies its rows, read where that table is as they are now, with a foreign key leading to the table it refers to. Each of the three can be folded away under its heading. The rows of any dataset can be looked at on its page, a page at a time, sorted, and filtered by its columns as the rows of a reference are, as its view returns them. The page shows connections, sources, and datasets as one tree, as a database client does. Beside what is registered it shows, in grey, the databases of a connection's server that are no source yet and the tables and views of a source that are no dataset yet, and each can be registered from there. A table or view that is not registered can be looked at first: its columns, its constraints and indexes, and its rows, a page at a time, with nothing kept in the database. Several can be registered at once, each under its name in lower case with every column that can be used, and either all of them are registered or none is.
+
+Signing in is implemented on both engines, in the API, and in the UI: users that AbcDw keeps, three roles that every endpoint is held to, sessions, and a first administrator made with a code from the host's log. Signing in with an identity provider, HTTPS in the host, and tokens for clients other than a browser are not.
 
 A reference is created with an ID that is also the name of its table in the `reference` schema, and cannot be changed later. The ID is up to 40 characters of lower-case letters, digits, and single underscores, in lower case like the IDs of sources, datasets, and transformations, so that it names the same table on both engines and SQL can name the table without quoting it. An ID with a capital in it is refused, when a reference is created and when one is asked for.
 

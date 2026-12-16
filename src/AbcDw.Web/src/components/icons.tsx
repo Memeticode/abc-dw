@@ -82,6 +82,12 @@ export const UserIcon = () => (
   </Icon>
 )
 
+export const SignOutIcon = () => (
+  <Icon>
+    <path d="M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3M10.5 5l3 3-3 3M13.5 8h-7" />
+  </Icon>
+)
+
 export const PlusIcon = () => (
   <Icon>
     <path d="M8 3v10M3 8h10" />
