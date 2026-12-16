@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import {
   administrationKeys,
   environmentColors,
@@ -37,8 +38,9 @@ export function EnvironmentCard() {
     return isNotSetUp(environment.error) ? (
       <div className="note" role="status">
         <p>
-          The environment is kept in the database, which is not set up yet. Set it up under Engine and database
-          below, and it can be given a name, a tag, and a color here.
+          The environment is kept in the database, which is not set up yet. Set it up under{' '}
+          <Link to="/administration/engine">Engine</Link>, and it can be given a name, a tag, and a
+          color here.
         </p>
       </div>
     ) : (

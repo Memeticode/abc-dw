@@ -8,8 +8,11 @@ import { administrator, readEnvironment, setupCodeOf, sql, startHost } from './s
 
 const features = (page: Page) => page.getByRole('navigation', { name: 'Features' })
 
-/** The part of the Administration page that lists the users. */
-const users = (page: Page) => page.locator('.admin-body > section[aria-labelledby="users"]')
+/** The section of the Administration page that lists the users. */
+const users = (page: Page) => page.locator('section[aria-labelledby="users"]')
+
+/** The list of the sections of the Administration page. */
+const sections = (page: Page) => page.getByRole('complementary', { name: 'Sections of Administration' })
 
 const signInHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Sign in' })
 
@@ -87,7 +90,7 @@ test("the first administrator of a new deployment is made with the setup code fr
     await setUp.click()
     await expect(page.getByRole('heading', { level: 1, name: 'Reference Data' })).toBeVisible()
     await expect(features(page).getByText('ana')).toBeVisible()
-    await page.goto('/administration')
+    await page.goto('/administration/users')
     await expect(users(page).locator('tbody tr')).toHaveCount(1)
     await expect(users(page).locator('tbody tr')).toContainText('ana')
     await expect(users(page).locator('tbody tr')).toContainText('You')
@@ -130,7 +133,7 @@ test('an administrator adds a user, who chooses a password of their own and is o
   ).toBe(201)
 
   // The administrator adds Ben as a consumer, with a password to pass on to him.
-  await page.goto('/administration')
+  await page.goto('/administration/users')
   await expect(users(page).locator('tbody tr')).toHaveCount(1)
   await users(page).getByRole('button', { name: 'New user' }).click()
   const adding = page.getByRole('dialog', { name: 'New user' })
@@ -199,11 +202,19 @@ test('an administrator adds a user, who chooses a password of their own and is o
   await expect(ben.getByRole('button', { name: 'Add a column' })).toBeVisible()
   await expect(ben.getByRole('group', { name: 'Description' }).getByRole('button', { name: 'Add a description' })).toBeVisible()
   await features(ben).getByRole('link', { name: 'Administration' }).click()
+  await sections(ben).getByRole('link', { name: 'Environment' }).click()
+  await expect(ben.locator('.environment-card').getByRole('textbox', { name: 'Name' })).toBeDisabled()
+  await sections(ben).getByRole('link', { name: 'Users' }).click()
   await expect(users(ben).locator('tbody tr')).toHaveCount(2)
   await expect(users(ben).getByText('Administrators add and change users.')).toBeVisible()
-  await ben.waitForLoadState('networkidle')
-  await expect(ben.getByRole('button', { name: /New user|New secret|New connection|Change user|Remove user|Save/ })).toHaveCount(0)
-  await expect(ben.locator('.environment-card').getByRole('textbox', { name: 'Name' })).toBeDisabled()
+
+  // No section offers him a change.
+  for (const section of ['Engine', 'Environment', 'Users', 'Secrets', 'Connections']) {
+    await sections(ben).getByRole('link', { name: section, exact: true }).click()
+    await expect(ben.getByRole('region', { name: section, exact: true })).toBeVisible()
+    await ben.waitForLoadState('networkidle')
+    await expect(ben.getByRole('button', { name: /New user|New secret|New connection|Change user|Remove user|Save/ })).toHaveCount(0)
+  }
 })
 
 test('a user changes their own password, which the one they have is asked for', async ({ page }) => {

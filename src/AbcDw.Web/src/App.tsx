@@ -3,7 +3,14 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router'
 import { ApiError, onSessionEnded } from './api/client'
 import { sessionKeys } from './api/session'
 import { EmptyState } from './components/Feedback'
-import { AdministrationPage } from './features/administration/AdministrationPage'
+import {
+  AdministrationPage,
+  ConnectionsSection,
+  DatabaseSection,
+  EnvironmentSection,
+  SecretsSection,
+  UsersSection,
+} from './features/administration/AdministrationPage'
 import { ConnectionDetail, ThisDatabaseConnection } from './features/dataSources/ConnectionDetail'
 import { DataSourceDetail } from './features/dataSources/DataSourceDetail'
 import { DataSourcesHome, DataSourcesPage } from './features/dataSources/DataSourcesPage'
@@ -68,7 +75,14 @@ function Shell() {
         <main className="app-main">
           <Routes>
             <Route index element={<Navigate to="/reference-data" replace />} />
-            <Route path="administration" element={<AdministrationPage />} />
+            <Route path="administration" element={<AdministrationPage />}>
+              <Route index element={<Navigate to="/administration/engine" replace />} />
+              <Route path="engine" element={<DatabaseSection />} />
+              <Route path="environment" element={<EnvironmentSection />} />
+              <Route path="users" element={<UsersSection />} />
+              <Route path="secrets" element={<SecretsSection />} />
+              <Route path="connections" element={<ConnectionsSection />} />
+            </Route>
             <Route path="data-sources" element={<DataSourcesPage />}>
               <Route index element={<DataSourcesHome />} />
               {/* The two lists these addresses once opened are now one tree. */}

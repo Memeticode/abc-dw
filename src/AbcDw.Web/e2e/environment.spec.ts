@@ -22,13 +22,13 @@ const nameField = (page: Page) => form(page).getByRole('textbox', { name: 'Name'
 const isCutShort = (element: Locator) => element.evaluate((each) => each.scrollWidth > each.clientWidth)
 
 test('a deployment is given a name, a tag, and a color, which the navigation and the tab then show', async ({ page }) => {
-  await page.goto('/administration')
+  await page.goto('/administration/environment')
 
-  // Environment is the first part of the page, and a deployment that was given nothing goes by the application's name.
-  await expect(page.locator('.admin-body h2').first()).toHaveText('Environment')
+  // A deployment that was given nothing goes by the application's name.
+  await expect(page.getByRole('region', { name: 'Environment', exact: true })).toBeVisible()
   await expect(brand(page)).toHaveText('AbcDw')
   await expect(brand(page)).not.toHaveClass(/marked/)
-  await expect(page).toHaveTitle('Administration · AbcDw')
+  await expect(page).toHaveTitle('Environment · Administration · AbcDw')
   await expect(form(page).getByRole('button', { name: 'Save' })).toBeDisabled()
   await expect(form(page).getByRole('radio', { name: 'None' })).toBeChecked()
 
@@ -47,7 +47,7 @@ test('a deployment is given a name, a tag, and a color, which the navigation and
   await expect(brand(page).locator('.brand-name')).toHaveText('Marketing DW')
   await expect(brand(page).locator('.brand-tag')).toHaveText('staging')
   await expect(brand(page)).toHaveClass(/marked env-orange/)
-  await expect(page).toHaveTitle('Administration · Marketing DW (staging)')
+  await expect(page).toHaveTitle('Environment · Administration · Marketing DW (staging)')
   await expect(form(page).getByText(/Last changed .* by e2e_admin/)).toBeVisible()
   await expect(form(page).getByRole('button', { name: 'Save' })).toBeDisabled()
 
@@ -78,7 +78,7 @@ test('the tag can be kept without being shown, and everything can be taken away 
     data: { name: 'Marketing DW', tag: 'production', color: 'Red' },
   })
   expect(set.status(), await set.text()).toBe(200)
-  await page.goto('/administration')
+  await page.goto('/administration/environment')
   await expect(nameField(page)).toHaveValue('Marketing DW')
   await expect(form(page).getByLabel('Environment tag')).toHaveValue('production')
   await expect(form(page).getByRole('radio', { name: 'Red' })).toBeChecked()
@@ -90,7 +90,7 @@ test('the tag can be kept without being shown, and everything can be taken away 
   await form(page).getByRole('button', { name: 'Save' }).click()
   await expect(brand(page).locator('.brand-tag')).toHaveCount(0)
   await expect(brand(page)).toHaveClass(/marked env-red/)
-  await expect(page).toHaveTitle('Administration · Marketing DW')
+  await expect(page).toHaveTitle('Environment · Administration · Marketing DW')
   await expect(form(page).getByLabel('Environment tag')).toHaveValue('production')
   expect(await (await request.get('/api/administration/environment')).json()).toMatchObject({
     name: 'Marketing DW',
@@ -114,7 +114,7 @@ test('the tag can be kept without being shown, and everything can be taken away 
   await form(page).getByRole('button', { name: 'Save' }).click()
   await expect(brand(page)).toHaveText('AbcDw')
   await expect(brand(page)).not.toHaveClass(/marked/)
-  await expect(page).toHaveTitle('Administration · AbcDw')
+  await expect(page).toHaveTitle('Environment · Administration · AbcDw')
 })
 
 test('a name that is too long for the navigation is cut short there and said in full when pointed at', async ({ page, request }) => {
@@ -142,20 +142,26 @@ test('a database that was set up before the environment was kept says so, and ha
   page,
 }) => {
   sql(readEnvironment(), 'DROP TABLE deployment_registry.environment', app.database)
-  await page.goto('/administration')
+  await page.goto('/administration/environment')
 
-  // The shell goes by the application's name, and the part of the page says what is missing and where to mend it.
+  // The shell goes by the application's name, and the section says what is missing and leads to where it is mended.
   await expect(brand(page)).toHaveText('AbcDw')
-  const part = page.locator('.admin-body > section').first()
-  await expect(part.getByText('The environment is kept in the database, which is not set up yet.')).toBeVisible()
+  const section = page.getByRole('region', { name: 'Environment', exact: true })
+  await expect(section.getByText('The environment is kept in the database, which is not set up yet.')).toBeVisible()
   await expect(form(page)).toHaveCount(0)
+  await section.getByRole('link', { name: 'Engine' }).click()
+  await expect(page).toHaveURL(/\/administration\/engine$/)
 
   await page.getByRole('button', { name: 'Set up the database' }).click()
   await page.getByRole('dialog', { name: 'Set up the database' }).getByRole('button', { name: 'Set up the database' }).click()
+  await page
+    .getByRole('complementary', { name: 'Sections of Administration' })
+    .getByRole('link', { name: 'Environment' })
+    .click()
 
   await expect(nameField(page)).toBeVisible()
   await form(page).getByLabel('Environment tag').fill('dev')
   await form(page).getByRole('button', { name: 'Save' }).click()
   await expect(brand(page).locator('.brand-tag')).toHaveText('dev')
-  await expect(page).toHaveTitle('Administration · AbcDw (dev)')
+  await expect(page).toHaveTitle('Environment · Administration · AbcDw (dev)')
 })

@@ -19,7 +19,7 @@ export function ErrorNote({ error, onRetry }: { error: unknown; onRetry?: () => 
   return (
     <div className="note error" role="alert">
       <p>{errorText(error)}</p>
-      {isNotSetUp(error) && <Link to="/administration">Go to Administration</Link>}
+      {isNotSetUp(error) && <Link to="/administration/engine">Go to Administration</Link>}
       {onRetry && (
         <button type="button" className="button small" onClick={onRetry}>
           Try again

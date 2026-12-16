@@ -224,7 +224,8 @@ export function ThisDatabaseConnection() {
           </p>
           <p>
             The sources that read it are under it on the left. Where this database is, and whether it can
-            be reached, is shown on the <Link to="/administration">Administration page</Link>.
+            be reached, is shown under <Link to="/administration/engine">Engine</Link> on the
+            Administration page.
           </p>
         </div>
       </div>

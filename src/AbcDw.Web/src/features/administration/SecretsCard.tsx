@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import {
   administrationKeys,
   forgetSecret,
@@ -58,8 +59,8 @@ export function SecretsCard() {
     return isNotSetUp(secrets.error) ? (
       <div className="note" role="status">
         <p>
-          Secrets are kept in the database, which is not set up yet. Set it up under Engine and database above, and
-          secrets can be kept here.
+          Secrets are kept in the database, which is not set up yet. Set it up under{' '}
+          <Link to="/administration/engine">Engine</Link>, and secrets can be kept here.
         </p>
       </div>
     ) : (

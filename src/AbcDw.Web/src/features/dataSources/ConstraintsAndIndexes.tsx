@@ -178,7 +178,7 @@ function Lacking({ kind }: { kind: ConnectionKindState }) {
         </p>
         {kind.definitions === 'CanBeEnabled' && (
           <p>
-            <Link to="/administration">It can be installed on the Administration page.</Link> Nothing else about
+            <Link to="/administration/connections">It can be installed on the Administration page.</Link> Nothing else about
             the source depends on it.
           </p>
         )}

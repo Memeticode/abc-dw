@@ -141,6 +141,14 @@ export const HistoryIcon = () => (
   </Icon>
 )
 
+/** A label to hang on something, for what it is called. */
+export const TagIcon = () => (
+  <Icon>
+    <path d="M2.5 3.5v3.6a1 1 0 0 0 .3.7l5.9 5.9a1 1 0 0 0 1.4 0l3.6-3.6a1 1 0 0 0 0-1.4L7.8 2.8a1 1 0 0 0-.7-.3H3.5a1 1 0 0 0-1 1z" />
+    <circle cx="5.5" cy="5.5" r="1" />
+  </Icon>
+)
+
 export const KeyIcon = () => (
   <Icon size={13}>
     <circle cx="5" cy="11" r="2.75" />

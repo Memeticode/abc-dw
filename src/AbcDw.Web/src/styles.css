@@ -525,35 +525,28 @@ fieldset.bare {
   font-size: 13px;
 }
 
-/* The Administration page: the deployment's settings, and a card for its database. */
+/*
+ * The Administration page: its sections as headings of the list on the left, and the one that
+ * is open on the right, with what it is for under its heading.
+ */
 
-.admin-body {
-  display: grid;
-  flex: 1;
-  align-content: start;
-  gap: 24px;
-  padding: 16px 20px;
-}
-
-.admin-body > section {
-  display: grid;
-  gap: 10px;
-}
-
-.admin-body > section > h2,
-.admin-body summary h2 {
-  font-size: 15px;
-}
-
-/* What a part of the page holds under its heading, which is what folds away with it. */
-.admin-part {
-  display: grid;
-  gap: 10px;
+.admin-sections {
+  padding-top: 8px;
 }
 
 .admin-intro {
   max-width: 78ch;
-  font-size: 13px;
+}
+
+/* What is planned for a section and not built yet, under what it holds. */
+.admin-planned {
+  display: grid;
+  gap: 10px;
+  max-width: 1040px;
+}
+
+.admin-planned h3 {
+  font-size: 15px;
 }
 
 .database-card,

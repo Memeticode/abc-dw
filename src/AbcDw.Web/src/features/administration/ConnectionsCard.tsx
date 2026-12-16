@@ -63,8 +63,8 @@ export function ConnectionsCard() {
         isNotSetUp(connections.error) ? (
           <div className="note" role="status">
             <p>
-              Connections are recorded in the database, which is not set up yet. Set it up under Engine and
-              database above, and connections can be made here.
+              Connections are recorded in the database, which is not set up yet. Set it up under{' '}
+              <Link to="/administration/engine">Engine</Link>, and connections can be made here.
             </p>
           </div>
         ) : (

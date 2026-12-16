@@ -6,11 +6,15 @@ import { readEnvironment, requestHeader, sql, startHost, templateDatabase } from
 // name, never shown again, named by a connection in place of a typed password, and handed on
 // when they are given another value.
 
-/** The part of the Administration page that keeps secrets. */
-const secrets = (page: Page) => page.locator('.admin-body > section[aria-labelledby="secrets"]')
+/** The section of the Administration page that keeps secrets. */
+const secrets = (page: Page) => page.locator('section[aria-labelledby="secrets"]')
 
-/** The part that manages connections. */
-const connections = (page: Page) => page.locator('.admin-body > section[aria-labelledby="connection-kinds"]')
+/** The section that manages connections. */
+const connections = (page: Page) => page.locator('section[aria-labelledby="connection-kinds"]')
+
+/** Opens a section of the Administration page from the list on the left. */
+const open = (page: Page, section: 'Secrets' | 'Connections') =>
+  page.getByRole('complementary', { name: 'Sections of Administration' }).getByRole('link', { name: section }).click()
 
 test('a secret is kept under a name, is never shown again, and is what a connection signs in with', async ({
   app,
@@ -19,7 +23,7 @@ test('a secret is kept under a name, is never shown again, and is what a connect
 }) => {
   const password = readEnvironment().password
   expect((await request.post('/api/administration/database/connection-kinds/Postgres/enable')).status()).toBe(200)
-  await page.goto('/administration')
+  await page.goto('/administration/secrets')
   await expect(secrets(page).getByText('There is no secret yet.')).toBeVisible()
   await expect(secrets(page).getByText('Kept secrets are encrypted with the key the host was given')).toBeVisible()
 
@@ -51,6 +55,7 @@ test('a secret is kept under a name, is never shown again, and is what a connect
   expect(held).not.toContain(Buffer.from(password).toString('hex'))
 
   // A connection names it in place of a typed password.
+  await open(page, 'Connections')
   await connections(page).getByRole('button', { name: 'New connection' }).click()
   const connecting = page.getByRole('dialog', { name: 'New connection' })
   await connecting.getByLabel('ID').fill('erp_server')
@@ -71,6 +76,7 @@ test('a secret is kept under a name, is never shown again, and is what a connect
   const connection = connections(page).locator('table.connections tbody tr', { hasText: 'erp_server' })
   await expect(connection).toContainText('with secret erp_reader')
   await expect(connection.locator('.badge')).toHaveText('Reachable')
+  await open(page, 'Secrets')
   await expect(row).toContainText('erp_server')
   await expect(row.getByRole('button', { name: 'Delete secret erp_reader' })).toBeDisabled()
   expect(await (await request.get('/api/connections/erp_server')).json()).toMatchObject({ passwordSecret: 'erp_reader' })
@@ -90,6 +96,7 @@ test('a secret is kept under a name, is never shown again, and is what a connect
   await expect(changing).toBeHidden()
 
   // The connection can be told to take the secret again, and with a typed password it lets go of it.
+  await open(page, 'Connections')
   await connection.getByRole('button', { name: 'Take the secret again for connection erp_server' }).click()
   await page.getByRole('dialog', { name: /Take secret erp_reader again/ }).getByRole('button', { name: 'Take the secret again' }).click()
   await connection.getByRole('button', { name: 'Change connection erp_server' }).click()
@@ -102,7 +109,7 @@ test('a secret is kept under a name, is never shown again, and is what a connect
   await page.getByRole('dialog', { name: 'Change connection erp_server' }).last().getByRole('button', { name: 'Change connection' }).click()
   await expect(connection).toContainText('with a typed password')
 
-  await page.reload()
+  await page.goto('/administration/secrets')
   await row.getByRole('button', { name: 'Delete secret erp_reader' }).click()
   await page.getByRole('dialog', { name: 'Delete secret erp_reader' }).getByRole('button', { name: 'Delete secret' }).click()
   await expect(secrets(page).getByText('There is no secret yet.')).toBeVisible()
@@ -116,7 +123,7 @@ test('a deployment that was given no key says so, and keeps no secret', async ({
   const host = await startHost(environment, database, { AbcDw__Secrets__Key: '' })
   try {
     const page = await browser.newPage({ baseURL: host.url })
-    await page.goto('/administration')
+    await page.goto('/administration/secrets')
 
     await expect(secrets(page).getByRole('alert')).toContainText(
       'This deployment has no key to encrypt secrets with, so it keeps none.',

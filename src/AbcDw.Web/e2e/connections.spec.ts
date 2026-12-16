@@ -31,14 +31,14 @@ async function createConnection(request: APIRequestContext, id: string) {
   expect(answer.status(), await answer.text()).toBe(201)
 }
 
-/** The part of the Administration page that manages connections. */
-const part = (page: Page) => page.locator('.admin-body > section[aria-labelledby="connection-kinds"]')
+/** The section of the Administration page that manages connections. */
+const part = (page: Page) => page.locator('section[aria-labelledby="connection-kinds"]')
 
 const tree = (page: Page) => page.getByRole('complementary', { name: 'Connections, sources, and datasets' })
 
 test('a connection is made, changed, and deleted on the Administration page', async ({ page, request }) => {
   await enableConnections(request)
-  await page.goto('/administration')
+  await page.goto('/administration/connections')
   await expect(part(page).getByText('There is no connection yet.')).toBeVisible()
 
   await part(page).getByRole('button', { name: 'New connection' }).click()
@@ -163,7 +163,7 @@ test('a server that is not reached says why on the Administration page, and only
   await expect(detail).not.toContainText('reader_of_gone')
   await expect(detail).not.toContainText(/could not translate|could not connect/i)
 
-  await page.goto('/administration')
+  await page.goto('/administration/connections')
   const row = part(page).locator('table.connections tbody tr', { hasText: 'gone' }).first()
   await expect(row.locator('.badge')).toHaveText('Not reachable', { timeout: 20_000 })
   await expect(row).toContainText('reader_of_gone')
