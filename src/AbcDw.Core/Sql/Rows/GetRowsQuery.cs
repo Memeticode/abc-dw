@@ -64,9 +64,10 @@ public sealed record GetRowsQuery : ISqlQuery<SqlRowSet>
     /// </summary>
     /// <remarks>
     /// A view runs what its SQL calls with the rights of whoever reads the view, whoever
-    /// owns it. So a view that holds SQL someone wrote, who is held to a role, is read as
-    /// that role and never as a login that may do more. An engine whose
-    /// <see cref="ISqlDialect.RunsAsRoles"/> is false reads the rows as the login.
+    /// owns it. So a view that holds SQL someone wrote, who is held to a role, belongs to
+    /// that role (see <see cref="SqlView.Owner"/>) and is read as that role, never as a
+    /// login that may do more. An engine whose <see cref="ISqlDialect.RunsAsRoles"/> is
+    /// false reads the rows as the login.
     /// </remarks>
     public SqlRunAs? RunAs { get; init; }
 }

@@ -3121,6 +3121,122 @@ a.dependency-box:focus-visible {
   font-size: 12px;
 }
 
+/*
+ * The diagram of a data source: what it shows above it, with the choice of layout beside that,
+ * and its tables, each a box with a heading and a row for each column, joined by the lines of
+ * the foreign keys between them. A table that is not registered is grey, with a dashed edge.
+ */
+.diagram-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.diagram-head > p {
+  flex: 1 1 360px;
+  max-width: 78ch;
+  font-size: 13px;
+}
+
+.source-diagram {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.er-line path,
+.er-line circle {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.25;
+  pointer-events: none;
+}
+
+.er-line circle {
+  fill: var(--surface);
+}
+
+.er-line.emphasized path,
+.er-line.emphasized circle {
+  stroke: var(--accent);
+  stroke-width: 2.25;
+}
+
+.er-frame {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1.25;
+}
+
+.er-header {
+  fill: var(--surface-raised);
+}
+
+.er-box.other .er-frame {
+  fill: var(--surface-raised);
+  stroke-dasharray: 4 3;
+}
+
+.er-box.other .er-header {
+  fill: var(--border);
+  opacity: 0.45;
+}
+
+a.er-box {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+a.er-box:focus-visible {
+  outline: none;
+}
+
+a.er-box:hover .er-frame,
+a.er-box:focus-visible .er-frame,
+.er-box.emphasized .er-frame {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.er-title {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.er-column {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.er-row.key .er-column {
+  font-weight: 600;
+}
+
+.er-box.other .er-title,
+.er-box.other .er-column {
+  fill: var(--muted);
+}
+
+.er-mark {
+  fill: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.er-type,
+.er-tag {
+  fill: var(--muted);
+  font-size: 10.5px;
+}
+
+.er-tag {
+  font-style: italic;
+}
+
 /* A revision in a transformation's history: a line that says which and when, and what it had under it. */
 .revision > summary {
   display: flex;

@@ -311,6 +311,8 @@ public sealed class PostgresLinkedTableTests(PostgresFixture postgres) : IAsyncL
             () => Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link, Items)));
         var indexes = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.QueryAsync(new GetLinkRelationIndexesQuery(link, Items)));
+        var keys = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationKeysQuery(link, [Items])));
 
         Assert.Equal(reason, relations.Message);
         Assert.Equal(reason, columns.Message);
@@ -319,6 +321,7 @@ public sealed class PostgresLinkedTableTests(PostgresFixture postgres) : IAsyncL
         // Asked in its own words, the other server gives the same reason.
         Assert.Equal(reason, constraints.Message);
         Assert.Equal(reason, indexes.Message);
+        Assert.Equal(reason, keys.Message);
     }
 
     // The constraints and indexes of what is there
@@ -384,6 +387,30 @@ public sealed class PostgresLinkedTableTests(PostgresFixture postgres) : IAsyncL
         Assert.Equal(
             (await there.QueryAsync(new GetRelationConstraintsQuery(Orders)))!.Select(RelationText.Of),
             ofOrders!.Select(RelationText.Of));
+    }
+
+    [Fact]
+    public async Task KeysOfSeveralRelationsAtTheOtherEndAreReadInOneQuestion()
+    {
+        await CreateSalesAtTheOtherEndAsync();
+        var link = await CreateLinkAsync();
+        var view = new SqlObjectName("sales", "open_orders");
+
+        var keys = await Controller.QueryAsync(
+            new GetLinkRelationKeysQuery(link, [Orders, view, new SqlObjectName("sales", "missing"), Customers]));
+
+        // The keys, and only those: the checks are left out, and the view has none.
+        Assert.Equal([Customers, Orders], keys.Select(relation => relation.Relation));
+        Assert.Equal(
+            ["customers_pkey | PrimaryKey | customer_id | - | PRIMARY KEY (customer_id) | validated"],
+            keys[0].Keys.Select(RelationText.Of));
+        Assert.Equal(
+            [
+                "orders_customer_id_fkey | ForeignKey | customer_id | sales.customers (customer_id) | FOREIGN KEY " +
+                "(customer_id) REFERENCES sales.customers(customer_id) ON DELETE CASCADE | validated",
+                "orders_pkey | PrimaryKey | order_id | - | PRIMARY KEY (order_id) | validated",
+            ],
+            keys[1].Keys.Select(RelationText.Of));
     }
 
     [Fact]

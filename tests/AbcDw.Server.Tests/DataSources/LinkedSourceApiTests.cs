@@ -254,6 +254,39 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
     }
 
     [Fact]
+    public async Task TheDiagramOfASourceOnTheOtherServerHasTheKeysOfItsTablesThere()
+    {
+        await Api.ExecuteAsync(
+            "CREATE TABLE public.item_notes (" +
+            "note_id integer CONSTRAINT item_notes_pkey PRIMARY KEY, " +
+            "item_id integer CONSTRAINT item_notes_item_fkey REFERENCES public.items, note text); " +
+            $"GRANT SELECT ON public.item_notes TO \"{_login}\"",
+            _database);
+        var id = await CreateSourceAsync();
+        await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{id}/datasets", new
+            {
+                id = "item_notes",
+                backingRelation = new { schema = "public", name = "item_notes" },
+                columns = new[] { "note_id", "item_id", "note" },
+            }),
+            HttpStatusCode.Created);
+
+        var diagram = await GetAsync($"/api/data-sources/{id}/diagram");
+
+        // The table its foreign key refers to is read on the other server, with its columns and its key.
+        Assert.Null(diagram["keysError"]);
+        Assert.Equal(["item_notes"], Texts(diagram["datasets"], "id"));
+        var other = Assert.Single(diagram["otherRelations"]!.AsArray())!;
+        Assert.Equal("items", other["relation"]!["name"]!.GetValue<string>());
+        Assert.Equal(["id", "label"], Texts(other["columns"], "name"));
+        var keys = diagram["keys"]!.AsArray();
+        Assert.Equal(["item_notes", "items"], keys.Select(relation => relation!["relation"]!["name"]!.GetValue<string>()));
+        Assert.Equal(["item_notes_item_fkey", "item_notes_pkey"], Texts(keys[0]!["keys"], "name"));
+        Assert.Equal(["items_pkey"], Texts(keys[1]!["keys"], "name"));
+    }
+
+    [Fact]
     public async Task ADatabaseThatLacksWhatAskingNeedsKeepsItsSourcesAndSaysWhatIsMissingUntilItIsEnabled()
     {
         // A database as one was before dblink was asked for: set up, with what connections are made with.
@@ -303,6 +336,12 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
             await own.Client.GetAsync("/api/data-sources/erp/relations/public/items/indexes"),
             HttpStatusCode.Conflict,
             missing);
+
+        // The diagram has the dataset all the same, without keys, and says why.
+        var diagram = await ReadAsync(await own.Client.GetAsync("/api/data-sources/erp/diagram"), HttpStatusCode.OK);
+        Assert.Equal("items", Assert.Single(diagram["datasets"]!.AsArray())!["id"]!.GetValue<string>());
+        Assert.Empty(diagram["keys"]!.AsArray());
+        Assert.Equal(missing, diagram["keysError"]!.GetValue<string>());
 
         // Enabling the kind again installs the one thing that is missing.
         var preview = await ReadAsync(await own.Client.PostAsync($"{kinds}/Postgres/enable?preview=true", null), HttpStatusCode.OK);

@@ -102,6 +102,42 @@ public abstract partial class SqlDbController
     protected abstract Task<List<SqlRelationIndex>?> ReadRelationIndexesAsync(
         SqlObjectName relation, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The primary keys and the foreign keys of the relations, as the system catalog has them,
+    /// in any order, each with the relation it belongs to. A relation that is not there, or
+    /// has none, has none in the answer. It is called with at least one relation, none of them
+    /// twice, each of whose names passed the rules.
+    /// </summary>
+    protected abstract Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadRelationKeysAsync(
+        IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken);
+
+    private async Task<IReadOnlyList<SqlRelationKeys>> GetRelationKeysAsync(
+        IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken)
+    {
+        var asked = OnceEach(relations);
+        return asked.Count == 0 ? [] : ByRelation(await ReadRelationKeysAsync(asked, cancellationToken));
+    }
+
+    /// <summary>The relations, each once, in the order they first come, once their names have passed the rules.</summary>
+    private static IReadOnlyList<SqlObjectName> OnceEach(IReadOnlyList<SqlObjectName> relations)
+    {
+        foreach (var relation in relations)
+        {
+            CheckCanBeNamed(relation);
+        }
+
+        return relations.Distinct().ToArray();
+    }
+
+    /// <summary>Keys put together by the relation they belong to, the relations and the keys of each in order of their names.</summary>
+    private static IReadOnlyList<SqlRelationKeys> ByRelation(List<(SqlObjectName Relation, SqlRelationConstraint Key)> keys) =>
+        keys.GroupBy(each => each.Relation)
+            .OrderBy(relation => relation.Key.Schema, StringComparer.Ordinal)
+            .ThenBy(relation => relation.Key.Name, StringComparer.Ordinal)
+            .Select(relation => new SqlRelationKeys(
+                relation.Key, InOrder(relation.Select(each => each.Key).ToList())!))
+            .ToArray();
+
     private async Task<IReadOnlyList<SqlRelationConstraint>?> GetRelationConstraintsAsync(
         SqlObjectName relation, CancellationToken cancellationToken)
     {

@@ -19,10 +19,14 @@ public sealed class SqlView : SqlObject
 
     /// <summary>
     /// The role the view belongs to, or null for a view that is left with the login that
-    /// makes it. A view reads its tables with the rights of whom it belongs to, so a view
-    /// that belongs to a role can read only what the role may read, whoever reads the view.
-    /// As a view is read back from the database, this is whom it belongs to there. An engine
-    /// whose <see cref="ISqlDialect.RunsAsRoles"/> is false leaves the view with its maker.
+    /// makes it. A view that belongs to a role and is read as that role, with
+    /// <see cref="GetRowsQuery.RunAs"/>, reads only what the role may read. Neither is
+    /// enough without the other on every engine: one checks what a view reads against whom
+    /// the view belongs to, and another against whoever reads it, and that one checks
+    /// nothing at all where the view and what it reads belong to the same owner, as they do
+    /// when both are left with the login. As a view is read back from the database, this is
+    /// whom it belongs to there. An engine whose <see cref="ISqlDialect.RunsAsRoles"/> is
+    /// false leaves the view with its maker.
     /// </summary>
     public string? Owner { get; init; }
 }

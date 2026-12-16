@@ -55,7 +55,7 @@ public static class AbcDwRoles
         // The routine SQL is run through is the last thing setting the roles up makes, in each
         // database, so it tells that the roles are there and have what they are to have here.
         if (sql.Dialect.RunsAsRoles
-            && !await sql.QueryAsync(new ObjectExistsQuery(UserSql.Routine, SqlObjectKind.Function), context, cancellationToken))
+            && !await sql.QueryAsync(new RunAsRoutineExistsQuery(UserSql), context, cancellationToken))
         {
             throw new DatabaseNotSetUpException($"role '{Engineer}'");
         }

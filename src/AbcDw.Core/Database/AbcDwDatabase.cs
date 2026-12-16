@@ -241,7 +241,7 @@ public sealed class AbcDwDatabase
         }
 
         var isSetUpHere = await _sql.QueryAsync(
-            new ObjectExistsQuery(AbcDwRoles.UserSql.Routine, SqlObjectKind.Function), cancellationToken: cancellationToken);
+            new RunAsRoutineExistsQuery(AbcDwRoles.UserSql), cancellationToken: cancellationToken);
         foreach (var role in AbcDwRoles.All)
         {
             if (!isSetUpHere || !await _sql.QueryAsync(new RoleExistsQuery(role.Name), cancellationToken: cancellationToken))
@@ -321,8 +321,10 @@ public sealed record AbcDwDatabaseState(
 {
     /// <summary>
     /// The login AbcDw is signed in as, and whether the server holds it to no rule, or null
-    /// when the database did not answer. SQL that users write runs as this login, so one that
-    /// is a superuser lets such SQL read the server's files and every database on the server.
+    /// when the database did not answer. What AbcDw does itself it does as this login. SQL
+    /// that users write runs as the engineer's role of <see cref="AbcDwRoles"/>, and only on
+    /// an engine that has no such roles as this login, where one that is a superuser lets
+    /// such SQL read the server's files and every database on the server.
     /// </summary>
     public SqlLogin? Login { get; init; }
 

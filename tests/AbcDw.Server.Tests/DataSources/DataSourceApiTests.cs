@@ -260,6 +260,71 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task TheDiagramOfASourceHasItsDatasetsTheirKeysAndWhatTheyReferToThatIsNotRegistered()
+    {
+        var source = await CreateSourceAsync();
+        var schema = await CreateCustomersAndOrdersAsync();
+        await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{source}/datasets", new
+            {
+                id = "orders",
+                backingRelation = new { schema, name = "orders" },
+                columns = new[] { "order_id", "customer_id" },
+            }),
+            HttpStatusCode.Created);
+
+        var diagram = await GetAsync($"/api/data-sources/{source}/diagram");
+
+        // The dataset, with the columns it was registered with.
+        var dataset = Assert.Single(diagram["datasets"]!.AsArray())!;
+        Assert.Equal("orders", dataset["id"]!.GetValue<string>());
+        Assert.Equal(schema, dataset["backingRelation"]!["schema"]!.GetValue<string>());
+        Assert.Equal(["order_id", "customer_id"], Texts(dataset["columns"], "name"));
+        Assert.Equal(["Int64", "Int32"], Texts(dataset["columns"], "dataKind"));
+
+        // The customers its foreign key refers to are not registered, and are there with their columns.
+        var other = Assert.Single(diagram["otherRelations"]!.AsArray())!;
+        Assert.Equal("customers", other["relation"]!["name"]!.GetValue<string>());
+        Assert.Equal(["customer_id"], Texts(other["columns"], "name"));
+
+        // The keys of both, without the check, which is no key.
+        var keys = diagram["keys"]!.AsArray();
+        Assert.Equal(["customers", "orders"], keys.Select(relation => relation!["relation"]!["name"]!.GetValue<string>()));
+        Assert.Equal(["customers_pkey"], Texts(keys[0]!["keys"], "name"));
+        Assert.Equal(["orders_customer_fkey", "orders_pkey"], Texts(keys[1]!["keys"], "name"));
+        Assert.Equal("customers", keys[1]!["keys"]![0]!["referencedRelation"]!["name"]!.GetValue<string>());
+        Assert.Null(diagram["keysError"]);
+
+        // Registered too, the customers are a dataset and no longer another relation.
+        await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{source}/datasets", new
+            {
+                id = "customers",
+                backingRelation = new { schema, name = "customers" },
+                columns = new[] { "customer_id" },
+            }),
+            HttpStatusCode.Created);
+        diagram = await GetAsync($"/api/data-sources/{source}/diagram");
+        Assert.Equal(["customers", "orders"], Texts(diagram["datasets"], "id"));
+        Assert.Empty(diagram["otherRelations"]!.AsArray());
+        Assert.Equal(2, diagram["keys"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task ASourceWithoutDatasetsHasAnEmptyDiagramAndOneThatIsNotThereHasNone()
+    {
+        var source = await CreateSourceAsync();
+
+        var diagram = await GetAsync($"/api/data-sources/{source}/diagram");
+
+        Assert.Empty(diagram["datasets"]!.AsArray());
+        Assert.Empty(diagram["keys"]!.AsArray());
+        Assert.Empty(diagram["otherRelations"]!.AsArray());
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{Unique("nothing")}/diagram"), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task IndexesOfARelationAreReadAsTheDatabaseHasThem()
     {
         var source = await CreateSourceAsync();

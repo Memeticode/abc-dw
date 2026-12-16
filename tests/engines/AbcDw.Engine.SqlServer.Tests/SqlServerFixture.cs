@@ -46,6 +46,9 @@ public sealed class SqlServerFixture : SqlEngineFixture
         "Server=127.0.0.1,1;Database=nowhere;User Id=nobody;Password=nothing;Connect Timeout=3;" +
         "ConnectRetryCount=0;TrustServerCertificate=True");
 
+    // SQL Server alters a view whatever its columns become, and an altered view keeps its owner.
+    public override bool GivesAViewMadeWithOtherColumnsToItsMaker => false;
+
     public override string ParameterReference(string parameterName) => $"@{parameterName}";
 
     public override string WaitSql(int seconds) => $"WAITFOR DELAY '00:00:{seconds:00}';";
@@ -98,10 +101,48 @@ public sealed class SqlServerFixture : SqlEngineFixture
             @level1type = @kind, @level1name = N'{relation.Name}';
         """);
 
-    /// <summary>Runs SQL directly, for setup that SQL Server-only tests need.</summary>
-    public async Task ExecuteAsync(string sql)
+    /// <summary>
+    /// Creates a database of its own with nothing of AbcDw's in it, and a login that may do
+    /// everything in that database without being its owner or anything on the server, and
+    /// returns a controller that is signed in as that login. The caller disposes it.
+    /// </summary>
+    public async Task<ISqlDbController> CreateEmptyDatabaseOfLimitedLoginAsync()
     {
-        await using var connection = new SqlConnection(_container.GetConnectionString());
+        var name = Unique("limited");
+        var login = Unique("login");
+        var password = $"Pw-{Guid.NewGuid():N}!";
+        await ExecuteAsync($"CREATE DATABASE [{name}]; CREATE LOGIN [{login}] WITH PASSWORD = '{password}';");
+        await ExecuteAsync($"CREATE USER [{login}] FOR LOGIN [{login}]; ALTER ROLE db_owner ADD MEMBER [{login}];", name);
+        return new SqlServerSqlDbController(
+            new SqlConnectionStringBuilder(_container.GetConnectionString())
+            {
+                InitialCatalog = name, UserID = login, Password = password,
+            }.ConnectionString);
+    }
+
+    /// <summary>The settings of a connection as the container's administrator, to a database of the server.</summary>
+    /// <param name="database">The database, or null for the one every class shares.</param>
+    /// <param name="isPooled">
+    /// False for a connection that is closed for good when it is done with, as one must be that
+    /// was made another user and may not have been made the administrator again.
+    /// </param>
+    private string ConnectionString(string? database, bool isPooled = true)
+    {
+        var settings = new SqlConnectionStringBuilder(_container.GetConnectionString()) { Pooling = isPooled };
+        if (database is not null)
+        {
+            settings.InitialCatalog = database;
+        }
+
+        return settings.ConnectionString;
+    }
+
+    /// <summary>Runs SQL directly, for setup that SQL Server-only tests need.</summary>
+    /// <param name="sql">The SQL.</param>
+    /// <param name="database">The database to run it in, or null for the one every class shares.</param>
+    public async Task ExecuteAsync(string sql, string? database = null)
+    {
+        await using var connection = new SqlConnection(ConnectionString(database));
         await connection.OpenAsync();
         await using var command = new SqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();
@@ -111,10 +152,21 @@ public sealed class SqlServerFixture : SqlEngineFixture
     /// Runs a query directly and returns the first value of each row as text, for what
     /// SQL Server-only tests need to see that the model does not show.
     /// </summary>
-    public async Task<List<string?>> ReadAsync(string sql)
+    /// <param name="sql">The query.</param>
+    /// <param name="database">The database to run it in, or null for the one every class shares.</param>
+    /// <param name="asUser">
+    /// A user of the database to run it as, with the rights of that user and no others, or
+    /// null to run it as the container's administrator.
+    /// </param>
+    public async Task<List<string?>> ReadAsync(string sql, string? database = null, string? asUser = null)
     {
-        await using var connection = new SqlConnection(_container.GetConnectionString());
+        await using var connection = new SqlConnection(ConnectionString(database, isPooled: asUser is null));
         await connection.OpenAsync();
+        if (asUser is not null)
+        {
+            sql = $"EXECUTE AS USER = N'{asUser}';\n{sql}";
+        }
+
         await using var command = new SqlCommand(sql, connection);
         await using var reader = await command.ExecuteReaderAsync();
         var values = new List<string?>();

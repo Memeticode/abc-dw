@@ -118,6 +118,13 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     /// </summary>
     public abstract IReadOnlyList<SqlObjectName> CatalogRelations { get; }
 
+    /// <summary>
+    /// Whether a view that is made again with other columns, and is not said to be anyone's,
+    /// is its maker's from then on. It is where a view can be given other columns only by
+    /// dropping it and making it anew, and it stays whose it was where the view is altered.
+    /// </summary>
+    public abstract bool GivesAViewMadeWithOtherColumnsToItsMaker { get; }
+
     /// <summary>How a routine body refers to one of its parameters, for example <c>@name</c>.</summary>
     public abstract string ParameterReference(string parameterName);
 

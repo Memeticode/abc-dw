@@ -132,10 +132,18 @@ public sealed partial class SqlServerSqlDbController
             ORDER BY page.{RowNumber}
             """;
 
+        // Read as a role, the statement is run through the routine of the role, as it stands,
+        // so that what the source reads and calls has the rights of the role and no others.
+        var values = read.Values;
+        if (read.RunAs is { } runAs)
+        {
+            (sql, values) = ThroughRoutine(runAs, sql, read.Values);
+        }
+
         // Inside a batch the rows are read as the batch has left them.
         await using var connection = BatchConnection is null ? await OpenConnectionAsync(cancellationToken) : null;
         await using var command = CreateCommand(BatchConnection ?? connection!, BatchTransaction, sql);
-        AddParameters(command, read.Values);
+        AddParameters(command, values);
 
         long total = 0;
         var rows = new List<IReadOnlyList<object?>>();

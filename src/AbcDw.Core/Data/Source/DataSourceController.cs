@@ -319,6 +319,102 @@ public sealed class DataSourceController(ISqlDbController sql)
     }
 
     /// <summary>
+    /// Reads what a diagram of a source is drawn from: its datasets with their columns, the
+    /// primary keys and foreign keys of the relations behind them, and the relations that
+    /// those foreign keys refer to and no dataset reads, with their columns and keys.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The keys are read where the relations are, as they are now: from this database, or, for
+    /// a linked source, from its database on the other server, in one question for the
+    /// relations behind the datasets and one for those they refer to. The columns of each
+    /// relation that no dataset reads are read as <see cref="GetRelationColumnsAsync"/> reads them.
+    /// </para>
+    /// <para>
+    /// When the keys cannot be read, because the other server does not answer or this
+    /// database lacks what reading them there needs, the datasets are still there, without
+    /// keys, and the reason is told. A relation that is referred to in a schema that cannot
+    /// be read, one AbcDw keeps for itself or the database keeps for itself, is left out.
+    /// </para>
+    /// </remarks>
+    public async Task<DataSourceDiagram> GetDiagramAsync(
+        DataSource source, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var datasets = await ListDatasetsAsync(source.Id, context, cancellationToken);
+        var behind = datasets.Select(dataset => dataset.BackingRelation).Distinct().ToArray();
+
+        IReadOnlyList<SqlRelationKeys> keys;
+        try
+        {
+            keys = await GetRelationKeysAsync(source, behind, context, cancellationToken);
+        }
+        catch (Exception refused) when (refused is InvalidOperationException or System.Data.Common.DbException)
+        {
+            return new DataSourceDiagram(datasets, [], [], refused.Message);
+        }
+
+        var read = behind.ToHashSet();
+        var referred = keys.SelectMany(relation => relation.Keys)
+            .Select(key => key.ReferencedRelation)
+            .OfType<SqlObjectName>()
+            .Where(relation => !read.Contains(relation))
+            .Distinct()
+            .OrderBy(relation => relation.Schema, StringComparer.Ordinal)
+            .ThenBy(relation => relation.Name, StringComparer.Ordinal)
+            .ToList();
+
+        var others = new List<DataSourceDiagramRelation>();
+        foreach (var relation in referred)
+        {
+            try
+            {
+                others.Add(new DataSourceDiagramRelation(
+                    relation, await GetRelationColumnsAsync(source, relation, context, cancellationToken)));
+            }
+            catch (ArgumentException)
+            {
+                // In a schema that cannot be read, so it is no relation a source could register.
+            }
+            catch (Exception unread) when (unread is InvalidOperationException or System.Data.Common.DbException)
+            {
+                others.Add(new DataSourceDiagramRelation(relation, null));
+            }
+        }
+
+        try
+        {
+            keys = [.. keys, .. await GetRelationKeysAsync(
+                source, others.Select(other => other.Relation).ToArray(), context, cancellationToken)];
+        }
+        catch (Exception refused) when (refused is InvalidOperationException or System.Data.Common.DbException)
+        {
+            // Those it refers to are there without keys of their own; what refers to them is not lost.
+        }
+
+        return new DataSourceDiagram(
+            datasets,
+            keys.OrderBy(relation => relation.Relation.Schema, StringComparer.Ordinal)
+                .ThenBy(relation => relation.Relation.Name, StringComparer.Ordinal)
+                .ToArray(),
+            others,
+            null);
+    }
+
+    /// <summary>The keys of relations of a source, from where they are. None are asked about for no relation.</summary>
+    private async Task<IReadOnlyList<SqlRelationKeys>> GetRelationKeysAsync(
+        DataSource source, IReadOnlyList<SqlObjectName> relations, SqlContext? context, CancellationToken cancellationToken)
+    {
+        if (relations.Count == 0)
+        {
+            return [];
+        }
+
+        return source.ConnectionId is not null
+            ? await sql.QueryAsync(new GetLinkRelationKeysQuery(source.Link, relations), context, cancellationToken)
+            : await sql.QueryAsync(new GetRelationKeysQuery(relations), context, cancellationToken);
+    }
+
+    /// <summary>
     /// Reads one page of the rows of a relation that can be registered under a source, as it
     /// is now, without registering it. The answer has the columns that could be part of a
     /// dataset, and is null when there is no such relation. Nothing is kept: for a linked
@@ -905,6 +1001,38 @@ public sealed class DataSourceController(ISqlDbController sql)
         }
 
         return problems;
+    }
+
+    /// <summary>
+    /// Says why SQL that users write cannot read a dataset, when it cannot, or null when it
+    /// can. Nothing of the dataset is read, and nothing is changed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The SQL of a transformation or a validation runs as the engineer's role of
+    /// <see cref="AbcDwRoles"/>, and not as the login AbcDw connects with, which reads the
+    /// dataset when its rows are looked at. So a dataset can be registered and looked at, and
+    /// refused to the SQL that is to use it: on an engine that asks whoever reads a view about
+    /// what the view reads, when the table behind the dataset belongs to someone else than the
+    /// dataset's view does and was not given to the role, or is in another database.
+    /// </para>
+    /// <para>
+    /// Null as well where there is nothing to ask: on an engine without such roles, in a
+    /// database that lacks them, which says so itself, and for a dataset whose view is
+    /// missing, which <see cref="GetProblemsAsync"/> says.
+    /// </para>
+    /// </remarks>
+    public async Task<string?> GetReadRefusalAsync(
+        SourceDataset dataset, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        if (!sql.Dialect.RunsAsRoles
+            || !await sql.QueryAsync(new RunAsRoutineExistsQuery(AbcDwRoles.UserSql), context, cancellationToken)
+            || !await sql.QueryAsync(new ObjectExistsQuery(dataset.Relation, SqlObjectKind.View), context, cancellationToken))
+        {
+            return null;
+        }
+
+        return await sql.QueryAsync(new GetReadRefusalQuery(dataset.Relation, AbcDwRoles.UserSql), context, cancellationToken);
     }
 
     // Comments on the columns of a dataset

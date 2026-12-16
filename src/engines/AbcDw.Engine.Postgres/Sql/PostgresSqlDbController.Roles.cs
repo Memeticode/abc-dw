@@ -102,6 +102,37 @@ public sealed partial class PostgresSqlDbController
         cancellationToken);
     }
 
+    protected override Task<bool> RunAsRoutineExistsAsync(SqlRunAs runAs, CancellationToken cancellationToken) =>
+        ObjectExistsAsync(runAs.Routine, SqlObjectKind.Function, cancellationToken);
+
+    // PostgreSQL asks whoever reads a view only whether they may read the view: what the view
+    // reads is asked of whom the view belongs to. So what the role was given of the relation
+    // itself tells, and nothing is run, which for a view over a table of another server would
+    // mean going there.
+    protected override async Task<string?> GetReadRefusalAsync(
+        SqlObjectName source, SqlRunAs runAs, CancellationToken cancellationToken)
+    {
+        var given = await ReadAsync(
+            """
+            SELECT has_schema_privilege(@role::name, n.oid, 'USAGE'), has_table_privilege(@role::name, c.oid, 'SELECT')
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = @schema AND c.relname = @name
+            """,
+            reader => (Schema: reader.GetBoolean(0), Relation: reader.GetBoolean(1)),
+            cancellationToken,
+            ("role", runAs.Role),
+            ("schema", source.Schema),
+            ("name", source.Name));
+        return given switch
+        {
+            [] => $"{Label(source)} does not exist.",
+            [{ Schema: false }] => $"Role {runAs.Role} has not been let into schema {source.Schema}.",
+            [{ Relation: false }] => $"Role {runAs.Role} has not been given {Label(source)} to read.",
+            _ => null,
+        };
+    }
+
     /// <summary>
     /// The statement that runs another through the routine of a role, with the values the
     /// other names sent as they are and handed on as text.

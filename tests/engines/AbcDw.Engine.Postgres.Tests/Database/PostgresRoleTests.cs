@@ -188,6 +188,30 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Empty(await Transformations.GetProblemsAsync(items.Id));
     }
 
+    [Fact]
+    public async Task ADatasetSaysWhenSqlThatUsersWriteWouldBeRefusedItWithoutGoingToTheOtherServer()
+    {
+        var sources = new DataSourceController(Controller);
+        var items = (await sources.GetDatasetAsync(_source.Id, "items"))!;
+
+        // The view is given to the consumers as the dataset is registered, and what it reads is asked of its owner.
+        Assert.Null(await sources.GetReadRefusalAsync(items));
+
+        await ExecuteAsync($"REVOKE SELECT ON {_source.Schema}.items FROM abcdw_consumer");
+
+        Assert.Equal(
+            $"Role abcdw_engineer has not been given {_source.Schema}.items to read.", await sources.GetReadRefusalAsync(items));
+        Assert.Empty(await sources.GetProblemsAsync(items));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Transformations.PreviewRowsAsync($"SELECT id FROM {_source.Schema}.items", 10));
+        Assert.Contains("permission denied for view items", refused.Message);
+
+        await ExecuteAsync($"REVOKE USAGE ON SCHEMA {_source.Schema} FROM abcdw_consumer");
+
+        Assert.Equal(
+            $"Role abcdw_engineer has not been let into schema {_source.Schema}.", await sources.GetReadRefusalAsync(items));
+    }
+
     // SQL that a user wrote
 
     [Fact]

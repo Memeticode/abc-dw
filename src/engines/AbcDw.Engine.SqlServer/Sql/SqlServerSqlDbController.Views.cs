@@ -3,8 +3,21 @@ namespace AbcDw.Engine.SqlServer;
 // Views, and describing queries.
 public sealed partial class SqlServerSqlDbController
 {
-    protected override Task CreateOrReplaceViewAsync(SqlView view, CancellationToken cancellationToken) =>
-        RunAsync($"CREATE OR ALTER VIEW {Quote(view.Name)}{BodyStart}{view.Definition}", cancellationToken);
+    protected override Task CreateOrReplaceViewAsync(SqlView view, CancellationToken cancellationToken)
+    {
+        var create = $"CREATE OR ALTER VIEW {Quote(view.Name)}{BodyStart}{view.Definition}";
+        if (view.Owner is not { } owner)
+        {
+            return RunAsync(create, cancellationToken);
+        }
+
+        // A view that is made belongs to whom its schema belongs to, as the tables do, and
+        // SQL Server does not ask whether whoever reads a view may read what the view reads
+        // where both have one owner. Made the role's, the view has an owner of its own, and
+        // it is asked of everything the view reads. A view that is altered keeps its owner.
+        return RunInTransactionAsync(
+            [create, $"ALTER AUTHORIZATION ON OBJECT::{Quote(view.Name)} TO {Quote(owner)}"], cancellationToken);
+    }
 
     protected override async Task<SqlView?> GetViewAsync(SqlObjectName name, CancellationToken cancellationToken)
     {
@@ -19,8 +32,23 @@ public sealed partial class SqlServerSqlDbController
             Name = name,
             Definition = Body(definition, "", ""),
             Columns = await GetColumnsAsync(name, ViewTypes, cancellationToken),
+            Owner = await GetOwnerAsync(name, cancellationToken),
         };
     }
+
+    /// <summary>Whom an object belongs to: the one it was given to, or else the owner of its schema.</summary>
+    private async Task<string?> GetOwnerAsync(SqlObjectName name, CancellationToken cancellationToken) =>
+        (await ReadAsync(
+            """
+            SELECT USER_NAME(COALESCE(o.principal_id, s.principal_id))
+            FROM sys.objects o
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            WHERE s.name = @schema AND o.name = @name
+            """,
+            reader => reader.IsDBNull(0) ? null : reader.GetString(0),
+            cancellationToken,
+            ("schema", name.Schema),
+            ("name", name.Name))).FirstOrDefault();
 
     // SQL Server keeps what a view names, and the object each name stands for when it can
     // tell. It cannot for a name outside the database, for a name that was written without

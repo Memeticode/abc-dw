@@ -141,6 +141,34 @@ public abstract partial class SqlDbController
         return Said(comment);
     }
 
+    /// <summary>
+    /// The primary keys and the foreign keys of relations at the other end of a link, as the
+    /// other database has them, in any order, each with the relation it belongs to. A relation
+    /// that is not there, or has none, has none in the answer. It is called as
+    /// <see cref="ReadLinkRelationConstraintsAsync"/> is, with at least one relation and none twice.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The other server could not be reached or refused, with the reason.</exception>
+    protected abstract Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadLinkRelationKeysAsync(
+        SqlLink link, IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken);
+
+    private async Task<IReadOnlyList<SqlRelationKeys>> GetLinkRelationKeysAsync(
+        GetLinkRelationKeysQuery query, CancellationToken cancellationToken)
+    {
+        SqlLinkRules.CheckName(query.Link);
+        var asked = OnceEach(query.Relations);
+        if (asked.Count == 0)
+        {
+            return [];
+        }
+
+        List<(SqlObjectName Relation, SqlRelationConstraint Key)> keys = [];
+        await InTransactionAsync(
+            async () => keys = await ReadLinkRelationKeysAsync(
+                await RequireDefinitionsAsync(query.Link, cancellationToken), asked, cancellationToken),
+            cancellationToken);
+        return ByRelation(keys);
+    }
+
     private async Task<IReadOnlyList<SqlRelationConstraint>?> GetLinkRelationConstraintsAsync(
         GetLinkRelationConstraintsQuery query, CancellationToken cancellationToken)
     {

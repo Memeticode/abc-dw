@@ -206,6 +206,106 @@ public abstract class RelationContractTests(SqlEngineFixture engine) : SqlContra
     }
 
     [Fact]
+    public async Task KeysOfSeveralRelationsAreReadTogetherByRelationAndWithWhatTheyReferTo()
+    {
+        var sales = Unique("sales");
+        var (customers, lines) = await CreateCustomersAndLinesAsync(sales);
+
+        // In another schema, a table whose foreign keys refer to the customers and to itself.
+        var other = Unique("crm");
+        await Controller.ExecuteAsync(new CreateSchemaCommand(other));
+        var contacts = new SqlObjectName(other, "contacts");
+        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = contacts,
+            Columns =
+            [
+                new SqlColumn { Name = new("contact_id"), DataKind = SqlDataKind.Int64, IsNullable = false },
+                new SqlColumn { Name = new("customer_id"), DataKind = SqlDataKind.Int64 },
+                new SqlColumn { Name = new("reports_to"), DataKind = SqlDataKind.Int64 },
+            ],
+            KeyColumns = [new("contact_id")],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_contacts_customer",
+                    Columns = [new("customer_id")],
+                    ReferencedTable = customers,
+                    ReferencedColumns = [new("customer_id")],
+                },
+                new SqlForeignKey
+                {
+                    Name = "fk_contacts_manager",
+                    Columns = [new("reports_to")],
+                    ReferencedTable = contacts,
+                    ReferencedColumns = [new("contact_id")],
+                },
+            ],
+        }));
+        var view = new SqlObjectName(sales, "large_lines");
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = view,
+            Definition = $"SELECT order_id, line FROM {sales}.order_lines",
+        }));
+        var missing = new SqlObjectName(sales, "missing");
+
+        var keys = await Controller.QueryAsync(
+            new GetRelationKeysQuery([lines, contacts, view, missing, customers, lines]));
+
+        // A view, which has no keys, and what is not there have nothing in the answer, and a
+        // relation that is asked about twice is there once. The relations come in order of their
+        // schemas and names, and the keys of each in order of their names.
+        Assert.Equal(
+            [contacts, customers, lines],
+            keys.Select(relation => relation.Relation));
+        Assert.Equal(
+            ["fk_contacts_customer", "fk_contacts_manager"],
+            keys[0].Keys.Where(key => key.Kind == SqlRelationConstraintKind.ForeignKey).Select(key => key.Name));
+        Assert.All(keys, relation => Assert.Equal(
+            relation.Keys.OrderBy(key => key.Name, StringComparer.Ordinal), relation.Keys));
+
+        // Each key is as the constraints of its relation have it, and only keys are among them.
+        foreach (var relation in keys)
+        {
+            var constraints = await Controller.QueryAsync(new GetRelationConstraintsQuery(relation.Relation));
+            Assert.Equal(
+                constraints!.Where(constraint => constraint.Kind is
+                    SqlRelationConstraintKind.PrimaryKey or SqlRelationConstraintKind.ForeignKey),
+                relation.Keys,
+                new KeyComparer());
+        }
+
+        var manager = Assert.Single(keys[0].Keys, key => key.Name == "fk_contacts_manager");
+        Assert.Equal(contacts, manager.ReferencedRelation);
+        Assert.Equal(["reports_to"], manager.Columns);
+        Assert.Equal(["contact_id"], manager.ReferencedColumns);
+        Assert.Equal(customers, Assert.Single(keys[0].Keys, key => key.Name == "fk_contacts_customer").ReferencedRelation);
+        Assert.Equal(["customer_id"], Assert.Single(keys[1].Keys).Columns);
+    }
+
+    [Fact]
+    public async Task KeysOfNoRelationAreNone()
+    {
+        Assert.Empty(await Controller.QueryAsync(new GetRelationKeysQuery([])));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => Controller.QueryAsync(new GetRelationKeysQuery([new SqlObjectName("sales", "orders'; --")])));
+    }
+
+    /// <summary>Two constraints are the same when everything that is said of them is.</summary>
+    private sealed class KeyComparer : IEqualityComparer<SqlRelationConstraint>
+    {
+        public bool Equals(SqlRelationConstraint? x, SqlRelationConstraint? y) =>
+            x is not null && y is not null
+            && x.Name == y.Name && x.Kind == y.Kind && x.Columns.SequenceEqual(y.Columns)
+            && x.ReferencedRelation == y.ReferencedRelation && x.ReferencedColumns.SequenceEqual(y.ReferencedColumns)
+            && x.Definition == y.Definition && x.IsValidated == y.IsValidated;
+
+        public int GetHashCode(SqlRelationConstraint obj) => obj.Name.GetHashCode(StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task IndexesOfATableAreReadWithWhatEachIsOrderedByAndTheIndexOfItsKeyIsAmongThem()
     {
         var (_, lines) = await CreateCustomersAndLinesAsync(Unique("sales"));

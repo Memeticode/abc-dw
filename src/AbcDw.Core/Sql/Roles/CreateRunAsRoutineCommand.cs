@@ -16,6 +16,13 @@ namespace AbcDw;
 /// Only those who have the role may use the routine, since using it is doing what the role
 /// may do. The schema it is made in is one the role may own objects in.
 /// </para>
+/// <para>
+/// How it is done is the engine's own. Where a routine can run with the rights of the role
+/// it belongs to, the routine is the role's. Where statements run as users and never as
+/// roles, the command also makes a user that nobody signs in as, which has the role and
+/// nothing else, and the routine runs as that user: so does a procedure whose
+/// <see cref="SqlProcedure.RunsAs"/> is the role.
+/// </para>
 /// </remarks>
 public sealed record CreateRunAsRoutineCommand(SqlRunAs RunAs) : ISqlCommand;
 

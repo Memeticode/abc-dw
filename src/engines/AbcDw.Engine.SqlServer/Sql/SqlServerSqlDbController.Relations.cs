@@ -88,53 +88,9 @@ public sealed partial class SqlServerSqlDbController
             return null;
         }
 
-        // A primary key and a unique constraint are each kept as an index, which holds their columns.
-        var keys = await ReadAsync(
-            $"""
-            SELECT kc.name, RTRIM(kc.type), i.type_desc, i.is_disabled, c.name, ic.is_descending_key, ic.key_ordinal
-            FROM sys.index_columns ic
-            JOIN sys.indexes i ON i.object_id = ic.object_id AND i.index_id = ic.index_id
-            JOIN sys.key_constraints kc ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id
-            JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-            WHERE ic.object_id = {RelationId} AND ic.key_ordinal > 0
-            """,
-            reader => (
-                Name: reader.GetString(0),
-                IsPrimary: reader.GetString(1) == "PK",
-                Built: reader.GetString(2),
-                IsDisabled: reader.GetBoolean(3),
-                Column: reader.GetString(4),
-                IsDescending: reader.GetBoolean(5),
-                Position: (int)reader.GetByte(6)),
-            cancellationToken,
-            ("schema", relation.Schema),
-            ("name", relation.Name));
-
-        var foreignKeys = await ReadAsync(
-            $"""
-            SELECT fk.name, c.name, rs.name, ro.name, rc.name, fk.delete_referential_action_desc,
-                   fk.update_referential_action_desc, fk.is_disabled, fk.is_not_trusted, fkc.constraint_column_id
-            FROM sys.foreign_key_columns fkc
-            JOIN sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
-            JOIN sys.objects ro ON ro.object_id = fkc.referenced_object_id
-            JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
-            JOIN sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
-            JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
-            WHERE fkc.parent_object_id = {RelationId}
-            """,
-            reader => (
-                Name: reader.GetString(0),
-                Column: reader.GetString(1),
-                Referenced: new SqlObjectName(reader.GetString(2), reader.GetString(3)),
-                ReferencedColumn: reader.GetString(4),
-                OnDelete: reader.GetString(5),
-                OnUpdate: reader.GetString(6),
-                IsDisabled: reader.GetBoolean(7),
-                IsNotTrusted: reader.GetBoolean(8),
-                Position: reader.GetInt32(9)),
-            cancellationToken,
-            ("schema", relation.Schema),
-            ("name", relation.Name));
+        var parameters = new (string, object)[] { ("schema", relation.Schema), ("name", relation.Name) };
+        var keys = await ReadKeyColumnsAsync($"= {RelationId}", primaryOnly: false, cancellationToken, parameters);
+        var foreignKeys = await ReadForeignKeyColumnsAsync($"= {RelationId}", cancellationToken, parameters);
 
         // The columns a condition names are what SQL Server recorded that it depends on. The
         // condition itself is shown only to a login that may see definitions.
@@ -160,37 +116,8 @@ public sealed partial class SqlServerSqlDbController
             ("name", relation.Name));
 
         var constraints = new List<SqlRelationConstraint>();
-        foreach (var key in keys.GroupBy(row => row.Name))
-        {
-            var columns = key.OrderBy(row => row.Position).ToArray();
-            var first = columns[0];
-            constraints.Add(new SqlRelationConstraint(
-                key.Key,
-                first.IsPrimary ? SqlRelationConstraintKind.PrimaryKey : SqlRelationConstraintKind.Unique,
-                columns.Select(row => row.Column).ToArray(),
-                null,
-                [],
-                $"{(first.IsPrimary ? "PRIMARY KEY" : "UNIQUE")} {first.Built} " +
-                $"({string.Join(", ", columns.Select(row => Bracket(row.Column) + (row.IsDescending ? " DESC" : "")))})",
-                !first.IsDisabled));
-        }
-
-        foreach (var foreignKey in foreignKeys.GroupBy(row => row.Name))
-        {
-            var columns = foreignKey.OrderBy(row => row.Position).ToArray();
-            var first = columns[0];
-            constraints.Add(new SqlRelationConstraint(
-                foreignKey.Key,
-                SqlRelationConstraintKind.ForeignKey,
-                columns.Select(row => row.Column).ToArray(),
-                first.Referenced,
-                columns.Select(row => row.ReferencedColumn).ToArray(),
-                $"FOREIGN KEY ({string.Join(", ", columns.Select(row => Bracket(row.Column)))}) REFERENCES " +
-                $"{Bracket(first.Referenced.Schema)}.{Bracket(first.Referenced.Name)} " +
-                $"({string.Join(", ", columns.Select(row => Bracket(row.ReferencedColumn)))})" +
-                ActionSql("DELETE", first.OnDelete) + ActionSql("UPDATE", first.OnUpdate),
-                !first.IsDisabled && !first.IsNotTrusted));
-        }
+        constraints.AddRange(KeysOf(keys).Select(key => key.Constraint));
+        constraints.AddRange(ForeignKeysOf(foreignKeys).Select(foreignKey => foreignKey.Constraint));
 
         foreach (var check in checks.GroupBy(row => row.Name))
         {
@@ -211,6 +138,160 @@ public sealed partial class SqlServerSqlDbController
 
         return constraints;
     }
+
+    protected override async Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadRelationKeysAsync(
+        IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken)
+    {
+        var found = new List<(SqlObjectName Relation, SqlRelationConstraint Key)>();
+
+        // Two parameters for each relation, and SQL Server takes at most 2,100 in a statement.
+        foreach (var some in relations.Chunk(1000))
+        {
+            // Each relation is found by its own number, as one is above, and its keys by that number.
+            var numbers = (await ReadAsync(
+                "SELECT " + string.Join(
+                    ", ", some.Select((_, i) => $"OBJECT_ID(QUOTENAME(@schema{i}) + N'.' + QUOTENAME(@name{i}))")),
+                reader => Enumerable.Range(0, reader.FieldCount)
+                    .Select(i => reader.IsDBNull(i) ? (int?)null : reader.GetInt32(i))
+                    .ToArray(),
+                cancellationToken,
+                [.. some.SelectMany((relation, i) => new (string, object)[]
+                {
+                    ($"schema{i}", relation.Schema),
+                    ($"name{i}", relation.Name),
+                })]))[0];
+            var relationOf = some.Zip(numbers)
+                .Where(each => each.Second is not null)
+                .ToDictionary(each => each.Second!.Value, each => each.First);
+            if (relationOf.Count == 0)
+            {
+                continue;
+            }
+
+            // The numbers are the database's own, so they can be written into the statement.
+            var owners = $"IN ({string.Join(", ", relationOf.Keys)})";
+            var keys = await ReadKeyColumnsAsync(owners, primaryOnly: true, cancellationToken);
+            var foreignKeys = await ReadForeignKeyColumnsAsync(owners, cancellationToken);
+            found.AddRange(KeysOf(keys).Select(key => (relationOf[key.Owner], key.Constraint)));
+            found.AddRange(ForeignKeysOf(foreignKeys).Select(foreignKey => (relationOf[foreignKey.Owner], foreignKey.Constraint)));
+        }
+
+        return found;
+    }
+
+    /// <summary>A column of a primary key or a unique constraint, of the relation SQL Server knows by <paramref name="Owner"/>.</summary>
+    private sealed record KeyColumn(
+        int Owner, string Name, bool IsPrimary, string Built, bool IsDisabled, string Column, bool IsDescending, int Position);
+
+    /// <summary>A column of a foreign key, of the relation SQL Server knows by <paramref name="Owner"/>.</summary>
+    private sealed record ForeignKeyColumn(
+        int Owner,
+        string Name,
+        string Column,
+        SqlObjectName Referenced,
+        string ReferencedColumn,
+        string OnDelete,
+        string OnUpdate,
+        bool IsDisabled,
+        bool IsNotTrusted,
+        int Position);
+
+    /// <summary>
+    /// The columns of the primary keys, and of the unique constraints unless only primary keys
+    /// are wanted, of the relations whose numbers <paramref name="owners"/> picks. A primary key
+    /// and a unique constraint are each kept as an index, which holds their columns.
+    /// </summary>
+    /// <param name="owners">What a relation's number is to be, such as <c>= OBJECT_ID(…)</c> or <c>IN (…)</c>.</param>
+    private Task<List<KeyColumn>> ReadKeyColumnsAsync(
+        string owners, bool primaryOnly, CancellationToken cancellationToken, params (string, object)[] parameters) =>
+        ReadAsync(
+            $"""
+            SELECT ic.object_id, kc.name, RTRIM(kc.type), i.type_desc, i.is_disabled, c.name, ic.is_descending_key,
+                   ic.key_ordinal
+            FROM sys.index_columns ic
+            JOIN sys.indexes i ON i.object_id = ic.object_id AND i.index_id = ic.index_id
+            JOIN sys.key_constraints kc ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id
+            JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+            WHERE ic.object_id {owners} AND ic.key_ordinal > 0{(primaryOnly ? " AND kc.type = 'PK'" : "")}
+            """,
+            reader => new KeyColumn(
+                reader.GetInt32(0),
+                reader.GetString(1),
+                reader.GetString(2) == "PK",
+                reader.GetString(3),
+                reader.GetBoolean(4),
+                reader.GetString(5),
+                reader.GetBoolean(6),
+                reader.GetByte(7)),
+            cancellationToken,
+            parameters);
+
+    /// <summary>The columns of the foreign keys of the relations whose numbers <paramref name="owners"/> picks.</summary>
+    /// <param name="owners">What a relation's number is to be, such as <c>= OBJECT_ID(…)</c> or <c>IN (…)</c>.</param>
+    private Task<List<ForeignKeyColumn>> ReadForeignKeyColumnsAsync(
+        string owners, CancellationToken cancellationToken, params (string, object)[] parameters) =>
+        ReadAsync(
+            $"""
+            SELECT fkc.parent_object_id, fk.name, c.name, rs.name, ro.name, rc.name, fk.delete_referential_action_desc,
+                   fk.update_referential_action_desc, fk.is_disabled, fk.is_not_trusted, fkc.constraint_column_id
+            FROM sys.foreign_key_columns fkc
+            JOIN sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
+            JOIN sys.objects ro ON ro.object_id = fkc.referenced_object_id
+            JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
+            JOIN sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
+            JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+            WHERE fkc.parent_object_id {owners}
+            """,
+            reader => new ForeignKeyColumn(
+                reader.GetInt32(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                new SqlObjectName(reader.GetString(3), reader.GetString(4)),
+                reader.GetString(5),
+                reader.GetString(6),
+                reader.GetString(7),
+                reader.GetBoolean(8),
+                reader.GetBoolean(9),
+                reader.GetInt32(10)),
+            cancellationToken,
+            parameters);
+
+    /// <summary>The primary keys and unique constraints the columns make up, each with the number of its relation.</summary>
+    private static IEnumerable<(int Owner, SqlRelationConstraint Constraint)> KeysOf(IEnumerable<KeyColumn> keyColumns) =>
+        keyColumns.GroupBy(row => (row.Owner, row.Name)).Select(key =>
+        {
+            var columns = key.OrderBy(row => row.Position).ToArray();
+            var first = columns[0];
+            return (key.Key.Owner, new SqlRelationConstraint(
+                key.Key.Name,
+                first.IsPrimary ? SqlRelationConstraintKind.PrimaryKey : SqlRelationConstraintKind.Unique,
+                columns.Select(row => row.Column).ToArray(),
+                null,
+                [],
+                $"{(first.IsPrimary ? "PRIMARY KEY" : "UNIQUE")} {first.Built} " +
+                $"({string.Join(", ", columns.Select(row => Bracket(row.Column) + (row.IsDescending ? " DESC" : "")))})",
+                !first.IsDisabled));
+        });
+
+    /// <summary>The foreign keys the columns make up, each with the number of its relation.</summary>
+    private static IEnumerable<(int Owner, SqlRelationConstraint Constraint)> ForeignKeysOf(
+        IEnumerable<ForeignKeyColumn> foreignKeyColumns) =>
+        foreignKeyColumns.GroupBy(row => (row.Owner, row.Name)).Select(foreignKey =>
+        {
+            var columns = foreignKey.OrderBy(row => row.Position).ToArray();
+            var first = columns[0];
+            return (foreignKey.Key.Owner, new SqlRelationConstraint(
+                foreignKey.Key.Name,
+                SqlRelationConstraintKind.ForeignKey,
+                columns.Select(row => row.Column).ToArray(),
+                first.Referenced,
+                columns.Select(row => row.ReferencedColumn).ToArray(),
+                $"FOREIGN KEY ({string.Join(", ", columns.Select(row => Bracket(row.Column)))}) REFERENCES " +
+                $"{Bracket(first.Referenced.Schema)}.{Bracket(first.Referenced.Name)} " +
+                $"({string.Join(", ", columns.Select(row => Bracket(row.ReferencedColumn)))})" +
+                ActionSql("DELETE", first.OnDelete) + ActionSql("UPDATE", first.OnUpdate),
+                !first.IsDisabled && !first.IsNotTrusted));
+        });
 
     /// <summary>What a foreign key does when a row it refers to is deleted or changed, as it is declared. Refusing is not written.</summary>
     private static string ActionSql(string on, string action) =>

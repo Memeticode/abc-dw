@@ -1373,12 +1373,14 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
     }
 
     /// <summary>
-    /// What is said of an input view that was made again outside AbcDw, where there are roles:
-    /// it is its maker's and no longer the engineer's, so it reads with the rights of another.
+    /// What is said of an input view that was made again outside AbcDw with other columns,
+    /// where there are roles and such a view is its maker's from then on: it is no longer
+    /// the engineer's, so it reads with the rights of another.
     /// </summary>
-    private string[] NoLongerTheEngineers(SqlObjectName view) => Dialect.RunsAsRoles
-        ? [$"Its input view, {Label(view)}, does not belong to role abcdw_engineer, so it reads with the rights of another."]
-        : [];
+    private string[] NoLongerTheEngineers(SqlObjectName view) =>
+        Dialect.RunsAsRoles && Engine.GivesAViewMadeWithOtherColumnsToItsMaker
+            ? [$"Its input view, {Label(view)}, does not belong to role abcdw_engineer, so it reads with the rights of another."]
+            : [];
 
     [Fact]
     public async Task AViewThatReturnsOtherColumnsOrReadsSomethingElseIsReported()

@@ -186,6 +186,45 @@ export interface Dataset {
   otherColumns: RelationColumn[] | null
   /** What no longer agrees between the registration and the database, in words. Empty when everything agrees. */
   problems: string[]
+  /**
+   * Why the SQL of a transformation or a validation cannot read the dataset, in words, or null
+   * when it can. Such SQL runs as the role `abcdw_engineer`, and a dataset can agree with the
+   * database and be looked at here while that role is refused what it reads.
+   */
+  readRefusal: string | null
+}
+
+/** A column of a dataset, as a diagram of its source shows it. */
+export interface DiagramColumn {
+  name: string
+  dataKind: DataKind
+  isNullable: boolean
+}
+
+/** A dataset in the diagram of its source: the relation behind it, whose keys are its keys, and its columns. */
+export interface DiagramDataset {
+  id: string
+  backingRelation: RelationName
+  columns: DiagramColumn[]
+}
+
+/** The primary key, when there is one, and the foreign keys of a relation, in order of their names. */
+export interface RelationKeys {
+  relation: RelationName
+  keys: RelationConstraint[]
+}
+
+/**
+ * What a diagram of a source is drawn from, as the database has it now: the datasets, the keys
+ * of the relations behind them and of those they refer to, and the relations they refer to
+ * that no dataset of the source reads, with their columns, or null when those could not be read.
+ * When the keys could not be read, `keys` is empty and `keysError` says why.
+ */
+export interface DataSourceDiagram {
+  datasets: DiagramDataset[]
+  keys: RelationKeys[]
+  otherRelations: { relation: RelationName; columns: RelationColumn[] | null }[]
+  keysError: string | null
 }
 
 /** A revision of the comment users gave a column of a dataset. */
@@ -233,6 +272,7 @@ export const dataSourceKeys = {
   definition: (id: string) => ['data-sources', id, 'definition'] as const,
   descriptions: (id: string) => ['data-sources', id, 'descriptions'] as const,
   state: (id: string) => ['data-sources', id, 'state'] as const,
+  diagram: (id: string) => ['data-sources', id, 'diagram'] as const,
   relations: (id: string) => ['data-sources', id, 'relations'] as const,
   relationColumns: (id: string, relation: RelationName) =>
     ['data-sources', id, 'relations', relation.schema, relation.name] as const,
@@ -265,6 +305,9 @@ export const listDataSources = () => api.get<DataSourceSummary[]>('/data-sources
 export const getDataSource = (id: string) => api.get<DataSource>(pathOf(id))
 
 export const getDataSourceState = (id: string) => api.get<DataSourceState>(`${pathOf(id)}/state`)
+
+/** What a diagram of the source is drawn from, read where its relations are, as they are now. */
+export const getDataSourceDiagram = (id: string) => api.get<DataSourceDiagram>(`${pathOf(id)}/diagram`)
 
 export const createDataSource = (source: NewDataSource) => api.post<DataSource>('/data-sources', source)
 

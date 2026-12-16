@@ -19,6 +19,13 @@ public abstract partial class SqlDbController
     protected virtual Task CreateRunAsRoutineAsync(SqlRunAs runAs, CancellationToken cancellationToken) =>
         throw RolesNotSupported();
 
+    protected virtual Task<bool> RunAsRoutineExistsAsync(SqlRunAs runAs, CancellationToken cancellationToken) =>
+        throw RolesNotSupported();
+
+    protected virtual Task<string?> GetReadRefusalAsync(
+        SqlObjectName source, SqlRunAs runAs, CancellationToken cancellationToken) =>
+        throw RolesNotSupported();
+
     private NotSupportedException RolesNotSupported() =>
         new($"The {EngineName} engine does not run SQL as a role.");
 }

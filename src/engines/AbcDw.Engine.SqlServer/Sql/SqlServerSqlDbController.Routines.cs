@@ -14,10 +14,25 @@ public sealed partial class SqlServerSqlDbController
 
     protected override Task CreateOrReplaceProcedureAsync(SqlProcedure procedure, CancellationToken cancellationToken)
     {
-        return RunAsync(
-            $"CREATE OR ALTER PROCEDURE {Quote(procedure.Name)} {ParameterList(procedure.Parameters)}" +
-            $"{BodyStart}{ProcedureOpen}{procedure.Definition.Trim()}{ProcedureClose}",
-            cancellationToken);
+        var name = Quote(procedure.Name);
+        var header = $"CREATE OR ALTER PROCEDURE {name} {ParameterList(procedure.Parameters)}";
+        var body = $"{BodyStart}{ProcedureOpen}{procedure.Definition.Trim()}{ProcedureClose}";
+        if (procedure.RunsAs is not { } role)
+        {
+            // A procedure that is altered runs as what is said here, so one that ran as a
+            // role and no longer is to runs as its caller again.
+            return RunAsync($"{header}{body}", cancellationToken);
+        }
+
+        // It runs as the user of the role, whoever calls it, until it ends.
+        return RunInTransactionAsync(
+        [
+            $"{header} WITH EXECUTE AS N'{Unquoted(RunAsUser(role))}'{body}",
+
+            // Calling it is doing what the role may do, so it is for those who have the role.
+            $"GRANT EXECUTE ON OBJECT::{name} TO {Quote(role)}",
+        ],
+        cancellationToken);
     }
 
     protected override async Task CreateOrReplaceFunctionCoreAsync(SqlFunction function, CancellationToken cancellationToken)
@@ -93,7 +108,26 @@ public sealed partial class SqlServerSqlDbController
             Name = name,
             Parameters = await GetParametersAsync(name, cancellationToken),
             Definition = Body(definition, ProcedureOpen, ProcedureClose),
+            RunsAs = await GetRunsAsAsync(name, cancellationToken),
         };
+    }
+
+    /// <summary>The role a procedure runs as, or null for one that runs as its caller.</summary>
+    private async Task<string?> GetRunsAsAsync(SqlObjectName procedure, CancellationToken cancellationToken)
+    {
+        var users = await ReadAsync(
+            $"""
+            SELECT USER_NAME(m.execute_as_principal_id)
+            FROM sys.sql_modules m
+            JOIN sys.objects o ON o.object_id = m.object_id
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            WHERE s.name = @schema AND o.name = @name AND o.type IN ({InTypes(ProcedureTypes)})
+            """,
+            reader => reader.IsDBNull(0) ? null : reader.GetString(0),
+            cancellationToken,
+            ("schema", procedure.Schema),
+            ("name", procedure.Name));
+        return users.FirstOrDefault() is { } user ? RoleOf(user) : null;
     }
 
     protected override async Task<SqlFunction?> GetFunctionAsync(SqlObjectName name, CancellationToken cancellationToken)

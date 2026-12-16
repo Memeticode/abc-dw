@@ -171,6 +171,23 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             </div>
           )}
 
+          {dataset.readRefusal && (
+            <div className="note warning" role="alert">
+              <p>
+                <strong>A transformation or a validation cannot read this dataset.</strong>
+              </p>
+              <p>
+                Their SQL runs as the role <span className="mono">abcdw_engineer</span>, and asked as that role
+                the database answers: {dataset.readRefusal}
+              </p>
+              <p>
+                The dataset is as it was registered, and its rows can be looked at here, which AbcDw does as the
+                login it connects with. For SQL to read it, whoever administers the database has to let the role{' '}
+                <span className="mono">abcdw_consumer</span> read what the dataset reads.
+              </p>
+            </div>
+          )}
+
           <DescriptionPanel
             subject={dataset.id}
             noun="dataset"

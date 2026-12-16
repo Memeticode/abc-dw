@@ -488,6 +488,10 @@ public sealed partial class PostgresSqlDbController
         ToConstraints(await AskThroughLinkAsync(
             link, About(ConstraintsSql, relation), ConstraintsColumns, ReadConstraint, cancellationToken));
 
+    protected override Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadLinkRelationKeysAsync(
+        SqlLink link, IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken) =>
+        AskThroughLinkAsync(link, KeysSql(relations), KeysColumns, ReadKey, cancellationToken);
+
     protected override async Task<List<SqlRelationIndex>?> ReadLinkRelationIndexesAsync(
         SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
         ToIndexes(await AskThroughLinkAsync(

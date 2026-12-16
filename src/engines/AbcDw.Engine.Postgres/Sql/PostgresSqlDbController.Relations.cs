@@ -118,6 +118,40 @@ public sealed partial class PostgresSqlDbController
           AND con.contype IN ('p', 'u', 'f', 'c', 'x') AND con.conparentid = 0
         """;
 
+    /// <summary>
+    /// The primary keys and the foreign keys of the relations listed, one row each, after the
+    /// schema and the name of the relation it belongs to, and otherwise as
+    /// <see cref="ConstraintsSql"/> returns a constraint. The list is written into the
+    /// statement, so that the same question can be sent through a link, where the values of a
+    /// statement do not travel with it.
+    /// </summary>
+    /// <param name="relations">The relations, whose names passed the rules for identifiers and so hold no quote.</param>
+    private static string KeysSql(IEnumerable<SqlObjectName> relations) =>
+        $"""
+        SELECT n.nspname::text, t.relname::text, con.conname::text, con.contype::text,
+               ARRAY(SELECT a.attname::text
+                     FROM unnest(con.conkey) WITH ORDINALITY AS k (attnum, position)
+                     JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+                     ORDER BY k.position),
+               rn.nspname::text, rt.relname::text,
+               ARRAY(SELECT a.attname::text
+                     FROM unnest(con.confkey) WITH ORDINALITY AS k (attnum, position)
+                     JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+                     ORDER BY k.position),
+               pg_get_constraintdef(con.oid, true), con.convalidated
+        FROM (VALUES {string.Join(", ", relations.Select(relation => $"('{relation.Schema}', '{relation.Name}')"))})
+             AS asked (schema_name, relation_name)
+        JOIN pg_namespace n ON n.nspname = asked.schema_name
+        JOIN pg_class t ON t.relnamespace = n.oid AND t.relname = asked.relation_name
+        JOIN pg_constraint con ON con.conrelid = t.oid
+        LEFT JOIN pg_class rt ON rt.oid = con.confrelid
+        LEFT JOIN pg_namespace rn ON rn.oid = rt.relnamespace
+        WHERE t.relkind IN ('r', 'p', 'v', 'm', 'f') AND con.contype IN ('p', 'f') AND con.conparentid = 0
+        """;
+
+    /// <summary>What <see cref="KeysSql"/> returns, as a link is told to expect it.</summary>
+    private const string KeysColumns = "schema_name text, relation_name text, " + ConstraintsColumns;
+
     /// <summary>What <see cref="ConstraintsSql"/> returns, as a link is told to expect it.</summary>
     private const string ConstraintsColumns =
         "constraint_name text, kind text, columns text[], referenced_schema text, referenced_name text, " +
@@ -169,15 +203,22 @@ public sealed partial class PostgresSqlDbController
         ToIndexes(await ReadAsync(
             IndexesSql, ReadIndexColumn, cancellationToken, ("schema", relation.Schema), ("name", relation.Name)));
 
-    /// <summary>A row of <see cref="ConstraintsSql"/>: a constraint, or null for the row that says the relation is there.</summary>
-    private static SqlRelationConstraint? ReadConstraint(DbDataReader reader)
-    {
-        if (reader.IsDBNull(0))
-        {
-            return null;
-        }
+    protected override Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadRelationKeysAsync(
+        IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken) =>
+        ReadAsync(KeysSql(relations), ReadKey, cancellationToken);
 
-        var kind = reader.GetString(1) switch
+    /// <summary>A row of <see cref="ConstraintsSql"/>: a constraint, or null for the row that says the relation is there.</summary>
+    private static SqlRelationConstraint? ReadConstraint(DbDataReader reader) =>
+        reader.IsDBNull(0) ? null : ConstraintAt(reader, 0);
+
+    /// <summary>A row of <see cref="KeysSql"/>: a key, with the relation it belongs to.</summary>
+    private static (SqlObjectName Relation, SqlRelationConstraint Key) ReadKey(DbDataReader reader) =>
+        (new SqlObjectName(reader.GetString(0), reader.GetString(1)), ConstraintAt(reader, 2));
+
+    /// <summary>A constraint, as <see cref="ConstraintsSql"/> returns it, in the columns of a row from <paramref name="first"/> on.</summary>
+    private static SqlRelationConstraint ConstraintAt(DbDataReader reader, int first)
+    {
+        var kind = reader.GetString(first + 1) switch
         {
             "p" => SqlRelationConstraintKind.PrimaryKey,
             "u" => SqlRelationConstraintKind.Unique,
@@ -185,15 +226,16 @@ public sealed partial class PostgresSqlDbController
             "x" => SqlRelationConstraintKind.Exclusion,
             _ => SqlRelationConstraintKind.Check,
         };
-        var isForeignKey = kind == SqlRelationConstraintKind.ForeignKey && !reader.IsDBNull(3) && !reader.IsDBNull(4);
+        var isForeignKey = kind == SqlRelationConstraintKind.ForeignKey
+            && !reader.IsDBNull(first + 3) && !reader.IsDBNull(first + 4);
         return new SqlRelationConstraint(
-            reader.GetString(0),
+            reader.GetString(first),
             kind,
-            reader.GetFieldValue<string[]>(2),
-            isForeignKey ? new SqlObjectName(reader.GetString(3), reader.GetString(4)) : null,
-            isForeignKey ? reader.GetFieldValue<string[]>(5) : [],
-            reader.GetString(6),
-            reader.GetBoolean(7));
+            reader.GetFieldValue<string[]>(first + 2),
+            isForeignKey ? new SqlObjectName(reader.GetString(first + 3), reader.GetString(first + 4)) : null,
+            isForeignKey ? reader.GetFieldValue<string[]>(first + 5) : [],
+            reader.GetString(first + 6),
+            reader.GetBoolean(first + 7));
     }
 
     private static List<SqlRelationConstraint>? ToConstraints(List<SqlRelationConstraint?> rows) =>

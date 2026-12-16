@@ -1,6 +1,6 @@
 // Where the boxes of a graph go when they are drawn in layers: each thing past everything it
-// comes after, so that the lines run the same way. It serves the graph of the transformations,
-// and knows nothing of what is drawn in a box.
+// comes after, so that the lines run the same way. It serves the graph of the transformations
+// and the diagram of a data source, and knows nothing of what is drawn in a box.
 
 /**
  * How a drawing is laid out. Across, what comes before something stands beside it and the
@@ -9,7 +9,7 @@
  */
 export type GraphLayout = 'horizontal' | 'vertical'
 
-/** How tall the place of a box is. A box that is lower stands in the middle of its place. */
+/** How tall the place of a box is at least. A box that is lower stands in the middle of its place. */
 export const boxHeight = 42
 
 const rowGap = 14
@@ -24,7 +24,10 @@ export interface LayeredNode {
   key: string
   /** How wide its box is at least. */
   width: number
-  /** How tall its box is, when it is lower than the place of a box. */
+  /**
+   * How tall its box is, when it is not as tall as the place of a box. A lower one stands in
+   * the middle of such a place, and a taller one has a place as tall as itself.
+   */
   height?: number
 }
 
@@ -61,6 +64,12 @@ export interface LayeredOptions {
    * they line up on both sides. Otherwise each keeps its width and stands in the middle of its layer.
    */
   sameWidthInLayer?: boolean
+  /**
+   * The room between the boxes of a layer, when they need more than usual, such as for what is
+   * drawn where a line meets a box: laid out across, between one box and the one under it, and
+   * laid out down, between one box and the one beside it.
+   */
+  gapInLayer?: number
 }
 
 /**
@@ -76,7 +85,7 @@ export interface LayeredOptions {
 export function layOutLayers(
   given: readonly LayeredNode[],
   givenEdges: readonly LayeredEdge[],
-  { layout, mirrored = false, sameWidthInLayer = false }: LayeredOptions,
+  { layout, mirrored = false, sameWidthInLayer = false, gapInLayer }: LayeredOptions,
 ): LayeredLayout {
   const nodes = new Map(given.map((node) => [node.key, node]))
   if (nodes.size === 0) {
@@ -140,17 +149,21 @@ export function layOutLayers(
   }
 
   const widthOf = (key: string) => nodes.get(key)!.width
-  const heightOf = (key: string) => Math.min(nodes.get(key)!.height ?? boxHeight, boxHeight)
+  const heightOf = (key: string) => nodes.get(key)!.height ?? boxHeight
+  const placeHeightOf = (key: string) => Math.max(heightOf(key), boxHeight)
   const boxes = new Map<string, PlacedBox>()
 
   if (layout === 'vertical') {
     // A column of the order above is a level here: its boxes side by side, each as wide as its own words,
-    // and the level in the middle of the drawing.
+    // and the level in the middle of the drawing. A level is as tall as the tallest place in it.
+    const beside = gapInLayer ?? besideGap
     const levelWidths = columns.map(
-      (level) => level.reduce((sum, key) => sum + widthOf(key), 0) + (level.length - 1) * besideGap,
+      (level) => level.reduce((sum, key) => sum + widthOf(key), 0) + (level.length - 1) * beside,
     )
+    const levelHeights = columns.map((level) => Math.max(...level.map(placeHeightOf)))
     const width = Math.max(...levelWidths) + margin * 2
-    const height = columnCount * boxHeight + (columnCount - 1) * levelGap + margin * 2
+    const height = levelHeights.reduce((sum, each) => sum + each, 0) + (columnCount - 1) * levelGap + margin * 2
+    let y = margin
     columns.forEach((level, index) => {
       let x = (width - levelWidths[index]) / 2
       for (const key of level) {
@@ -158,36 +171,41 @@ export function layOutLayers(
           key,
           column: index,
           x,
-          y: margin + index * (boxHeight + levelGap) + (boxHeight - heightOf(key)) / 2,
+          y: y + (levelHeights[index] - heightOf(key)) / 2,
           width: widthOf(key),
           height: heightOf(key),
         })
-        x += widthOf(key) + besideGap
+        x += widthOf(key) + beside
       }
+      y += levelHeights[index] + levelGap
     })
     return { boxes, width, height }
   }
 
   const widths = columns.map((column) => Math.max(...column.map(widthOf)))
-  const tallest = Math.max(...columns.map((column) => column.length))
-  const height = tallest * boxHeight + (tallest - 1) * rowGap + margin * 2
+  const under = gapInLayer ?? rowGap
+  const columnHeights = columns.map(
+    (column) => column.reduce((sum, key) => sum + placeHeightOf(key), 0) + (column.length - 1) * under,
+  )
+  const height = Math.max(...columnHeights) + margin * 2
   const width = widths.reduce((sum, each) => sum + each, 0) + (columnCount - 1) * columnGap + margin * 2
 
   let x = margin
   columns.forEach((column, index) => {
-    const columnHeight = column.length * boxHeight + (column.length - 1) * rowGap
-    column.forEach((key, row) => {
+    let y = (height - columnHeights[index]) / 2
+    for (const key of column) {
       const own = sameWidthInLayer ? widths[index] : widthOf(key)
       const left = (mirrored ? width - x - widths[index] : x) + (widths[index] - own) / 2
       boxes.set(key, {
         key,
         column: index,
         x: left,
-        y: (height - columnHeight) / 2 + row * (boxHeight + rowGap) + (boxHeight - heightOf(key)) / 2,
+        y: y + (placeHeightOf(key) - heightOf(key)) / 2,
         width: own,
         height: heightOf(key),
       })
-    })
+      y += placeHeightOf(key) + under
+    }
     x += widths[index] + columnGap
   })
 

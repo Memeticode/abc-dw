@@ -251,6 +251,12 @@ public sealed record RegisterDatasetRequest(
 /// What no longer agrees between the registration and the database, in words, such as that
 /// the relation it reads is gone. Empty when everything agrees.
 /// </param>
+/// <param name="ReadRefusal">
+/// Why the SQL of a transformation or a validation cannot read the dataset, in words, or null
+/// when it can. Such SQL runs as the role <c>abcdw_engineer</c>, and a dataset can agree with
+/// the database and be looked at, as the login AbcDw connects with, while that role is refused
+/// what it reads. It is not asked of a dataset that no longer agrees with the database.
+/// </param>
 public sealed record DatasetDto(
     string SourceId,
     string Id,
@@ -260,16 +266,19 @@ public sealed record DatasetDto(
     string? SourceComment,
     IReadOnlyList<DatasetColumnDto> Columns,
     IReadOnlyList<RelationColumnDto>? OtherColumns,
-    IReadOnlyList<string> Problems)
+    IReadOnlyList<string> Problems,
+    string? ReadRefusal)
 {
     /// <param name="dataset">The dataset as it was registered, with its description.</param>
     /// <param name="problems">What no longer agrees with the database.</param>
+    /// <param name="readRefusal">Why SQL that users write cannot read it, or null when it can.</param>
     /// <param name="backing">The columns of the backing relation as they are now, or null when they could not be read.</param>
     /// <param name="sourceComment">The comment the backing relation keeps with itself now, or null.</param>
     /// <param name="comments">The comment users gave each column now, by the column's name.</param>
     public static DatasetDto From(
         SourceDataset dataset,
         IReadOnlyList<string> problems,
+        string? readRefusal,
         IReadOnlyList<SqlRelationColumn>? backing,
         string? sourceComment,
         IReadOnlyDictionary<string, string> comments)
@@ -289,7 +298,8 @@ public sealed record DatasetDto(
                     backing?.FirstOrDefault(there => there.Name == column.Name.Name)?.Comment))
                 .ToArray(),
             backing?.Where(column => !registered.Contains(column.Name)).Select(RelationColumnDto.From).ToArray(),
-            problems);
+            problems,
+            readRefusal);
     }
 }
 
@@ -359,4 +369,58 @@ public sealed record DescriptionRevisionDto(
 {
     public static DescriptionRevisionDto From(DataSourceDescriptionRevision revision) => new(
         revision.Revision, revision.Description, revision.ChangedAt, revision.ChangedBy, revision.Comment);
+}
+
+/// <summary>What a diagram of a data source is drawn from, as the database has it now.</summary>
+/// <param name="Datasets">The datasets, in order of their IDs, each with the relation behind it and its columns.</param>
+/// <param name="Keys">The primary keys and foreign keys of the relations behind the datasets and of the other relations, by relation.</param>
+/// <param name="OtherRelations">The relations a foreign key refers to that no dataset of the source reads.</param>
+/// <param name="KeysError">Why the keys could not be read, or null when they were.</param>
+public sealed record DataSourceDiagramDto(
+    IReadOnlyList<DiagramDatasetDto> Datasets,
+    IReadOnlyList<RelationKeysDto> Keys,
+    IReadOnlyList<DiagramRelationDto> OtherRelations,
+    string? KeysError)
+{
+    public static DataSourceDiagramDto From(DataSourceDiagram diagram) => new(
+        diagram.Datasets.Select(DiagramDatasetDto.From).ToArray(),
+        diagram.Keys.Select(RelationKeysDto.From).ToArray(),
+        diagram.OtherRelations.Select(DiagramRelationDto.From).ToArray(),
+        diagram.KeysError);
+}
+
+/// <summary>A dataset in the diagram of its source.</summary>
+/// <param name="Id">The dataset's ID.</param>
+/// <param name="BackingRelation">The relation that supplies its rows, which the keys are of.</param>
+/// <param name="Columns">Its columns, in the order of its view.</param>
+public sealed record DiagramDatasetDto(string Id, RelationNameDto BackingRelation, IReadOnlyList<DiagramColumnDto> Columns)
+{
+    public static DiagramDatasetDto From(SourceDataset dataset) => new(
+        dataset.Id,
+        RelationNameDto.From(dataset.BackingRelation),
+        dataset.Columns.Select(column => new DiagramColumnDto(column.Name.Name, column.DataKind, column.IsNullable)).ToArray());
+}
+
+/// <summary>A column of a dataset in a diagram.</summary>
+/// <param name="Name">The column's name.</param>
+/// <param name="DataKind">The kind of value that was registered for it.</param>
+/// <param name="IsNullable">Whether it may hold no value.</param>
+public sealed record DiagramColumnDto(string Name, SqlDataKind DataKind, bool IsNullable);
+
+/// <summary>The keys of one relation.</summary>
+/// <param name="Relation">The relation.</param>
+/// <param name="Keys">Its primary key, when it has one, and its foreign keys, in order of their names.</param>
+public sealed record RelationKeysDto(RelationNameDto Relation, IReadOnlyList<RelationConstraintDto> Keys)
+{
+    public static RelationKeysDto From(SqlRelationKeys keys) =>
+        new(RelationNameDto.From(keys.Relation), keys.Keys.Select(RelationConstraintDto.From).ToArray());
+}
+
+/// <summary>A relation in a diagram that no dataset of the source reads.</summary>
+/// <param name="Relation">The relation.</param>
+/// <param name="Columns">Its columns as they are now, or null when they could not be read.</param>
+public sealed record DiagramRelationDto(RelationNameDto Relation, IReadOnlyList<RelationColumnDto>? Columns)
+{
+    public static DiagramRelationDto From(DataSourceDiagramRelation relation) => new(
+        RelationNameDto.From(relation.Relation), relation.Columns?.Select(RelationColumnDto.From).ToArray());
 }

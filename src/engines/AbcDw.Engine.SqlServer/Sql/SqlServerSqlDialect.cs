@@ -262,19 +262,19 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
     internal const string ContextUserKey = "abcdw_context_user";
     internal const string ContextCommentKey = "abcdw_context_comment";
 
-    // Not written with AT TIME ZONE. SQL Server answers that with the .NET runtime it carries,
-    // which it starts the first time it is needed, and whoever asked first waits meanwhile:
-    // seconds on an idle server, and longer than a statement is given on a busy one.
-    // SQL Server tells names apart without their capitals in most databases, so neither is told by them here.
-    // SQL Server runs a statement as a user, not as a role, and nothing a view calls there
-    // runs SQL of its own. Until statements are run as a user that has a role and nothing
-    // else, they run as the login the controller connects with.
-    public bool RunsAsRoles => false;
+    // SQL Server runs a statement as a user, not as a role, so a role that statements are
+    // run as has a user of its own, which nobody signs in as and which has the role and
+    // nothing else.
+    public bool RunsAsRoles => true;
 
+    // SQL Server tells names apart without their capitals in most databases, so neither is told by them here.
     public bool IsSystemSchema(string schema) =>
         string.Equals(schema, "sys", StringComparison.OrdinalIgnoreCase)
         || string.Equals(schema, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase);
 
+    // Not written with AT TIME ZONE. SQL Server answers that with the .NET runtime it carries,
+    // which it starts the first time it is needed, and whoever asked first waits meanwhile:
+    // seconds on an idle server, and longer than a statement is given on a busy one.
     public string CurrentTimestamp => "TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')";
 
     public string ContextUser =>

@@ -12,6 +12,7 @@ namespace AbcDw.Server;
 /// <item><term>GET /data-sources/{id}</term><description>Reads a data source and its datasets.</description></item>
 /// <item><term>PUT /data-sources/{id}/description</term><description>Gives the data source another description, or takes it away when <c>description</c> is empty, as a new revision. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>GET /data-sources/{id}/descriptions</term><description>Reads every revision of the data source's description, the latest first.</description></item>
+/// <item><term>GET /data-sources/{id}/diagram</term><description>Reads what a diagram of the source is drawn from: its datasets with their columns, the primary keys and foreign keys of the relations behind them, and the relations those refer to that no dataset reads, with their columns, all as the database has them now. When the keys cannot be read, the datasets come without them and <c>keysError</c> says why.</description></item>
 /// <item><term>GET /data-sources/{id}/state</term><description>Reaches the database of a linked source and says whether it answered.</description></item>
 /// <item><term>DELETE /data-sources/{id}</term><description>Drops a data source that has no datasets. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}/relations</term><description>Lists the relations that can be registered under the data source.</description></item>
@@ -53,6 +54,7 @@ internal static class DataSourceEndpoints
         sources.MapGet("/{id}", GetAsync);
         sources.MapPut("/{id}/description", SetDescriptionAsync);
         sources.MapGet("/{id}/descriptions", GetDescriptionsAsync);
+        sources.MapGet("/{id}/diagram", GetDiagramAsync);
         sources.MapGet("/{id}/state", GetStateAsync);
         sources.MapDelete("/{id}", DropAsync);
         sources.MapGet("/{id}/relations", GetRelationsAsync);
@@ -115,6 +117,19 @@ internal static class DataSourceEndpoints
 
         await sources.CreateAsync(source, context, cancellationToken);
         return Results.Created($"{AbcDwApi.BasePath}/data-sources/{source.Id}", DataSourceDto.From(source, []));
+    }
+
+    private static async Task<IResult> GetDiagramAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var sources = new DataSourceController(sql);
+        var context = ApiUser.Context(http);
+        if (await sources.GetAsync(id, context, cancellationToken) is not { } source)
+        {
+            return NoSuchSource(id);
+        }
+
+        return Results.Ok(DataSourceDiagramDto.From(await sources.GetDiagramAsync(source, context, cancellationToken)));
     }
 
     private static async Task<IResult> GetStateAsync(
@@ -374,7 +389,8 @@ internal static class DataSourceEndpoints
     }
 
     /// <summary>
-    /// A dataset as it was registered, with what no longer agrees with the database, its
+    /// A dataset as it was registered, with what no longer agrees with the database, why SQL
+    /// that users write cannot read it when it cannot, its
     /// description and the comment the source keeps with the relation behind it, the comment
     /// users gave each column and the one the source keeps with it, and the columns of the
     /// relation it reads that it does not have.
@@ -383,6 +399,13 @@ internal static class DataSourceEndpoints
         DataSourceController sources, SourceDataset dataset, SqlContext context, CancellationToken cancellationToken)
     {
         var problems = await sources.GetProblemsAsync(dataset, context, cancellationToken);
+
+        // Whether the SQL of a transformation may read it is asked of a dataset that is as it
+        // was registered. What is wrong with one that is not is said by its problems, and
+        // reading it would only say the same in other words.
+        var readRefusal = problems.Count == 0
+            ? await sources.GetReadRefusalAsync(dataset, context, cancellationToken)
+            : null;
 
         // The columns behind the dataset are read where the rows are, as they are now. When
         // they cannot be, the problems say why, and the dataset is shown as it was registered.
@@ -406,7 +429,8 @@ internal static class DataSourceEndpoints
         }
 
         var comments = await sources.GetColumnCommentsAsync(dataset.SourceId, dataset.Id, context, cancellationToken);
-        return DatasetDto.From(dataset, problems, backing, sourceComment, SourceDatasetColumnComment.CurrentOf(comments));
+        return DatasetDto.From(
+            dataset, problems, readRefusal, backing, sourceComment, SourceDatasetColumnComment.CurrentOf(comments));
     }
 
     private static async Task<IResult> SetDatasetDescriptionAsync(

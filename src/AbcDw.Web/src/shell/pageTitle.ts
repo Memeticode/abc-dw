@@ -32,7 +32,7 @@ const views: View[] = [
   // The two addresses that lead on to the feature's own page.
   { path: '/data-sources/sources', says: () => [] },
   { path: '/data-sources/connections', says: () => [] },
-  { path: '/data-sources/sources/:sourceId', says: ({ sourceId }) => [sourceId] },
+  { path: '/data-sources/sources/:sourceId', says: ({ sourceId }) => [sourceId], tabbed: true },
   {
     path: '/data-sources/sources/:sourceId/datasets/:datasetId',
     says: ({ sourceId, datasetId }) => [datasetId, sourceId],

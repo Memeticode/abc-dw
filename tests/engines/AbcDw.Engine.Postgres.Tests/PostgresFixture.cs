@@ -82,6 +82,9 @@ public sealed class PostgresFixture : SqlEngineFixture
     public override ISqlDbController CreateUnreachableController() => new PostgresSqlDbController(
         "Host=127.0.0.1;Port=1;Database=nowhere;Username=nobody;Password=nothing;Timeout=3");
 
+    // PostgreSQL replaces a view in place only when its columns stay as they were.
+    public override bool GivesAViewMadeWithOtherColumnsToItsMaker => true;
+
     public override string ParameterReference(string parameterName) => parameterName;
 
     public override string WaitSql(int seconds) => $"PERFORM pg_sleep({seconds});";

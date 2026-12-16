@@ -16,9 +16,10 @@ public sealed class SqlProcedure : SqlObject
 
     /// <summary>
     /// The role the procedure runs as, whoever calls it, or null for a procedure that runs
-    /// as its caller. A procedure that runs as a role belongs to the role, has the rights of
-    /// the role and no others, and can be called only by those who have the role. An engine
-    /// whose <see cref="ISqlDialect.RunsAsRoles"/> is false runs the procedure as its caller.
+    /// as its caller. A procedure that runs as a role has the rights of the role and no
+    /// others, and can be called only by those who have the role. The database has to have
+    /// what <see cref="CreateRunAsRoutineCommand"/> makes for the role. An engine whose
+    /// <see cref="ISqlDialect.RunsAsRoles"/> is false runs the procedure as its caller.
     /// </summary>
     public string? RunsAs { get; init; }
 }

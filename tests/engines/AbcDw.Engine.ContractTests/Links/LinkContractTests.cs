@@ -205,13 +205,15 @@ public abstract class LinkContractTests(SqlEngineFixture engine) : SqlContractTe
             () => Controller.QueryAsync(new GetLinkRelationConstraintsQuery(name, relation)));
         var indexes = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.QueryAsync(new GetLinkRelationIndexesQuery(name, relation)));
+        var keys = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationKeysQuery(name, [relation])));
         var copy = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.ExecuteAsync(new CopyLinkCommand(name, Unique("link"), "erp")));
         var linked = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Controller.ExecuteAsync(new CreateLinkedTableCommand(table, name, relation, [new SqlColumnName("id")])));
 
         Assert.All(
-            new[] { relations, columns, constraints, indexes, copy, linked },
+            new[] { relations, columns, constraints, indexes, keys, copy, linked },
             refusal => Assert.Equal($"Link {name} does not exist.", refusal.Message));
     }
 
@@ -228,13 +230,17 @@ public abstract class LinkContractTests(SqlEngineFixture engine) : SqlContractTe
             await Assert.ThrowsAsync<ArgumentException>(
                 () => Controller.QueryAsync(new GetLinkRelationIndexesQuery("has space", relation))),
             await Assert.ThrowsAsync<ArgumentException>(
+                () => Controller.QueryAsync(new GetLinkRelationKeysQuery("has space", [relation]))),
+            await Assert.ThrowsAsync<ArgumentException>(
                 () => Controller.QueryAsync(new GetLinkRelationConstraintsQuery(Unique("link"), unwritable))),
             await Assert.ThrowsAsync<ArgumentException>(
                 () => Controller.QueryAsync(new GetLinkRelationIndexesQuery(Unique("link"), unwritable))),
+            await Assert.ThrowsAsync<ArgumentException>(
+                () => Controller.QueryAsync(new GetLinkRelationKeysQuery(Unique("link"), [relation, unwritable]))),
         };
 
-        Assert.All(refusals[..2], refusal => Assert.StartsWith("The link name 'has space' must be", refusal.Message));
-        Assert.All(refusals[2..], refusal => Assert.StartsWith("The name 'orders'; --' must be", refusal.Message));
+        Assert.All(refusals[..3], refusal => Assert.StartsWith("The link name 'has space' must be", refusal.Message));
+        Assert.All(refusals[3..], refusal => Assert.StartsWith("The name 'orders'; --' must be", refusal.Message));
     }
 
     [Fact]
