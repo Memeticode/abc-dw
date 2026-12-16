@@ -104,6 +104,14 @@ public sealed class DataConnection
         }
     }
 
+    /// <summary>
+    /// Whether this connection and another go to the same server, going by its kind, its name
+    /// or address, and its port, whichever login and database each has. One server that is
+    /// written in two ways, such as by its name and by its address, is not recognized.
+    /// </summary>
+    public bool IsToSameServerAs(DataConnection other) =>
+        Kind == other.Kind && Port == other.Port && string.Equals(Server, other.Server, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Where a link goes and the login it signs in with, as it is written in messages.</summary>
     internal static string Describe(SqlLink link) =>
         $"{link.Server}:{link.Port}, database {link.Database}, as {link.User}, {SqlLinkRules.Describe(link.Encryption)}";

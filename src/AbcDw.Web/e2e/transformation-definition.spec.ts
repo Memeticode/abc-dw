@@ -19,7 +19,7 @@ async function registerTransformation(
       description,
       sql: 'SELECT CAST(1 AS bigint) AS id',
       columns: [{ name: 'id', dataKind: 'Int64', isNullable: false }],
-      idColumns: ['id'],
+      mergeKeyColumns: ['id'],
     },
   })
   expect(answer.status(), await answer.text()).toBe(201)

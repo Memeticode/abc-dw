@@ -202,7 +202,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
             () => Validations.InspectAsync(SubjectOf(sales), DataValidationLevel.Row, sql));
 
         Assert.Equal(
-            $"A validation of transformation '{sales.Id}' must return its ID column, order_id, so that each row that " +
+            $"A validation of transformation '{sales.Id}' must return its merge key column, order_id, so that each row that " +
             "fails can be told from the others. The SQL does not return order_id.",
             refusal.Message);
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -219,7 +219,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
             Id = Unique("pairs"),
             InputSql = sql,
             Columns = (await Transformations.InspectAsync(sql)).Columns,
-            IdColumns = [new("order_id"), new("customer")],
+            MergeKeyColumns = [new("order_id"), new("customer")],
         };
         await Transformations.RegisterAsync(keyed);
 
@@ -227,7 +227,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
             SubjectOf(keyed), DataValidationLevel.Row, $"SELECT order_id, amount FROM {Published(keyed)} WHERE amount IS NULL"));
 
         Assert.Equal(
-            $"A validation of transformation '{keyed.Id}' must return its ID columns, order_id, customer, so that each " +
+            $"A validation of transformation '{keyed.Id}' must return its merge key columns, order_id, customer, so that each " +
             "row that fails can be told from the others. The SQL does not return customer.",
             refusal.Message);
         await Validations.InspectAsync(
@@ -1062,7 +1062,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
             Name = "Sales",
             InputSql = wider.InputSql,
             Columns = wider.Columns,
-            IdColumns = wider.IdColumns,
+            MergeKeyColumns = wider.MergeKeyColumns,
         };
         Assert.DoesNotContain(
             await DescribeAsync(await Transformations.PlanChangeAsync(renamed)),

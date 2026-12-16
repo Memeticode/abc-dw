@@ -7,7 +7,7 @@ import { expect, test } from './support/app.ts'
 /** Registers a transformation of one column, which reads what its SQL names. */
 async function registerTransformation(request: APIRequestContext, id: string, sql: string) {
   const answer = await request.post('/api/transformations', {
-    data: { id, sql, columns: [{ name: 'id', dataKind: 'Int64', isNullable: false }], idColumns: ['id'] },
+    data: { id, sql, columns: [{ name: 'id', dataKind: 'Int64', isNullable: false }], mergeKeyColumns: ['id'] },
   })
   expect(answer.status(), await answer.text()).toBe(201)
 }

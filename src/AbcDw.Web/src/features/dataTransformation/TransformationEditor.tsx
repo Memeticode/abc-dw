@@ -38,12 +38,12 @@ interface ColumnDraft {
   dataKind: TransformationColumn['dataKind']
   size: SizeDraft
   required: boolean
-  isId: boolean
+  isMergeKey: boolean
   /** True for a column the transformation already has, which cannot be changed. */
   fixed: boolean
 }
 
-const draftOf = (column: TransformationColumn, isId: boolean, fixed: boolean): ColumnDraft => ({
+const draftOf = (column: TransformationColumn, isMergeKey: boolean, fixed: boolean): ColumnDraft => ({
   name: column.name,
   dataKind: column.dataKind,
   size: {
@@ -52,7 +52,7 @@ const draftOf = (column: TransformationColumn, isId: boolean, fixed: boolean): C
     scale: column.scale?.toString() ?? '',
   },
   required: !column.isNullable,
-  isId,
+  isMergeKey,
   fixed,
 })
 
@@ -133,7 +133,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
   // The SQL that was last previewed, which the columns below belong to. Other SQL has to be previewed before it can be registered.
   const [lookedAt, setLookedAt] = useState<string | null>(existing?.sql ?? null)
   const [columns, setColumns] = useState<ColumnDraft[]>(
-    existing?.columns.map((column) => draftOf(column, existing.idColumns.includes(column.name), true)) ?? [],
+    existing?.columns.map((column) => draftOf(column, existing.mergeKeyColumns.includes(column.name), true)) ?? [],
   )
   const [reads, setReads] = useState<TransformationRead[]>(existing?.reads ?? [])
   const [confirming, setConfirming] = useState(false)
@@ -176,14 +176,14 @@ function Editor({ existing }: { existing: Transformation | null }) {
     columns: columns.map((column) => ({
       name: column.name,
       dataKind: column.dataKind,
-      isNullable: !column.required && !column.isId,
+      isNullable: !column.required && !column.isMergeKey,
       maxLength: sizeToSend(column.dataKind, column.size).maxLength ?? null,
       precision: sizeToSend(column.dataKind, column.size).precision ?? null,
       scale: sizeToSend(column.dataKind, column.size).scale ?? null,
     })),
-    idColumns: columns.filter((column) => column.isId).map((column) => column.name),
+    mergeKeyColumns: columns.filter((column) => column.isMergeKey).map((column) => column.name),
   }
-  const ready = current && draft.id !== '' && draft.idColumns.length > 0
+  const ready = current && draft.id !== '' && draft.mergeKeyColumns.length > 0
   const back = existing
     ? `/data-transformation/transformations/${encodeURIComponent(existing.id)}`
     : '/data-transformation'
@@ -306,7 +306,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
                     <th scope="col"><span className="th-label">Kind of value</span></th>
                     <th scope="col"><span className="th-label">Size</span></th>
                     <th scope="col"><span className="th-label">Must have a value</span></th>
-                    <th scope="col"><span className="th-label">Part of the ID</span></th>
+                    <th scope="col"><span className="th-label">Merge key</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -330,18 +330,18 @@ function Editor({ existing }: { existing: Transformation | null }) {
                         <input
                           type="checkbox"
                           aria-label={`Column ${column.name} must have a value`}
-                          checked={column.required || column.isId}
-                          disabled={column.fixed || column.isId}
+                          checked={column.required || column.isMergeKey}
+                          disabled={column.fixed || column.isMergeKey}
                           onChange={(event) => update(index, { required: event.target.checked })}
                         />
                       </td>
                       <td>
                         <input
                           type="checkbox"
-                          aria-label={`Column ${column.name} is part of the ID`}
-                          checked={column.isId}
+                          aria-label={`Column ${column.name} is part of the merge key`}
+                          checked={column.isMergeKey}
                           disabled={existing !== null}
-                          onChange={(event) => update(index, { isId: event.target.checked })}
+                          onChange={(event) => update(index, { isMergeKey: event.target.checked })}
                         />
                       </td>
                     </tr>
@@ -350,10 +350,10 @@ function Editor({ existing }: { existing: Transformation | null }) {
               </table>
             </div>
             <p className="field-hint">
-              The ID columns tell one row from another: a refresh changes the row that has the same ID and adds the
+              The merge key tells one row from another: a refresh changes the row that has the same merge key and adds the
               ones that are new. The database does not always know how long text can be or whether a column can be
               empty, so those are yours to say.
-              {existing && ' The columns it already has cannot be changed, and neither can its ID.'}
+              {existing && ' The columns it already has cannot be changed, and neither can its merge key.'}
             </p>
 
             <h3>Rows</h3>
@@ -424,7 +424,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
           <Link className="button" to={back}>
             Cancel
           </Link>
-          {current && draft.idColumns.length === 0 && <span className="field-hint">Pick at least one column as the ID.</span>}
+          {current && draft.mergeKeyColumns.length === 0 && <span className="field-hint">Pick at least one column as the merge key.</span>}
         </div>
       </div>
 

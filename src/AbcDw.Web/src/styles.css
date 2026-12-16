@@ -714,6 +714,9 @@ fieldset.bare {
 
 /* The databases of a connection's server: the name, the sources that read it, and a way to add one. */
 .database-list {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 2fr) auto;
+  column-gap: 16px;
   margin: 0 0 12px;
   padding: 0;
   font-size: 13px;
@@ -722,9 +725,10 @@ fieldset.bare {
 
 .database-list li {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) minmax(120px, 2fr) auto;
-  gap: 16px;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
+  min-height: 42px;
   padding: 6px 0;
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;

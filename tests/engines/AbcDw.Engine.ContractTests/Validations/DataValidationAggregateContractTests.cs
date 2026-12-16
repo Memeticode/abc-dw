@@ -302,7 +302,7 @@ public abstract class DataValidationAggregateContractTests(SqlEngineFixture engi
         var added = await Validations.AddAsync(twice);
 
         Assert.Equal(
-            $"A validation of transformation '{sales.Id}' must return its ID column, order_id, so that each row that " +
+            $"A validation of transformation '{sales.Id}' must return its merge key column, order_id, so that each row that " +
             "fails can be told from the others. The SQL does not return order_id.",
             asRows.Message);
         Assert.Equal(["customer", "orders"], ColumnNames(inspection.Columns));

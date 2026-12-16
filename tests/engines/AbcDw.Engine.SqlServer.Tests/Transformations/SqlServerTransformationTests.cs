@@ -142,7 +142,7 @@ public sealed class SqlServerTransformationTests(SqlServerFixture sqlServer)
                 $"SELECT o.order_id, r.region FROM [{dataset.Schema}].[{dataset.Name}] o " +
                 $"LEFT JOIN [{regions.Table.Schema}].[{regions.Table.Name}] r ON r.customer = o.customer",
             Columns = [Column("order_id", SqlDataKind.Int64), Column("region", SqlDataKind.String, maxLength: 20)],
-            IdColumns = [new("order_id")],
+            MergeKeyColumns = [new("order_id")],
         };
         await Transformations.RegisterAsync(byRegion);
         Assert.Empty(await Transformations.GetProblemsAsync(byRegion.Id));

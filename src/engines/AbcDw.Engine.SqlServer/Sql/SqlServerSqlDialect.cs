@@ -272,6 +272,10 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         string.Equals(schema, "sys", StringComparison.OrdinalIgnoreCase)
         || string.Equals(schema, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase);
 
+    public bool IsSameObject(SqlObjectName one, SqlObjectName other) =>
+        string.Equals(one.Schema, other.Schema, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(one.Name, other.Name, StringComparison.OrdinalIgnoreCase);
+
     // Not written with AT TIME ZONE. SQL Server answers that with the .NET runtime it carries,
     // which it starts the first time it is needed, and whoever asked first waits meanwhile:
     // seconds on an idle server, and longer than a statement is given on a busy one.

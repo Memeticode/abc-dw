@@ -122,7 +122,7 @@ public sealed record TransformationRevisionDto(
     string? CreatedBy,
     string? Comment,
     IReadOnlyList<ColumnDto>? Columns,
-    IReadOnlyList<string> IdColumns)
+    IReadOnlyList<string> MergeKeyColumns)
 {
     public static TransformationRevisionDto From(DataTransformationRevision revision) => new(
         revision.Revision,
@@ -131,7 +131,7 @@ public sealed record TransformationRevisionDto(
         revision.CreatedBy,
         revision.Comment,
         revision.Columns?.Select(ColumnDto.From).ToArray(),
-        revision.IdColumns.Select(column => column.Name).ToArray());
+        revision.MergeKeyColumns.Select(column => column.Name).ToArray());
 }
 
 /// <summary>
@@ -194,7 +194,7 @@ public sealed record TransformationRequest(
     string? Description,
     string? Sql,
     IReadOnlyList<ColumnDto>? Columns,
-    IReadOnlyList<string>? IdColumns,
+    IReadOnlyList<string>? MergeKeyColumns,
     string? Comment)
 {
     public DataTransformation ToTransformation(string? id = null) => new()
@@ -204,7 +204,7 @@ public sealed record TransformationRequest(
         Description = Description,
         InputSql = Sql ?? "",
         Columns = (Columns ?? []).Select(column => column.ToColumn()).ToArray(),
-        IdColumns = (IdColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
+        MergeKeyColumns = (MergeKeyColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
     };
 }
 
@@ -228,7 +228,7 @@ public sealed record TransformationDto(
     string? Description,
     string Sql,
     IReadOnlyList<ColumnDto> Columns,
-    IReadOnlyList<string> IdColumns,
+    IReadOnlyList<string> MergeKeyColumns,
     int Revision,
     RelationNameDto Table,
     IReadOnlyList<TransformationReadDto> Reads,

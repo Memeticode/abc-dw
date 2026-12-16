@@ -79,7 +79,7 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
             new SqlColumn { Name = new("id"), DataKind = SqlDataKind.Int32 },
             new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String },
         ],
-        IdColumns = [new("id")],
+        MergeKeyColumns = [new("id")],
     };
 
     private async Task<object?[][]> LoadedAsync(string id)

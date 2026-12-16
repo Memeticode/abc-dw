@@ -26,7 +26,7 @@ public sealed record ValidationInspectionDto(IReadOnlyList<ColumnDto> Columns, I
 /// <param name="Sql">One SELECT statement that returns what fails.</param>
 /// <param name="Level">
 /// What a row the statement returns stands for: Row for a row of the table that fails, which
-/// then has to return the table's ID columns, or Aggregate for what is wrong with the rows
+/// then has to return the table's merge key columns, or Aggregate for what is wrong with the rows
 /// taken together. When the request does not say, a validation is added as one of rows, and one
 /// that is changed keeps the level it has, which cannot be changed.
 /// </param>

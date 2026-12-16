@@ -28,6 +28,8 @@ public sealed class DataTransformationInternalDefinitionTests
 
         public bool IsSystemSchema(string schema) => false;
 
+        public bool IsSameObject(SqlObjectName one, SqlObjectName other) => one == other;
+
         public bool RunsAsRoles => false;
 
         public string CurrentTimestamp => "NOW";
@@ -51,7 +53,7 @@ public sealed class DataTransformationInternalDefinitionTests
             new SqlColumn { Name = new("amount"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2, IsNullable = false },
             new SqlColumn { Name = new("note"), DataKind = SqlDataKind.String },
         ],
-        IdColumns = [new("order_id"), new("region")],
+        MergeKeyColumns = [new("order_id"), new("region")],
     };
 
     [Fact]

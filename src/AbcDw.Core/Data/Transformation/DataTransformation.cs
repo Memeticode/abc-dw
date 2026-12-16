@@ -75,17 +75,17 @@ public sealed class DataTransformation
     public required IReadOnlyList<SqlColumn> Columns { get; init; }
 
     /// <summary>
-    /// The columns that together tell one row from another, in key order. At least one is
-    /// needed. They are the key of the transformation's table, and what a load matches the
-    /// rows of the input with the rows of the table on.
+    /// The merge key: the columns that together tell one row from another, in key order. At
+    /// least one is needed. They are what a load matches the rows of the input with the rows
+    /// of the table on, and the key of the transformation's table.
     /// </summary>
     /// <remarks>
     /// Every row must have a value in each of them, whatever <see cref="SqlColumn.IsNullable"/>
-    /// says. An ID column cannot hold JSON, and one that holds text holds at most
+    /// says. A merge key column cannot hold JSON, and one that holds text holds at most
     /// <see cref="SqlColumnRules.MaxIndexedLength"/> characters: when it is given no max
     /// length, that is the one it gets.
     /// </remarks>
-    public required IReadOnlyList<SqlColumnName> IdColumns { get; init; }
+    public required IReadOnlyList<SqlColumnName> MergeKeyColumns { get; init; }
 
     /// <summary>How the rows of the input are applied to the transformation's table.</summary>
     public DataTransformationLoadStrategy LoadStrategy { get; init; } = DataTransformationLoadStrategy.KeyedUpsert;
@@ -93,7 +93,7 @@ public sealed class DataTransformation
     /// <summary>
     /// Which registered version of the definition this is: 1 when the transformation was
     /// registered, and one more each time what produces its rows was changed, which is the
-    /// SQL, the columns, the ID columns, or the load strategy. 0 for a definition that has not
+    /// SQL, the columns, the merge key columns, or the load strategy. 0 for a definition that has not
     /// been registered.
     /// </summary>
     public int Revision { get; init; }
@@ -114,7 +114,7 @@ public sealed class DataTransformation
     /// <exception cref="ArgumentException">
     /// The ID is not valid, the name or the description is too long, there is no SQL, there
     /// are no columns, a column has a name the model cannot use, is listed twice, or is an
-    /// identity column, there is no ID column, an ID column is listed twice, is not a column,
+    /// identity column, there is no merge key column, a merge key column is listed twice, is not a column,
     /// or holds JSON, or a column breaks a rule of <see cref="SqlColumnRules"/>. Column names
     /// that differ only in their capitals count as the same, because not every engine tells
     /// them apart.
@@ -171,25 +171,25 @@ public sealed class DataTransformation
             }
         }
 
-        if (IdColumns.Count == 0)
+        if (MergeKeyColumns.Count == 0)
         {
-            throw new ArgumentException($"{label} needs at least one ID column, to tell its rows apart.");
+            throw new ArgumentException($"{label} needs at least one merge key column, to tell its rows apart.");
         }
 
         var ids = new HashSet<SqlColumnName>();
-        foreach (var id in IdColumns)
+        foreach (var id in MergeKeyColumns)
         {
             var column = Columns.FirstOrDefault(each => each.Name == id)
-                ?? throw new ArgumentException($"{label} has no column named '{id.Name}' to use as an ID column.");
+                ?? throw new ArgumentException($"{label} has no column named '{id.Name}' to use as a merge key column.");
             if (!ids.Add(id))
             {
-                throw new ArgumentException($"{label} lists ID column '{id.Name}' more than once.");
+                throw new ArgumentException($"{label} lists merge key column '{id.Name}' more than once.");
             }
 
             if (column.DataKind is SqlDataKind.JSON)
             {
                 throw new ArgumentException(
-                    $"Column '{id.Name}' of transformation '{Id}' cannot be an ID column because it holds JSON values.");
+                    $"Column '{id.Name}' of transformation '{Id}' cannot be a merge key column because it holds JSON values.");
             }
         }
 
@@ -198,7 +198,7 @@ public sealed class DataTransformation
         {
             Name = DataTransformationInternalDefinition.OutputTableOf(Id),
             Columns = Columns,
-            KeyColumns = IdColumns,
+            KeyColumns = MergeKeyColumns,
         });
 
         if (!Enum.IsDefined(LoadStrategy))
@@ -212,8 +212,8 @@ public sealed class DataTransformation
 public enum DataTransformationLoadStrategy
 {
     /// <summary>
-    /// A row of the input is added when the table has no row with its ID, and replaces the row
-    /// with its ID when it has one. A row of the table whose ID the input no longer returns
+    /// A row of the input is added when the table has no row with its merge key, and replaces
+    /// the row with its merge key when it has one. A row of the table whose merge key the input no longer returns
     /// stays, so the table is not always exactly what the input returns now.
     /// </summary>
     KeyedUpsert,
@@ -239,7 +239,7 @@ public sealed record DataTransformationInspection(
 /// The columns the revision gave the table, in order, or null for a revision that was recorded
 /// before the columns of each revision were kept.
 /// </param>
-/// <param name="IdColumns">The columns that tell one row from another, in order. Empty when <paramref name="Columns"/> is null.</param>
+/// <param name="MergeKeyColumns">The merge key: the columns that tell one row from another, in order. Empty when <paramref name="Columns"/> is null.</param>
 /// <remarks>
 /// A change to the name or the description of a transformation makes no revision. It is kept
 /// as a <see cref="DataTransformationChange"/>, as a change that makes one is.
@@ -251,7 +251,7 @@ public sealed record DataTransformationRevision(
     string? CreatedBy,
     string? Comment,
     IReadOnlyList<SqlColumn>? Columns,
-    IReadOnlyList<SqlColumnName> IdColumns);
+    IReadOnlyList<SqlColumnName> MergeKeyColumns);
 
 /// <summary>Something the input of a transformation may read, with the columns it has.</summary>
 /// <param name="Dependency">What it is and the relation an input names to read it.</param>

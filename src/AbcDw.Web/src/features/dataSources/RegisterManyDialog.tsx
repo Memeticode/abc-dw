@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import {
   dataSourceKeys,
+  listDataSources,
   listRelations,
   previewRegisterDatasets,
   registerDatasets,
@@ -13,6 +14,7 @@ import {
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
+import { datasetsByRelation } from './registered'
 
 /**
  * The ID a dataset gets when its table or view is registered without one being chosen: its
@@ -65,7 +67,8 @@ export function RegisterManyDialog({ source, onClose }: RegisterManyDialogProps)
     staleTime: 0,
   })
 
-  const registered = new Set(source.datasets.map((dataset) => relationText(dataset.backingRelation)))
+  const sources = useQuery({ queryKey: dataSourceKeys.all, queryFn: listDataSources })
+  const registered = datasetsByRelation(source, sources.data ?? [])
   const taken = new Set(source.datasets.map((dataset) => dataset.id))
   const unregistered = (relations.data ?? []).filter((relation) => !registered.has(relationText(relation)))
 

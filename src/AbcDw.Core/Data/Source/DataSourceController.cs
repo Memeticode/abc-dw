@@ -85,7 +85,8 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// There is a data source of that ID already, or a schema or link of a name that would be
-    /// its own, or its connection does not exist.
+    /// its own, or its connection does not exist, or the database it would read there is a
+    /// data source already, through that connection or another to the same server.
     /// </exception>
     public async Task CreateAsync(
         DataSource source, SqlContext? context = null, CancellationToken cancellationToken = default) =>
@@ -126,6 +127,14 @@ public sealed class DataSourceController(ISqlDbController sql)
         var connection = await GetConnectionAsync(source.ConnectionId, context, cancellationToken)
             ?? throw new InvalidOperationException($"Connection '{source.ConnectionId}' does not exist.");
         SqlLinkRules.Check(LinkOf(source, connection));
+
+        if ((await ListOnServerAsync(connection, context, cancellationToken))
+            .FirstOrDefault(other => other.Database == source.Database) is { } registered)
+        {
+            throw new InvalidOperationException(
+                $"Database {source.Database} on {connection.Server}:{connection.Port} is already registered as data " +
+                $"source '{registered.Id}'.");
+        }
 
         // A link that is there already is someone else's, and is not taken over.
         if (await sql.QueryAsync(new GetLinkQuery(source.Link), context, cancellationToken) is not null)
@@ -593,7 +602,7 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The data source does not exist, the dataset is registered already, there is no such
-    /// relation, something else has the name the view or the linked table would have, or the
+    /// relation, the relation is a dataset already, something else has the name the view or the linked table would have, or the
     /// database of a linked source could not be read.
     /// </exception>
     /// <exception cref="SqlBatchException">
@@ -633,6 +642,13 @@ public sealed class DataSourceController(ISqlDbController sql)
         var available = await GetRelationColumnsAsync(source, backingRelation, context, cancellationToken)
             ?? throw new InvalidOperationException(
                 $"There is no table or view {Backing(source, backingRelation)} to register.");
+        if (await FindDatasetOfAsync(source, backingRelation, context, cancellationToken) is { } registered)
+        {
+            throw new InvalidOperationException(
+                $"{Backing(source, backingRelation)} is already registered as dataset '{registered.Id}' of data " +
+                $"source '{registered.SourceId}'.");
+        }
+
         var dataset = new SourceDataset
         {
             SourceId = sourceId,
@@ -1326,6 +1342,41 @@ public sealed class DataSourceController(ISqlDbController sql)
     }
 
     // Helpers
+
+    /// <summary>
+    /// The linked sources that read a database on the server a connection goes to, through
+    /// that connection or another, in order of their IDs. The connections that are recorded
+    /// are what is looked at, so the one given can be as it is to be.
+    /// </summary>
+    internal async Task<IReadOnlyList<DataSource>> ListOnServerAsync(
+        DataConnection connection, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var sources = await ListAsync(context, cancellationToken);
+        var there = (await ReadAllAsync(DataSourceRegistry.Connections, [], [], context, cancellationToken))
+            .Select(DataSourceRegistry.ToConnection)
+            .Where(connection.IsToSameServerAs)
+            .Select(each => each.Id)
+            .ToHashSet();
+        return sources.Where(source => source.ConnectionId is not null && there.Contains(source.ConnectionId)).ToArray();
+    }
+
+    /// <summary>
+    /// The dataset that reads a relation a source could register, or null when none does. For
+    /// a source that reads this database it can be a dataset of any source that does.
+    /// </summary>
+    private async Task<SourceDatasetName?> FindDatasetOfAsync(
+        DataSource source, SqlObjectName relation, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var datasets = await ListDatasetNamesAsync(context, cancellationToken);
+        var sources = source.ConnectionId is null
+            ? (await ListAsync(context, cancellationToken)).Where(each => each.ConnectionId is null).Select(each => each.Id)
+            : [source.Id];
+
+        // The relations of a linked source are told apart as its own server does it.
+        return sources.SelectMany(id => datasets[id]).FirstOrDefault(dataset => source.ConnectionId is null
+            ? sql.Dialect.IsSameObject(dataset.BackingRelation, relation)
+            : dataset.BackingRelation == relation);
+    }
 
     /// <summary>
     /// The column of a relation that a dataset is to have, as it is registered: under the

@@ -204,7 +204,7 @@ function Loaded({ transformation }: { transformation: Transformation }) {
                   <th scope="col"><span className="th-label">Column</span></th>
                   <th scope="col"><span className="th-label">Kind of value</span></th>
                   <th scope="col"><span className="th-label">Must have a value</span></th>
-                  <th scope="col"><span className="th-label">Part of the ID</span></th>
+                  <th scope="col"><span className="th-label">Merge key</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -213,7 +213,7 @@ function Loaded({ transformation }: { transformation: Transformation }) {
                     <td className="mono">{column.name}</td>
                     <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
                     <td>{column.isNullable ? 'No' : 'Yes'}</td>
-                    <td>{transformation.idColumns.includes(column.name) ? 'Yes' : ''}</td>
+                    <td>{transformation.mergeKeyColumns.includes(column.name) ? 'Yes' : ''}</td>
                   </tr>
                 ))}
               </tbody>

@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from './support/app.ts'
-import { readEnvironment } from './support/environment.ts'
+import { readEnvironment, sql } from './support/environment.ts'
 
 // Connections to other servers: made, changed, and deleted on the Administration page and
 // nowhere else, and shown on the Data Sources page with no more than someone who registers
@@ -144,6 +144,76 @@ test('the Data Sources page shows a connection without its login, and manages no
   await adding.getByRole('button', { name: /Create source/ }).click()
   await expect(page.getByRole('heading', { level: 2, name: 'erp' })).toBeVisible()
   await expect(tree(page).getByRole('link', { name: /^erp\b/ })).toBeVisible()
+})
+
+test('a database that is a source is not offered again, also not through another connection', async ({ page, request }) => {
+  await createConnection(request, 'erp_server')
+  expect((await request.post('/api/connections', { data: { id: 'second', ...itself() } })).status()).toBe(201)
+  expect(
+    (await request.post('/api/data-sources', { data: { id: 'erp', connectionId: 'erp_server', database: 'postgres' } })).status(),
+  ).toBe(201)
+
+  // The page of either connection leads to the source and has no button to add the database again.
+  for (const connection of ['erp_server', 'second']) {
+    await page.goto(`/data-sources/connections/${connection}`)
+    const row = page.locator('.database-list li').filter({ has: page.getByText('postgres', { exact: true }) })
+    await expect(row.getByRole('link', { name: 'erp' })).toBeVisible()
+    await expect(row.getByRole('button', { name: 'Add as source' })).toHaveCount(0)
+  }
+
+  // Nor does the tree offer it under the second connection, where the other databases are.
+  await tree(page).getByRole('button', { name: 'Show the sources and databases of second' }).click()
+  await expect(tree(page).getByRole('button', { name: /^Add the database / }).first()).toBeVisible()
+  await expect(tree(page).getByRole('button', { name: 'Add the database postgres as a source' })).toHaveCount(0)
+
+  // The form shows it as the source it is, and does not let it be chosen.
+  await tree(page).getByRole('button', { name: 'New source on second' }).click()
+  const option = page.getByRole('dialog', { name: 'New source' }).getByLabel('Database').locator('option[value="postgres"]')
+  await expect(option).toHaveText('postgres (already source erp)')
+  await expect(option).toBeDisabled()
+
+  const refused = await request.post('/api/data-sources', {
+    data: { id: 'again', connectionId: 'second', database: 'postgres' },
+  })
+  expect(refused.status()).toBe(409)
+  expect(await refused.text()).toContain("already registered as data source 'erp'")
+})
+
+test('a table of this database that is a dataset is not offered again, also not to another source', async ({
+  app,
+  page,
+  request,
+}) => {
+  sql(
+    readEnvironment(),
+    'CREATE SCHEMA landed; CREATE TABLE landed.orders (id bigint PRIMARY KEY); CREATE TABLE landed.returns (id bigint PRIMARY KEY);',
+    app.database,
+  )
+  for (const id of ['erp', 'crm']) {
+    expect((await request.post('/api/data-sources', { data: { id } })).status()).toBe(201)
+  }
+  const registered = await request.post('/api/data-sources/erp/datasets', {
+    data: { id: 'orders', backingRelation: { schema: 'landed', name: 'orders' }, columns: ['id'] },
+  })
+  expect(registered.status(), await registered.text()).toBe(201)
+
+  await page.goto('/data-sources/sources/crm')
+  await page.getByRole('button', { name: 'Register dataset' }).click()
+  const table = page.getByRole('dialog', { name: 'Register a dataset of crm' }).getByLabel('Table or view')
+  await expect(table.locator('option[value="landed.orders"]')).toHaveText('orders (already dataset erp.orders)')
+  await expect(table.locator('option[value="landed.orders"]')).toBeDisabled()
+  await expect(table.locator('option[value="landed.returns"]')).toBeEnabled()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+
+  await page.getByRole('button', { name: 'Register several', exact: true }).click()
+  const several = page.getByRole('dialog', { name: 'Register tables and views of crm' })
+  await expect(several.getByRole('checkbox', { name: 'Register landed.returns' })).toBeVisible()
+  await expect(several.getByRole('checkbox', { name: 'Register landed.orders' })).toHaveCount(0)
+
+  // Looked at from the other source, the table leads to its dataset and has no button to register it.
+  await page.goto('/data-sources/sources/crm/relations/landed/orders')
+  await expect(page.locator('.detail-header').getByRole('link', { name: 'erp.orders' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Register as dataset' })).toHaveCount(0)
 })
 
 test('a server that is not reached says why on the Administration page, and only that it was not on Data Sources', async ({

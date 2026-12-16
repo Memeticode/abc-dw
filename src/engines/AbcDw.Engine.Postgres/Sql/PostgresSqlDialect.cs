@@ -264,6 +264,8 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
 
     public bool IsSystemSchema(string schema) => SqlLinkRules.IsSystemSchema(SqlLinkKind.Postgres, schema);
 
+    public bool IsSameObject(SqlObjectName one, SqlObjectName other) => one == other;
+
     public string CurrentTimestamp => "clock_timestamp()";
 
     // A setting cannot hold null, so a context that says nothing is stored as empty text.

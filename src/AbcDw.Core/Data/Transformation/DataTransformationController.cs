@@ -324,7 +324,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// <param name="id">The transformation.</param>
     /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
     /// <param name="offset">How many rows to skip before the first one returned.</param>
-    /// <param name="sorts">The order of the rows. When none is given, the order of the ID.</param>
+    /// <param name="sorts">The order of the rows. When none is given, the order of the merge key.</param>
     /// <param name="filters">
     /// What a row has to meet to be among the rows, every one of them. With none, all rows
     /// are. The total the answer gives is of the rows that meet them.
@@ -369,7 +369,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         {
             Columns = transformation.Columns.Select(column => column.Name).ToArray(),
             Filters = filters ?? [],
-            Sorts = sorts is { Count: > 0 } ? sorts : transformation.IdColumns.Select(column => new SqlSort(column)).ToArray(),
+            Sorts = sorts is { Count: > 0 } ? sorts : transformation.MergeKeyColumns.Select(column => new SqlSort(column)).ToArray(),
         };
         try
         {
@@ -520,8 +520,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
             throw new InvalidOperationException($"Transformation '{id}' is already registered.");
         }
 
-        // What is recorded is the definition as its table has it: a column of the ID always
-        // has a value, and a text column of the ID has the size a key can have.
+        // What is recorded is the definition as its table has it: a column of the merge key
+        // always has a value, and a text column of it has the size a key can have.
         var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
         var registered = new DataTransformation
         {
@@ -530,7 +530,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             Description = Given(transformation.Description),
             InputSql = objects.InputView.Definition,
             Columns = objects.OutputTable.Columns,
-            IdColumns = transformation.IdColumns,
+            MergeKeyColumns = transformation.MergeKeyColumns,
             LoadStrategy = transformation.LoadStrategy,
             Revision = 1,
         };
@@ -731,7 +731,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// When columns are added, the views of the transformation's validations are made again
     /// from their SQL, so that one that selects every column of the table returns the new
     /// ones too. What checking them found still holds, since the rows are as they were. To
-    /// change a column or take one away, or to change the ID columns, the transformation is
+    /// change a column or take one away, or to change the merge key, the transformation is
     /// removed and registered again.
     /// </para>
     /// </remarks>
@@ -755,10 +755,10 @@ public sealed class DataTransformationController(ISqlDbController sql)
         const string otherwise = "To change it in another way, remove the transformation and register it again.";
 
         if (transformation.LoadStrategy != current.LoadStrategy
-            || !transformation.IdColumns.SequenceEqual(current.IdColumns))
+            || !transformation.MergeKeyColumns.SequenceEqual(current.MergeKeyColumns))
         {
             throw new InvalidOperationException(
-                $"The ID columns of transformation '{id}', and how its table is loaded, cannot be changed. {otherwise}");
+                $"The merge key of transformation '{id}', and how its table is loaded, cannot be changed. {otherwise}");
         }
 
         for (var i = 0; i < current.Columns.Count; i++)
@@ -785,7 +785,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         // The rows that are in the table have nothing to put in a new column, and nothing is made up for them.
         if (added.FirstOrDefault(column => !column.IsNullable) is { } required
             && (await sql.QueryAsync(
-                new GetRowsQuery(objects.OutputTable.Name, 1) { Columns = [current.IdColumns[0]] },
+                new GetRowsQuery(objects.OutputTable.Name, 1) { Columns = [current.MergeKeyColumns[0]] },
                 context,
                 cancellationToken)).TotalRowCount > 0)
         {
@@ -801,7 +801,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             Description = Given(transformation.Description),
             InputSql = objects.InputView.Definition,
             Columns = columns,
-            IdColumns = current.IdColumns,
+            MergeKeyColumns = current.MergeKeyColumns,
             LoadStrategy = current.LoadStrategy,
             Revision = current.Revision + (isNewRevision ? 1 : 0),
         };
@@ -1135,7 +1135,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             problems.Add(
                 $"The key of its table, {name}, is " +
                 (actual.KeyColumns.Count == 0 ? "missing" : string.Join(", ", actual.KeyColumns.Select(key => key.Name))) +
-                $". Its registered ID columns are {string.Join(", ", table.KeyColumns.Select(key => key.Name))}.");
+                $". Its registered merge key columns are {string.Join(", ", table.KeyColumns.Select(key => key.Name))}.");
         }
     }
 

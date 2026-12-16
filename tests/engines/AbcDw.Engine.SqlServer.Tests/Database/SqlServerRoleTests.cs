@@ -96,7 +96,7 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
             new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String, MaxLength = 40 },
             new SqlColumn { Name = new("note"), DataKind = SqlDataKind.String },
         ],
-        IdColumns = [new("id")],
+        MergeKeyColumns = [new("id")],
     };
 
     private Task<string?[]> NotesAsync(string id) => NotesAsync(Controller, id);

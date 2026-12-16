@@ -36,9 +36,9 @@ public sealed class DataTransformationInternalDefinition
         ArgumentNullException.ThrowIfNull(dialect);
         var id = transformation.Id;
 
-        // An ID column always has a value, and a text column of the key gets the size a key
+        // A merge key column always has a value, and a text column of the key gets the size a key
         // can have, as it would in any table that is created.
-        var ids = transformation.IdColumns.ToHashSet();
+        var ids = transformation.MergeKeyColumns.ToHashSet();
         var asGiven = new SqlTable
         {
             Name = OutputTableOf(id),
@@ -53,7 +53,7 @@ public sealed class DataTransformationInternalDefinition
                     Scale = column.Scale,
                 })
                 .ToArray(),
-            KeyColumns = transformation.IdColumns,
+            KeyColumns = transformation.MergeKeyColumns,
         };
         OutputTable = new SqlTable
         {
@@ -106,7 +106,7 @@ public sealed class DataTransformationInternalDefinition
 
     /// <summary>
     /// The table that holds the transformation's rows, as it is created: the columns of the
-    /// definition, with the ID columns as its key.
+    /// definition, with the merge key columns as its key.
     /// </summary>
     public SqlTable OutputTable { get; }
 

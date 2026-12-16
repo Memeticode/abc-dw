@@ -111,7 +111,10 @@ public sealed class DataConnectionController(ISqlDbController sql)
     /// <param name="context">Who is changing the connection and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the change.</param>
     /// <exception cref="ArgumentException">Where the connection is to go, or the password, breaks a rule.</exception>
-    /// <exception cref="InvalidOperationException">The connection does not exist.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The connection does not exist, or it is to go to a server where a database that one of
+    /// its sources would read is a data source already, through another connection.
+    /// </exception>
     public async Task ChangeAsync(
         DataConnection connection,
         SqlSecret? password = null,
@@ -133,14 +136,29 @@ public sealed class DataConnectionController(ISqlDbController sql)
             SqlLinkRules.CheckPassword(password);
         }
 
-        if (await GetAsync(connection.Id, context, cancellationToken) is null)
-        {
-            throw new InvalidOperationException($"Connection '{connection.Id}' does not exist.");
-        }
+        var current = await GetAsync(connection.Id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Connection '{connection.Id}' does not exist.");
 
         // Each source on the connection has a link of its own, to its own database. It
         // follows the connection's link, and takes the password from it inside the database.
         var sources = await GetSourceDatabasesAsync(connection.Id, context, cancellationToken);
+
+        // The sources go along to the other server, where each database can be a source once.
+        if (!connection.IsToSameServerAs(current))
+        {
+            var there = await new DataSourceController(sql).ListOnServerAsync(connection, context, cancellationToken);
+            foreach (var source in sources)
+            {
+                if (there.FirstOrDefault(other => other.Database == source.Database) is { } other)
+                {
+                    var ids = new[] { source.SourceId, other.Id }.Order(StringComparer.Ordinal).ToArray();
+                    throw new InvalidOperationException(
+                        $"Connection '{connection.Id}' cannot go to {connection.Server}:{connection.Port}, because data " +
+                        $"sources '{ids[0]}' and '{ids[1]}' would then both read database {source.Database} there.");
+                }
+            }
+        }
+
         return new BatchCommand(
         [
             DataSourceRegistry.Update(connection),

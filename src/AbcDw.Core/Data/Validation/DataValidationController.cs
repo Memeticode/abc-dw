@@ -227,7 +227,7 @@ public sealed class DataValidationController(ISqlDbController sql)
     /// may read registered datasets, references, and the tables of other transformations.
     /// </para>
     /// <para>
-    /// A validation of rows returns the table's ID columns, under their names. What else it
+    /// A validation of rows returns the table's merge key columns, under their names. What else it
     /// returns is up to whoever writes it: every column is shown with each row that fails. An
     /// aggregate validation returns what it likes, such as the number it found wanting and
     /// what it grouped by. Whether its statement aggregates is not looked at.
@@ -658,7 +658,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         // The view holds SQL a user wrote, so it is read as the engineer's role.
         var count = new GetRowsQuery(DataValidationView.Of(validation).Name, 1)
         {
-            Columns = validation.Level == DataValidationLevel.Row ? [target.IdColumns[0]] : [],
+            Columns = validation.Level == DataValidationLevel.Row ? [target.MergeKeyColumns[0]] : [],
             RunAs = AbcDwRoles.UserSql,
         };
         string? reason;
@@ -733,7 +733,7 @@ public sealed class DataValidationController(ISqlDbController sql)
     /// <param name="offset">How many rows to skip before the first one returned.</param>
     /// <param name="sorts">
     /// The order of the rows. When none is given, rows of the subject's data come in the order
-    /// of its ID, and what an aggregate validation returns in the order of its columns, the
+    /// of its merge key, and what an aggregate validation returns in the order of its columns, the
     /// first column first.
     /// </param>
     /// <param name="filters">
@@ -915,7 +915,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         }
 
         var missing = state.Validation.Level == DataValidationLevel.Row
-            ? target.IdColumns
+            ? target.MergeKeyColumns
                 .Where(id => view.Columns.All(column => column.Name != id))
                 .Select(id => id.Name)
                 .ToArray()
@@ -933,8 +933,8 @@ public sealed class DataValidationController(ISqlDbController sql)
     /// <summary>What a subject is in the database, as far as validating it goes.</summary>
     /// <param name="Subject">The subject.</param>
     /// <param name="Relation">Where its data is: what each of its validations has to read.</param>
-    /// <param name="IdColumns">The columns that tell one row of its data from another, which each of its validations of rows has to return.</param>
-    private sealed record Target(DataValidationSubject Subject, SqlObjectName Relation, IReadOnlyList<SqlColumnName> IdColumns);
+    /// <param name="MergeKeyColumns">The columns that tell one row of its data from another, which each of its validations of rows has to return.</param>
+    private sealed record Target(DataValidationSubject Subject, SqlObjectName Relation, IReadOnlyList<SqlColumnName> MergeKeyColumns);
 
     /// <summary>
     /// Checks that the database has what validations need of it and that there is such a
@@ -955,7 +955,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         var transformation = await Transformations.GetAsync(subject.Id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Transformation '{subject.Id}' is not registered.");
         return new Target(
-            subject, DataTransformationInternalDefinition.OutputTableOf(transformation.Id), transformation.IdColumns);
+            subject, DataTransformationInternalDefinition.OutputTableOf(transformation.Id), transformation.MergeKeyColumns);
     }
 
     /// <summary>Reads a validation that is there, to change, remove, check, or read the failing rows of.</summary>
@@ -998,15 +998,15 @@ public sealed class DataValidationController(ISqlDbController sql)
             return new DataValidationInspection(inspection.Columns, inspection.Dependencies);
         }
 
-        var missing = target.IdColumns
+        var missing = target.MergeKeyColumns
             .Where(id => inspection.Columns.All(column => column.Name != id))
             .Select(id => id.Name)
             .ToArray();
         if (missing.Length > 0)
         {
             throw new InvalidOperationException(
-                $"A validation of {label} must return {(target.IdColumns.Count == 1 ? "its ID column" : "its ID columns")}, " +
-                $"{string.Join(", ", target.IdColumns.Select(id => id.Name))}, so that each row that fails can be told " +
+                $"A validation of {label} must return {(target.MergeKeyColumns.Count == 1 ? "its merge key column" : "its merge key columns")}, " +
+                $"{string.Join(", ", target.MergeKeyColumns.Select(id => id.Name))}, so that each row that fails can be told " +
                 $"from the others. The SQL does not return {string.Join(", ", missing)}.");
         }
 
@@ -1090,13 +1090,13 @@ public sealed class DataValidationController(ISqlDbController sql)
     /// page of them is the same each time it is read.
     /// </summary>
     /// <remarks>
-    /// Rows of the subject's data come in the order of its ID, as far as the view returns it.
+    /// Rows of the subject's data come in the order of its merge key, as far as the view returns it.
     /// What an aggregate returns has no ID, so it comes in the order of every column it can be
     /// sorted by, the first column first.
     /// </remarks>
     private static SqlSort[] DefaultOrder(DataValidation validation, Target target, SqlView view) =>
         validation.Level == DataValidationLevel.Row
-            ? target.IdColumns
+            ? target.MergeKeyColumns
                 .Where(id => view.Columns.Any(column => column.Name == id))
                 .Select(id => new SqlSort(id))
                 .ToArray()

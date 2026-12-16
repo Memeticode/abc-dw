@@ -13,7 +13,7 @@ public sealed class DataTransformationTests
     private static DataTransformation SalesOrders(
         string id = "sales_orders",
         IReadOnlyList<SqlColumn>? columns = null,
-        string[]? idColumns = null,
+        string[]? mergeKeyColumns = null,
         string sql = "SELECT order_id, amount FROM source_erp.orders",
         string? name = null,
         string? description = null) => new()
@@ -23,7 +23,7 @@ public sealed class DataTransformationTests
         Description = description,
         InputSql = sql,
         Columns = columns ?? [Column("order_id"), Column("amount", SqlDataKind.Decimal)],
-        IdColumns = (idColumns ?? ["order_id"]).Select(column => new SqlColumnName(column)).ToArray(),
+        MergeKeyColumns = (mergeKeyColumns ?? ["order_id"]).Select(column => new SqlColumnName(column)).ToArray(),
     };
 
     private static string Refusal(DataTransformation transformation) =>
@@ -164,25 +164,25 @@ public sealed class DataTransformationTests
             "needs both a precision and a scale", Refusal(SalesOrders(columns: [Column("order_id"), halfSized])));
     }
 
-    // The ID columns
+    // The merge key columns
 
     [Fact]
     public void ADefinitionWithoutAnIdColumnIsRefused()
     {
         Assert.Equal(
-            "Transformation 'sales_orders' needs at least one ID column, to tell its rows apart.",
-            Refusal(SalesOrders(idColumns: [])));
+            "Transformation 'sales_orders' needs at least one merge key column, to tell its rows apart.",
+            Refusal(SalesOrders(mergeKeyColumns: [])));
     }
 
     [Fact]
     public void AnIdColumnMustBeOneOfTheColumnsAndListedOnce()
     {
         Assert.Equal(
-            "Transformation 'sales_orders' has no column named 'line_no' to use as an ID column.",
-            Refusal(SalesOrders(idColumns: ["order_id", "line_no"])));
+            "Transformation 'sales_orders' has no column named 'line_no' to use as a merge key column.",
+            Refusal(SalesOrders(mergeKeyColumns: ["order_id", "line_no"])));
         Assert.Equal(
-            "Transformation 'sales_orders' lists ID column 'order_id' more than once.",
-            Refusal(SalesOrders(idColumns: ["order_id", "order_id"])));
+            "Transformation 'sales_orders' lists merge key column 'order_id' more than once.",
+            Refusal(SalesOrders(mergeKeyColumns: ["order_id", "order_id"])));
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public sealed class DataTransformationTests
     {
         SalesOrders(
             columns: [Column("order_id"), Column("line_no", SqlDataKind.Int32), Column("amount", SqlDataKind.Decimal)],
-            idColumns: ["order_id", "line_no"]).Check();
+            mergeKeyColumns: ["order_id", "line_no"]).Check();
     }
 
     [Fact]
@@ -199,7 +199,7 @@ public sealed class DataTransformationTests
         var refusal = Refusal(SalesOrders(columns: [Column("order_id", SqlDataKind.JSON)]));
 
         Assert.Equal(
-            "Column 'order_id' of transformation 'sales_orders' cannot be an ID column because it holds JSON values.",
+            "Column 'order_id' of transformation 'sales_orders' cannot be a merge key column because it holds JSON values.",
             refusal);
     }
 
@@ -208,10 +208,10 @@ public sealed class DataTransformationTests
     {
         SqlColumn Code(int? maxLength) => new() { Name = new("code"), DataKind = SqlDataKind.String, MaxLength = maxLength };
 
-        SalesOrders(columns: [Code(null)], idColumns: ["code"]).Check();
-        SalesOrders(columns: [Code(SqlColumnRules.MaxIndexedLength)], idColumns: ["code"]).Check();
+        SalesOrders(columns: [Code(null)], mergeKeyColumns: ["code"]).Check();
+        SalesOrders(columns: [Code(SqlColumnRules.MaxIndexedLength)], mergeKeyColumns: ["code"]).Check();
 
-        var refusal = Refusal(SalesOrders(columns: [Code(SqlColumnRules.MaxIndexedLength + 1)], idColumns: ["code"]));
+        var refusal = Refusal(SalesOrders(columns: [Code(SqlColumnRules.MaxIndexedLength + 1)], mergeKeyColumns: ["code"]));
         Assert.Contains("where a text column can hold at most 450", refusal);
     }
 

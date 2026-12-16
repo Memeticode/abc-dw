@@ -43,7 +43,7 @@ internal static class DataTransformationRegistry
     private static readonly SqlColumnName MaxLength = new("max_length");
     private static readonly SqlColumnName Precision = new("precision");
     private static readonly SqlColumnName Scale = new("scale");
-    private static readonly SqlColumnName IdPosition = new("id_position");
+    private static readonly SqlColumnName MergeKeyPosition = new("merge_key_position");
     private static readonly SqlColumnName RelationSchema = new("relation_schema");
     private static readonly SqlColumnName RelationName = new("relation_name");
     private static readonly SqlColumnName Kind = new("kind");
@@ -132,14 +132,14 @@ internal static class DataTransformationRegistry
                 new SqlColumn { Name = MaxLength, DataKind = SqlDataKind.Int32 },
                 new SqlColumn { Name = Precision, DataKind = SqlDataKind.Int32 },
                 new SqlColumn { Name = Scale, DataKind = SqlDataKind.Int32 },
-                new SqlColumn { Name = IdPosition, DataKind = SqlDataKind.Int32 },
+                new SqlColumn { Name = MergeKeyPosition, DataKind = SqlDataKind.Int32 },
             ],
             KeyColumns = [TransformationId, Revision, Name],
             ForeignKeys = [ToTransformation("fk_transformation_revision_column_transformation")],
         },
 
         // The columns of the transformation's table as the current revision has them. A column
-        // of the ID has its place in the ID, and the others have none.
+        // of the merge key has its place in it, and the others have none.
         new SqlTable
         {
             Name = Columns,
@@ -153,7 +153,7 @@ internal static class DataTransformationRegistry
                 new SqlColumn { Name = MaxLength, DataKind = SqlDataKind.Int32 },
                 new SqlColumn { Name = Precision, DataKind = SqlDataKind.Int32 },
                 new SqlColumn { Name = Scale, DataKind = SqlDataKind.Int32 },
-                new SqlColumn { Name = IdPosition, DataKind = SqlDataKind.Int32 },
+                new SqlColumn { Name = MergeKeyPosition, DataKind = SqlDataKind.Int32 },
             ],
             KeyColumns = [TransformationId, Name],
             ForeignKeys = [ToTransformation("fk_transformation_column_transformation")],
@@ -295,7 +295,7 @@ internal static class DataTransformationRegistry
             [TransformationId, Revision, InputSql, CreatedAt, CreatedBy, Comment],
             [[transformation.Id, transformation.Revision, transformation.InputSql, now, context?.User, context?.Comment]]);
 
-        var ids = transformation.IdColumns.ToList();
+        var ids = transformation.MergeKeyColumns.ToList();
         var columns = transformation.Columns
             .Select((column, position) => (IReadOnlyList<object?>)
             [
@@ -316,7 +316,7 @@ internal static class DataTransformationRegistry
         {
             yield return new InsertRowsCommand(
                 Columns,
-                [TransformationId, Name, Position, DataKind, IsNullable, MaxLength, Precision, Scale, IdPosition],
+                [TransformationId, Name, Position, DataKind, IsNullable, MaxLength, Precision, Scale, MergeKeyPosition],
                 chunk);
         }
 
@@ -325,7 +325,7 @@ internal static class DataTransformationRegistry
         {
             yield return new InsertRowsCommand(
                 RevisionColumns,
-                [TransformationId, Revision, Name, Position, DataKind, IsNullable, MaxLength, Precision, Scale, IdPosition],
+                [TransformationId, Revision, Name, Position, DataKind, IsNullable, MaxLength, Precision, Scale, MergeKeyPosition],
                 chunk.Select(row => (IReadOnlyList<object?>)[row[0], transformation.Revision, .. row.Skip(1)]).ToArray());
         }
 
@@ -422,9 +422,9 @@ internal static class DataTransformationRegistry
         Description = (string?)row[Description],
         InputSql = revision.Text(InputSql),
         Columns = columns.Select(ToColumn).ToArray(),
-        IdColumns = columns
-            .Where(column => column[IdPosition] is not null)
-            .OrderBy(column => (int)column[IdPosition]!)
+        MergeKeyColumns = columns
+            .Where(column => column[MergeKeyPosition] is not null)
+            .OrderBy(column => (int)column[MergeKeyPosition]!)
             .Select(column => new SqlColumnName(column.Text(Name)))
             .ToArray(),
         LoadStrategy = Enum.Parse<DataTransformationLoadStrategy>(row.Text(LoadStrategy)),
@@ -443,8 +443,8 @@ internal static class DataTransformationRegistry
         (string?)row[Comment],
         columns.Count == 0 ? null : columns.OrderBy(column => (int)column[Position]!).Select(ToColumn).ToArray(),
         columns
-            .Where(column => column[IdPosition] is not null)
-            .OrderBy(column => (int)column[IdPosition]!)
+            .Where(column => column[MergeKeyPosition] is not null)
+            .OrderBy(column => (int)column[MergeKeyPosition]!)
             .Select(column => new SqlColumnName(column.Text(Name)))
             .ToArray());
 

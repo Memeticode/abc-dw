@@ -159,6 +159,99 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         Assert.Null(await Controller.QueryAsync(new GetLinkQuery(schemaTaken.Link)));
     }
 
+    private DataConnection ConnectionTo(string id, string server, string? login = null) => new()
+    {
+        Id = id,
+        Server = server,
+        Port = PostgresFixture.ServerPort,
+        Database = postgres.DatabaseName,
+        Login = login ?? _reader.Name,
+    };
+
+    [Fact]
+    public async Task ADatabaseIsASourceOnceWhicheverConnectionReachesItUntilThatSourceIsDropped()
+    {
+        var source = await CreateSourceAsync();
+        var message =
+            $"Database {_remote} on {postgres.ServerAddress}:5432 is already registered as data source '{source.Id}'.";
+
+        var again = SourceOn();
+        var same = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.CreateAsync(again));
+        Assert.Equal(message, same.Message);
+
+        // Another login on the same server reaches the same database.
+        var other = await postgres.CreateLoginAsync();
+        var connection = ConnectionTo(SqlEngineFixture.Unique("pg"), postgres.ServerAddress, other.Name);
+        await Connections.CreateAsync(connection, new SqlSecret(other.Password));
+        var through = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = connection.Id, Database = _remote };
+        var elsewhere = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.PlanCreateAsync(through));
+        Assert.Equal(message, elsewhere.Message);
+        Assert.Null(await Sources.GetAsync(again.Id));
+
+        // The other databases of the server are sources of their own, and a dropped source lets go of its database.
+        await CreateSourceAsync(SqlEngineFixture.Unique("other"));
+        await Sources.DropAsync(source.Id);
+        await Sources.CreateAsync(through);
+        Assert.Equal(_remote, (await Sources.GetAsync(through.Id))!.Database);
+    }
+
+    [Fact]
+    public async Task AConnectionDoesNotGoWhereTwoSourcesWouldReadOneDatabase()
+    {
+        var here = await CreateSourceAsync();
+        var id = SqlEngineFixture.Unique("pg");
+        var password = new SqlSecret(_reader.Password);
+        await Connections.CreateAsync(ConnectionTo(id, "elsewhere.invalid"), password);
+        var there = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = id, Database = _remote };
+        await Sources.CreateAsync(there);
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Connections.ChangeAsync(ConnectionTo(id, postgres.ServerAddress)));
+
+        var ids = new[] { here.Id, there.Id }.Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(
+            $"Connection '{id}' cannot go to {postgres.ServerAddress}:5432, because data sources '{ids[0]}' and " +
+            $"'{ids[1]}' would then both read database {_remote} there.",
+            refusal.Message);
+        Assert.Equal("elsewhere.invalid", (await Connections.GetAsync(id))!.Server);
+
+        // Going to a third server is no clash, and with the first source gone neither is this one.
+        await Connections.ChangeAsync(ConnectionTo(id, "another.invalid"));
+        await Sources.DropAsync(here.Id);
+        await Connections.ChangeAsync(ConnectionTo(id, postgres.ServerAddress));
+        Assert.True((await Sources.GetStateAsync(there.Id)).Reached);
+    }
+
+    [Fact]
+    public async Task SourcesThatReadOneDatabaseSinceBeforeThatWasRefusedKeepWorkingAndTheirConnectionCanBeChanged()
+    {
+        var source = await CreateSourceAsync();
+        var twin = await CreateSourceAsync(SqlEngineFixture.Unique("other"));
+        await postgres.ExecuteAsync(
+            $"UPDATE data_source_registry.data_source_database SET database_name = '{_remote}' WHERE source_id = '{twin.Id}'");
+
+        await Connections.ChangeAsync(_connection, new SqlSecret(_reader.Password));
+
+        Assert.True((await Sources.GetStateAsync(source.Id)).Reached);
+        Assert.True((await Sources.GetStateAsync(twin.Id)).Reached);
+    }
+
+    [Fact]
+    public async Task ATableOfALinkedSourceIsADatasetOnceAndOneOfTheSameNameElsewhereIsAnother()
+    {
+        var source = await RegisterItemsAsync();
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sources.RegisterAsync(source.Id, "labels", Items, [new("label")]));
+
+        Assert.Equal(
+            $"public.items in database {_remote} is already registered as dataset 'items' of data source '{source.Id}'.",
+            refusal.Message);
+        var other = await CreateSourceAsync(await postgres.CreateDatabaseWithItemsAsync(_reader.Name));
+        await Sources.RegisterAsync(other.Id, "items", Items, [new("id")]);
+        Assert.NotNull(await Sources.GetDatasetAsync(other.Id, "items"));
+    }
+
     [Fact]
     public async Task ASourceWhoseDatabaseDoesNotAnswerIsMadeAllTheSameAndSaysWhy()
     {
@@ -304,7 +397,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         Assert.Equal(
             $"Connection '{_connection.Id}' is still used by data source '{first.Id}'. Drop it first.", one.Message);
 
-        var second = await CreateSourceAsync();
+        var second = await CreateSourceAsync(postgres.DatabaseName);
         var two = await Assert.ThrowsAsync<InvalidOperationException>(() => Connections.DropAsync(_connection.Id));
         var names = string.Join(", ", new[] { first.Id, second.Id }.Order(StringComparer.Ordinal).Select(id => $"'{id}'"));
         Assert.Equal(

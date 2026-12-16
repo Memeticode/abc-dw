@@ -70,7 +70,7 @@ public sealed class DataValidation
     /// <summary>
     /// One SELECT statement that returns what fails the check. For a validation of a
     /// transformation it reads that transformation's table. At the level of rows it also
-    /// returns the table's ID columns, so that each row it returns can be told to be a row of
+    /// returns the table's merge key columns, so that each row it returns can be told to be a row of
     /// the table. Beside that table it may read what the input of a transformation may read,
     /// and nothing else.
     /// </summary>

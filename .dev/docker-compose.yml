@@ -4,8 +4,10 @@
 #   docker compose -f .dev/docker-compose.yml up -d      start them
 #   docker compose -f .dev/docker-compose.yml down -v    stop them and throw their data away
 #
-# The host's appsettings.Development.json points at the AbcDw database. Every password here is
-# for these throwaway containers and must not be used anywhere else.
+# The host's appsettings.Development.json points at the AbcDw database, as the login abcdw, which
+# is no superuser: seed/warehouse-server makes it, with its database, when the volume is created.
+# The server's superuser is postgres, password postgres_dev_only, which AbcDw never signs in as.
+# Every password here is for these throwaway containers and must not be used anywhere else.
 #
 # To make a connection to the second server, under Connections on the Administration page:
 #
@@ -24,17 +26,18 @@ name: abcdw-dev
 services:
   postgres:
     image: postgres:17
+    # The server's superuser is postgres. AbcDw does not sign in as it: the seed makes the AbcDw
+    # database and a login for AbcDw that is no superuser, abcdw, when the volume is created.
     environment:
-      POSTGRES_DB: abcdw
-      POSTGRES_USER: abcdw
-      POSTGRES_PASSWORD: abcdw_dev_only
+      POSTGRES_PASSWORD: postgres_dev_only
     ports:
       # Bound to this machine only, on a port that a local PostgreSQL is unlikely to use. It is
       # below 49152 on purpose: Windows hands out the ports from there up to itself, in ranges
       # that change with every restart, and a port inside one cannot be bound.
       - "127.0.0.1:15432:5432"
     volumes:
-      - abcdw-data:/var/lib/postgresql/data
+      - warehouse-data:/var/lib/postgresql/data
+      - ./seed/warehouse-server:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U abcdw -d abcdw"]
       interval: 2s
@@ -94,5 +97,5 @@ services:
       retries: 20
 
 volumes:
-  abcdw-data:
+  warehouse-data:
   source-data:

@@ -268,7 +268,7 @@ internal static class TransformationEndpoints
             transformation.Description,
             transformation.InputSql,
             transformation.Columns.Select(ColumnDto.From).ToArray(),
-            transformation.IdColumns.Select(column => column.Name).ToArray(),
+            transformation.MergeKeyColumns.Select(column => column.Name).ToArray(),
             transformation.Revision,
             RelationNameDto.From(DataTransformationInternalDefinition.OutputTableOf(id)),
             (await transformations.GetDependenciesAsync(id, context, cancellationToken)).Select(TransformationReadDto.From).ToArray(),

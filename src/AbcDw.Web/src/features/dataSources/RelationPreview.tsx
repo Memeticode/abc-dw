@@ -7,6 +7,7 @@ import {
   getDataSource,
   getRelationColumns,
   getRelationRows,
+  listDataSources,
   relationText,
   type DataSource,
   type RelationName,
@@ -16,6 +17,7 @@ import { ChevronLeftIcon, PlusIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
 import { ConstraintsAndIndexes } from './ConstraintsAndIndexes'
 import { PagedRows } from './PagedRows'
+import { datasetText, datasetsByRelation } from './registered'
 
 // The definition comes first and is what the view opens on: it says what the rows are made of.
 const tabs = [
@@ -61,8 +63,10 @@ function Loaded({ source, relation }: { source: DataSource; relation: RelationNa
   const sourcePath = `/data-sources/sources/${encodeURIComponent(source.id)}`
   const text = relationText(relation)
 
-  // The same table or view can be registered more than once, under different IDs.
-  const reading = source.datasets.filter((dataset) => relationText(dataset.backingRelation) === text)
+  // A table or view is registered once. One that was registered more than once before that
+  // was refused is still read by each of its datasets.
+  const sources = useQuery({ queryKey: dataSourceKeys.all, queryFn: listDataSources })
+  const reading = datasetsByRelation(source, sources.data ?? []).get(text) ?? []
 
   return (
     <div className="detail">
@@ -93,10 +97,13 @@ function Loaded({ source, relation }: { source: DataSource; relation: RelationNa
                 {' '}
                 · read by{' '}
                 {reading.map((dataset, index) => (
-                  <span key={dataset.id}>
+                  <span key={`${dataset.sourceId}.${dataset.id}`}>
                     {index > 0 && ', '}
-                    <Link className="mono" to={`${sourcePath}/datasets/${encodeURIComponent(dataset.id)}`}>
-                      {dataset.id}
+                    <Link
+                      className="mono"
+                      to={`/data-sources/sources/${encodeURIComponent(dataset.sourceId)}/datasets/${encodeURIComponent(dataset.id)}`}
+                    >
+                      {datasetText(dataset, source)}
                     </Link>
                   </span>
                 ))}
@@ -104,14 +111,16 @@ function Loaded({ source, relation }: { source: DataSource; relation: RelationNa
             )}
           </p>
         </div>
-        <button
-          type="button"
-          className="button primary for-change"
-          onClick={() => navigate(sourcePath, { state: { register: relation } })}
-        >
-          <PlusIcon />
-          Register as dataset
-        </button>
+        {!sources.isPending && reading.length === 0 && (
+          <button
+            type="button"
+            className="button primary for-change"
+            onClick={() => navigate(sourcePath, { state: { register: relation } })}
+          >
+            <PlusIcon />
+            Register as dataset
+          </button>
+        )}
       </header>
 
       <nav className="tabs" aria-label="Views of the table or view">

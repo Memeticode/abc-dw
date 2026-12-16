@@ -51,7 +51,7 @@ export interface TransformationRevision {
   comment: string | null
   /** The columns it gave the table, or null for a revision made before the columns of each were kept. */
   columns: TransformationColumn[] | null
-  idColumns: string[]
+  mergeKeyColumns: string[]
 }
 
 /**
@@ -185,7 +185,7 @@ export interface TransformationSummary {
 export interface Transformation extends TransformationSummary {
   sql: string
   columns: TransformationColumn[]
-  idColumns: string[]
+  mergeKeyColumns: string[]
   /** The table its rows are published in. */
   table: RelationName
   reads: TransformationRead[]
@@ -202,7 +202,7 @@ export interface TransformationDraft {
   description: string | null
   sql: string
   columns: TransformationColumn[]
-  idColumns: string[]
+  mergeKeyColumns: string[]
 }
 
 export interface Page<T> {

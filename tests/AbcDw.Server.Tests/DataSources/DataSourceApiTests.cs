@@ -399,6 +399,21 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
     // Datasets
 
     [Fact]
+    public async Task ATableThatIsADatasetAlreadyIsAConflictInThePreviewToo()
+    {
+        var (source, schema) = await RegisterOrdersAsync();
+        var group = await CreateSourceAsync();
+
+        foreach (var query in new[] { "?preview=true", "" })
+        {
+            await AssertProblemAsync(
+                await Client.PostAsJsonAsync($"/api/data-sources/{group}/datasets{query}", Orders(schema, "again")),
+                HttpStatusCode.Conflict,
+                $"{schema}.orders is already registered as dataset 'orders' of data source '{source}'.");
+        }
+    }
+
+    [Fact]
     public async Task ARegisteredDatasetIsReturnedReadBackAndListedWithItsSource()
     {
         var source = await CreateSourceAsync();

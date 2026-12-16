@@ -20,6 +20,12 @@ namespace AbcDw;
 /// data or the deployment, so SQL that a user wrote reaches neither, whatever it calls.
 /// </para>
 /// <para>
+/// <see cref="Administrator"/> is how the login AbcDw connects with has the engineer's role,
+/// which it needs to make a view the engineer's and to run a statement as the engineer. It
+/// owns nothing, and is not meant to: what AbcDw makes belongs to the login that makes it, or
+/// to whom the engine gives what that login makes.
+/// </para>
+/// <para>
 /// The roles are made when the database is set up, on an engine whose
 /// <see cref="ISqlDialect.RunsAsRoles"/> is true.
 /// </para>
@@ -32,7 +38,10 @@ public static class AbcDwRoles
     /// <summary>Also changes the rows of the warehouse's tables. SQL that users write runs as it.</summary>
     public const string Engineer = "abcdw_engineer";
 
-    /// <summary>Has the engineer's role, and is the role of the login AbcDw connects with.</summary>
+    /// <summary>
+    /// Has the engineer's role, and is given to the login AbcDw connects with, which through
+    /// it may run SQL as the engineer. It owns nothing.
+    /// </summary>
     public const string Administrator = "abcdw_administrator";
 
     /// <summary>The roles, the least first, each with what it may do in a sentence.</summary>
@@ -40,7 +49,10 @@ public static class AbcDwRoles
     [
         new(Consumer, "Reads the schemas of the data sources and of the warehouse. For the logins of people and tools that query the warehouse."),
         new(Engineer, "Also changes the rows of the warehouse's tables. The SQL of transformations and validations runs as it."),
-        new(Administrator, "Has the engineer's role. The login AbcDw connects with has it."),
+        new(
+            Administrator,
+            "Has the engineer's role, and is given to the login AbcDw connects with: through it AbcDw may run the " +
+            "SQL of transformations and validations as the engineer. It owns nothing."),
     ];
 
     /// <summary>The role SQL that users write is run as, and the routine it is run through.</summary>

@@ -8,14 +8,25 @@ namespace AbcDw.Host;
 /// is given secrets from outside.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The key is given apart from the database, as the setting <c>AbcDw:Secrets:Key</c>, which is
 /// the variable <c>AbcDw__Secrets__Key</c>, or in a file named by <c>AbcDw:Secrets:KeyFile</c>.
-/// A host that is given neither keeps no secret. A mistake in any of it stops the host as it
-/// starts, and what is said of the mistake never repeats a key.
+/// A mistake in any of it stops the host as it starts, and what is said of the mistake never
+/// repeats a key.
+/// </para>
+/// <para>
+/// A host that is given no key starts only in development, where it keeps no secret and says
+/// so. Anywhere else it does not start. A key goes missing when a deployment is moved or made
+/// again and the setting is left behind, and a host that started all the same would look as it
+/// should until something needed a secret it could no longer open. Refused as it starts, the
+/// one who started it is told what is missing while they are looking.
+/// </para>
 /// </remarks>
 internal static class SecretSettings
 {
-    public static SecretStoreSettings Read(IConfiguration configuration)
+    /// <param name="configuration">The host's settings.</param>
+    /// <param name="environment">Where the host runs, which says whether it may start without a key.</param>
+    public static SecretStoreSettings Read(IConfiguration configuration, IHostEnvironment environment)
     {
         var directory = configuration[SecretStoreSettings.DirectorySetting];
         if (!string.IsNullOrWhiteSpace(directory) && !Directory.Exists(directory))
@@ -28,15 +39,29 @@ internal static class SecretSettings
         var variables = Environment.GetEnvironmentVariables()
             .Cast<DictionaryEntry>()
             .Select(variable => KeyValuePair.Create((string)variable.Key, variable.Value as string ?? ""));
+        var key = ReadKey(configuration);
+        if (key is null && !environment.IsDevelopment())
+        {
+            throw new InvalidOperationException(
+                "The host was given no key to encrypt secrets with, and it starts without one only in development. " +
+                $"Give it the key in the setting '{SecretStoreSettings.KeySetting}', which is the variable " +
+                $"'{KeyVariable}', or in a file named by '{SecretStoreSettings.KeyFileSetting}'. A deployment that " +
+                "has kept secrets needs the key they were encrypted with, since no other opens them. A new " +
+                "deployment is given a new one: 32 random bytes written as base64.");
+        }
+
         return new SecretStoreSettings
         {
-            Key = ReadKey(configuration),
+            Key = key,
             PreviousKeys = (configuration.GetSection(SecretStoreSettings.PreviousKeysSetting).Get<string[]>() ?? [])
                 .Select((text, at) => Parse(text, $"{SecretStoreSettings.PreviousKeysSetting}:{at}"))
                 .ToArray(),
             Provided = new ProvidedSecrets(directory, variables),
         };
     }
+
+    /// <summary>The variable of the host's environment that is the setting which holds the key.</summary>
+    private const string KeyVariable = "AbcDw__Secrets__Key";
 
     private static SecretKey? ReadKey(IConfiguration configuration)
     {

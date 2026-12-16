@@ -28,6 +28,7 @@ import {
 import { useAllowed } from "../../shell/session";
 import { NewDataSourceDialog } from "./NewDataSourceDialog";
 import { RegisterManyDialog } from "./RegisterManyDialog";
+import { datasetsByRelation, sourceReading } from "./registered";
 
 /**
  * The address of the connection that is built in: this database itself. It has a hyphen,
@@ -90,6 +91,9 @@ interface Tree {
   addSource: (source: NewSource) => void;
   /** Opens the form that registers several tables and views of a source at once. */
   registerMany: (sourceId: string) => void;
+  /** Every connection and source there is, which tell what is registered already. */
+  connections: Connection[];
+  sources: DataSourceSummary[];
 }
 
 const matches = (text: string | null, wanted: string) =>
@@ -189,6 +193,8 @@ export function SourceTree() {
     },
     addSource: setNewSource,
     registerMany: setRegisteringMany,
+    connections: connections.data ?? [],
+    sources: sources.data ?? [],
   };
 
   const allSources = sources.data ?? [];
@@ -460,10 +466,11 @@ function ConnectionBranch({
     queryFn: () => getConnectionState(connection.id),
     enabled: opened,
   });
-  const taken = new Set(sources.map((source) => source.database));
+
+  // A database can be a source through another connection to the same server.
   const unregistered = (state.data?.databases ?? []).filter(
     (database) =>
-      !taken.has(database) &&
+      !sourceReading(connection, database, tree.sources, tree.connections) &&
       (tree.wanted === "" || matches(database, tree.wanted)),
   );
   const unreached = state.data && !state.data.reached;
@@ -531,7 +538,9 @@ function ConnectionBranch({
                 className="tree-note"
                 style={{ "--level": 1 } as CSSProperties}
               >
-                Nothing here has that in its name or its description.
+                {tree.wanted === ""
+                  ? "Every database on this server is a source already, through another connection."
+                  : "Nothing here has that in its name or its description."}
               </li>
             )}
         </>
@@ -642,9 +651,7 @@ function UnregisteredRelations({
     queryFn: () => listRelations(source.id),
     enabled: open,
   });
-  const registered = new Set(
-    source.datasets.map((dataset) => relationText(dataset.backingRelation)),
-  );
+  const registered = datasetsByRelation(source, tree.sources);
   const unregistered = (relations.data ?? []).filter(
     (relation) =>
       !registered.has(relationText(relation)) &&

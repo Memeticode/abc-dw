@@ -115,12 +115,37 @@ test('a secret is kept under a name, is never shown again, and is what a connect
   await expect(secrets(page).getByText('There is no secret yet.')).toBeVisible()
 })
 
-test('a deployment that was given no key says so, and keeps no secret', async ({ browser }) => {
-  // A host of its own, started without the key the hosts of the other tests have.
+test('outside development a host that was given no key does not start, and says what to give it', async () => {
+  // It looks for the key before anything else, so no database is reached.
+  const outcome = await startHost(readEnvironment(), 'never_reached', { AbcDw__Secrets__Key: '' }).then(
+    async (host) => {
+      await host.stop()
+      return 'The host started.'
+    },
+    (refused: Error) => refused.message,
+  )
+
+  expect(outcome).toContain('The host stopped as it started')
+  expect(outcome).toContain(
+    'The host was given no key to encrypt secrets with, and it starts without one only in development.',
+  )
+  expect(outcome).toContain("'AbcDw:Secrets:Key'")
+  expect(outcome).toContain("'AbcDw__Secrets__Key'")
+  expect(outcome).toContain("'AbcDw:Secrets:KeyFile'")
+})
+
+test('in development a deployment that was given no key says so, and keeps no secret', async ({ browser }) => {
+  // A host of its own, started in development without the key the hosts of the other tests
+  // have. The empty variable also stands in the way of a key the machine's own user secrets
+  // hold, which a host in development reads.
   const environment = readEnvironment()
   const database = `keyless_${Date.now().toString(36)}`
   sql(environment, `CREATE DATABASE "${database}" TEMPLATE "${templateDatabase}"`)
-  const host = await startHost(environment, database, { AbcDw__Secrets__Key: '' })
+  const host = await startHost(environment, database, {
+    AbcDw__Secrets__Key: '',
+    ASPNETCORE_ENVIRONMENT: 'Development',
+    DOTNET_ENVIRONMENT: 'Development',
+  })
   try {
     const page = await browser.newPage({ baseURL: host.url })
     await page.goto('/administration/secrets')

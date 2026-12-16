@@ -140,6 +140,24 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
     }
 
     [Fact]
+    public async Task ADatabaseThatIsASourceAlreadyIsAConflictInThePreviewToo()
+    {
+        var registered = await CreateSourceAsync();
+        var id = Unique("src");
+
+        foreach (var query in new[] { "?preview=true", "" })
+        {
+            await AssertProblemAsync(
+                await Client.PostAsJsonAsync(
+                    $"/api/data-sources{query}", new { id, connectionId = _connection, database = _database }),
+                HttpStatusCode.Conflict,
+                $"Database {_database} on {Api.ServerAddress}:5432 is already registered as data source '{registered}'.");
+        }
+
+        await AssertProblemAsync(await Client.GetAsync($"/api/data-sources/{id}"), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task ASourceIsRefusedWithoutItsConnectionOrItsDatabase()
     {
         var id = Unique("src");

@@ -25,6 +25,14 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
         return orders;
     }
 
+    /// <summary>A table of amounts beside the orders.</summary>
+    private async Task<SqlObjectName> CreateAmountsAsync(SqlObjectName orders)
+    {
+        var amounts = new SqlObjectName(orders.Schema, "amounts");
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(amounts)));
+        return amounts;
+    }
+
     /// <summary>A source without a description, with an orders table registered as a dataset without one.</summary>
     private async Task<(DataSource Source, SqlObjectName Orders)> RegisterOrdersAsync()
     {
@@ -110,7 +118,7 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
         var orders = await CreateOrdersAsync();
 
         await Sources.RegisterAsync(source.Id, "orders", orders, [OrderId], "Every order rung up.", By("ada"));
-        await Sources.RegisterAsync(source.Id, "amounts", orders, [Amount]);
+        await Sources.RegisterAsync(source.Id, "amounts", await CreateAmountsAsync(orders), [Amount]);
 
         Assert.Equal("Every order rung up.", (await Sources.GetDatasetAsync(source.Id, "orders"))!.Description);
         Assert.Equal(
@@ -128,7 +136,7 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
     public async Task ADatasetsDescriptionIsGivenChangedAndTakenAwayAndEachDatasetHasRevisionsOfItsOwn()
     {
         var (source, orders) = await RegisterOrdersAsync();
-        await Sources.RegisterAsync(source.Id, "amounts", orders, [Amount]);
+        await Sources.RegisterAsync(source.Id, "amounts", await CreateAmountsAsync(orders), [Amount]);
 
         await Sources.SetDatasetDescriptionAsync(source.Id, "orders", "Orders.", By("ada", "Say what it holds"));
         await Sources.SetDatasetDescriptionAsync(source.Id, "amounts", "What orders came to.");
@@ -200,6 +208,7 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
     public async Task ADescriptionIsRefusedWhenItCannotBeKeptAndForWhatIsNotThere()
     {
         var (source, orders) = await RegisterOrdersAsync();
+        var amounts = await CreateAmountsAsync(orders);
         var missing = Unique("missing");
 
         var tooLong = await Assert.ThrowsAsync<ArgumentException>(
@@ -209,7 +218,7 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
         var saysNothing = await Assert.ThrowsAsync<ArgumentException>(
             () => Sources.CreateAsync(new DataSource { Id = Unique("crm"), Description = "  " }));
         var registeredSayingNothing = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.RegisterAsync(source.Id, "amounts", orders, [Amount], "\n"));
+            () => Sources.RegisterAsync(source.Id, "amounts", amounts, [Amount], "\n"));
         var noSource = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Sources.SetDescriptionAsync(missing, "Gone."));
         var noDataset = await Assert.ThrowsAsync<InvalidOperationException>(

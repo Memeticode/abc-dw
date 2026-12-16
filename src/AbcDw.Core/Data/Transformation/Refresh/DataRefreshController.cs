@@ -701,7 +701,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
 
             // The rows are counted in the transaction that loads them, so the count before is
             // what the load started from, whatever else writes to the table.
-            var countRows = new GetRowsQuery(table, 1) { Columns = [transformation.IdColumns[0]] };
+            var countRows = new GetRowsQuery(table, 1) { Columns = [transformation.MergeKeyColumns[0]] };
             rowsBefore = (await batch.QueryAsync(countRows, cancellationToken)).TotalRowCount;
             if (reload)
             {

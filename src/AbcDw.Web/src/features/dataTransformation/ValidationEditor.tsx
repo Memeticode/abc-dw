@@ -182,8 +182,8 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
             <p className="muted">
               One SELECT statement that returns the rows of <span className="mono">{table}</span> that fail the check.
               It passes when it returns none. It has to return{' '}
-              {transformation.idColumns.length === 1 ? 'the ID column' : 'the ID columns'}{' '}
-              <span className="mono">{transformation.idColumns.join(', ')}</span>, and can read datasets, references,
+              {transformation.mergeKeyColumns.length === 1 ? 'the merge key column' : 'the merge key columns'}{' '}
+              <span className="mono">{transformation.mergeKeyColumns.join(', ')}</span>, and can read datasets, references,
               and the tables of other transformations beside that table.
             </p>
           ) : (

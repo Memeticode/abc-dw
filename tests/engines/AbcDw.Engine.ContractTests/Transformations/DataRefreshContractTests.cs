@@ -269,7 +269,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
             Id = plain.Id,
             InputSql = plain.InputSql,
             Columns = [plain.Columns[0], Column("customer", SqlDataKind.String, maxLength: 5), plain.Columns[2]],
-            IdColumns = plain.IdColumns,
+            MergeKeyColumns = plain.MergeKeyColumns,
         };
         await Transformations.RegisterAsync(sales);
 

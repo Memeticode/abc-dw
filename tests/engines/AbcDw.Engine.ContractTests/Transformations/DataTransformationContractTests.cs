@@ -59,7 +59,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Id = "sales",
             InputSql = "SELECT 1 AS order_id",
             Columns = [Column("order_id", SqlDataKind.Int32)],
-            IdColumns = [new("order_id")],
+            MergeKeyColumns = [new("order_id")],
         };
 
         var refusals = new[]
@@ -300,7 +300,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Id = transformation.Id,
             InputSql = sql,
             Columns = transformation.Columns,
-            IdColumns = transformation.IdColumns,
+            MergeKeyColumns = transformation.MergeKeyColumns,
         }));
 
         Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(victim, SqlObjectKind.Table)));
@@ -349,11 +349,11 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Equal([null, 40, null], read.Columns.Select(column => column.MaxLength));
         Assert.Equal([null, null, 12], read.Columns.Select(column => column.Precision));
         Assert.Equal([null, null, 2], read.Columns.Select(column => column.Scale));
-        Assert.Equal(["order_id"], read.IdColumns.Select(column => column.Name));
+        Assert.Equal(["order_id"], read.MergeKeyColumns.Select(column => column.Name));
         Assert.Equal(DataTransformationLoadStrategy.KeyedUpsert, read.LoadStrategy);
         Assert.Equal(1, read.Revision);
 
-        // An ID column always has a value, whatever the definition said.
+        // A merge key column always has a value, whatever the definition said.
         Assert.Equal([false, false, true], read.Columns.Select(column => column.IsNullable));
 
         var listed = await Transformations.ListAsync();
@@ -397,7 +397,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Description = "One row for each order.",
             InputSql = named.InputSql,
             Columns = named.Columns,
-            IdColumns = named.IdColumns,
+            MergeKeyColumns = named.MergeKeyColumns,
         });
         await Transformations.RegisterAsync(new DataTransformation
         {
@@ -406,7 +406,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Description = "",
             InputSql = blank.InputSql,
             Columns = blank.Columns,
-            IdColumns = blank.IdColumns,
+            MergeKeyColumns = blank.MergeKeyColumns,
         });
 
         var first = await Transformations.GetAsync(named.Id);
@@ -428,7 +428,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Id = Unique("customers"),
             InputSql = $"SELECT customer, COUNT(*) AS orders FROM {Dialect.Quote(orders.Dataset)} GROUP BY customer",
             Columns = [Column("customer", SqlDataKind.String), Column("orders", (await CountKindAsync(orders)))],
-            IdColumns = [new("customer")],
+            MergeKeyColumns = [new("customer")],
         };
 
         await Transformations.RegisterAsync(byCustomer);
@@ -579,7 +579,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Id = sales.Id,
             InputSql = sales.InputSql,
             Columns = columns,
-            IdColumns = sales.IdColumns,
+            MergeKeyColumns = sales.MergeKeyColumns,
         };
 
         var missing = await Assert.ThrowsAsync<ArgumentException>(
@@ -615,7 +615,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Id = sales.Id,
             InputSql = $"SELECT order_id, customer, amount FROM {Dialect.Quote(orders.Table)}",
             Columns = sales.Columns,
-            IdColumns = sales.IdColumns,
+            MergeKeyColumns = sales.MergeKeyColumns,
         }));
 
         Assert.StartsWith($"The input reads {Label(orders.Table)}, which is not a registered dataset", refusal.Message);
@@ -681,7 +681,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 Column("customer", SqlDataKind.String, maxLength: 40),
                 Column("amount", SqlDataKind.Decimal, precision: 12, scale: 2),
             ],
-            IdColumns = [new("customer")],
+            MergeKeyColumns = [new("customer")],
         };
         await Transformations.RegisterAsync(perCustomer);
 
@@ -760,7 +760,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"SELECT o.order_id, r.region FROM {Dialect.Quote(orders.Dataset)} o " +
                 $"LEFT JOIN {Dialect.Quote(regions.Table)} r ON r.customer = o.customer",
             Columns = [Column("order_id", SqlDataKind.Int64), Column("region", SqlDataKind.String, maxLength: 20)],
-            IdColumns = [new("order_id")],
+            MergeKeyColumns = [new("order_id")],
         };
         await Transformations.RegisterAsync(byRegion);
         var dataset = new DataTransformationDependency(DataTransformationDependencyKind.SourceDataset, orders.Dataset);
@@ -855,7 +855,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         await Transformations.ChangeAsync(
             new DataTransformation
             {
-                Id = sales.Id, Name = "Sales", InputSql = sales.InputSql, Columns = sales.Columns, IdColumns = sales.IdColumns,
+                Id = sales.Id, Name = "Sales", InputSql = sales.InputSql, Columns = sales.Columns, MergeKeyColumns = sales.MergeKeyColumns,
             },
             new SqlContext { User = "bob", Comment = "a name" });
         await Transformations.ChangeAsync(
@@ -881,7 +881,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Equal(["order_id", "customer", "amount"], ColumnNames(revisions[2].Columns!));
         Assert.Equal(["order_id", "customer", "amount"], ColumnNames(revisions[1].Columns!));
         Assert.Equal((SqlDataKind.String, 40), (revisions[1].Columns![1].DataKind, revisions[1].Columns![1].MaxLength));
-        Assert.All(revisions, revision => Assert.Equal(sales.IdColumns, revision.IdColumns));
+        Assert.All(revisions, revision => Assert.Equal(sales.MergeKeyColumns, revision.MergeKeyColumns));
 
         // None of it is left of a transformation that is removed, and there is none of one that never was.
         await Transformations.RemoveAsync(sales.Id);
@@ -1016,7 +1016,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Description = "One row for each order.",
             InputSql = sales.InputSql,
             Columns = sales.Columns,
-            IdColumns = sales.IdColumns,
+            MergeKeyColumns = sales.MergeKeyColumns,
         };
 
         var steps = await DescribeAsync(await Transformations.PlanChangeAsync(renamed));
@@ -1136,7 +1136,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Id = sales.Id,
             InputSql = sales.InputSql,
             Columns = sales.Columns,
-            IdColumns = [new("order_id"), new("customer")],
+            MergeKeyColumns = [new("order_id"), new("customer")],
         });
 
         Assert.Equal(
@@ -1150,7 +1150,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.StartsWith($"Column 'customer' of transformation '{sales.Id}' is ", resized);
         Assert.EndsWith($" and cannot become String(60), not null. {again}", resized);
         Assert.Equal(
-            $"The ID columns of transformation '{sales.Id}', and how its table is loaded, cannot be changed. {again}", otherId);
+            $"The merge key of transformation '{sales.Id}', and how its table is loaded, cannot be changed. {again}", otherId);
         Assert.Equal(1, (await Transformations.GetAsync(sales.Id))!.Revision);
     }
 
@@ -1481,7 +1481,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         var problems = await Transformations.GetProblemsAsync(sales.Id);
 
-        Assert.Equal([$"The key of its table, {Label(table)}, is missing. Its registered ID columns are order_id."], problems);
+        Assert.Equal([$"The key of its table, {Label(table)}, is missing. Its registered merge key columns are order_id."], problems);
     }
 
     [Fact]
@@ -1524,7 +1524,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             Id = Unique("by_region"),
             InputSql = sql,
             Columns = [Column("order_id", SqlDataKind.Int64), Column("region", SqlDataKind.String, maxLength: 20)],
-            IdColumns = [new("order_id")],
+            MergeKeyColumns = [new("order_id")],
         };
 
         await Transformations.RegisterAsync(byRegion);

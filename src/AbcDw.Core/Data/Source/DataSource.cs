@@ -14,6 +14,12 @@ namespace AbcDw;
 /// second schema that holds one linked table for each of its datasets.
 /// </para>
 /// <para>
+/// A database on another server is the source of one ID only, whichever connection reaches
+/// it. Several sources can read this database, each as a group of its tables and views. A
+/// table or view is a dataset once: of its linked source, or of one of the sources that read
+/// this database.
+/// </para>
+/// <para>
 /// <see cref="DataSourceController"/> creates and drops data sources, and registers and
 /// removes their datasets. What a source and its datasets are is recorded in the
 /// <c>data_source_registry</c> schema.

@@ -48,7 +48,7 @@ public abstract class DataTransformationChangeContractTests(SqlEngineFixture eng
         Description = description ?? transformation.Description,
         InputSql = sql ?? transformation.InputSql,
         Columns = columns ?? transformation.Columns,
-        IdColumns = transformation.IdColumns,
+        MergeKeyColumns = transformation.MergeKeyColumns,
     };
 
     /// <summary>What an entry says was done and by whom: its sequence, its kind, the revision from then on, who, and why.</summary>
@@ -181,7 +181,7 @@ public abstract class DataTransformationChangeContractTests(SqlEngineFixture eng
             Name = "Another name",
             InputSql = sales.InputSql,
             Columns = sales.Columns,
-            IdColumns = [new("order_id"), new("customer")],
+            MergeKeyColumns = [new("order_id"), new("customer")],
         }));
 
         Assert.Equal(DataTransformationChangeKind.Registered, Assert.Single(await Transformations.GetChangesAsync(sales.Id)).Kind);

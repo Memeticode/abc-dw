@@ -100,6 +100,12 @@ public interface ISqlDialect
     bool IsSystemSchema(string schema);
 
     /// <summary>
+    /// Whether two names are of the same table or view of the database, as the engine tells
+    /// names apart: to the letter, or without regard to capitals.
+    /// </summary>
+    bool IsSameObject(SqlObjectName one, SqlObjectName other);
+
+    /// <summary>
     /// Whether the engine has roles that nobody signs in as, and can run a statement as one
     /// in a way that nothing in the statement can undo: what <see cref="CreateRoleCommand"/>,
     /// <see cref="SqlView.Owner"/>, <see cref="SqlProcedure.RunsAs"/>, and

@@ -1,11 +1,13 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { connectionKeys, getConnectionState, listConnections } from '../../api/connections'
-import { createDataSource, dataSourceKeys } from '../../api/dataSources'
+import { createDataSource, dataSourceKeys, listDataSources } from '../../api/dataSources'
 import { maxDescriptionLength } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { commentToSend } from '../referenceData/values'
+import { sourceReading } from './registered'
 
 interface NewDataSourceDialogProps {
   /** The connection the dialog starts with. Left out, it starts with this database. */
@@ -19,7 +21,8 @@ interface NewDataSourceDialogProps {
 
 /**
  * Asks what a new source reads and what it is called, and creates it. A source reads either
- * this database, or one database on the server of a connection.
+ * this database, or one database on the server of a connection. A database that is a source
+ * already is shown as one and cannot be chosen.
  */
 export function NewDataSourceDialog({ connectionId, database, onClose, onCreated }: NewDataSourceDialogProps) {
   const queryClient = useQueryClient()
@@ -39,6 +42,13 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
     staleTime: 0,
   })
   const databases = state.data?.reached ? state.data.databases : null
+
+  // A database is a source once, whichever connection reaches it.
+  const sources = useQuery({ queryKey: dataSourceKeys.all, queryFn: listDataSources })
+  const connection = connections.data?.find((each) => each.id === chosenConnection)
+  const reading = (name: string) =>
+    connection && sourceReading(connection, name, sources.data ?? [], connections.data ?? [])
+  const registered = reading(chosenDatabase.trim())
 
   const create = useMutation({
     mutationFn: () =>
@@ -60,7 +70,7 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
     create.mutate()
   }
 
-  const incomplete = id.trim() === '' || (linked && chosenDatabase.trim() === '')
+  const incomplete = id.trim() === '' || (linked && chosenDatabase.trim() === '') || registered !== undefined
 
   return (
     <Dialog title="New source" onClose={onClose}>
@@ -111,11 +121,14 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
                   {(databases.includes(chosenDatabase) || chosenDatabase === ''
                     ? databases
                     : [chosenDatabase, ...databases]
-                  ).map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
+                  ).map((name) => {
+                    const source = reading(name)
+                    return (
+                      <option key={name} value={name} disabled={source !== undefined}>
+                        {source ? `${name} (already source ${source.id})` : name}
+                      </option>
+                    )
+                  })}
                 </select>
               ) : (
                 <input
@@ -129,6 +142,21 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
                   placeholder={state.isPending ? 'Asking the server for its databases…' : undefined}
                   onChange={(event) => setChosenDatabase(event.target.value)}
                 />
+              )}
+              {registered && (
+                <div className="note warning" role="alert">
+                  <p>
+                    <span className="mono">{chosenDatabase.trim()}</span> is already registered as source{' '}
+                    <Link
+                      className="mono"
+                      to={`/data-sources/sources/${encodeURIComponent(registered.id)}`}
+                      onClick={onClose}
+                    >
+                      {registered.id}
+                    </Link>
+                    . A database can be a source once.
+                  </p>
+                </div>
               )}
               {state.data && !state.data.reached && (
                 <p className="field-hint">

@@ -80,7 +80,7 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
             new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String },
             new SqlColumn { Name = new("note"), DataKind = SqlDataKind.String },
         ],
-        IdColumns = [new("id")],
+        MergeKeyColumns = [new("id")],
     };
 
     private async Task<string?[]> NotesAsync(string id)

@@ -88,7 +88,11 @@ test("the first administrator of a new deployment is made with the setup code fr
     // With it, they are the administrator, signed in, over a database that is set up.
     await page.getByLabel('Setup code').fill(code)
     await setUp.click()
-    await expect(page.getByRole('heading', { level: 1, name: 'Reference Data' })).toBeVisible()
+
+    // Setting a database up is the longest single thing a page waits for: every schema, table,
+    // and role of AbcDw's is made. With every other test's host busy beside it, it can take
+    // longer than a page is otherwise given.
+    await expect(page.getByRole('heading', { level: 1, name: 'Reference Data' })).toBeVisible({ timeout: 30_000 })
     await expect(features(page).getByText('ana')).toBeVisible()
     await page.goto('/administration/users')
     await expect(users(page).locator('tbody tr')).toHaveCount(1)

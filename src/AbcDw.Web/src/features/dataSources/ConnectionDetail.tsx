@@ -7,6 +7,7 @@ import {
   getConnection,
   getConnectionState,
   kindLabels,
+  listConnections,
   productNames,
   type Connection,
 } from '../../api/connections'
@@ -14,6 +15,7 @@ import { dataSourceKeys, listDataSources } from '../../api/dataSources'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PlusIcon } from '../../components/icons'
 import { NewDataSourceDialog } from './NewDataSourceDialog'
+import { sourceReading } from './registered'
 
 /** The connection the address names. Opening another connection starts this view afresh. */
 export function ConnectionDetail() {
@@ -59,6 +61,9 @@ function Loaded({ connection }: { connection: Connection }) {
   // The sources that are read through this connection.
   const allSources = useQuery({ queryKey: dataSourceKeys.all, queryFn: listDataSources })
   const sources = (allSources.data ?? []).filter((source) => source.connectionId === connection.id)
+
+  // A database can be a source through another connection to the same server.
+  const connections = useQuery({ queryKey: connectionKeys.all, queryFn: listConnections })
 
   // Whether the server answers is asked afresh each time the connection is opened, apart
   // from what was recorded, so the page is not empty while a server that is slow is waited for.
@@ -138,28 +143,30 @@ function Loaded({ connection }: { connection: Connection }) {
           {state.data?.reached ? (
             <ul className="database-list">
               {state.data.databases.map((database) => {
-                const reading = sources.filter((source) => source.database === database)
+                const reading = sourceReading(connection, database, allSources.data ?? [], connections.data ?? [connection])
                 return (
                   <li key={database}>
                     <span className="mono">{database}</span>
                     <span className="muted">
-                      {allSources.isPending
-                        ? 'Looking for its sources…'
-                        : reading.length === 0
-                          ? 'No source yet'
-                        : reading.map((source, index) => (
-                            <span key={source.id}>
-                              {index > 0 && ', '}
-                              <Link className="mono" to={`/data-sources/sources/${encodeURIComponent(source.id)}`}>
-                                {source.id}
-                              </Link>
-                            </span>
-                          ))}
+                      {allSources.isPending || connections.isPending ? (
+                        'Looking for its source…'
+                      ) : reading === undefined ? (
+                        'No source yet'
+                      ) : (
+                        <>
+                          <Link className="mono" to={`/data-sources/sources/${encodeURIComponent(reading.id)}`}>
+                            {reading.id}
+                          </Link>
+                          {reading.connectionId !== connection.id && ` (through connection ${reading.connectionId})`}
+                        </>
+                      )}
                     </span>
-                    <button type="button" className="button small for-change" onClick={() => setAddingSource(database)}>
-                      <PlusIcon />
-                      Add as source
-                    </button>
+                    {allSources.data && connections.data && reading === undefined && (
+                      <button type="button" className="button small for-change" onClick={() => setAddingSource(database)}>
+                        <PlusIcon />
+                        Add as source
+                      </button>
+                    )}
                   </li>
                 )
               })}
@@ -170,7 +177,7 @@ function Loaded({ connection }: { connection: Connection }) {
             </p>
           )}
           <p className="muted">
-            Each of these can become a source that is read through this connection. Its tables and views are
+            Each of these can become a source once, read through this connection. Its tables and views are
             then registered as datasets of that source.
           </p>
           {sources.some((source) => !(state.data?.reached && state.data.databases.includes(source.database ?? ''))) && (

@@ -9,8 +9,9 @@ using AbcDw.Server;
 var builder = WebApplication.CreateBuilder(args);
 
 // What the deployment is given for its secrets is read before anything else, since the
-// password of the database can be one of them. A mistake in it stops the host here.
-var secrets = SecretSettings.Read(builder.Configuration);
+// password of the database can be one of them. A mistake in it stops the host here, and so
+// does having no key to encrypt secrets with, anywhere but in development.
+var secrets = SecretSettings.Read(builder.Configuration, builder.Environment);
 
 builder.Services.AddSingleton(secrets);
 builder.Services.AddAbcDwApi();

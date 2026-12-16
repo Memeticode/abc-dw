@@ -80,7 +80,7 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
                         new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
                         new { name = "amount", dataKind = "Decimal", precision = 12, scale = 2 },
                     },
-                    idColumns = new[] { "order_id" },
+                    mergeKeyColumns = new[] { "order_id" },
                 }),
                 HttpStatusCode.Created);
             if (loaded)
@@ -162,7 +162,7 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["order_id", "customer"], Names(inspection["columns"]));
         var reads = Assert.Single(inspection["reads"]!.AsArray())!;
         Assert.Equal(("Transformation", "sales"), (Text(reads["kind"]), Text(reads["id"])));
-        Assert.Contains("must return its ID column, order_id", Detail(withoutId));
+        Assert.Contains("must return its merge key column, order_id", Detail(withoutId));
 
         // What a validation may not read, and SQL the database cannot read, are answered with the place of the fault.
         Assert.StartsWith("The validation reads landed.orders, which is not a registered dataset", Detail(outside));
@@ -253,7 +253,7 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         await AssertProblemAsync(
             await client.PostAsJsonAsync(Validations, Validation("No customer", "SELECT customer FROM warehouse.sales")),
             HttpStatusCode.Conflict,
-            "must return its ID column");
+            "must return its merge key column");
         Assert.Single((await GetAsync(client, Validations))["items"]!.AsArray());
     }
 
@@ -293,7 +293,7 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Null(changed["check"]);
         Assert.Equal(["order_id"], Names(changed["columns"]));
         Assert.Equal((null, 1, 0, 0, 0, 1), Summary(afterChange["summary"]));
-        await AssertProblemAsync(refused, HttpStatusCode.Conflict, "must return its ID column");
+        await AssertProblemAsync(refused, HttpStatusCode.Conflict, "must return its merge key column");
         Assert.Equal(2, (await GetAsync(client, $"{Validations}/2"))["revision"]!.GetValue<int>());
 
         // Removing drops its view and keeps its record.
@@ -507,7 +507,7 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Contains("HAVING COUNT(*) = 0", Text(given["sql"]));
         Assert.Empty(given["problems"]!.AsArray());
 
-        // SQL that returns no ID column can be a validation at the level of aggregates, and at no other.
+        // SQL that returns no merge key column can be a validation at the level of aggregates, and at no other.
         var twice = "SELECT customer, COUNT(*) AS orders FROM warehouse.sales GROUP BY customer HAVING COUNT(*) > 1";
         var asRows = await ReadAsync(
             await client.PostAsJsonAsync($"{Validations}/inspect", new { sql = twice }), HttpStatusCode.Conflict);
@@ -523,12 +523,12 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         await AssertProblemAsync(
             await client.PostAsJsonAsync(Validations, Validation("No customer orders twice", twice, "Warning")),
             HttpStatusCode.Conflict,
-            "must return its ID column");
+            "must return its merge key column");
         var added = await ReadAsync(
             await client.PostAsJsonAsync(Validations, Validation("No customer orders twice", twice, "Warning", level: "Aggregate")),
             HttpStatusCode.Created);
 
-        Assert.Contains("must return its ID column, order_id", Detail(asRows));
+        Assert.Contains("must return its merge key column, order_id", Detail(asRows));
         Assert.Equal(["customer", "orders"], Names(inspection["columns"]));
         Assert.Equal(0, looked["totalRowCount"]!.GetValue<long>());
         Assert.Equal(

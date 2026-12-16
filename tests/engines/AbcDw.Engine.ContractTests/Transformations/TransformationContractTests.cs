@@ -82,7 +82,7 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
             Column("customer", SqlDataKind.String, isNullable: false, maxLength: 40),
             Column("amount", SqlDataKind.Decimal, precision: 12, scale: 2),
         ],
-        IdColumns = [new("order_id")],
+        MergeKeyColumns = [new("order_id")],
     };
 
     /// <summary>A definition as it is to be after a change: the same but for what is given.</summary>
@@ -94,7 +94,7 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
         Description = transformation.Description,
         InputSql = sql ?? transformation.InputSql,
         Columns = columns ?? transformation.Columns,
-        IdColumns = transformation.IdColumns,
+        MergeKeyColumns = transformation.MergeKeyColumns,
     };
 
     protected async Task<(Orders Orders, DataTransformation Sales)> RegisterSalesAsync()
@@ -118,7 +118,7 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
             Id = Unique("activity"),
             InputSql = sql,
             Columns = (await Transformations.InspectAsync(sql)).Columns,
-            IdColumns = [new("customer")],
+            MergeKeyColumns = [new("customer")],
         };
     }
 
@@ -144,7 +144,7 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
             Id = Unique(prefix),
             InputSql = sql,
             Columns = (await Transformations.InspectAsync(sql)).Columns,
-            IdColumns = [new(idColumn)],
+            MergeKeyColumns = [new(idColumn)],
         };
         await Transformations.RegisterAsync(transformation);
         return transformation;

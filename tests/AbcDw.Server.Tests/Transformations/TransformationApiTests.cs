@@ -53,7 +53,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
             new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
             new { name = "amount", dataKind = "Decimal", precision = 12, scale = 2 },
         },
-        idColumns = new[] { "order_id" },
+        mergeKeyColumns = new[] { "order_id" },
     };
 
     private async Task<(string Id, string Dataset)> RegisterSalesAsync()
@@ -261,7 +261,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
                     new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
                     new { name = "orders", dataKind = "Int64" },
                 },
-                idColumns = new[] { "customer" },
+                mergeKeyColumns = new[] { "customer" },
             }),
             HttpStatusCode.Created);
 
@@ -440,7 +440,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(
             ["order_id", "customer", "amount"],
             revisions[1]!["columns"]!.AsArray().Select(column => column!["name"]!.GetValue<string>()));
-        Assert.Equal(["order_id"], revisions[1]!["idColumns"]!.AsArray().Select(column => column!.GetValue<string>()));
+        Assert.Equal(["order_id"], revisions[1]!["mergeKeyColumns"]!.AsArray().Select(column => column!.GetValue<string>()));
         Assert.Equal(HttpStatusCode.NotFound, noRevisions.StatusCode);
         Assert.True(removal["wouldSucceed"]!.GetValue<bool>());
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);

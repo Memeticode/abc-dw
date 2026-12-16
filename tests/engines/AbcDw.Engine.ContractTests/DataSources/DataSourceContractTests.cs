@@ -35,6 +35,14 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         return table;
     }
 
+    /// <summary>Another table with the columns of the orders, beside them.</summary>
+    private async Task<SqlObjectName> CreateTableBesideAsync(SqlObjectName orders, string name)
+    {
+        var table = new SqlObjectName(orders.Schema, name);
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(table)));
+        return table;
+    }
+
     private async Task<(DataSource Source, SqlObjectName Orders, SourceDataset Dataset)> RegisterOrdersAsync()
     {
         var source = await CreateSourceAsync();
@@ -349,7 +357,8 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var source = await CreateSourceAsync();
         var orders = await CreateOrdersAsync();
         await Sources.RegisterAsync(source.Id, "b_orders", orders, [new("amount"), new("order_id")]);
-        await Sources.RegisterAsync(source.Id, "a_orders", orders, [new("customer")]);
+        var returns = await CreateTableBesideAsync(orders, "returns");
+        await Sources.RegisterAsync(source.Id, "a_orders", returns, [new("customer")]);
 
         var listed = await Sources.ListDatasetsAsync(source.Id);
 
@@ -375,7 +384,8 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         var orders = await CreateOrdersAsync();
         foreach (var id in new[] { "oa", "o_a", "o_1", "o1" })
         {
-            await Sources.RegisterAsync(ids[0], id, orders, [new("order_id")]);
+            await Sources.RegisterAsync(
+                ids[0], id, await CreateTableBesideAsync(orders, $"of_{id}"), [new("order_id")]);
         }
 
         var sources = (await Sources.ListAsync()).Select(each => each.Id).Where(id => id.StartsWith(prefix));
@@ -464,6 +474,59 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
     }
 
     [Fact]
+    public async Task ARelationIsADatasetOnceInAllTheSourcesThatReadThisDatabaseUntilItIsRemoved()
+    {
+        var (source, orders, _) = await RegisterOrdersAsync();
+        var group = await CreateSourceAsync();
+        var message = $"{orders.Schema}.orders is already registered as dataset 'orders' of data source '{source.Id}'.";
+
+        // Other columns, or another group of this database, make no other dataset of it.
+        foreach (var other in new[] { source, group })
+        {
+            var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => Sources.RegisterAsync(other.Id, "again", orders, [new("customer")]));
+            var planned = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => Sources.PlanRegisterAsync(other.Id, "again", orders, [new("customer")]));
+
+            Assert.Equal(message, refusal.Message);
+            Assert.Equal(message, planned.Message);
+            Assert.Null(await Sources.GetDatasetAsync(other.Id, "again"));
+        }
+
+        // Among several, it keeps the others from being registered too.
+        var returns = await CreateTableBesideAsync(orders, "returns");
+        var several = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sources.RegisterManyAsync(group.Id, [returns, orders]));
+        Assert.Equal(message, several.Message);
+        Assert.Empty(await Sources.ListDatasetsAsync(group.Id));
+
+        // Removed there, it can be registered here.
+        await Sources.RemoveAsync(source.Id, "orders");
+        await Sources.RegisterAsync(group.Id, "again", orders, [new("customer")]);
+        Assert.Equal(orders, (await Sources.GetDatasetAsync(group.Id, "again"))!.BackingRelation);
+    }
+
+    [Fact]
+    public async Task ARelationWrittenInOtherCapitalsIsTheSameOneWhereTheEngineSaysSo()
+    {
+        var (source, orders, _) = await RegisterOrdersAsync();
+        var capitals = new SqlObjectName(orders.Schema, "ORDERS");
+
+        if (Controller.Dialect.IsSameObject(orders, capitals))
+        {
+            var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => Sources.RegisterAsync(source.Id, "capitals", capitals, [new("order_id")]));
+            Assert.Contains("is already registered as dataset 'orders'", refusal.Message);
+        }
+        else
+        {
+            await CreateTableBesideAsync(orders, "ORDERS");
+            await Sources.RegisterAsync(source.Id, "capitals", capitals, [new("order_id")]);
+            Assert.Equal(capitals, (await Sources.GetDatasetAsync(source.Id, "capitals"))!.BackingRelation);
+        }
+    }
+
+    [Fact]
     public async Task ADatasetCannotReadARelationThatIsMissingOrThatAbcDwKeepsForItself()
     {
         var (source, _, dataset) = await RegisterOrdersAsync();
@@ -548,7 +611,8 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         }));
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RegisterAsync(source.Id, "stray", orders, [new("order_id")]));
+            async () => await Sources.RegisterAsync(
+                source.Id, "stray", await CreateTableBesideAsync(orders, "returns"), [new("order_id")]));
 
         Assert.Contains($"{source.Schema}.stray already exists and is not a dataset", refusal.Message);
         Assert.Equal(["customer"], ColumnNames((await Controller.QueryAsync(new GetViewQuery(stray)))!.Columns));

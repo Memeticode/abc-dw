@@ -187,6 +187,8 @@ public sealed class DataValidationTests
 
         public bool IsSystemSchema(string schema) => false;
 
+        public bool IsSameObject(SqlObjectName one, SqlObjectName other) => one == other;
+
         public bool RunsAsRoles => false;
 
         public string CurrentTimestamp => throw new NotSupportedException();

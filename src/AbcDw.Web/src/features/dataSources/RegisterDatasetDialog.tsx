@@ -4,6 +4,7 @@ import { kindAndSize } from '../../api/dataKinds'
 import {
   dataSourceKeys,
   getRelationColumns,
+  listDataSources,
   listRelations,
   relationText,
   type DataSource,
@@ -17,6 +18,7 @@ import { maxDescriptionLength } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { commentToSend } from '../referenceData/values'
+import { datasetText, datasetsByRelation } from './registered'
 
 const kindLabels: Record<RelationKind, string> = {
   Table: 'table',
@@ -56,7 +58,8 @@ interface RegisterDatasetDialogProps {
 
 /**
  * Asks which table or view a new dataset reads, what the dataset is called, and which of the
- * relation's columns it has. A column keeps the name it has there. Nothing is registered
+ * relation's columns it has. A column keeps the name it has there. A table or view that is a
+ * dataset already is shown as one and cannot be chosen. Nothing is registered
  * here: the choice goes on to be shown as the change it would make.
  */
 export function RegisterDatasetDialog({ source, relation: picked, onClose, onReview }: RegisterDatasetDialogProps) {
@@ -80,13 +83,18 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
     staleTime: 0,
   })
 
+  const sources = useQuery({ queryKey: dataSourceKeys.all, queryFn: listDataSources })
+  const registered = datasetsByRelation(source, sources.data ?? [])
+  const datasetOf = (each: RelationName) => registered.get(relationText(each))?.[0]
+  const already = relation ? datasetOf(relation) : undefined
+
   const isIncluded = (column: RelationColumn) => column.unusable === null && (choices[column.name] ?? true)
   const choose = (column: RelationColumn, included: boolean) =>
     setChoices((current) => ({ ...current, [column.name]: included }))
 
   const usable = (columns.data ?? []).filter((column) => column.unusable === null)
   const included = usable.filter(isIncluded)
-  const canReview = relation !== null && id.trim() !== '' && included.length > 0
+  const canReview = relation !== null && already === undefined && id.trim() !== '' && included.length > 0
 
   // A relation is told from the others by its schema and name, which is also what the list offers.
   const chooseRelation = (text: string) => {
@@ -151,11 +159,14 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                   <option value="">Choose a table or view</option>
                   {bySchema(relations.data).map(([schema, inSchema]) => (
                     <optgroup key={schema} label={schema}>
-                      {inSchema.map((each) => (
-                        <option key={each.name} value={relationText(each)}>
-                          {each.name} ({kindLabels[each.kind]})
-                        </option>
-                      ))}
+                      {inSchema.map((each) => {
+                        const dataset = datasetOf(each)
+                        return (
+                          <option key={each.name} value={relationText(each)} disabled={dataset !== undefined}>
+                            {each.name} ({dataset ? `already dataset ${datasetText(dataset, source)}` : kindLabels[each.kind]})
+                          </option>
+                        )
+                      })}
                     </optgroup>
                   ))}
                 </select>
@@ -169,6 +180,14 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                   )}{' '}
                   It is read where it is: no rows are copied, and nothing about it is changed.
                 </p>
+                {relation && already && (
+                  <div className="note warning" role="alert">
+                    <p>
+                      <span className="mono">{relationText(relation)}</span> is already registered as dataset{' '}
+                      <span className="mono">{datasetText(already, source)}</span>. A table or view can be a dataset once.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="field">

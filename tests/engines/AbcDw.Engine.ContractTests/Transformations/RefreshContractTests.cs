@@ -43,7 +43,7 @@ public abstract class RefreshContractTests(SqlEngineFixture engine) : Transforma
             Id = "bystander",
             InputSql = "SELECT 1 AS n",
             Columns = [Column("n", SqlDataKind.Int32, isNullable: false)],
-            IdColumns = [new("n")],
+            MergeKeyColumns = [new("n")],
         });
 
     public async ValueTask DisposeAsync()
@@ -117,7 +117,7 @@ public abstract class RefreshContractTests(SqlEngineFixture engine) : Transforma
             Id = plain.Id,
             InputSql = plain.InputSql,
             Columns = [plain.Columns[0], plain.Columns[1], Column("amount", SqlDataKind.Decimal, isNullable: false, precision: 12, scale: 2)],
-            IdColumns = plain.IdColumns,
+            MergeKeyColumns = plain.MergeKeyColumns,
         };
         await Transformations.RegisterAsync(sales);
         return (orders, sales);

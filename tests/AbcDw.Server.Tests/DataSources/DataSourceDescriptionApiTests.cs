@@ -23,6 +23,7 @@ public sealed class DataSourceDescriptionApiTests(ApiFixture api) : ApiTests(api
         await Api.ExecuteAsync(
             $"""
             CREATE TABLE "{schema}".orders (order_id bigint PRIMARY KEY, amount numeric(12, 2));
+            CREATE TABLE "{schema}".plain (order_id bigint PRIMARY KEY);
             COMMENT ON TABLE "{schema}".orders IS 'Every order the tills rang up.';
             """);
         return schema;
@@ -31,7 +32,7 @@ public sealed class DataSourceDescriptionApiTests(ApiFixture api) : ApiTests(api
     private Task<HttpResponseMessage> RegisterAsync(string source, string schema, string id, string? description) =>
         Client.PostAsJsonAsync(
             $"/api/data-sources/{source}/datasets",
-            new { id, backingRelation = new { schema, name = "orders" }, columns = new[] { "order_id" }, description });
+            new { id, backingRelation = new { schema, name = id }, columns = new[] { "order_id" }, description });
 
     private Task<HttpResponseMessage> SetAsync(string path, string? description, string? comment = null, bool preview = false) =>
         Client.PutAsJsonAsync($"{path}/description{(preview ? "?preview=true" : "")}", new { description, comment });
