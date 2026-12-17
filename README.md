@@ -468,9 +468,10 @@ Every endpoint of the API asks for someone who is signed in, but those that are 
 | `PUT /api/administration/users/{name}/password` | Gives a user another `password` to sign in with once. |
 | `DELETE /api/administration/users/{name}` | Takes a user away. What they did stays recorded under their name. |
 
+Other machines sign in over HTTPS alone, as [Serving it over HTTPS](#serving-it-over-https) describes, so a password and a session's cookie never cross the network as they are.
+
 What this does not do yet:
 
-- **The host serves plain HTTP.** A password and a session's cookie cross the network as they are. Until the host serves HTTPS itself, it belongs on one's own machine or behind something that does.
 - **There is no signing in with an identity provider**, such as OpenID Connect or a Windows account, and **no token for a client that is not a browser**: a script signs in as a user does and keeps the cookie.
 
 ### Roles in the database
@@ -561,7 +562,7 @@ The command would print the key it saved, which is why its output is thrown away
 
 The key can be given as the variable `AbcDw__Secrets__Key` instead, which is also how a deployment gives it, or as a file that `AbcDw:Secrets:KeyFile` names. A variable wins over user secrets when both are set. A host that is started with another key cannot read what the first one encrypted, so keep the one you made. Without a key the host runs in development, as `dotnet run` runs it, keeps no secret, and says so under Secrets on the Administration page. Outside development, which is how a published host runs unless it is told otherwise, it does not start without one: it stops with a message that names these settings. In the development database AbcDw signs in as `abcdw`, a login that is no superuser, as the login of a deployment that others use is not. `.dev/seed/warehouse-server/01-abcdw-login.sql` makes it when the database's volume is created, and is an example of what such a login needs: its own database, the right to create roles, and what only a superuser can do for it, done once, which is installing the `postgres_fdw` and `dblink` extensions and letting the login use the first. The server's superuser there is `postgres`, which AbcDw never signs in as. The Administration page warns when AbcDw is signed in as a superuser.
 
-**Not for other machines yet:** the host serves plain HTTP, so a password and the cookie of a session cross the network as they are. Keep it on your own machine, or behind something that serves it over HTTPS.
+In development the host answers over plain HTTP, which is all `dotnet run` on your own machine needs. A host that others use serves HTTPS, as [Serving it over HTTPS](#serving-it-over-https) describes, and does not start without it.
 
 For live front-end development, leave the host running and execute `npm run dev` from `src/AbcDw.Web`. The development UI runs at <http://localhost:5173> and proxies API calls to the host.
 
@@ -584,6 +585,40 @@ A run builds the host and the front end as they are in the working tree, into `s
 
 They need the .NET SDK, Docker, and Microsoft Edge, which they drive as it is installed. Another installed browser is named in `ABCDW_E2E_CHANNEL`, such as `chrome`. They use neither the development database nor a host that is running. With `ABCDW_E2E_SKIP_BUILD=1` a run uses the host and the front end as they were last built for the tests.
 
+## Serving it over HTTPS
+
+Outside development the host keeps other machines on HTTPS, so that their passwords and the cookies of their sessions never cross the network as they are. It does so in one of two ways.
+
+**With a certificate of its own.** The host listens on an https address and is given the certificate in Kestrel's own settings, as files: a certificate and its key in PEM, or a PFX file and its password.
+
+```sh
+ASPNETCORE_URLS="https://+:443;http://+:80"
+Kestrel__Certificates__Default__Path=/etc/abcdw/abcdw.crt
+Kestrel__Certificates__Default__KeyPath=/etc/abcdw/abcdw.key
+# or a PFX file and its password:
+# Kestrel__Certificates__Default__Path=/etc/abcdw/abcdw.pfx
+# Kestrel__Certificates__Default__Password=...
+```
+
+The http address can be left out. All it does for other machines is send them on to the https one.
+
+**Behind a proxy that serves HTTPS**, such as IIS, nginx, a cloud load balancer, or a Kubernetes ingress. The proxy passes each request on to the host over plain HTTP, and says in the headers `X-Forwarded-Proto` and `X-Forwarded-For` how the request reached it and from where. The host takes that word only from the proxies named in `AbcDw:Proxies`, as addresses and networks separated by commas, and from a proxy on its own machine, which needs no naming:
+
+```sh
+ASPNETCORE_URLS=http://+:8080
+AbcDw__Proxies=10.0.0.4,10.0.1.0/24
+```
+
+Name the proxies there rather than setting `ASPNETCORE_FORWARDEDHEADERS_ENABLED`, which makes ASP.NET take anyone's word. Behind a proxy on the same machine the host listens on that machine alone, such as at `http://127.0.0.1:5000`, and the proxy is to serve HTTPS and send both headers.
+
+A request from another machine that came over plain HTTP, to the host or to the proxy, is not answered. A page is sent to the same address over HTTPS. A request to the API is refused with 403 and the code `https-required`, so that a script that was given an http address is told so, rather than sending its password that way each time. `GET /api/health` is answered all the same, for load balancers that ask over plain HTTP, and says nothing but whether the database answers. A request from the host's own machine is answered however it came, which is how the tests and a proxy on the same machine reach it. Every answer over HTTPS tells the browser, in `Strict-Transport-Security`, to use nothing but HTTPS for that host name for a year, on every port. So a host name that also serves other sites over plain HTTP should not be the deployment's. The cookie of a session is marked to go over HTTPS alone whenever it was given over HTTPS, to the host or through a named proxy.
+
+`AbcDw:PublicUrl` is the address people reach the deployment at, such as `https://abcdw.example.com`: https, the host's name, and its port when that is not 443, with nothing after them. A request that is sent on to HTTPS is sent there. Without it, a request is sent to the host name it was sent to, at the port the host listens on over HTTPS.
+
+Outside development a host that other machines could reach over plain HTTP, with no https address and no named proxy, does not start: it stops as soon as it listens, with a message that names these settings. A host in a container that is left as it is listens on `http://+:8080`, so in a container the proxy's network is named, or a certificate is given. A mistake in either setting stops the host as it starts too. In development none of this applies, and the host answers whoever asks over plain HTTP.
+
+The host's own connection to its database is encrypted as its connection string says: `SSL Mode=VerifyFull` on PostgreSQL, and `Encrypt=True`, which is the default, on SQL Server.
+
 ## Repository structure
 
 | Path | Responsibility |
@@ -600,7 +635,7 @@ They need the .NET SDK, Docker, and Microsoft Edge, which they drive as it is in
 
 The current implementation provides shared SQL operations across both database engines and reference-data management through the UI and API, including table and column management, row editing, change history, and guarded schema conversions. The Administration page shows the engine, where the settings of the database point and whether it can be reached, and sets the database up by creating the schemas and tables of AbcDw's own that it lacks. At its top, under Environment, a deployment is given what it calls itself, each part optional: a name, such as Marketing DW, in place of AbcDw; an environment tag, such as dev or staging; and a colour, picked from nine. The button at the top of the navigation shows them, the tag under the name and the button washed in the colour, also when the navigation is collapsed to its icons, and the title of the browser's tab ends with the name and the tag, so that tabs of two deployments are told apart. The tag can be kept without being shown. The form shows the button as it will look before anything is saved, and saving keeps all of it at once: what was emptied is taken away. It is kept in the deployment's database and nowhere else, every revision of it, so a database that is restored from another deployment's backup says what that one said until it is changed, and a database that was set up before it was kept needs setting up again, which adds the table and touches nothing else. Anyone who can open the page can change it until access is built. The API reads it at `GET /api/administration/environment` and changes it at `PUT /api/administration/environment`, with `?preview=true`. Data sources can be created through the UI and API, and tables and views that are already in the database registered as their datasets: each becomes a managed view with typed columns, copies no rows, and reports drift. Connections to other PostgreSQL servers are made, tried, changed, and dropped on the Administration page, under Connections, and nowhere else, with the password kept by the database: the list there says where each goes, how it is encrypted, the login it signs in with and whether that is with a typed password or a named secret, the sources read through it, and whether its server answers, with the reason when it does not. Above it, Secrets lists the deployment's secrets by name and keeps, changes, and deletes the ones AbcDw keeps, and says when the deployment has no key to keep any with, which only a host in development can be without. The Data Sources page shows the connections and manages none: a connection's page there says the kind of server, the server, the port, and the version, and lists the databases of the server, each of which can become a source, and it says nothing of the login, nor why a server was not reached, which can name it. A source can be made for a database on such a connection, its tables and views discovered, and each registered as a dataset whose view reads the other server through a foreign table. The page of a dataset opens on its definition: its columns as they were registered, and the constraints and indexes of the table that supplies its rows, read where that table is as they are now, with a foreign key leading to the table it refers to. Each of the three can be folded away under its heading. The rows of any dataset can be looked at on its page, a page at a time, sorted, and filtered by its columns as the rows of a reference are, as its view returns them. The page shows connections, sources, and datasets as one tree, as a database client does. Beside what is registered it shows, in grey, the databases of a connection's server that are no source yet and the tables and views of a source that are no dataset yet, and each can be registered from there. A table or view that is not registered can be looked at first: its columns, its constraints and indexes, and its rows, a page at a time, with nothing kept in the database. Several can be registered at once, each under its name in lower case with every column that can be used, and either all of them are registered or none is.
 
-Signing in is implemented on both engines, in the API, and in the UI: users that AbcDw keeps, three roles that every endpoint is held to, sessions, and a first administrator made with a code from the host's log. Signing in with an identity provider, HTTPS in the host, and tokens for clients other than a browser are not. On both engines the three roles are mirrored as roles of the database, and the SQL users write runs as the engineer's.
+Signing in is implemented on both engines, in the API, and in the UI: users that AbcDw keeps, three roles that every endpoint is held to, sessions, and a first administrator made with a code from the host's log. Outside development the host keeps other machines on HTTPS, with a certificate of its own or behind a named proxy, and does not start without one or the other. Signing in with an identity provider and tokens for clients other than a browser are not implemented. On both engines the three roles are mirrored as roles of the database, and the SQL users write runs as the engineer's.
 
 A reference is created with an ID that is also the name of its table in the `reference` schema, and cannot be changed later. The ID is up to 40 characters of lower-case letters, digits, and single underscores, in lower case like the IDs of sources, datasets, and transformations, so that it names the same table on both engines and SQL can name the table without quoting it. An ID with a capital in it is refused, when a reference is created and when one is asked for.
 

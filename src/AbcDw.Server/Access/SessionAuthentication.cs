@@ -68,7 +68,8 @@ internal sealed class SessionAuthentication(
 
     // Scripts cannot read it, the browser sends it with no request that another site
     // started, and it lasts as long as the browser is open: how long a session lasts is the
-    // server's to say. It goes over an encrypted connection only, when the host has one.
+    // server's to say. It goes over HTTPS alone when the request came over HTTPS, to the host
+    // or to a proxy in front of it that AbcDwHttps takes the word of.
     private static CookieOptions Cookie(HttpContext http) => new()
     {
         HttpOnly = true,

@@ -85,8 +85,17 @@ public sealed class ApiFixture : IAsyncLifetime
     /// is given the tables that keep users, and those alone. False leaves the database as it
     /// is and the client signed in as nobody.
     /// </param>
+    /// <param name="https">
+    /// What the host is told of how it is reached over HTTPS. Left out, it is a host outside
+    /// development with no proxy and no public address, as a host is told nothing. A client of
+    /// the test server comes from no address, as one on the host's own machine can.
+    /// </param>
     public async Task<TestApi> StartApiAsync(
-        string connectionString, SecretStoreSettings? secrets = null, TimeProvider? clock = null, bool signedIn = true)
+        string connectionString,
+        SecretStoreSettings? secrets = null,
+        TimeProvider? clock = null,
+        bool signedIn = true,
+        HttpsSettings? https = null)
     {
         var controller = new PostgresSqlDbController(connectionString);
         var log = new RecordedLog();
@@ -105,10 +114,12 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.Services.AddSingleton(clock);
         }
 
+        builder.Services.AddAbcDwHttps(https ?? new HttpsSettings());
         builder.Services.AddAbcDwApi();
         builder.Services.AddSingleton<ISqlDbController>(controller);
 
         var app = builder.Build();
+        app.UseAbcDwHttps();
         app.MapAbcDwApi();
         await app.StartAsync();
         var api = new TestApi(app, controller, log);
@@ -269,6 +280,30 @@ public sealed class TestApi(WebApplication app, PostgresSqlDbController controll
         var client = Anonymous();
         client.DefaultRequestHeaders.Add("Cookie", $"{SessionCookie}={SessionTokenOf(answer)}");
         return client;
+    }
+
+    /// <summary>
+    /// Sends a request that a test makes as it wants it, down to the address it comes from,
+    /// which a client cannot say: a client's request comes from no address. The answer is in
+    /// the response of what is returned.
+    /// </summary>
+    public Task<Microsoft.AspNetCore.Http.HttpContext> SendAsync(Action<Microsoft.AspNetCore.Http.HttpContext> make) =>
+        app.GetTestServer().SendAsync(make);
+
+    /// <summary>
+    /// Has the server say it listens on addresses, as a host's server does once it listens,
+    /// where a test server listens on none. Said before the first request, it is what the
+    /// API goes by.
+    /// </summary>
+    public void SayListeningOn(params string[] addresses)
+    {
+        var listening = new Microsoft.AspNetCore.Hosting.Server.Features.ServerAddressesFeature();
+        foreach (var address in addresses)
+        {
+            listening.Addresses.Add(address);
+        }
+
+        app.GetTestServer().Features.Set<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>(listening);
     }
 
     /// <summary>The token of the session an answer gave its cookie for.</summary>
