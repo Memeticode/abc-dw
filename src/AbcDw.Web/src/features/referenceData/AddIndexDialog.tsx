@@ -1,35 +1,8 @@
 import { useId, useState, type FormEvent } from 'react'
-import type { Column, IndexColumn, NewIndex } from '../../api/references'
+import type { IndexColumn, NewIndex } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { PlusIcon, TrashIcon } from '../../components/icons'
-
-/** The most characters a text column can hold and still be one an index is ordered by. */
-const maxIndexedLength = 450
-
-/**
- * Why an index cannot be ordered by a column, in a few words, or null when it can. The
- * server decides: this only keeps a column that it would refuse from being picked.
- */
-function whyNotIndexed(column: IndexableColumn): string | null {
-  if (column.dataKind === 'JSON') {
-    return 'JSON has no order'
-  }
-
-  if (column.dataKind === 'Binary') {
-    return 'binary values have no max length'
-  }
-
-  if (column.dataKind === 'String' && column.maxLength == null) {
-    return 'text of any length'
-  }
-
-  return column.dataKind === 'String' && column.maxLength != null && column.maxLength > maxIndexedLength
-    ? `more than ${maxIndexedLength} characters`
-    : null
-}
-
-/** What the form needs to know of a column to tell whether an index can be ordered by it. */
-type IndexableColumn = Pick<Column, 'name' | 'dataKind'> & { maxLength?: number | null }
+import { maxIndexedLength, whyNotIndexed, type IndexableColumn } from './indexableColumn'
 
 const noColumn: IndexColumn = { name: '', isDescending: false }
 

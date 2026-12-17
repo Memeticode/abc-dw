@@ -144,8 +144,9 @@ public sealed record TransformationRevisionDto(
 /// </summary>
 /// <param name="Sequence">Which entry of the transformation it is: 1 for its first.</param>
 /// <param name="Kind">
-/// Registered or Changed, or IndexAdded or IndexDropped for an index of its table, which
-/// <paramref name="Index"/> then tells. Existing for the first entry of a transformation that was there
+/// Registered or Changed, IndexAdded or IndexDropped for an index of its table, which
+/// <paramref name="Index"/> then tells, or ConstraintAdded or ConstraintDropped for a constraint
+/// of it, which <paramref name="Constraint"/> then tells. Existing for the first entry of a transformation that was there
 /// before changes were kept: it says what the transformation was then, and nothing was done.
 /// </param>
 /// <param name="Name">What the transformation was called from then on. Null when it had no name but its ID.</param>
@@ -162,6 +163,10 @@ public sealed record TransformationRevisionDto(
 /// The index an entry of the kind IndexAdded or IndexDropped is about, also once the index is
 /// gone. Null for an entry of another kind.
 /// </param>
+/// <param name="Constraint">
+/// The constraint an entry of the kind ConstraintAdded or ConstraintDropped is about, also once
+/// the constraint is gone. Null for an entry of another kind.
+/// </param>
 public sealed record TransformationChangeDto(
     int Sequence,
     DataTransformationChangeKind Kind,
@@ -171,9 +176,12 @@ public sealed record TransformationChangeDto(
     DateTimeOffset ChangedAt,
     string? ChangedBy,
     string? Comment,
-    TransformationIndexDto? Index)
+    TransformationIndexDto? Index,
+    TransformationConstraintDto? Constraint)
 {
-    public static TransformationChangeDto From(DataTransformationChange change) => new(
+    /// <param name="change">The entry.</param>
+    /// <param name="columns">The columns of the transformation's table, which say how the values of a check are written.</param>
+    public static TransformationChangeDto From(DataTransformationChange change, IReadOnlyList<SqlColumn> columns) => new(
         change.Sequence,
         change.Kind,
         change.Name,
@@ -182,8 +190,44 @@ public sealed record TransformationChangeDto(
         change.ChangedAt,
         change.ChangedBy,
         change.Comment,
-        change.Index is { } index ? TransformationIndexDto.From(index) : null);
+        change.Index is { } index ? TransformationIndexDto.From(index) : null,
+        change.Constraint is { } constraint ? TransformationConstraintDto.From(constraint, columns) : null);
 }
+
+/// <summary>A constraint of a transformation's table: a rule its rows keep, which a refresh that would break it fails on.</summary>
+/// <param name="Name">
+/// The name the constraint has in the database, which AbcDw made up so that no two constraints
+/// have the same one. It says nothing of the constraint: it is what the constraint is dropped by.
+/// </param>
+/// <param name="Kind"><c>Unique</c>, when no two rows may hold the same values in its columns, or <c>Check</c>, when every row meets a condition.</param>
+/// <param name="Columns">The columns that are unique together, or the ones a check reads.</param>
+/// <param name="Description">What the constraint asks, in words, such as <c>customer is unique</c> or <c>amount is at least 0</c>.</param>
+/// <param name="Condition">What a check asks of every row. Null for a unique constraint.</param>
+public sealed record TransformationConstraintDto(
+    string Name,
+    DataTransformationConstraintKind Kind,
+    IReadOnlyList<string> Columns,
+    string Description,
+    ReferenceCheckConditionDto? Condition)
+{
+    public static TransformationConstraintDto From(DataTransformationConstraint constraint, IReadOnlyList<SqlColumn> columns) => new(
+        constraint.Name,
+        constraint.Kind,
+        constraint.Columns.Select(column => column.Name).ToArray(),
+        constraint.Describe(columns),
+        constraint.Condition is null ? null : ReferenceCheckConditionDto.From(constraint.Condition));
+}
+
+/// <summary>The request to give the table of a transformation a constraint. The constraint gets its name from AbcDw.</summary>
+/// <param name="Kind"><c>Unique</c> or <c>Check</c>.</param>
+/// <param name="Columns">The columns that are to be unique together, for <c>Unique</c>.</param>
+/// <param name="Condition">What every row is to meet, for <c>Check</c>.</param>
+/// <param name="Comment">Why it is added, which the history of the transformation keeps.</param>
+public sealed record AddTransformationConstraintRequest(
+    [property: JsonRequired] DataTransformationConstraintKind Kind,
+    IReadOnlyList<string>? Columns = null,
+    ReferenceCheckConditionDto? Condition = null,
+    string? Comment = null);
 
 /// <summary>An index of a transformation's table.</summary>
 /// <param name="Name">
@@ -271,7 +315,7 @@ public sealed record TransformationSummaryDto(
 /// <c>IdentityColumn</c> is the name of its identity key, the column the database numbers and
 /// that is the table's primary key, or null when it has none. It is not among <c>Columns</c>,
 /// which are the ones the SQL returns, and it is the first column of its rows. <c>Indexes</c> are the
-/// indexes its table was given, in the order they were added.
+/// indexes its table was given, and <c>Constraints</c> the constraints, each in the order they were added.
 /// </summary>
 public sealed record TransformationDto(
     string Id,
@@ -282,6 +326,7 @@ public sealed record TransformationDto(
     IReadOnlyList<string> MergeKeyColumns,
     string? IdentityColumn,
     IReadOnlyList<TransformationIndexDto> Indexes,
+    IReadOnlyList<TransformationConstraintDto> Constraints,
     int Revision,
     RelationNameDto Table,
     IReadOnlyList<TransformationReadDto> Reads,

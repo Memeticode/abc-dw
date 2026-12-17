@@ -380,11 +380,10 @@ fieldset.bare {
   outline-color: #ffffff;
 }
 
-/* Who is signed in, at the foot of the navigation, with what they can do about that. */
+/* Who is signed in, at the foot of the navigation. Clicked, it opens the user menu. */
 .nav-user {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
   margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--nav-border);
@@ -399,7 +398,7 @@ fieldset.bare {
   padding: 6px 10px;
 }
 
-.nav-user-who {
+.nav-user .nav-user-who {
   color: #ffffff;
   font-weight: 600;
 }
@@ -414,9 +413,79 @@ fieldset.bare {
   cursor: pointer;
 }
 
-.nav-user button:hover:not(:disabled) {
+.nav-user button:hover:not(:disabled),
+.nav-user button[aria-expanded='true'] {
   background: var(--nav-hover);
   color: #ffffff;
+}
+
+/*
+ * The window the user's name opens: who they are, and changing their password or signing out.
+ * It stands beside the navigation, on the page rather than in it, so it is never cut off.
+ */
+.user-menu {
+  position: fixed;
+  z-index: 20;
+  width: 240px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.user-menu-who {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 4px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.user-menu-who span,
+.user-menu-who small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.user-menu-who small {
+  margin-top: 4px;
+}
+
+.user-menu [role='menu'] {
+  display: grid;
+  gap: 2px;
+}
+
+.user-menu [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.user-menu [role='menuitem']:hover:not(:disabled),
+.user-menu [role='menuitem']:focus-visible {
+  background: var(--surface-raised);
+}
+
+.user-menu [role='menuitem']:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.user-menu .icon {
+  flex: none;
 }
 
 .nav-user .icon {
@@ -1513,6 +1582,7 @@ button.tree-toggle:hover {
 }
 
 .add-index .check-field,
+.add-index .field,
 .add-foreign-key .field,
 .add-index .field-hint,
 .add-foreign-key .field-hint,
@@ -1570,6 +1640,25 @@ button.tree-toggle:hover {
 }
 
 .index-columns li select:first-of-type {
+  min-width: 240px;
+}
+
+/* The columns that are unique together, one under another. Their order says nothing, so they are not numbered. */
+.unique-columns {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.unique-columns li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.unique-columns li select {
   min-width: 240px;
 }
 

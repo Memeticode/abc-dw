@@ -21,6 +21,11 @@ public sealed partial class SqlServerSqlDbController
     protected override string DropIndexSql(SqlObjectName table, string index) =>
         $"DROP INDEX {Quote(index)} ON {Quote(table)}";
 
+    // SQL Server counts null as a value in a unique constraint, and judges every constraint
+    // when a statement ends.
+    protected override string AddUniqueConstraintSql(SqlObjectName table, string name, IReadOnlyList<SqlColumnName> columns) =>
+        $"ALTER TABLE {Quote(table)} ADD CONSTRAINT {Quote(name)} UNIQUE ({string.Join(", ", columns.Select(Quote))})";
+
     // SQL Server reports 1505 when the rows of a table repeat the key of a unique index it is
     // asked to build.
     protected override bool IsDuplicateInNewIndex(Exception exception) => exception is SqlException { Number: 1505 };

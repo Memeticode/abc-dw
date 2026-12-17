@@ -20,6 +20,13 @@ public sealed partial class PostgresSqlDbController
                $"({string.Join(", ", keys)}){include}{unique}";
     }
 
+    // Null counts as a value, as it does in a unique index. A constraint that can be deferred
+    // is judged when a statement ends even while it is not deferred, which is what lets one
+    // statement pass a value from a row to another.
+    protected override string AddUniqueConstraintSql(SqlObjectName table, string name, IReadOnlyList<SqlColumnName> columns) =>
+        $"ALTER TABLE {Quote(table)} ADD CONSTRAINT {Quote(name)} UNIQUE NULLS NOT DISTINCT " +
+        $"({string.Join(", ", columns.Select(Quote))}) DEFERRABLE INITIALLY IMMEDIATE";
+
     // PostgreSQL reports rows that repeat the key of an index it is building as it reports a
     // row that repeats the key of one that is there.
     protected override bool IsDuplicateInNewIndex(Exception exception) =>

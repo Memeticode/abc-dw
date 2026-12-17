@@ -9,6 +9,7 @@ import {
   type TransformationChange,
   type TransformationChangeKind,
   type TransformationColumn,
+  type TransformationConstraint,
   type TransformationIndex,
   type TransformationRevision,
 } from '../../api/transformations'
@@ -55,6 +56,8 @@ interface Entry {
   comment: string | null
   /** The index an entry that added or dropped one is about. Null for an entry of another kind. */
   index: TransformationIndex | null
+  /** The constraint an entry that added or dropped one is about. Null for an entry of another kind. */
+  constraint: TransformationConstraint | null
 }
 
 /**
@@ -84,6 +87,7 @@ function entriesOf(changes: TransformationChange[], revisions: TransformationRev
       by: revision.createdBy,
       comment: revision.comment,
       index: null,
+      constraint: null,
     }))
 
   for (const change of recorded) {
@@ -100,6 +104,7 @@ function entriesOf(changes: TransformationChange[], revisions: TransformationRev
       by: change.changedBy,
       comment: change.comment,
       index: change.index,
+      constraint: change.constraint,
     })
   }
 
@@ -144,8 +149,8 @@ function DefinitionHistory({ transformation }: { transformation: Transformation 
       <p className="field-hint">
         Each time the transformation is registered or changed is kept, with who did it and why when that was said. A
         change to the SQL or the columns, and being given an identity key, makes a revision, and every revision is
-        kept. A change to the name or the description is kept as well and makes none, and so is an index that is
-        added to its table or dropped from it.
+        kept. A change to the name or the description is kept as well and makes none, and so is an index or a
+        constraint that is added to its table or dropped from it.
       </p>
       {entries.map((entry, index) => {
         // The list is the latest first, so the entry before one comes after it.
@@ -172,6 +177,8 @@ const kindLabels: Record<TransformationChangeKind, string> = {
   Changed: 'Changed',
   IndexAdded: 'Index added',
   IndexDropped: 'Index dropped',
+  ConstraintAdded: 'Constraint added',
+  ConstraintDropped: 'Constraint dropped',
 }
 
 const kindClasses: Record<TransformationChangeKind, string> = {
@@ -180,6 +187,8 @@ const kindClasses: Record<TransformationChangeKind, string> = {
   Changed: 'event-updated',
   IndexAdded: 'event-created',
   IndexDropped: 'event-deleted',
+  ConstraintAdded: 'event-created',
+  ConstraintDropped: 'event-deleted',
 }
 
 /** Whether two sets of columns are the same columns, in the same order and of the same kinds. */
@@ -218,6 +227,9 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
   // An entry about an index says nothing of what the transformation is called or of its definition.
   const isOfAnIndex = entry.kind === 'IndexAdded' || entry.kind === 'IndexDropped'
 
+  // Neither does an entry about a constraint.
+  const isOfAConstraint = entry.kind === 'ConstraintAdded' || entry.kind === 'ConstraintDropped'
+
   // An identity key is given by one revision, and every revision after it has it.
   const identityColumn = revision?.identityColumn ?? null
   const keyed = identityColumn !== null && revisionBefore !== null && revisionBefore.identityColumn === null
@@ -250,6 +262,7 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
               ordered by <span className="mono">{orderedBy(entry.index.columns)}</span>
             </span>
           )}
+          {entry.constraint !== null && <span>{entry.constraint.description}</span>}
           {revision !== null && <strong>Revision {entry.revisionNumber}</strong>}
           {isCurrent && <span className="badge ok">Current</span>}
           {isPublished && <span className="badge">In the table</span>}
@@ -275,6 +288,12 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
             {entry.kind === 'IndexAdded'
               ? 'The table of the transformation was given an index. Its rows and its definition stayed as they were.'
               : 'An index was taken away from the table of the transformation. Its rows and its definition stayed as they were.'}
+          </p>
+        ) : isOfAConstraint ? (
+          <p className="muted">
+            {entry.kind === 'ConstraintAdded'
+              ? 'The table of the transformation was given a constraint: from then on a refresh whose rows would break it fails. Its rows and its definition stayed as they were.'
+              : 'A constraint was taken away from the table of the transformation. Its rows and its definition stayed as they were.'}
           </p>
         ) : calledBefore !== null ? (
           renamed.length > 0 && (

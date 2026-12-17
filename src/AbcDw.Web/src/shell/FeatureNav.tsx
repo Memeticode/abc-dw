@@ -1,13 +1,10 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
 import { NavLink } from 'react-router'
-import { sessionKeys, signOut } from '../api/session'
-import { KeyIcon, SignOutIcon, UserIcon } from '../components/icons'
 import { Brand } from './Brand'
-import { ChangePasswordDialog } from './ChangePasswordDialog'
 import { colorClassOf, nameOf, shownTagOf, useEnvironment } from './environment'
 import { features } from './features'
-import { useAllowed, useUser } from './session'
+import { useAllowed } from './session'
+import { UserMenu } from './UserMenu'
 
 /** Where the choice to collapse or expand the navigation is kept between visits. */
 const collapsedKey = 'abcdw.nav.collapsed'
@@ -41,19 +38,7 @@ function storeChoice(choice: boolean | null) {
 
 /** The navigation on the left edge, which moves between the features of the application. */
 export function FeatureNav() {
-  const user = useUser()
   const allowed = useAllowed()
-  const queryClient = useQueryClient()
-  const [changingPassword, setChangingPassword] = useState(false)
-
-  // Signed out, nothing that was read for this user is kept for whoever signs in next.
-  const leaving = useMutation({
-    mutationFn: signOut,
-    onSettled: () => {
-      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== sessionKeys.session[0] })
-      return queryClient.invalidateQueries({ queryKey: sessionKeys.session })
-    },
-  })
   const isNarrow = useSyncExternalStore(subscribeToNarrowWindow, () => narrowWindow.matches)
   const [choice, setChoice] = useState(readChoice)
   const collapsed = choice ?? isNarrow
@@ -99,24 +84,7 @@ export function FeatureNav() {
             </li>
           ))}
       </ul>
-      <div className="nav-user">
-        <div
-          className="nav-user-who"
-          title={`You are signed in as ${user.name}, with the role ${user.role}. Changes you make are recorded under this name.`}
-        >
-          <UserIcon />
-          <span>{user.name}</span>
-        </div>
-        <button type="button" title="Change your password" onClick={() => setChangingPassword(true)}>
-          <KeyIcon />
-          <span>Change password</span>
-        </button>
-        <button type="button" title="Sign out" disabled={leaving.isPending} onClick={() => leaving.mutate()}>
-          <SignOutIcon />
-          <span>Sign out</span>
-        </button>
-      </div>
-      {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
+      <UserMenu />
     </nav>
   )
 }

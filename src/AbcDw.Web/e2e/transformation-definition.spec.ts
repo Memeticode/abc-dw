@@ -1,5 +1,6 @@
 import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from './support/app.ts'
+import { readEnvironment, sql } from './support/environment.ts'
 
 // The name and the description of a transformation: first on its Definition tab, above its SQL,
 // while its header keeps to where its rows are published and how far it got; found by the search
@@ -199,4 +200,133 @@ test('an index is added to a transformation and dropped on its Definition tab, a
   await expect(entries.nth(0)).toContainText('ordered by customer, id descending')
   await expect(entries.nth(1)).toContainText('Index added')
   await expect(entries.nth(2)).toContainText('Registered')
+})
+
+test('constraints are added to a transformation and dropped on its Definition tab, a refresh that breaks one fails, and the history has each', async ({
+  app,
+  page,
+  request,
+}) => {
+  // It adds two constraints, is refused a third, and refreshes, which takes most of the time a test is given when others run beside it.
+  test.slow()
+  sql(
+    readEnvironment(),
+    `CREATE SCHEMA landed;
+     CREATE TABLE landed.orders (order_id bigint PRIMARY KEY, customer varchar(20), amount numeric(12, 2));
+     INSERT INTO landed.orders VALUES (1, 'acme', 10), (2, 'globex', 20);`,
+    app.database,
+  )
+  expect((await request.post('/api/data-sources', { data: { id: 'erp' } })).status()).toBe(201)
+  const dataset = await request.post('/api/data-sources/erp/datasets', {
+    data: { id: 'orders', backingRelation: { schema: 'landed', name: 'orders' }, columns: ['order_id', 'customer', 'amount'] },
+  })
+  expect(dataset.status(), await dataset.text()).toBe(201)
+  const registered = await request.post('/api/transformations', {
+    data: {
+      id: 'sales',
+      sql: 'SELECT order_id, customer, amount FROM source_erp.orders',
+      columns: [
+        { name: 'order_id', dataKind: 'Int64', isNullable: false },
+        { name: 'customer', dataKind: 'String', isNullable: true, maxLength: 20 },
+        { name: 'amount', dataKind: 'Decimal', isNullable: true, precision: 12, scale: 2 },
+      ],
+      mergeKeyColumns: ['order_id'],
+    },
+  })
+  expect(registered.status(), await registered.text()).toBe(201)
+
+  // The table is loaded first, so that it has rows for a constraint to be held against.
+  const started = await (await request.post('/api/refreshes', { data: { transformationIds: ['sales'] } })).json()
+  await expect
+    .poll(async () => (await (await request.get(`/api/refreshes/${started.id}`)).json()).status, { timeout: 20_000 })
+    .toBe('Succeeded')
+  await page.goto('/data-transformation/transformations/sales')
+  const constraints = page.locator('.transformation-constraints')
+
+  // To begin with the table has the constraint it came with: its key, which is its merge key.
+  await expect(constraints.locator('tbody tr')).toHaveCount(1)
+  await expect(constraints.locator('tbody tr').first()).toContainText('Primary key')
+  await expect(constraints.locator('tbody tr').first()).toContainText('order_id')
+
+  // Columns that are unique together are picked one under another, with no order to give.
+  await constraints.getByRole('button', { name: 'Add a constraint' }).click()
+  const form = page.getByRole('dialog', { name: 'Add a constraint' })
+  await expect(form.getByRole('button', { name: 'Unique', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await form.getByLabel('Unique column 1', { exact: true }).selectOption('customer')
+  await form.getByRole('button', { name: 'Review change' }).click()
+
+  // It is told by what it asks, in what the change is shown to do too.
+  const confirming = page.getByRole('dialog', { name: 'Add the constraint that customer is unique' })
+  await expect(confirming).toContainText('Keep customer unique in table warehouse.sales')
+  await confirming.getByRole('button', { name: 'Add constraint' }).click()
+  await expect(constraints.locator('tbody tr')).toHaveCount(2)
+  await expect(constraints.locator('tbody tr').nth(1)).toContainText('Unique')
+  await expect(constraints.locator('tbody tr').nth(1)).toContainText('No two rows hold the same')
+
+  // A check is put together in the form references have for theirs.
+  await constraints.getByRole('button', { name: 'Add a constraint' }).click()
+  await form.getByRole('button', { name: 'Check', exact: true }).click()
+  await form.getByLabel('Column', { exact: true }).selectOption('amount')
+  await form.getByLabel('What it asks', { exact: true }).selectOption('GreaterThanOrEqual')
+  await form.getByLabel('Value', { exact: true }).fill('0')
+  await expect(form).toContainText('Every row: amount is at least 0')
+  await expect(form).not.toContainText('edit the column')
+  await form.getByRole('button', { name: 'Review change' }).click()
+  await page
+    .getByRole('dialog', { name: 'Add the constraint that amount is at least 0' })
+    .getByRole('button', { name: 'Add constraint' })
+    .click()
+  await expect(constraints.locator('tbody tr')).toHaveCount(3)
+  await expect(constraints.locator('tbody tr').nth(2)).toContainText('amount is at least 0')
+  await expect(page.locator('.detail-header')).toContainText('revision 1')
+
+  // The names AbcDw made up for them are nowhere on the page.
+  const read = await (await request.get('/api/transformations/sales')).json()
+  expect(read.constraints).toHaveLength(2)
+  for (const constraint of read.constraints) {
+    await expect(page.locator('body')).not.toContainText(constraint.name)
+  }
+
+  // A constraint that rows of the table break is refused, in words, before it is tried.
+  await constraints.getByRole('button', { name: 'Add a constraint' }).click()
+  await form.getByRole('button', { name: 'Check', exact: true }).click()
+  await form.getByLabel('Column', { exact: true }).selectOption('amount')
+  await form.getByLabel('What it asks', { exact: true }).selectOption('GreaterThan')
+  await form.getByLabel('Value', { exact: true }).fill('15')
+  await form.getByRole('button', { name: 'Review change' }).click()
+  const refused = page.getByRole('dialog', { name: 'Add the constraint that amount is more than 15' })
+  await expect(refused).toContainText('because 1 row does not meet it')
+  await refused.getByRole('button', { name: 'Cancel' }).click()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+
+  // A second order of acme comes in. The refresh fails, says why in plain words, and leaves the table as it was.
+  sql(readEnvironment(), `INSERT INTO landed.orders VALUES (3, 'acme', 30);`, app.database)
+  await page.getByRole('button', { name: 'Refresh…' }).click()
+  await page.getByRole('dialog', { name: 'Refresh transformations' }).getByRole('button', { name: 'Refresh 1 transformation' }).click()
+  await expect(page.locator('.detail-header .badge', { hasText: 'Failed' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('body')).toContainText(
+    'It returns rows that hold the same customer, and its table has the constraint that customer is unique.',
+  )
+  const rows = await (await request.get('/api/transformations/sales/rows?sort=order_id')).json()
+  expect(rows.rows.map((row: string[]) => row[0])).toEqual(['1', '2'])
+
+  // The run is shown once it is started. The constraint is dropped on the page of the transformation.
+  await page.goto('/data-transformation/transformations/sales')
+  await constraints.getByRole('button', { name: 'Drop the constraint that customer is unique' }).click()
+  await page
+    .getByRole('dialog', { name: 'Drop the constraint that customer is unique' })
+    .getByRole('button', { name: 'Drop constraint' })
+    .click()
+  await expect(constraints.locator('tbody tr')).toHaveCount(2)
+
+  // The history has an entry for each, which says what the constraint asked.
+  await page.getByRole('navigation', { name: 'Views of the transformation' }).getByRole('link', { name: 'History' }).click()
+  const entries = page.locator('.revision')
+  await expect(entries.nth(0)).toContainText('Constraint dropped')
+  await expect(entries.nth(0)).toContainText('customer is unique')
+  await expect(entries.nth(1)).toContainText('Constraint added')
+  await expect(entries.nth(1)).toContainText('amount is at least 0')
+  await expect(entries.nth(2)).toContainText('Constraint added')
+  await expect(entries.nth(2)).toContainText('customer is unique')
+  await expect(entries.nth(3)).toContainText('Registered')
 })

@@ -712,12 +712,21 @@ public sealed class DataTransformationController(ISqlDbController sql)
             var dropped = indexes
                 .Where(index => index.DroppedSequence is not null)
                 .ToDictionary(index => index.DroppedSequence!.Value, index => index.Index);
+            var constraints = await ReadConstraintsAsync(id, context, cancellationToken);
+            var given = constraints.ToDictionary(constraint => constraint.AddedSequence, constraint => constraint.Constraint);
+            var taken = constraints
+                .Where(constraint => constraint.DroppedSequence is not null)
+                .ToDictionary(constraint => constraint.DroppedSequence!.Value, constraint => constraint.Constraint);
             return rows
                 .Select(DataTransformationRegistry.ToChange)
                 .Select(change => change.Kind switch
                 {
                     DataTransformationChangeKind.IndexAdded => change with { Index = added.GetValueOrDefault(change.Sequence) },
                     DataTransformationChangeKind.IndexDropped => change with { Index = dropped.GetValueOrDefault(change.Sequence) },
+                    DataTransformationChangeKind.ConstraintAdded =>
+                        change with { Constraint = given.GetValueOrDefault(change.Sequence) },
+                    DataTransformationChangeKind.ConstraintDropped =>
+                        change with { Constraint = taken.GetValueOrDefault(change.Sequence) },
                     _ => change,
                 })
                 .ToArray();
@@ -827,6 +836,265 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         commands.Add(DataTransformationRegistry.Record(DataTransformationChange.Of(transformation, last + 1, kind, at, context)));
         return (commands, last + 1);
+    }
+
+    // Constraints
+
+    /// <summary>
+    /// The constraints the table of a registered transformation has, in the order they were
+    /// added. Empty when it has none, or there is no such transformation.
+    /// </summary>
+    /// <remarks>
+    /// They are the ones that were added here, as they were recorded. Whether the table still
+    /// has each of them is what <see cref="GetProblemsAsync"/> tells. The table's key, and the
+    /// constraint that keeps its merge key unique beside an identity key, are not among them:
+    /// those come with the table.
+    /// </remarks>
+    public async Task<IReadOnlyList<DataTransformationConstraint>> GetConstraintsAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataTransformation.CheckId(id);
+        await RequireRegistryAsync(context, cancellationToken);
+        return (await ReadConstraintsAsync(id, context, cancellationToken))
+            .Where(constraint => constraint.DroppedSequence is null)
+            .Select(constraint => constraint.Constraint)
+            .ToArray();
+    }
+
+    /// <summary>Every constraint the table of a transformation has or had, with the entries that added and dropped each.</summary>
+    private async Task<IReadOnlyList<DataTransformationRegistry.RecordedConstraint>> ReadConstraintsAsync(
+        string id, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var constraints = await ReadAllAsync(
+            DataTransformationRegistry.Constraints, DataTransformationRegistry.OfTransformation(id), [], context, cancellationToken);
+        if (constraints.Count == 0)
+        {
+            return [];
+        }
+
+        var columns = await ReadAllAsync(
+            DataTransformationRegistry.ConstraintColumns, DataTransformationRegistry.OfTransformation(id), [], context, cancellationToken);
+        return DataTransformationRegistry.ToConstraints(constraints, columns);
+    }
+
+    /// <summary>
+    /// Holds the rows of a transformation's table to being unique in some of its columns: no
+    /// two rows may hold the same values in them. Null counts as a value. A refresh whose rows
+    /// would break that fails, and the table is left as it was.
+    /// </summary>
+    /// <param name="id">The transformation.</param>
+    /// <param name="columns">
+    /// The columns that are to be unique together. At least one. They are columns of the
+    /// table: those the SQL returns, and its identity key when it has one.
+    /// </param>
+    /// <param name="context">Who is adding it and why, which the entry of the change records, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <remarks>
+    /// The constraint is not given a name by the caller, as <see cref="DataTransformationConstraint.Name"/>
+    /// describes, and makes no revision. It is judged when a load is done: a refresh in which a
+    /// value passes from one row to another is not refused when no two rows hold it in the end.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The transformation is not registered, or the columns are unique already: they are its
+    /// merge key or its identity key, or its table has a constraint that keeps them unique.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// No column is given, or more than <see cref="SqlIndexRules.MaxColumns"/>, one is given
+    /// twice or is not a column of the table, or one holds JSON, binary values, text of any
+    /// length, or text of more than <see cref="SqlColumnRules.MaxIndexedLength"/> characters.
+    /// </exception>
+    /// <exception cref="SqlBatchException">
+    /// The database refused, which it does when rows of the table already hold the same values
+    /// in the columns, or a refresh is running.
+    /// </exception>
+    public async Task AddUniqueConstraintAsync(
+        string id, IReadOnlyList<SqlColumnName> columns, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanAddUniqueConstraintAsync(id, columns, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that keep the columns unique in the table of the transformation as it is now.</summary>
+    public async Task<BatchCommand> PlanAddUniqueConstraintAsync(
+        string id, IReadOnlyList<SqlColumnName> columns, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(columns);
+        var transformation = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        if (columns.Count == 0)
+        {
+            throw new ArgumentException($"A unique constraint of transformation '{id}' needs at least one column.");
+        }
+
+        if (columns.Count > SqlIndexRules.MaxColumns)
+        {
+            throw new ArgumentException(
+                $"A unique constraint of transformation '{id}' can have at most {SqlIndexRules.MaxColumns} columns, " +
+                $"not {columns.Count}.");
+        }
+
+        var known = transformation.TableColumns.ToDictionary(column => column.Name);
+        var given = new HashSet<SqlColumnName>();
+        foreach (var name in columns)
+        {
+            if (!known.TryGetValue(name, out var column))
+            {
+                throw new ArgumentException(
+                    $"The table of transformation '{id}' has no column named '{name.Name}' to keep unique.");
+            }
+
+            if (!given.Add(name))
+            {
+                throw new ArgumentException(
+                    $"A unique constraint of transformation '{id}' cannot name column '{name.Name}' more than once.");
+            }
+
+            if (WhyNotIndexed(column) is { } reason)
+            {
+                throw new ArgumentException(
+                    $"Column '{name.Name}' of transformation '{id}' cannot be kept unique: {reason}");
+            }
+        }
+
+        var constraint = new DataTransformationConstraint(
+            DataTransformationConstraint.NewName(DataTransformationConstraintKind.Unique),
+            DataTransformationConstraintKind.Unique,
+            columns.ToArray(),
+            null);
+        var words = constraint.Describe(transformation.TableColumns);
+
+        // What is unique already needs no second rule to say so.
+        if (given.SetEquals(transformation.MergeKeyColumns))
+        {
+            throw new InvalidOperationException(
+                $"In the table of transformation '{id}', {words} already: {(columns.Count == 1 ? "it is" : "they are")} its merge key.");
+        }
+
+        if (transformation.IdentityColumn is { } identity && given.SetEquals([identity]))
+        {
+            throw new InvalidOperationException(
+                $"In the table of transformation '{id}', {words} already: it is its identity key.");
+        }
+
+        return await PlanAddConstraintAsync(
+            transformation,
+            constraint,
+            new CreateUniqueConstraintCommand(DataTransformationInternalDefinition.OutputTableOf(id), constraint.Name, constraint.Columns),
+            context,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Holds the rows of a transformation's table to a condition: a check. A row that holds
+    /// null in a column the condition reads meets it. A refresh whose rows would break it
+    /// fails, and the table is left as it was.
+    /// </summary>
+    /// <param name="id">The transformation.</param>
+    /// <param name="condition">What the check asks of every row, as <see cref="SqlCheckCondition"/> describes.</param>
+    /// <param name="context">Who is adding it and why, which the entry of the change records, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <remarks>
+    /// The check is not given a name by the caller, as <see cref="DataTransformationConstraint.Name"/>
+    /// describes, and makes no revision.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The transformation is not registered, or its table already has a check that asks the same.
+    /// </exception>
+    /// <exception cref="ArgumentException">The condition breaks a rule of <see cref="SqlCheckRules"/> for the table's columns.</exception>
+    /// <exception cref="SqlBatchException">
+    /// The database refused. That includes a check that rows of the table do not meet, which
+    /// says how many and gives the keys of the first few. Also when a refresh is running.
+    /// </exception>
+    public async Task AddCheckAsync(
+        string id, SqlCheckCondition condition, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanAddCheckAsync(id, condition, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that give the table of the transformation, as it is now, the check.</summary>
+    public async Task<BatchCommand> PlanAddCheckAsync(
+        string id, SqlCheckCondition condition, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(condition);
+        var transformation = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        var table = DataTransformationInternalDefinition.OutputTableOf(id);
+        SqlCheckRules.Check(table, transformation.TableColumns, condition);
+        var constraint = new DataTransformationConstraint(
+            DataTransformationConstraint.NewName(DataTransformationConstraintKind.Check),
+            DataTransformationConstraintKind.Check,
+            condition.Columns,
+            condition);
+        return await PlanAddConstraintAsync(
+            transformation, constraint, new CreateCheckCommand(table, constraint.Name, condition), context, cancellationToken);
+    }
+
+    /// <summary>
+    /// The commands that add a constraint to the table of a transformation: the entry in its
+    /// changes, the record of the constraint, and the constraint itself.
+    /// </summary>
+    private async Task<BatchCommand> PlanAddConstraintAsync(
+        DataTransformation transformation,
+        DataTransformationConstraint constraint,
+        ISqlCommand create,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var id = transformation.Id;
+
+        // A second one that asks the same would keep nothing out that the first does not.
+        if ((await GetConstraintsAsync(id, context, cancellationToken)).Any(constraint.SameAs))
+        {
+            throw new InvalidOperationException(
+                $"The table of transformation '{id}' already has the constraint that " +
+                $"{constraint.Describe(transformation.TableColumns)}.");
+        }
+
+        // Nothing is changed while a refresh runs.
+        var (entries, sequence) = await RecordEntryAsync(
+            transformation, DataTransformationChangeKind.ConstraintAdded, DateTimeOffset.UtcNow, context, cancellationToken);
+        return new BatchCommand(
+        [
+            DataRefreshRegistry.ShareLock(),
+            .. entries,
+            .. DataTransformationRegistry.InsertConstraint(id, constraint, sequence),
+            create,
+        ]);
+    }
+
+    /// <summary>
+    /// Takes a constraint away from the table of a transformation. The rows and the columns
+    /// are left as they are, and rows can then hold what it kept out. It is added to the record
+    /// of the transformation's changes, as an entry of the kind
+    /// <see cref="DataTransformationChangeKind.ConstraintDropped"/>.
+    /// </summary>
+    /// <param name="id">The transformation.</param>
+    /// <param name="constraint">The name of the constraint, as <see cref="GetConstraintsAsync"/> reports it.</param>
+    /// <param name="context">Who is dropping it and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="InvalidOperationException">The transformation is not registered, or its table has no constraint of that name.</exception>
+    /// <exception cref="SqlBatchException">The database refused, or a refresh is running.</exception>
+    public async Task DropConstraintAsync(
+        string id, string constraint, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanDropConstraintAsync(id, constraint, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that take the constraint away from the table of the transformation as it is now.</summary>
+    public async Task<BatchCommand> PlanDropConstraintAsync(
+        string id, string constraint, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var transformation = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        var dropped = (await GetConstraintsAsync(id, context, cancellationToken)).FirstOrDefault(existing => existing.Name == constraint)
+            ?? throw new InvalidOperationException($"The table of transformation '{id}' has no constraint named '{constraint}'.");
+        var table = DataTransformationInternalDefinition.OutputTableOf(id);
+
+        var (entries, sequence) = await RecordEntryAsync(
+            transformation, DataTransformationChangeKind.ConstraintDropped, DateTimeOffset.UtcNow, context, cancellationToken);
+        return new BatchCommand(
+        [
+            DataRefreshRegistry.ShareLock(),
+            .. entries,
+            DataTransformationRegistry.DropConstraint(id, constraint, sequence),
+            dropped.Kind is DataTransformationConstraintKind.Unique
+                ? new DropUniqueConstraintCommand(table, constraint)
+                : new DropCheckCommand(table, constraint),
+        ]);
     }
 
     // Indexes
@@ -1298,8 +1566,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// What is looked at: that the input view is there, can be read, returns the registered
     /// columns, reads what was recorded, and is the view the registered SQL defines; that
     /// each thing it reads is still a dataset, a reference, or the table of a transformation;
-    /// that the table is there with the registered columns and key, and with the indexes it
-    /// was given; and that the three procedures are there and are the ones AbcDw generates. A procedure that is not is made
+    /// that the table is there with the registered columns and key, and with the indexes and
+    /// the constraints it was given; and that the three procedures are there and are the ones AbcDw generates. A procedure that is not is made
     /// again when the database is set up, as <see cref="AbcDwDatabase.PlanSetUpAsync"/> describes.
     /// </para>
     /// <para>
@@ -1320,7 +1588,13 @@ public sealed class DataTransformationController(ISqlDbController sql)
         var problems = new List<string>();
         await AddViewProblemsAsync(transformation, objects.InputView, problems, context, cancellationToken);
         await AddTableProblemsAsync(
-            objects, await GetIndexesAsync(id, context, cancellationToken), problems, context, cancellationToken);
+            transformation,
+            objects,
+            await GetIndexesAsync(id, context, cancellationToken),
+            await GetConstraintsAsync(id, context, cancellationToken),
+            problems,
+            context,
+            cancellationToken);
 
         (SqlProcedure Procedure, string Does)[] procedures =
         [
@@ -1442,8 +1716,10 @@ public sealed class DataTransformationController(ISqlDbController sql)
     }
 
     private async Task AddTableProblemsAsync(
+        DataTransformation transformation,
         DataTransformationInternalDefinition objects,
         IReadOnlyList<DataTransformationIndex> indexes,
+        IReadOnlyList<DataTransformationConstraint> constraints,
         List<string> problems,
         SqlContext? context,
         CancellationToken cancellationToken)
@@ -1526,13 +1802,29 @@ public sealed class DataTransformationController(ISqlDbController sql)
             }
         }
 
+        // A constraint is told by what it asks: nobody who reads this has seen its name.
+        var inTable = identity is not null || constraints.Count > 0
+            ? await sql.QueryAsync(new GetRelationConstraintsQuery(table.Name), context, cancellationToken) ?? []
+            : [];
+        foreach (var constraint in constraints)
+        {
+            var has = constraint.Kind is DataTransformationConstraintKind.Unique
+                ? inTable.Any(each => each.Kind is SqlRelationConstraintKind.Unique && each.Name == constraint.Name
+                    && each.Columns.SequenceEqual(constraint.Columns.Select(column => column.Name)))
+                : actual.Checks.Any(check => check.Name == constraint.Name);
+            if (!has)
+            {
+                problems.Add(
+                    $"Its table, {name}, no longer has its constraint that {constraint.Describe(transformation.TableColumns)}.");
+            }
+        }
+
         // With an identity key the merge key is no longer the table's key, and a load still
         // matches rows on it: it is to be unique by a constraint of its own.
         if (identity is not null)
         {
             var mergeKey = objects.MergeKeyColumns.Select(column => column.Name).ToArray();
-            var constraints = await sql.QueryAsync(new GetRelationConstraintsQuery(table.Name), context, cancellationToken) ?? [];
-            if (!constraints.Any(constraint =>
+            if (!inTable.Any(constraint =>
                     constraint.Kind is SqlRelationConstraintKind.Unique or SqlRelationConstraintKind.PrimaryKey
                     && constraint.Columns.SequenceEqual(mergeKey)))
             {

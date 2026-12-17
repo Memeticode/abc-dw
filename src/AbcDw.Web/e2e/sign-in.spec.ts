@@ -16,6 +16,12 @@ const sections = (page: Page) => page.getByRole('complementary', { name: 'Sectio
 
 const signInHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Sign in' })
 
+/** Opens the window under the administrator's name at the foot of the navigation, and chooses one of its items. */
+async function choose(page: Page, item: 'Change password' | 'Sign out') {
+  await features(page).getByRole('button', { name: administrator.name, exact: true }).click()
+  await page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: item }).click()
+}
+
 async function signIn(page: Page, name: string, password: string) {
   await page.getByLabel('Name').fill(name)
   await page.getByLabel('Password').fill(password)
@@ -52,7 +58,7 @@ test.describe('someone who is not signed in', () => {
     await expect(features(page).getByText(administrator.name)).toBeVisible()
 
     // Signed out, the way in is all there is again, and coming back does not change that.
-    await features(page).getByRole('button', { name: 'Sign out' }).click()
+    await choose(page, 'Sign out')
     await expect(signInHeading(page)).toBeVisible()
     await page.reload()
     await expect(signInHeading(page)).toBeVisible()
@@ -223,7 +229,8 @@ test('an administrator adds a user, who chooses a password of their own and is o
 
 test('a user changes their own password, which the one they have is asked for', async ({ page }) => {
   await page.goto('/reference-data')
-  await features(page).getByRole('button', { name: 'Change password' }).click()
+  await expect(page.getByRole('menuitem')).toHaveCount(0)
+  await choose(page, 'Change password')
   const changing = page.getByRole('dialog', { name: 'Change your password' })
   const change = changing.getByRole('button', { name: 'Change password' })
 
@@ -241,7 +248,7 @@ test('a user changes their own password, which the one they have is asked for', 
   // They stay signed in here, and the new password is the one that signs them in from now on.
   await page.reload()
   await expect(features(page).getByText(administrator.name)).toBeVisible()
-  await features(page).getByRole('button', { name: 'Sign out' }).click()
+  await choose(page, 'Sign out')
   await signIn(page, administrator.name, administrator.password)
   await expect(page.getByRole('alert')).toContainText('The name or the password is not right')
   await signIn(page, administrator.name, 'a new one of some length')

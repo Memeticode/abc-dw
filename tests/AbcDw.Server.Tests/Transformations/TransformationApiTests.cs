@@ -248,6 +248,146 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task ConstraintsAreAddedToATransformationAndDroppedAndBothAreInItsHistory()
+    {
+        var (id, _) = await RegisterSalesAsync();
+        var path = $"/api/transformations/{id}";
+        var unique = new { kind = "Unique", columns = new[] { "customer", "amount" }, comment = "One sale of an amount per customer" };
+        var check = new
+        {
+            kind = "Check",
+            condition = new { kind = "Compare", column = "amount", comparison = "GreaterThanOrEqual", values = new[] { "0" } },
+        };
+
+        var preview = await ReadAsync(await Client.PostAsJsonAsync($"{path}/constraints?preview=true", unique), HttpStatusCode.OK);
+        await ReadAsync(await Client.PostAsJsonAsync($"{path}/constraints", unique), HttpStatusCode.OK);
+        var added = await ReadAsync(await Client.PostAsJsonAsync($"{path}/constraints", check), HttpStatusCode.OK);
+        var constraints = added["constraints"]!.AsArray();
+        var name = constraints[0]!["name"]!.GetValue<string>();
+
+        // Each is shown as what it would do before it is done, without the name nobody chose, and the transformation then reports it.
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(
+            $"Keep customer, amount unique in table warehouse.{id}",
+            preview["steps"]!.AsArray()[^1]!["description"]!.GetValue<string>());
+        Assert.DoesNotContain(
+            preview["steps"]!.AsArray(), step => step!["description"]!.GetValue<string>().Contains("uq_", StringComparison.Ordinal));
+        Assert.Equal(
+            [("Unique", "customer, amount", "customer, amount are unique together"), ("Check", "amount", "amount is at least 0")],
+            constraints.Select(constraint => (
+                constraint!["kind"]!.GetValue<string>(),
+                string.Join(", ", constraint["columns"]!.AsArray().Select(column => column!.GetValue<string>())),
+                constraint["description"]!.GetValue<string>())));
+        Assert.Null(constraints[0]!["condition"]);
+        Assert.Equal(
+            ("Compare", "GreaterThanOrEqual", "0"),
+            (
+                constraints[1]!["condition"]!["kind"]!.GetValue<string>(),
+                constraints[1]!["condition"]!["comparison"]!.GetValue<string>(),
+                constraints[1]!["condition"]!["values"]![0]!.GetValue<string>()));
+        Assert.Equal(1, added["revision"]!.GetValue<int>());
+        Assert.Empty(added["problems"]!.AsArray());
+
+        // What cannot be a constraint is refused, and one that is not there is not found.
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"{path}/constraints", new { kind = "Unique", columns = new[] { "nothing" } }),
+            HttpStatusCode.BadRequest,
+            $"The table of transformation '{id}' has no column named 'nothing' to keep unique.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"{path}/constraints", unique),
+            HttpStatusCode.Conflict,
+            "already has the constraint that customer, amount are unique together.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"{path}/constraints", new { kind = "Unique", columns = new[] { "order_id" } }),
+            HttpStatusCode.Conflict,
+            "order_id is unique already: it is its merge key.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"{path}/constraints", new { kind = "Check" }),
+            HttpStatusCode.BadRequest,
+            "A check needs its condition");
+        await AssertProblemAsync(
+            await Client.DeleteAsync($"{path}/constraints/uq_nothing"), HttpStatusCode.NotFound, "has no constraint named 'uq_nothing'");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"/api/transformations/{Unique("missing")}/constraints", unique), HttpStatusCode.NotFound);
+
+        var dropPreview = await ReadAsync(await Client.DeleteAsync($"{path}/constraints/{name}?preview=true"), HttpStatusCode.OK);
+        var dropped = await ReadAsync(
+            await Client.DeleteAsync($"{path}/constraints/{name}?comment=Customers%20order%20the%20same%20twice"), HttpStatusCode.OK);
+        var changes = (await ReadAsync(await Client.GetAsync($"{path}/changes"), HttpStatusCode.OK)).AsArray();
+
+        Assert.True(dropPreview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(
+            $"Drop a unique constraint from table warehouse.{id} if it exists",
+            dropPreview["steps"]!.AsArray()[^1]!["description"]!.GetValue<string>());
+        Assert.Equal(["amount is at least 0"], dropped["constraints"]!.AsArray().Select(each => each!["description"]!.GetValue<string>()));
+
+        // The history has an entry for each, which says what the constraint asked, who did it, and why.
+        Assert.Equal(
+            ["ConstraintDropped", "ConstraintAdded", "ConstraintAdded", "Registered"],
+            changes.Select(change => change!["kind"]!.GetValue<string>()));
+        Assert.Equal(
+            ["customer, amount are unique together", "amount is at least 0", "customer, amount are unique together"],
+            changes.Take(3).Select(change => change!["constraint"]!["description"]!.GetValue<string>()));
+        Assert.Equal("Customers order the same twice", changes[0]!["comment"]!.GetValue<string>());
+        Assert.Equal("One sale of an amount per customer", changes[2]!["comment"]!.GetValue<string>());
+        Assert.Null(changes[3]!["constraint"]);
+        Assert.All(changes, change => Assert.Equal(1, change!["revision"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task AConstraintThatRowsBreakIsRefusedAndARefreshThatWouldBreakOneFailsInPlainWords()
+    {
+        var (id, dataset) = await RegisterSalesAsync();
+        var path = $"/api/transformations/{id}";
+        var refresh = new { transformationIds = new[] { id } };
+        var first = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", refresh), HttpStatusCode.Accepted);
+        await ReadOnceEndedAsync(Client, first["id"]!.GetValue<string>());
+
+        // Two of the orders are of acme, so customer cannot be kept unique. That is said before it is tried, too.
+        var customer = new { kind = "Unique", columns = new[] { "customer" } };
+        var preview = await ReadAsync(await Client.PostAsJsonAsync($"{path}/constraints?preview=true", customer), HttpStatusCode.OK);
+        var refused = await ReadAsync(await Client.PostAsJsonAsync($"{path}/constraints", customer), HttpStatusCode.Conflict);
+        const string duplicates = "because some of its rows have the same customer as another row.";
+
+        Assert.False(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Contains(duplicates, preview.ToJsonString());
+        Assert.EndsWith(duplicates, refused["detail"]!.GetValue<string>());
+        Assert.DoesNotContain("uq_", refused.ToJsonString());
+
+        // A check they all meet is added. The input is then changed to return a row that does not.
+        var atMost = new
+        {
+            kind = "Check",
+            condition = new { kind = "Compare", column = "amount", comparison = "LessThanOrEqual", values = new[] { "20" } },
+        };
+        await ReadAsync(await Client.PostAsJsonAsync($"{path}/constraints", atMost), HttpStatusCode.OK);
+        var before = await ReadAsync(await Client.GetAsync($"{path}/rows?sort=order_id"), HttpStatusCode.OK);
+        var doubled = new
+        {
+            id,
+            sql = $"SELECT order_id, customer, CAST(amount * 2 AS decimal(12, 2)) AS amount FROM {dataset}",
+            columns = new object[]
+            {
+                new { name = "order_id", dataKind = "Int64" },
+                new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
+                new { name = "amount", dataKind = "Decimal", precision = 12, scale = 2 },
+            },
+            mergeKeyColumns = new[] { "order_id" },
+        };
+        await ReadAsync(await Client.PutAsJsonAsync(path, doubled), HttpStatusCode.OK);
+        var second = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", refresh), HttpStatusCode.Accepted);
+        var ended = await ReadOnceEndedAsync(Client, second["id"]!.GetValue<string>());
+        var rows = await ReadAsync(await Client.GetAsync($"{path}/rows?sort=order_id"), HttpStatusCode.OK);
+
+        Assert.Equal("Failed", ended["status"]!.GetValue<string>());
+        Assert.Equal(
+            "Its input was refused. It returns a row that does not meet the check that amount is at most 20.",
+            ended["executions"]![0]!["reason"]!.GetValue<string>());
+        Assert.Equal(3, Column(rows, "amount").Length);
+        Assert.Equal(Column(before, "amount"), Column(rows, "amount"));
+    }
+
+    [Fact]
     public async Task TheChainsATransformationIsPartOfAreReadAsAGraph()
     {
         // The dataset is read by sales, sales by middle, and middle by top. Aside reads sales too.

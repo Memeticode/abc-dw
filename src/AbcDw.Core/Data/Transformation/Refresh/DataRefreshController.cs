@@ -708,7 +708,37 @@ public sealed class DataRefreshController(ISqlDbController sql)
         {
             // Whatever stopped it is why it failed. Nothing is passed on, so that the run is
             // always brought to an end.
-            return (DataRefreshStatus.Failed, failure.Message, rowsBefore);
+            return (DataRefreshStatus.Failed, await DescribeFailureAsync(transformationId, failure.Message, context), rowsBefore);
+        }
+    }
+
+    /// <summary>
+    /// Why a load failed, in words. When the database refused the rows because of a constraint
+    /// the table was given, it names the constraint, which nobody chose and nobody has seen: what
+    /// is said then is what the constraint asks. Anything else is said as the database said it.
+    /// </summary>
+    private async Task<string> DescribeFailureAsync(string transformationId, string message, SqlContext? context)
+    {
+        try
+        {
+            var transformation = await Transformations.GetAsync(transformationId, context, CancellationToken.None);
+            var broken = (await Transformations.GetConstraintsAsync(transformationId, context, CancellationToken.None))
+                .FirstOrDefault(constraint => message.Contains(constraint.Name, StringComparison.OrdinalIgnoreCase));
+            if (transformation is null || broken is null)
+            {
+                return message;
+            }
+
+            var words = broken.Describe(transformation.TableColumns);
+            return broken.Kind is DataTransformationConstraintKind.Unique
+                ? $"Its input was refused. It returns rows that hold the same " +
+                  $"{string.Join(", ", broken.Columns.Select(column => column.Name))}, and its table has the constraint that {words}."
+                : $"Its input was refused. It returns a row that does not meet the check that {words}.";
+        }
+        catch (Exception)
+        {
+            // What the database said is still why it failed.
+            return message;
         }
     }
 

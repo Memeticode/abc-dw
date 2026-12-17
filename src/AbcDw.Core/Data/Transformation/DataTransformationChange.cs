@@ -2,7 +2,7 @@ namespace AbcDw;
 
 /// <summary>
 /// One entry in the record of what was done to a transformation: that it was registered or
-/// changed, or that its table was given an index or lost one, by whom, when, and why, with
+/// changed, or that its table was given an index or a constraint or lost one, by whom, when, and why, with
 /// what it was called and which revision of its definition it was at from then on.
 /// </summary>
 /// <param name="TransformationId">The transformation's ID.</param>
@@ -51,6 +51,13 @@ public sealed record DataTransformationChange(
     /// another kind.
     /// </summary>
     public DataTransformationIndex? Index { get; init; }
+
+    /// <summary>
+    /// The constraint an entry of the kind <see cref="DataTransformationChangeKind.ConstraintAdded"/>
+    /// or <see cref="DataTransformationChangeKind.ConstraintDropped"/> is about. Null for an
+    /// entry of another kind.
+    /// </summary>
+    public DataTransformationConstraint? Constraint { get; init; }
 
     /// <summary>The entry that says a transformation was registered or changed, and is from then on as given.</summary>
     /// <param name="transformation">The transformation as it is from then on, with the revision it is then at.</param>
@@ -134,4 +141,10 @@ public enum DataTransformationChangeKind
 
     /// <summary>An index was taken away from its table. The transformation is otherwise as it was.</summary>
     IndexDropped,
+
+    /// <summary>Its table was given a constraint. The transformation is otherwise as it was.</summary>
+    ConstraintAdded,
+
+    /// <summary>A constraint was taken away from its table. The transformation is otherwise as it was.</summary>
+    ConstraintDropped,
 }

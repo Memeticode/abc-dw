@@ -27,6 +27,7 @@ import { RefreshControls } from './RefreshControls'
 import { StatusBadge } from './StatusBadge'
 import { when } from './runText'
 import { TransformationDependencies } from './TransformationDependencies'
+import { TransformationConstraints } from './TransformationConstraints'
 import { TransformationHistory } from './TransformationHistory'
 import { TransformationIndexes } from './TransformationIndexes'
 import { TransformationValidations } from './TransformationValidations'
@@ -235,6 +236,8 @@ function Loaded({ transformation }: { transformation: Transformation }) {
           </div>
 
           <TransformationIndexes transformation={transformation} />
+
+          <TransformationConstraints transformation={transformation} />
 
           <div>
             <h3>Reads</h3>

@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace AbcDw;
 
 /// <summary>
@@ -29,6 +31,8 @@ internal static class DataTransformationRegistry
     public static readonly SqlObjectName IdentityColumns = new(Schema, "transformation_identity_column");
     public static readonly SqlObjectName Indexes = new(Schema, "transformation_index");
     public static readonly SqlObjectName IndexColumns = new(Schema, "transformation_index_column");
+    public static readonly SqlObjectName Constraints = new(Schema, "transformation_constraint");
+    public static readonly SqlObjectName ConstraintColumns = new(Schema, "transformation_constraint_column");
 
     private static readonly SqlColumnName Id = new("id");
     private static readonly SqlColumnName Name = new("name");
@@ -59,6 +63,12 @@ internal static class DataTransformationRegistry
     private static readonly SqlColumnName ColumnName = new("column_name");
     private static readonly SqlColumnName IsDescending = new("is_descending");
     private static readonly SqlColumnName IsIncluded = new("is_included");
+    private static readonly SqlColumnName ConstraintName = new("constraint_name");
+    private static readonly SqlColumnName CheckKind = new("check_kind");
+    private static readonly SqlColumnName Comparison = new("comparison");
+    private static readonly SqlColumnName CheckValues = new("check_values");
+    private static readonly SqlColumnName Length = new("length");
+    private static readonly SqlColumnName OtherColumn = new("other_column");
 
     /// <summary>The columns of an entry in the record of a transformation's changes, in order.</summary>
     private static readonly SqlColumnName[] ChangeColumns =
@@ -241,6 +251,56 @@ internal static class DataTransformationRegistry
                     Name = "fk_transformation_index_column_index",
                     Columns = [TransformationId, IndexName],
                     ReferencedTable = Indexes,
+                    ReferencedColumns = [TransformationId, Name],
+                },
+            ],
+        },
+
+        // The constraints a transformation's table was given, each under the name AbcDw made up
+        // for it, with the entry of the transformation's changes that added it and, once it was
+        // dropped, the one that dropped it. A check has what it asks here, in the form it was
+        // asked in, so that it can be told in words. A dropped constraint stays, so that the
+        // entries about it can still say what it was.
+        new SqlTable
+        {
+            Name = Constraints,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                Text(Name, SqlIdentifier.MaxLength),
+                Text(Kind, 40),
+                new SqlColumn { Name = AddedSequence, DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = DroppedSequence, DataKind = SqlDataKind.Int32 },
+                Text(CheckKind, 40, isNullable: true),
+                Text(ColumnName, SqlIdentifier.MaxLength, isNullable: true),
+                Text(Comparison, 40, isNullable: true),
+                new SqlColumn { Name = CheckValues, DataKind = SqlDataKind.JSON },
+                new SqlColumn { Name = Length, DataKind = SqlDataKind.Int32 },
+                Text(OtherColumn, SqlIdentifier.MaxLength, isNullable: true),
+            ],
+            KeyColumns = [TransformationId, Name],
+            ForeignKeys = [ToTransformation("fk_transformation_constraint_transformation")],
+        },
+
+        // The columns that each unique constraint keeps unique together, in the order they were given.
+        new SqlTable
+        {
+            Name = ConstraintColumns,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                Text(ConstraintName, SqlIdentifier.MaxLength),
+                new SqlColumn { Name = Position, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(ColumnName, SqlIdentifier.MaxLength),
+            ],
+            KeyColumns = [TransformationId, ConstraintName, Position],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_transformation_constraint_column_constraint",
+                    Columns = [TransformationId, ConstraintName],
+                    ReferencedTable = Constraints,
                     ReferencedColumns = [TransformationId, Name],
                 },
             ],
@@ -484,11 +544,105 @@ internal static class DataTransformationRegistry
     }
 
     /// <summary>
+    /// The commands that record a constraint a transformation's table is given: the constraint,
+    /// with the entry of the transformation's changes that adds it and what a check asks, and
+    /// the columns of a unique one.
+    /// </summary>
+    public static IEnumerable<ISqlCommand> InsertConstraint(string id, DataTransformationConstraint constraint, int addedSequence)
+    {
+        var condition = constraint.Condition;
+        yield return new InsertRowsCommand(
+            Constraints,
+            [
+                TransformationId, Name, Kind, AddedSequence, DroppedSequence, CheckKind, ColumnName, Comparison,
+                CheckValues, Length, OtherColumn,
+            ],
+            [[
+                id,
+                constraint.Name,
+                constraint.Kind.ToString(),
+                addedSequence,
+                null,
+                condition?.Kind.ToString(),
+                condition?.Column.Name,
+                condition?.Comparison?.ToString(),
+                condition is null ? null : JsonSerializer.Serialize(condition.Values),
+                condition?.Length,
+                condition?.OtherColumn?.Name,
+            ]]);
+        if (constraint.Kind is DataTransformationConstraintKind.Unique)
+        {
+            yield return new InsertRowsCommand(
+                ConstraintColumns,
+                [TransformationId, ConstraintName, Position, ColumnName],
+                constraint.Columns
+                    .Select((column, position) => (IReadOnlyList<object?>)[id, constraint.Name, position, column.Name])
+                    .ToArray());
+        }
+    }
+
+    /// <summary>
+    /// The command that records that a constraint was dropped, by the entry of the
+    /// transformation's changes that drops it. It fails when the constraint is not recorded as
+    /// one the table has, which it is not once another change has dropped it.
+    /// </summary>
+    public static UpdateRowsCommand DropConstraint(string id, string name, int droppedSequence) => new(
+        Constraints, [new SqlColumnValue(DroppedSequence, droppedSequence)])
+    {
+        Filters = [Is(TransformationId, id), Is(Name, name), new SqlFilter(DroppedSequence, SqlFilterOperator.IsNull)],
+        ExpectedRowCount = 1,
+    };
+
+    /// <summary>A constraint a transformation's table has or had, with the entries that added and dropped it.</summary>
+    /// <param name="Constraint">The constraint.</param>
+    /// <param name="AddedSequence">The entry of the transformation's changes that added it.</param>
+    /// <param name="DroppedSequence">The entry that dropped it, or null for a constraint the table has.</param>
+    public sealed record RecordedConstraint(DataTransformationConstraint Constraint, int AddedSequence, int? DroppedSequence);
+
+    /// <summary>
+    /// The constraints that rows of the constraint table record, each with the rows of the
+    /// constraint column table that belong to it, in the order they were added.
+    /// </summary>
+    public static IReadOnlyList<RecordedConstraint> ToConstraints(
+        IEnumerable<RegistryRow> constraints, IEnumerable<RegistryRow> columns)
+    {
+        var columnsOf = columns.ToLookup(column => column.Text(ConstraintName));
+        return constraints
+            .Select(row =>
+            {
+                var kind = Enum.Parse<DataTransformationConstraintKind>(row.Text(Kind));
+                var condition = kind is DataTransformationConstraintKind.Check
+                    ? new SqlCheckCondition
+                    {
+                        Kind = Enum.Parse<SqlCheckKind>(row.Text(CheckKind)),
+                        Column = new SqlColumnName(row.Text(ColumnName)),
+                        Comparison = row[Comparison] is string comparison ? Enum.Parse<SqlComparison>(comparison) : null,
+                        Values = row[CheckValues] is string values ? JsonSerializer.Deserialize<string[]>(values) ?? [] : [],
+                        Length = (int?)row[Length],
+                        OtherColumn = row[OtherColumn] is string other ? new SqlColumnName(other) : null,
+                    }
+                    : null;
+                IReadOnlyList<SqlColumnName> unique = columnsOf[row.Text(Name)]
+                    .OrderBy(column => (int)column[Position]!)
+                    .Select(column => new SqlColumnName(column.Text(ColumnName)))
+                    .ToArray();
+                return new RecordedConstraint(
+                    new DataTransformationConstraint(row.Text(Name), kind, condition?.Columns ?? unique, condition),
+                    (int)row[AddedSequence]!,
+                    (int?)row[DroppedSequence]);
+            })
+            .OrderBy(constraint => constraint.AddedSequence)
+            .ToArray();
+    }
+
+    /// <summary>
     /// The commands that remove the record of a transformation: what its input reads, its
-    /// columns, the SQL of its revisions, its indexes, and its changes first.
+    /// columns, the SQL of its revisions, its indexes, its constraints, and its changes first.
     /// </summary>
     public static IEnumerable<ISqlCommand> Delete(string id)
     {
+        yield return new DeleteRowsCommand(ConstraintColumns) { Filters = OfTransformation(id) };
+        yield return new DeleteRowsCommand(Constraints) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(IndexColumns) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Indexes) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Changes) { Filters = OfTransformation(id) };

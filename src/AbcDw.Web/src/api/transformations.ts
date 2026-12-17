@@ -2,7 +2,7 @@ import { api } from './client'
 import type { DataKind } from './dataKinds'
 import type { RelationName, RowsPageRequest } from './dataSources'
 import type { Preview } from './preview'
-import { rowsQuery, type IndexColumn, type RowSet } from './references'
+import { rowsQuery, type CheckCondition, type IndexColumn, type RowSet } from './references'
 import type { ValidationStatus, ValidationSummary } from './validations'
 
 // The transformation and refresh endpoints of the API, with the shapes they take and return.
@@ -59,10 +59,18 @@ export interface TransformationRevision {
 /**
  * What an entry in the record of a transformation's changes says was done. Existing says
  * that nothing was: the transformation was there before changes were kept, and the entry is
- * what it was then. IndexAdded and IndexDropped are about an index of its table, and leave
- * the transformation as it was.
+ * what it was then. IndexAdded and IndexDropped are about an index of its table, and
+ * ConstraintAdded and ConstraintDropped about a constraint of it. They leave the
+ * transformation as it was.
  */
-export type TransformationChangeKind = 'Existing' | 'Registered' | 'Changed' | 'IndexAdded' | 'IndexDropped'
+export type TransformationChangeKind =
+  | 'Existing'
+  | 'Registered'
+  | 'Changed'
+  | 'IndexAdded'
+  | 'IndexDropped'
+  | 'ConstraintAdded'
+  | 'ConstraintDropped'
 
 /**
  * One entry in the record of what was done to a transformation, with what it was called and
@@ -84,7 +92,36 @@ export interface TransformationChange {
   comment: string | null
   /** The index an entry of the kind IndexAdded or IndexDropped is about, also once it is gone. Null for another kind. */
   index: TransformationIndex | null
+  /** The constraint an entry of the kind ConstraintAdded or ConstraintDropped is about, also once it is gone. Null for another kind. */
+  constraint: TransformationConstraint | null
 }
+
+/** What kind of rule a constraint of a transformation's table is: columns that are unique together, or a check every row meets. */
+export type TransformationConstraintKind = 'Unique' | 'Check'
+
+/**
+ * A constraint of a transformation's table, beyond its key and its merge key: a rule its rows
+ * keep. A refresh whose rows would break it fails, and the table stays as it was.
+ */
+export interface TransformationConstraint {
+  /**
+   * The name the constraint has in the database, which AbcDw made up. It says nothing of the
+   * constraint and is shown nowhere: it is what the constraint is dropped by.
+   */
+  name: string
+  kind: TransformationConstraintKind
+  /** The columns that are unique together, or the ones a check reads. */
+  columns: string[]
+  /** What it asks, in words, such as `customer is unique` or `amount is at least 0`. */
+  description: string
+  /** What a check asks of every row. Null for a unique constraint. */
+  condition: CheckCondition | null
+}
+
+/** A constraint to give the table of a transformation, which AbcDw names. */
+export type NewTransformationConstraint =
+  | { kind: 'Unique'; columns: string[] }
+  | { kind: 'Check'; condition: CheckCondition }
 
 /** An index of a transformation's table, beyond the ones that keep its key and its merge key. */
 export interface TransformationIndex {
@@ -208,6 +245,8 @@ export interface Transformation extends TransformationSummary {
   identityColumn: string | null
   /** The indexes its table was given, in the order they were added. */
   indexes: TransformationIndex[]
+  /** The constraints its table was given, in the order they were added. */
+  constraints: TransformationConstraint[]
   /** The table its rows are published in. */
   table: RelationName
   reads: TransformationRead[]
@@ -300,6 +339,28 @@ export const previewDropTransformationIndex = (id: string, index: Transformation
 /** Takes an index away from the table of the transformation, and answers with the transformation as it is afterwards. */
 export const dropTransformationIndex = (id: string, index: TransformationIndex, reason = '') =>
   api.delete<Transformation>(`${indexPath(id, index)}${reason.trim() === '' ? '' : `?comment=${encodeURIComponent(reason)}`}`)
+
+const constraintPath = (id: string, constraint: TransformationConstraint) =>
+  `${path(id)}/constraints/${encodeURIComponent(constraint.name)}`
+
+export const previewAddTransformationConstraint = (id: string, constraint: NewTransformationConstraint) =>
+  api.post<Preview>(`${path(id)}/constraints?preview=true`, constraint)
+
+/**
+ * Gives the table of the transformation a constraint, and answers with the transformation as
+ * it is afterwards. Refused when rows of the table break it.
+ */
+export const addTransformationConstraint = (id: string, constraint: NewTransformationConstraint, reason = '') =>
+  api.post<Transformation>(`${path(id)}/constraints`, { ...constraint, comment: why(reason) })
+
+export const previewDropTransformationConstraint = (id: string, constraint: TransformationConstraint) =>
+  api.delete<Preview>(`${constraintPath(id, constraint)}?preview=true`)
+
+/** Takes a constraint away from the table of the transformation, and answers with the transformation as it is afterwards. */
+export const dropTransformationConstraint = (id: string, constraint: TransformationConstraint, reason = '') =>
+  api.delete<Transformation>(
+    `${constraintPath(id, constraint)}${reason.trim() === '' ? '' : `?comment=${encodeURIComponent(reason)}`}`,
+  )
 
 export const removeTransformation = (id: string) => api.delete<void>(path(id))
 export const previewRemoveTransformation = (id: string) => api.delete<Preview>(`${path(id)}?preview=true`)

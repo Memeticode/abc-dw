@@ -105,6 +105,63 @@ public abstract partial class SqlDbController
         }
     }
 
+    /// <summary>
+    /// The statement that adds a unique constraint to a table, in which null counts as a value
+    /// and which is judged when a statement ends.
+    /// </summary>
+    protected abstract string AddUniqueConstraintSql(SqlObjectName table, string name, IReadOnlyList<SqlColumnName> columns);
+
+    private async Task CreateUniqueConstraintAsync(CreateUniqueConstraintCommand command, CancellationToken cancellationToken)
+    {
+        var label = Label(command.Table);
+        var columns = string.Join(", ", command.Columns.Select(column => column.Name));
+        var table = await GetTableAsync(command.Table, cancellationToken)
+            ?? throw new InvalidOperationException($"Cannot keep {columns} unique in table {label} because it does not exist.");
+
+        // The columns are held to what the key of an index is held to, which the constraint is kept by.
+        var asIndex = new SqlIndex
+        {
+            Name = command.Name,
+            KeyColumns = command.Columns.Select(column => new SqlSort(column)).ToArray(),
+            IsUnique = true,
+        };
+        var indexed = new SqlTable { Name = table.Name, Columns = table.Columns, Indexes = [asIndex] };
+        SqlIndexRules.Check(indexed);
+        SqlColumnRules.CheckIndexedSizes(indexed);
+
+        // Quoting the name checks that it is safe to write into the statement.
+        var statement = AddUniqueConstraintSql(command.Table, command.Name, command.Columns);
+        if (command.Name == command.Table.Name
+            || await ConstraintNameIsTakenAsync(command.Table.Schema, command.Name, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"Cannot keep {columns} unique in table {label} because schema '{command.Table.Schema}' already has a " +
+                "constraint, table, view, procedure, or function of the name the constraint was given.");
+        }
+
+        // A column that an engine needs to be of a bounded size is made so first, as for an index.
+        var statements = await IndexableColumnStatementsAsync(
+            command.Table,
+            command.Columns.Select(column => new SqlIndexableColumn(column, SqlColumnRules.MaxIndexedLength)).ToArray(),
+            cancellationToken);
+        statements.Add(statement);
+        try
+        {
+            await RunInTransactionAsync(statements, cancellationToken);
+        }
+        catch (Exception duplicate) when (IsDuplicateInNewIndex(duplicate))
+        {
+            // Said in the same words on every engine, and by the columns, as a refused row is.
+            throw new InvalidOperationException(
+                $"Cannot keep {columns} unique in table {label} because some of its rows have the same {columns} as " +
+                "another row.",
+                duplicate);
+        }
+    }
+
+    private Task DropUniqueConstraintAsync(DropUniqueConstraintCommand command, CancellationToken cancellationToken) =>
+        RunAsync($"ALTER TABLE {Quote(command.Table)} DROP CONSTRAINT IF EXISTS {Quote(command.Name)}", cancellationToken);
+
     private async Task DropIndexAsync(DropIndexCommand command, CancellationToken cancellationToken)
     {
         var statement = DropIndexSql(command.Table, command.Index);

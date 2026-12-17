@@ -24,6 +24,10 @@ public static class SqlCommandDescriptions
             $"Create {(c.Index.IsUnique ? "a unique" : "an")} index on table {Name(c.Table)}, ordered by " +
             OrderedBy(c.Index),
         DropIndexCommand c => $"Drop an index from table {Name(c.Table)} if it exists",
+        // A unique constraint is told by what it keeps unique, for the same reason.
+        CreateUniqueConstraintCommand c =>
+            $"Keep {string.Join(", ", c.Columns.Select(column => column.Name))} unique in table {Name(c.Table)}",
+        DropUniqueConstraintCommand c => $"Drop a unique constraint from table {Name(c.Table)} if it exists",
         // A foreign key is told by what refers to what, for the same reason.
         CreateForeignKeyCommand c =>
             $"Create a foreign key from {Between(c.Table, c.ForeignKey)}" +

@@ -17,6 +17,8 @@ namespace AbcDw.Server;
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /transformations/{id}/indexes</term><description>Gives its table an index, ordered by the columns given. AbcDw names it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>DELETE /transformations/{id}/indexes/{index}</term><description>Takes an index away, by the name the transformation reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
+/// <item><term>POST /transformations/{id}/constraints</term><description>Gives its table a constraint: <c>kind</c> <c>Unique</c> with the <c>columns</c> that are to be unique together, or <c>Check</c> with the <c>condition</c> every row is to meet. AbcDw names it. Refused when rows of the table break it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
+/// <item><term>DELETE /transformations/{id}/constraints/{constraint}</term><description>Takes a constraint away, by the name the transformation reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
 /// <item><term>GET /transformations/{id}/graph</term><description>Reads the chains a transformation is part of: everything it is built on, every transformation built on it, and which reads which.</description></item>
 /// <item><term>GET /transformations/{id}/revisions</term><description>Lists its revisions, the newest first: the SQL of each, who made it, when and why, and its columns where they were kept.</description></item>
 /// <item><term>GET /transformations/{id}/changes</term><description>Lists what was done to it, the latest first: that it was registered and each change, also one to the name or the description alone, each with who, when, and why, what it was called from then on, and the revision it was at.</description></item>
@@ -59,6 +61,8 @@ internal static class TransformationEndpoints
         transformations.MapGet("/{id}/rows", GetRowsAsync);
         transformations.MapPost("/{id}/indexes", AddIndexAsync);
         transformations.MapDelete("/{id}/indexes/{index}", DropIndexAsync);
+        transformations.MapPost("/{id}/constraints", AddConstraintAsync);
+        transformations.MapDelete("/{id}/constraints/{constraint}", DropConstraintAsync);
         transformations.MapGet("/{id}/executions", ListExecutionsAsync);
 
         // Not under /transformations, where the word after it is the ID of one.
@@ -187,9 +191,12 @@ internal static class TransformationEndpoints
     private static async Task<IResult> ListChangesAsync(
         string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
-        var changes = await new DataTransformationController(sql).GetChangesAsync(id, ApiUser.Context(http), cancellationToken);
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http);
+        var changes = await transformations.GetChangesAsync(id, context, cancellationToken);
+        var columns = (await transformations.GetAsync(id, context, cancellationToken))?.TableColumns ?? [];
         return changes.Count > 0
-            ? Results.Ok(changes.Select(TransformationChangeDto.From).ToArray())
+            ? Results.Ok(changes.Select(change => TransformationChangeDto.From(change, columns)).ToArray())
             : NoSuchTransformation(id);
     }
 
@@ -280,6 +287,76 @@ internal static class TransformationEndpoints
         return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
     }
 
+    // Constraints
+
+    private static async Task<IResult> AddConstraintAsync(
+        string id,
+        AddTransformationConstraintRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchTransformation(id);
+        }
+
+        BatchCommand plan;
+        if (request.Kind is DataTransformationConstraintKind.Unique)
+        {
+            var columns = (request.Columns ?? []).Select(column => new SqlColumnName(column)).ToArray();
+            plan = await transformations.PlanAddUniqueConstraintAsync(id, columns, context, cancellationToken);
+        }
+        else
+        {
+            var condition = (request.Condition ?? throw new ArgumentException("A check needs its condition: what every row is to meet."))
+                .ToCondition();
+            plan = await transformations.PlanAddCheckAsync(id, condition, context, cancellationToken);
+        }
+
+        if (preview == true)
+        {
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await sql.ExecuteAsync(plan, context, cancellationToken);
+        return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
+    }
+
+    private static async Task<IResult> DropConstraintAsync(
+        string id,
+        string constraint,
+        bool? preview,
+        string? comment,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http, comment);
+        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchTransformation(id);
+        }
+
+        if ((await transformations.GetConstraintsAsync(id, context, cancellationToken)).All(existing => existing.Name != constraint))
+        {
+            return ApiErrors.NotFound($"The table of transformation '{id}' has no constraint named '{constraint}'.");
+        }
+
+        if (preview == true)
+        {
+            var plan = await transformations.PlanDropConstraintAsync(id, constraint, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await transformations.DropConstraintAsync(id, constraint, context, cancellationToken);
+        return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
+    }
+
     private static async Task<IResult> RemoveAsync(
         string id, bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
@@ -336,6 +413,9 @@ internal static class TransformationEndpoints
             transformation.MergeKeyColumns.Select(column => column.Name).ToArray(),
             transformation.IdentityColumn?.Name,
             (await transformations.GetIndexesAsync(id, context, cancellationToken)).Select(TransformationIndexDto.From).ToArray(),
+            (await transformations.GetConstraintsAsync(id, context, cancellationToken))
+                .Select(constraint => TransformationConstraintDto.From(constraint, transformation.TableColumns))
+                .ToArray(),
             transformation.Revision,
             RelationNameDto.From(DataTransformationInternalDefinition.OutputTableOf(id)),
             (await transformations.GetDependenciesAsync(id, context, cancellationToken)).Select(TransformationReadDto.From).ToArray(),

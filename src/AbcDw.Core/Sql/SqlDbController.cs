@@ -57,6 +57,8 @@ public abstract partial class SqlDbController : ISqlDbController
         DeleteRowsByKeyCommand c => DeleteRowsByKeyAsync(c, cancellationToken),
         CreateIndexCommand c => CreateIndexAsync(c, cancellationToken),
         DropIndexCommand c => DropIndexAsync(c, cancellationToken),
+        CreateUniqueConstraintCommand c => CreateUniqueConstraintAsync(c, cancellationToken),
+        DropUniqueConstraintCommand c => DropUniqueConstraintAsync(c, cancellationToken),
         CreateForeignKeyCommand c => CreateForeignKeyAsync(c, cancellationToken),
         DropForeignKeyCommand c => DropForeignKeyAsync(c, cancellationToken),
         CreateCheckCommand c => CreateCheckAsync(c, cancellationToken),

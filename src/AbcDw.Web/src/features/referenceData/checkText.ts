@@ -86,7 +86,7 @@ export const examples: Partial<Record<DataKind, string>> = {
  * A condition in words, such as `price is at least 0`, as the server says it: text in
  * quotes, other values as they are written.
  */
-export function describeCondition(condition: CheckCondition, columns: Column[]): string {
+export function describeCondition(condition: CheckCondition, columns: Pick<Column, 'name' | 'dataKind'>[]): string {
   const kind = columns.find((column) => column.name === condition.column)?.dataKind
   const values = condition.values ?? []
   const value = (text: string) => (kind === 'String' ? `"${text}"` : text)

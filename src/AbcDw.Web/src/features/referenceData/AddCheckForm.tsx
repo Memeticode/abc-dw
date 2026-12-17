@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
-import type { CheckCondition, Comparison, Reference } from '../../api/references'
+import type { CheckCondition, Column, Comparison } from '../../api/references'
 import {
   askWords,
   asksFor,
@@ -13,7 +13,11 @@ import {
 } from './checkText'
 
 interface AddCheckFormProps {
-  reference: Reference
+  /**
+   * What the check is for, of which the form reads the columns: a reference, which need not
+   * exist yet, or the table of a transformation.
+   */
+  reference: { columns: (Pick<Column, 'name' | 'dataKind'> & { maxLength?: number | null })[] }
   /** What comes first in the form, such as the choice of what kind of constraint to add. */
   before?: ReactNode
   onClose: () => void
@@ -21,6 +25,11 @@ interface AddCheckFormProps {
   onReview: (condition: CheckCondition) => void
   /** What the button that hands the check on says. Left out, it is to be looked over next. */
   submitLabel?: string
+  /**
+   * How a value is required of a column, which a check does not do. Left out, it is said as
+   * it is done for a reference. Empty where the columns cannot be edited.
+   */
+  toRequireAValue?: string
 }
 
 /**
@@ -28,7 +37,14 @@ interface AddCheckFormProps {
  * it is about, what it asks of the column, and the values or the other column that takes.
  * Nothing is changed here: the check is handed on to be looked over first.
  */
-export function AddCheckForm({ reference, before, onClose, onReview, submitLabel = 'Review change' }: AddCheckFormProps) {
+export function AddCheckForm({
+  reference,
+  before,
+  onClose,
+  onReview,
+  submitLabel = 'Review change',
+  toRequireAValue = 'To require a value, edit the column so that it does not allow null.',
+}: AddCheckFormProps) {
   const formId = useId()
   const [columnName, setColumnName] = useState('')
   const [ask, setAsk] = useState<Ask | ''>('')
@@ -276,8 +292,8 @@ export function AddCheckForm({ reference, before, onClose, onReview, submitLabel
         )}
 
         <p className="field-hint">
-          A row that holds no value in a column the check reads meets it. To require a value, edit the column so that
-          it does not allow null. Text is compared character for character: capitals and spaces at the end count.
+          A row that holds no value in a column the check reads meets it. {toRequireAValue} Text is compared
+          character for character: capitals and spaces at the end count.
         </p>
       </div>
 
