@@ -13,6 +13,7 @@ import { ConnectionsCard } from './ConnectionsCard'
 import { DatabaseCard } from './DatabaseCard'
 import { EnvironmentCard } from './EnvironmentCard'
 import { SecretsCard } from './SecretsCard'
+import { SignInMethodsCard } from './SignInMethodsCard'
 import { UsersCard } from './UsersCard'
 
 /**
@@ -94,17 +95,18 @@ export function UsersSection() {
     <Section
       id="users"
       title="Users"
-      intro="Who may sign in to this deployment, and what each may do. A consumer sees what the warehouse holds, an engineer also changes it, and an administrator also changes what is under Administration. What someone changes is recorded under their name."
+      intro="Who may sign in to this deployment, what each may do, and how they sign in. A consumer sees what the warehouse holds, an engineer also changes it, and an administrator also changes what is under Administration. What someone changes is recorded under their name. A user signs in with a password, or with one of the sign-in methods: identity providers the organisation already has, which say who someone is."
     >
       <UsersCard />
+      <SignInMethodsCard />
       <section className="admin-planned" aria-labelledby="planned">
         <h3 id="planned">Not built yet</h3>
         <PlannedParts
           parts={[
             {
-              title: 'Single sign-on',
+              title: 'Active Directory',
               description:
-                'Signing in with an identity provider the organisation already has, through OpenID Connect or with a Windows account.',
+                'Signing in with the Windows account of an on-premises domain, with roles from its groups. Until then such a domain is reached through AD FS, or through a provider in front of it.',
             },
           ]}
         />

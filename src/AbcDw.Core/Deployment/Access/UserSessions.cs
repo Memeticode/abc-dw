@@ -19,6 +19,14 @@ namespace AbcDw;
 /// changes, when it has not been used for <see cref="IdleTimeout"/>, and
 /// <see cref="MaxAge"/> after it began at the latest.
 /// </para>
+/// <para>
+/// The session of someone who came in through a <see cref="SignInMethod"/> ends sooner: once
+/// it has lasted the hours the method says, so that they are sent to the provider again, which
+/// is when the deployment hears that the provider no longer vouches for them. A user signs in
+/// one way, and a change to that ends their sessions, so whoever signs in with a method now
+/// came in through it. How long a session has lasted is looked at whenever it is written down
+/// that the session was used, so it ends within a few minutes of its hours.
+/// </para>
 /// </remarks>
 /// <param name="sql">The controller that reaches the deployment's database.</param>
 /// <param name="clock">What tells the time, or null for the time it is.</param>
@@ -106,10 +114,34 @@ public sealed class UserSessions(ISqlDbController sql, TimeProvider? clock = nul
 
         if (now - session.LastSeenAt >= TouchInterval)
         {
+            if (await HasOutlastedItsMethodAsync(session, now, cancellationToken))
+            {
+                await sql.ExecuteAsync(AccessRegistry.End(hash), cancellationToken: cancellationToken);
+                return null;
+            }
+
             await sql.ExecuteAsync(AccessRegistry.Touch(hash, now), cancellationToken: cancellationToken);
         }
 
         return session;
+    }
+
+    /// <summary>
+    /// Whether a session has lasted as long as the method its user signs in with lets one
+    /// last. Never for a user who signs in with a password.
+    /// </summary>
+    private async Task<bool> HasOutlastedItsMethodAsync(UserSession session, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        // No method lets a session last less than this, so a younger one is not asked about.
+        var lasted = now - session.CreatedAt;
+        if (lasted < TimeSpan.FromHours(SignInMethod.MinSessionHours)
+            || await new ProviderSignIn(sql, _clock).FindAsync(session.UserName, cancellationToken: cancellationToken) is not { } identity)
+        {
+            return false;
+        }
+
+        var method = await new SignInMethodController(sql).FindAsync(identity.MethodId, cancellationToken: cancellationToken);
+        return method is not null && lasted >= TimeSpan.FromHours(method.SessionHours);
     }
 
     /// <summary>Ends the session of a token, when it has not ended already.</summary>

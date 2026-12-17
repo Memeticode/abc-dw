@@ -1,17 +1,36 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import { maxPasswordLength, maxUserNameLength, minPasswordLength, roleSays, userRoles, type UserRole } from '../../api/session'
-import { addUser, changeUser, getUsers, removeUser, setUserPassword, userKeys, type User } from '../../api/users'
+import {
+  getPasswordSignIn,
+  getSignInMethods,
+  passwordSignInKeys,
+  signInMethodKeys,
+  type SignInMethod,
+} from '../../api/signInMethods'
+import {
+  addUser,
+  changeUser,
+  getUsers,
+  removeUser,
+  setUserPassword,
+  setUserSignInMethod,
+  userKeys,
+  type User,
+} from '../../api/users'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
-import { KeyIcon, PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
+import { KeyIcon, PencilIcon, PlusIcon, SignInIcon, TrashIcon } from '../../components/icons'
 import { useAllowed } from '../../shell/session'
 import { formatMoment } from '../referenceData/values'
 
 /**
  * The deployment's users: who may sign in, and what each may do. An administrator adds
- * them, gives them another role or another password, keeps them from signing in, and takes
- * them away. Nobody does any of that to themselves, so there is always an administrator left.
+ * them, gives them another role or another password, says which sign-in method they sign in
+ * with, keeps them from signing in, and takes them away. Nobody does any of that to
+ * themselves, so there is always an administrator left. Some users come by themselves: a
+ * sign-in method that lets in more than those who were added makes someone a user the first
+ * time they sign in, and one that goes by the provider's groups gives them their role.
  */
 export function UsersCard() {
   const queryClient = useQueryClient()
@@ -19,10 +38,24 @@ export function UsersCard() {
   const [adding, setAdding] = useState(false)
   const [changing, setChanging] = useState<User | null>(null)
   const [givingPassword, setGivingPassword] = useState<User | null>(null)
+  const [changingWayIn, setChangingWayIn] = useState<User | null>(null)
   const [removing, setRemoving] = useState<User | null>(null)
   const users = useQuery({ queryKey: userKeys.all, queryFn: getUsers })
 
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: userKeys.all })
+  // The sign-in methods a user can sign in with. A database that keeps none yet has none to pick.
+  const methods = useQuery({ queryKey: signInMethodKeys.all, queryFn: getSignInMethods, retry: false })
+  const allMethods = methods.data?.methods ?? []
+
+  // Whether a password is taken from administrators alone, so that nobody else is offered one.
+  const passwords = useQuery({ queryKey: passwordSignInKeys.all, queryFn: getPasswordSignIn, retry: false })
+  const passwordsAreForAdministrators = passwords.data?.administratorsOnly ?? false
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: userKeys.all })
+    // How many users sign in with each method is said with the methods, and who has a password with the passwords.
+    void queryClient.invalidateQueries({ queryKey: signInMethodKeys.all })
+    void queryClient.invalidateQueries({ queryKey: passwordSignInKeys.all })
+  }
 
   if (users.isPending) {
     return <Loading label="Loading the users…" />
@@ -77,13 +110,16 @@ export function UsersCard() {
                 <td className="wrap">
                   {user.role}
                   <div className="muted">{roleSays[user.role]}</div>
+                  {user.roleIsFromProvider && <div className="muted">Given by their groups at {user.signInMethodName}.</div>}
                 </td>
                 <td className="wrap">
                   <SigningIn user={user} />
                 </td>
                 <td className="wrap">
                   {formatMoment(user.createdAt)}
-                  <div className="muted">by {user.createdBy ?? 'someone unknown'}</div>
+                  <div className="muted">
+                    {cameByThemselves(user) ? 'when they first signed in' : `by ${user.createdBy ?? 'someone unknown'}`}
+                  </div>
                 </td>
                 {allowed.administer && (
                   <td className="actions">
@@ -108,6 +144,17 @@ export function UsersCard() {
                         >
                           <KeyIcon />
                         </button>
+                        {allMethods.length > 0 && (
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={`Change how user ${user.name} signs in`}
+                            title="Sign in with a sign-in method"
+                            onClick={() => setChangingWayIn(user)}
+                          >
+                            <SignInIcon />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="icon-button danger"
@@ -132,6 +179,8 @@ export function UsersCard() {
       {adding && (
         <NewUserDialog
           taken={users.data.map((user) => user.name)}
+          methods={allMethods}
+          passwordsAreForAdministrators={passwordsAreForAdministrators}
           onClose={() => setAdding(false)}
           onDone={() => {
             setAdding(false)
@@ -154,6 +203,7 @@ export function UsersCard() {
       {givingPassword && (
         <GivePasswordDialog
           user={givingPassword}
+          passwordsAreForAdministrators={passwordsAreForAdministrators}
           onClose={() => setGivingPassword(null)}
           onDone={() => {
             setGivingPassword(null)
@@ -162,9 +212,22 @@ export function UsersCard() {
         />
       )}
 
+      {changingWayIn && (
+        <SignInMethodDialog
+          user={changingWayIn}
+          methods={allMethods}
+          onClose={() => setChangingWayIn(null)}
+          onDone={() => {
+            setChangingWayIn(null)
+            refresh()
+          }}
+        />
+      )}
+
       {removing && (
         <RemoveUserDialog
           user={removing}
+          method={allMethods.find((method) => method.id === removing.signInMethod)}
           onClose={() => setRemoving(null)}
           onDone={() => {
             setRemoving(null)
@@ -176,14 +239,38 @@ export function UsersCard() {
   )
 }
 
+/** Whether a user was made when they first signed in with a sign-in method, which is then who added them. */
+const cameByThemselves = (user: User) => user.createdBy?.startsWith('sign-in method ') ?? false
+
 /** Whether a user may sign in, and what stands in the way when something does. */
 function SigningIn({ user }: { user: User }) {
   if (!user.isEnabled) {
     return <span className="badge danger">May not sign in</span>
   }
 
+  if (user.signInMethod !== null) {
+    return (
+      <>
+        <span className={user.linkedAt === null ? 'badge' : 'badge ok'}>With {user.signInMethodName}</span>
+        <div className="muted">
+          as <span className="mono">{user.nameAtProvider}</span>
+          {user.linkedAt === null ? ', and has not signed in yet' : `, first on ${formatMoment(user.linkedAt)}`}
+        </div>
+      </>
+    )
+  }
+
   if (!user.hasPassword) {
     return <span className="badge warn">Has no password</span>
+  }
+
+  if (user.passwordIsNotTaken) {
+    return (
+      <>
+        <span className="badge warn">Password not taken</span>
+        <div className="muted">passwords are for administrators here, so they sign in once they have a sign-in method</div>
+      </>
+    )
   }
 
   if (user.lockedUntil !== null) {
@@ -263,14 +350,82 @@ function RoleField({ id, value, onChange }: { id: string; value: UserRole; onCha
   )
 }
 
-function NewUserDialog({ taken, onClose, onDone }: { taken: string[]; onClose: () => void; onDone: () => void }) {
+/** The field for what the provider of a sign-in method calls a user, which is their name here unless it is said. */
+function NameAtProviderField({
+  id,
+  method,
+  userName,
+  value,
+  onChange,
+}: {
+  id: string
+  method: SignInMethod
+  userName: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>
+        <span>Name at {method.name}</span>
+        <span className="field-kind">Optional</span>
+      </label>
+      <input
+        id={id}
+        type="text"
+        className="mono"
+        value={value}
+        placeholder={userName}
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        aria-describedby={`${id}-hint`}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p className="field-hint" id={`${id}-hint`}>
+        What {method.name} calls them, by which they are told the first time they come: often their address there.
+        Left empty, it is their name here. Capitals do not matter.
+      </p>
+    </div>
+  )
+}
+
+interface NewUserDialogProps {
+  /** The names that are taken, which a new user cannot have. */
+  taken: string[]
+  /** The sign-in methods there are, one of which the user can sign in with in place of a password. */
+  methods: SignInMethod[]
+  /** Whether a password is taken from administrators alone, so that nobody else is given one. */
+  passwordsAreForAdministrators: boolean
+  onClose: () => void
+  onDone: () => void
+}
+
+function NewUserDialog({ taken, methods, passwordsAreForAdministrators, onClose, onDone }: NewUserDialogProps) {
   const formId = useId()
   const [name, setName] = useState('')
   const [role, setRole] = useState<UserRole>('Consumer')
   const [password, setPassword] = useState('')
-  const adding = useMutation({ mutationFn: () => addUser(name.trim(), role, password), onSuccess: onDone })
+
+  // What they sign in with: a password, which is the empty choice, or the method of an ID.
+  const [wayIn, setWayIn] = useState('')
+  const [nameAtProvider, setNameAtProvider] = useState('')
+  const method = methods.find((each) => each.id === wayIn)
+  const adding = useMutation({
+    mutationFn: () =>
+      addUser(
+        name.trim(),
+        role,
+        method ? { signInMethod: method.id, nameAtProvider: nameAtProvider.trim() === '' ? null : nameAtProvider.trim() } : { password },
+      ),
+    onSuccess: onDone,
+  })
   const isTaken = taken.includes(name.trim())
-  const ready = name.trim() !== '' && !isTaken && password.length >= minPasswordLength
+
+  // A password for someone it is not taken from would be kept and never used.
+  const passwordIsNotTaken = method === undefined && passwordsAreForAdministrators && role !== 'Administrator'
+  const ready =
+    name.trim() !== '' && !isTaken && !passwordIsNotTaken && (method !== undefined || password.length >= minPasswordLength)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -300,13 +455,52 @@ function NewUserDialog({ taken, onClose, onDone }: { taken: string[]; onClose: (
             />
             <p className="field-hint" id={`${formId}-name-hint`}>
               Lower-case letters, digits, and . _ - @, such as <span className="mono">ana</span> or{' '}
-              <span className="mono">ana@example.com</span>. It is what they sign in with, and what their changes are
-              recorded under, so it cannot be changed later.
+              <span className="mono">ana@example.com</span>. It is what their changes are recorded under, so it
+              cannot be changed later.
             </p>
             {isTaken && <p className="field-error">There is a user of that name already.</p>}
           </div>
           <RoleField id={`${formId}-role`} value={role} onChange={setRole} />
-          <GivenPasswordField id={`${formId}-password`} value={password} onChange={setPassword} />
+          {methods.length > 0 && (
+            <div className="field">
+              <label htmlFor={`${formId}-way-in`}>Signs in with</label>
+              <select id={`${formId}-way-in`} value={wayIn} onChange={(event) => setWayIn(event.target.value)}>
+                <option value="">A password</option>
+                {methods.map((each) => (
+                  <option key={each.id} value={each.id}>
+                    {each.name}
+                    {each.isEnabled ? '' : ' (not offered)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {method && method.whoGetsIn !== 'ThoseAdded' && (
+            <p className="field-hint after-row">
+              {method.whoGetsIn === 'ThoseWithARole'
+                ? `People come in through ${method.name} by themselves, with the role their groups there give. The role chosen here is replaced by that one when they first sign in, so someone is added here only to have another name than ${method.name} calls them.`
+                : `People come in through ${method.name} by themselves, as consumers. Someone is added here to have their role, or another name than ${method.name} calls them, from the first time they come.`}
+            </p>
+          )}
+          {method ? (
+            <NameAtProviderField
+              id={`${formId}-name-at-provider`}
+              method={method}
+              userName={name.trim()}
+              value={nameAtProvider}
+              onChange={setNameAtProvider}
+            />
+          ) : passwordIsNotTaken ? (
+            <div className="note warning" role="status">
+              <p>
+                Passwords are for administrators in this deployment, so one would not be taken from{' '}
+                {role === 'Consumer' ? 'a consumer' : 'an engineer'}.{' '}
+                {methods.length > 0 ? 'Pick the sign-in method they sign in with.' : 'There is no sign-in method for them to sign in with yet.'}
+              </p>
+            </div>
+          ) : (
+            <GivenPasswordField id={`${formId}-password`} value={password} onChange={setPassword} />
+          )}
           {adding.isError && <ErrorNote error={adding.error} />}
         </div>
         <footer className="dialog-footer">
@@ -340,7 +534,20 @@ function ChangeUserDialog({ user, onClose, onDone }: { user: User; onClose: () =
     <Dialog title={`Change user ${user.name}`} onClose={onClose}>
       <form className="dialog-form" onSubmit={submit} noValidate>
         <div className="dialog-body">
-          <RoleField id={`${formId}-role`} value={role} onChange={setRole} />
+          {user.roleIsFromProvider ? (
+            <div className="field">
+              <span className="field-label">Role</span>
+              <p>
+                {user.role}, given by their groups at {user.signInMethodName}.
+              </p>
+              <p className="field-hint">
+                Their role is what {user.signInMethodName} says of their groups each time they sign in, so it is changed
+                there. Whether they may sign in is said here, and holds whatever {user.signInMethodName} says.
+              </p>
+            </div>
+          ) : (
+            <RoleField id={`${formId}-role`} value={role} onChange={setRole} />
+          )}
           <div className="field">
             <label className="check-field" htmlFor={`${formId}-enabled`}>
               <input
@@ -372,11 +579,22 @@ function ChangeUserDialog({ user, onClose, onDone }: { user: User; onClose: () =
   )
 }
 
-function GivePasswordDialog({ user, onClose, onDone }: { user: User; onClose: () => void; onDone: () => void }) {
+interface GivePasswordDialogProps {
+  user: User
+  /** Whether a password is taken from administrators alone, so that nobody else is given one. */
+  passwordsAreForAdministrators: boolean
+  onClose: () => void
+  onDone: () => void
+}
+
+function GivePasswordDialog({ user, passwordsAreForAdministrators, onClose, onDone }: GivePasswordDialogProps) {
   const formId = useId()
   const [password, setPassword] = useState('')
   const giving = useMutation({ mutationFn: () => setUserPassword(user.name, password), onSuccess: onDone })
-  const ready = password.length >= minPasswordLength
+
+  // A password for someone it is not taken from would be kept and never used.
+  const isNotTaken = passwordsAreForAdministrators && user.role !== 'Administrator'
+  const ready = password.length >= minPasswordLength && !isNotTaken
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -389,11 +607,27 @@ function GivePasswordDialog({ user, onClose, onDone }: { user: User; onClose: ()
     <Dialog title={`Give user ${user.name} another password`} onClose={onClose}>
       <form className="dialog-form" onSubmit={submit} noValidate>
         <div className="dialog-body">
-          <p>
-            For someone who forgot theirs, or is held back after too many wrong ones. The password they have stops
-            working, and they are signed out wherever they are signed in.
-          </p>
-          <GivenPasswordField id={`${formId}-password`} value={password} onChange={setPassword} />
+          {user.signInMethod === null ? (
+            <p>
+              For someone who forgot theirs, or is held back after too many wrong ones. The password they have stops
+              working, and they are signed out wherever they are signed in.
+            </p>
+          ) : (
+            <p>
+              They sign in with {user.signInMethodName} now. Given a password, they sign in with the password from then
+              on and no longer with {user.signInMethodName}, and they are signed out wherever they are signed in.
+            </p>
+          )}
+          {isNotTaken ? (
+            <div className="note warning" role="status">
+              <p>
+                Passwords are for administrators in this deployment, so one would not be taken from{' '}
+                <span className="mono">{user.name}</span>. They sign in with a sign-in method.
+              </p>
+            </div>
+          ) : (
+            <GivenPasswordField id={`${formId}-password`} value={password} onChange={setPassword} />
+          )}
           {giving.isError && <ErrorNote error={giving.error} />}
         </div>
         <footer className="dialog-footer">
@@ -409,8 +643,99 @@ function GivePasswordDialog({ user, onClose, onDone }: { user: User; onClose: ()
   )
 }
 
-function RemoveUserDialog({ user, onClose, onDone }: { user: User; onClose: () => void; onDone: () => void }) {
+interface SignInMethodDialogProps {
+  user: User
+  /** The sign-in methods there are. There is at least one. */
+  methods: SignInMethod[]
+  onClose: () => void
+  onDone: () => void
+}
+
+/**
+ * Says that a user signs in with a sign-in method from now on, and what its provider calls
+ * them. Said of one who signs in with the method already, it has them told by the name again
+ * the next time they come, as when the provider was set up anew.
+ */
+function SignInMethodDialog({ user, methods, onClose, onDone }: SignInMethodDialogProps) {
+  const formId = useId()
+  const [methodId, setMethodId] = useState(user.signInMethod ?? methods[0].id)
+  const [nameAtProvider, setNameAtProvider] = useState(user.nameAtProvider ?? '')
+  const method = methods.find((each) => each.id === methodId) ?? methods[0]
+  const changing = useMutation({
+    mutationFn: () => setUserSignInMethod(user.name, method.id, nameAtProvider.trim() === '' ? null : nameAtProvider.trim()),
+    onSuccess: onDone,
+  })
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!changing.isPending) {
+      changing.mutate()
+    }
+  }
+
+  return (
+    <Dialog title={`Change how user ${user.name} signs in`} onClose={onClose}>
+      <form className="dialog-form" onSubmit={submit} noValidate>
+        <div className="dialog-body">
+          {user.signInMethod === null ? (
+            <p>
+              They sign in with a password now. Signing in with a sign-in method, their password stops working, and
+              they are signed out wherever they are signed in.
+            </p>
+          ) : (
+            <p>
+              They sign in with {user.signInMethodName} as <span className="mono">{user.nameAtProvider}</span> now.
+              Said again, they are told by the name the next time they come, whoever the provider knew them as before,
+              and they are signed out wherever they are signed in.
+            </p>
+          )}
+          <div className="field">
+            <label htmlFor={`${formId}-method`}>Signs in with</label>
+            <select id={`${formId}-method`} value={method.id} onChange={(event) => setMethodId(event.target.value)}>
+              {methods.map((each) => (
+                <option key={each.id} value={each.id}>
+                  {each.name}
+                  {each.isEnabled ? '' : ' (not offered)'}
+                </option>
+              ))}
+            </select>
+          </div>
+          <NameAtProviderField
+            id={`${formId}-name-at-provider`}
+            method={method}
+            userName={user.name}
+            value={nameAtProvider}
+            onChange={setNameAtProvider}
+          />
+          <p className="field-hint">To have them sign in with a password again, give them one.</p>
+          {changing.isError && <ErrorNote error={changing.error} />}
+        </div>
+        <footer className="dialog-footer">
+          <button type="button" className="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="button primary" disabled={changing.isPending}>
+            Sign in with {method.name}
+          </button>
+        </footer>
+      </form>
+    </Dialog>
+  )
+}
+
+interface RemoveUserDialogProps {
+  user: User
+  /** The sign-in method the user signs in with, when they sign in with one that is known. */
+  method?: SignInMethod
+  onClose: () => void
+  onDone: () => void
+}
+
+function RemoveUserDialog({ user, method, onClose, onDone }: RemoveUserDialogProps) {
   const removing = useMutation({ mutationFn: () => removeUser(user.name), onSuccess: onDone })
+
+  // A method that lets in more than those who were added makes them a user again when they next come.
+  const comesBackThrough = method !== undefined && method.whoGetsIn !== 'ThoseAdded' ? method : null
 
   return (
     <Dialog title={`Remove user ${user.name}`} onClose={onClose}>
@@ -419,7 +744,18 @@ function RemoveUserDialog({ user, onClose, onDone }: { user: User; onClose: () =
           <span className="mono">{user.name}</span> can no longer sign in, and is signed out wherever they are signed
           in. What they did stays recorded under their name.
         </p>
-        <p className="muted">To keep someone out for a while, change them so that they may not sign in.</p>
+        {comesBackThrough ? (
+          <div className="note warning" role="status">
+            <p>
+              {comesBackThrough.name} lets in{' '}
+              {comesBackThrough.whoGetsIn === 'Everyone' ? 'everyone it signs in' : 'whoever it gives a role'}, so they are
+              a user again the next time they sign in there. To keep them out, change them so that they may not sign
+              in.
+            </p>
+          </div>
+        ) : (
+          <p className="muted">To keep someone out for a while, change them so that they may not sign in.</p>
+        )}
         {removing.isError && <ErrorNote error={removing.error} />}
       </div>
       <footer className="dialog-footer">

@@ -3,15 +3,20 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'reac
 import { ApiError } from '../api/client'
 import {
   changePassword,
+  forgetSignInProblem,
   getSession,
   isChosenPassword,
   maxPasswordLength,
   maxUserNameLength,
+  readSignInProblem,
   sessionKeys,
   setUp,
   signIn,
+  signInMethodAddress,
   signOut,
+  type OfferedSignInMethod,
   type Session,
+  type SignInProblem,
 } from '../api/session'
 import { ErrorNote, Loading } from '../components/Feedback'
 import { applicationName } from './environment'
@@ -53,7 +58,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   }
 
   if (session.data.user === null) {
-    return <SignIn />
+    return <SignIn methods={session.data.methods} forAdministrators={session.data.passwordsAreForAdministrators} />
   }
 
   if (session.data.user.mustChangePassword) {
@@ -92,12 +97,57 @@ function useSignedIn() {
   }
 }
 
-function SignIn() {
+/** Why signing in with a sign-in method did not work, in words for whoever tried. */
+function sayOf({ code, method, name }: SignInProblem): string {
+  const at = method ?? 'the provider'
+  const as = name === null ? '' : ` as ${name}`
+  switch (code) {
+    case 'not-added':
+      return `You signed in at ${at}${as}, but nobody has added you to this deployment. Ask an administrator to add a user who signs in with ${at} under that name.`
+    case 'may-not-sign-in':
+      return `You signed in at ${at}${as}, and are kept from signing in here. An administrator can let you in again.`
+    case 'another-person':
+      return `Someone signed in here from ${at}${as} before, and ${at} does not know you as them. If that was you, an administrator can say again how you sign in.`
+    case 'no-role':
+      return `You signed in at ${at}${as}, but ${at} has you in none of the groups that are let in here. Whoever looks after ${at} can put you in one.`
+    case 'name-taken':
+      return `You signed in at ${at}${as}, and there is a user of that name here already who signs in another way. An administrator can have that user sign in with ${at}, or add you under another name.`
+    case 'name-unusable':
+      return `You signed in at ${at}${as}, which cannot be the name of a user here. An administrator can add you under another name.`
+    case 'provider-refused':
+      return `${at} did not confirm who you are, so you are not signed in. Try again. If it happens again, the host's log tells whoever runs this deployment why.`
+    case 'provider-unreachable':
+      return `${at} cannot be reached right now. Try again in a while.`
+    case 'attempt-over':
+      return 'Signing in took too long, or was begun in another window. Try again.'
+    case 'method-unavailable':
+      return 'That way of signing in is not offered here.'
+    default:
+      return 'Signing in did not work. Try again.'
+  }
+}
+
+interface SignInProps {
+  /** The sign-in methods that are offered beside a password. */
+  methods: OfferedSignInMethod[]
+  /** Whether a password is taken from administrators alone, which is said before anyone types one. */
+  forAdministrators: boolean
+}
+
+function SignIn({ methods, forAdministrators }: SignInProps) {
   const formId = useId()
   const signedIn = useSignedIn()
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const signingIn = useMutation({ mutationFn: () => signIn(name, password), onSuccess: signedIn })
+
+  // Why signing in with a method did not work just now, which the host left to be said once.
+  const [problem] = useState(readSignInProblem)
+  useEffect(forgetSignInProblem, [])
+
+  // The page the browser was going to, which it ends up on once it is back from a provider.
+  const returnTo = `${window.location.pathname}${window.location.search}`
+  const offersMethods = methods.length > 0
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -108,6 +158,25 @@ function SignIn() {
 
   return (
     <Before title="Sign in">
+      {problem && (
+        <div className="note warning" role="alert">
+          <p>{sayOf(problem)}</p>
+        </div>
+      )}
+      {offersMethods && (
+        <div className="gate-methods">
+          {/* Each is an address the browser goes to, not a request of the page: the provider's own page comes next. */}
+          {methods.map((method) => (
+            <a key={method.id} className="button primary" href={signInMethodAddress(method.id, returnTo)}>
+              Sign in with {method.name}
+            </a>
+          ))}
+          <p className="gate-or">{forAdministrators ? 'or, for administrators, with a password' : 'or with a password'}</p>
+        </div>
+      )}
+      {forAdministrators && !offersMethods && (
+        <p className="field-hint">Only administrators sign in with a password here.</p>
+      )}
       <form className="gate-form" onSubmit={submit} noValidate>
         <div className="field">
           <label htmlFor={`${formId}-name`}>Name</label>
@@ -116,7 +185,7 @@ function SignIn() {
             type="text"
             value={name}
             maxLength={maxUserNameLength}
-            autoFocus
+            autoFocus={!offersMethods}
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
@@ -135,7 +204,11 @@ function SignIn() {
           />
         </div>
         {signingIn.isError && <ErrorNote error={signingIn.error} />}
-        <button type="submit" className="button primary" disabled={name.trim() === '' || password === '' || signingIn.isPending}>
+        <button
+          type="submit"
+          className={offersMethods ? 'button' : 'button primary'}
+          disabled={name.trim() === '' || password === '' || signingIn.isPending}
+        >
           Sign in
         </button>
         <p className="field-hint">An administrator of this deployment adds users, and gives a new password to one who forgot theirs.</p>

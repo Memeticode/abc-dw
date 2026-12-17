@@ -2,13 +2,18 @@ import { api } from './client'
 import type { UserRole } from './session'
 
 // The endpoints for the deployment's users, with the shapes they return. A password is sent,
-// and is part of no answer.
+// and is part of no answer. A user signs in one way: with a password, or with a sign-in method.
 
 /** Someone who may sign in to the deployment. */
 export interface User {
   /** What the user is called, which is what their changes are recorded under. */
   name: string
   role: UserRole
+  /**
+   * True when the user's sign-in method gives roles for the provider's groups: their role is what
+   * the provider said when they last signed in, and is changed there.
+   */
+  roleIsFromProvider: boolean
   /** False for a user who is kept and may not sign in. */
   isEnabled: boolean
   /** True for the user who asked. */
@@ -18,7 +23,18 @@ export interface User {
   mustChangePassword: boolean
   /** Until when the user is held back after too many wrong passwords, or null when they are not. */
   lockedUntil: string | null
+  /** True when the user has a password that is not taken, because passwords are for administrators alone and they are none. */
+  passwordIsNotTaken: boolean
+  /** The ID of the sign-in method the user signs in with, or null for one who signs in with a password. */
+  signInMethod: string | null
+  /** What that method is called. */
+  signInMethodName: string | null
+  /** What the method's provider calls the user, by which they are told the first time they come. */
+  nameAtProvider: string | null
+  /** When the user first came through the provider, or null when they have not yet. */
+  linkedAt: string | null
   createdAt: string
+  /** Who added the user, when that is known. For one who was made when they first signed in, `sign-in method` and its ID. */
   createdBy: string | null
   changedAt: string
   changedBy: string | null
@@ -30,16 +46,28 @@ export const userKeys = {
 
 export const getUsers = () => api.get<User[]>('/administration/users')
 
-/** Adds a user with a role and a password to sign in with once. */
-export const addUser = (name: string, role: UserRole, password: string) =>
-  api.post<User>('/administration/users', { name, role, password })
+/** What a new user signs in with: a password to sign in with once, or a sign-in method and what its provider calls them. */
+export type WayIn = { password: string } | { signInMethod: string; nameAtProvider: string | null }
+
+/** Adds a user with a role and what they sign in with. */
+export const addUser = (name: string, role: UserRole, way: WayIn) => api.post<User>('/administration/users', { name, role, ...way })
 
 /** Gives a user another role, or lets them sign in or not, which ends the sessions they have. */
 export const changeUser = (name: string, role: UserRole, isEnabled: boolean) =>
   api.put<User>(`/administration/users/${encodeURIComponent(name)}`, { role, isEnabled })
 
-/** Gives a user another password to sign in with once, which ends the sessions they have. */
+/**
+ * Gives a user another password to sign in with once, which ends the sessions they have. One
+ * who signed in with a sign-in method signs in with the password from then on.
+ */
 export const setUserPassword = (name: string, password: string) =>
   api.put<User>(`/administration/users/${encodeURIComponent(name)}/password`, { password })
+
+/**
+ * Has a user sign in with a sign-in method from now on, under what its provider calls them.
+ * Their password stops working, and the sessions they have end.
+ */
+export const setUserSignInMethod = (name: string, method: string, nameAtProvider: string | null) =>
+  api.put<User>(`/administration/users/${encodeURIComponent(name)}/sign-in-method`, { method, nameAtProvider })
 
 export const removeUser = (name: string) => api.delete<void>(`/administration/users/${encodeURIComponent(name)}`)

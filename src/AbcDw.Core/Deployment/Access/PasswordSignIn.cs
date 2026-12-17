@@ -18,8 +18,14 @@ namespace AbcDw;
 /// A password that is got wrong <see cref="MaxFailedAttempts"/> times in a row holds its
 /// user back for <see cref="LockDuration"/>, during which no password is taken for them, so
 /// that a password cannot be found by trying. Why a name and a password were not taken is
-/// never said: an unknown name, a wrong password, a user who may not sign in, and one who is
-/// held back all look the same from outside.
+/// never said: an unknown name, a wrong password, a user who may not sign in, one who is held
+/// back, and one a password is not taken from all look the same from outside.
+/// </para>
+/// <para>
+/// A deployment that has a <see cref="SignInMethod"/> for everyone else can keep passwords
+/// for its administrators alone, as <see cref="LimitToAdministratorsAsync"/> does: the
+/// password of anyone else is then kept and not taken. An administrator's still is, so that
+/// the deployment is got into when a provider does not answer.
 /// </para>
 /// </remarks>
 /// <param name="sql">The controller that reaches the deployment's database.</param>
@@ -38,6 +44,70 @@ public sealed class PasswordSignIn(ISqlDbController sql, TimeProvider? clock = n
         new(() => PasswordHash.Of(new SqlSecret(Convert.ToHexString(RandomNumberGenerator.GetBytes(16)))));
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    /// <summary>
+    /// Whether a password is taken from administrators alone. False in a deployment where
+    /// nobody said so, and in a database that was set up before that could be said.
+    /// </summary>
+    public async Task<bool> AreForAdministratorsOnlyAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await sql.QueryAsync(new ObjectExistsQuery(AccessRegistry.Rules, SqlObjectKind.Table), cancellationToken: cancellationToken))
+        {
+            return false;
+        }
+
+        var rows = await RegistryRow.ReadAllAsync(
+            sql, AccessRegistry.Rules, AccessRegistry.RuleIs(AccessRegistry.PasswordsAreFor), [], null, cancellationToken);
+        return rows.Select(AccessRegistry.ToRuleValue).FirstOrDefault() == Administrators;
+    }
+
+    // What the rule is set to. Anything else, such as what a later version set it to, is as if nobody had set it.
+    private const string Administrators = "administrators";
+    private const string Everyone = "everyone";
+
+    /// <summary>
+    /// Says whether a password is taken from administrators alone, or from every user who has
+    /// one. Kept for administrators alone, the sessions of everyone else who has a password
+    /// end: they signed in with something that is no longer taken. Their passwords are kept,
+    /// and are taken again once passwords are for everyone again. Saying what holds already
+    /// does nothing.
+    /// </summary>
+    /// <param name="administratorsOnly">True to take a password from administrators alone.</param>
+    /// <param name="context">Who says so, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps the rules for signing in is missing.</exception>
+    public async Task LimitToAdministratorsAsync(
+        bool administratorsOnly, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanLimitToAdministratorsAsync(administratorsOnly, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The command that says whom a password is taken from, or none when that holds already.</summary>
+    public async Task<BatchCommand> PlanLimitToAdministratorsAsync(
+        bool administratorsOnly, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await AccessRegistry.RequireAsync(sql, AccessRegistry.Rules, context, cancellationToken);
+        if (await AreForAdministratorsOnlyAsync(cancellationToken) == administratorsOnly)
+        {
+            return new BatchCommand([]);
+        }
+
+        // Whoever is signed in with a password that is no longer taken does not stay signed in.
+        IEnumerable<ISqlCommand> signedOut = [];
+        if (administratorsOnly)
+        {
+            var withPassword = (await ReadAsync([], context, cancellationToken)).Select(kept => kept.UserName).ToHashSet();
+            signedOut = (await new UserController(sql).ListAsync(context, cancellationToken))
+                .Where(user => user.Role != UserRole.Administrator && withPassword.Contains(user.Name))
+                .Select(user => AccessRegistry.EndAllOf(user.Name));
+        }
+
+        return new BatchCommand(
+        [
+            .. signedOut,
+            AccessRegistry.Set(
+                AccessRegistry.PasswordsAreFor, administratorsOnly ? Administrators : Everyone, _clock.GetUtcNow(), context?.User),
+        ]);
+    }
 
     /// <summary>
     /// What is known of the password of each user who has one, by user: whether it has to
@@ -132,6 +202,14 @@ public sealed class PasswordSignIn(ISqlDbController sql, TimeProvider? clock = n
         var kept = (await ReadAsync(AccessRegistry.PasswordOf(name), null, cancellationToken)).FirstOrDefault();
         var now = _clock.GetUtcNow();
         if (user is not { IsEnabled: true } || kept is null || kept.LockedUntil > now)
+        {
+            SpendTheTimeOfACheck();
+            return null;
+        }
+
+        // Where passwords are for administrators alone, the password of anyone else is not
+        // looked at, right or wrong.
+        if (user.Role != UserRole.Administrator && await AreForAdministratorsOnlyAsync(cancellationToken))
         {
             SpendTheTimeOfACheck();
             return null;

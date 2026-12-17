@@ -110,6 +110,9 @@ public sealed class AbcDwDatabaseTests
                 "access_registry.user_account",
                 "access_registry.user_password",
                 "access_registry.user_session",
+                "access_registry.sign_in_method",
+                "access_registry.user_identity",
+                "access_registry.sign_in_rule",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -339,7 +342,7 @@ public sealed class AbcDwDatabaseTests
     // The database keeps a connection's password with its link, and AbcDw keeps a secret only
     // as its key sealed it. So of all its tables one column holds anything of a secret, and
     // that one holds bytes that are not the secret. No column holds a password or a secret as
-    // it was given: the one other column that is named for one holds the name of a secret.
+    // it was given: the other columns that are named for one hold the name of a secret.
     [Fact]
     public void NoTableOfItsOwnHasAColumnForAPasswordOrASecretAsItWasGiven()
     {
@@ -364,9 +367,13 @@ public sealed class AbcDwDatabaseTests
 
                 // The hash of the token of a session, which is not the token.
                 "user_session.token_hash: String",
+
+                // The name of the secret a sign-in method is let into its provider with, which is no secret.
+                "sign_in_method.secret: String",
             ],
             named);
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("connection", "password_secret"));
+        Assert.Equal(SecretRules.MaxNameLength, MaxLength("sign_in_method", "secret"));
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("secret", "name"));
         Assert.Equal(SecretKey.Create().Id.Length, MaxLength("secret", "key_id"));
         Assert.True(PasswordHash.Of(new SqlSecret("a password of some length")).Length <= MaxLength("user_password", "password_hash"));

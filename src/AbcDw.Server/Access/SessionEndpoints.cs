@@ -8,12 +8,16 @@ namespace AbcDw.Server;
 /// <summary>The endpoints for signing in and out, and for making a deployment's first administrator.</summary>
 /// <remarks>
 /// <list type="table">
-/// <item><term>GET /session</term><description>Says who is signed in, if anyone, and whether the deployment has an administrator to sign in as.</description></item>
+/// <item><term>GET /session</term><description>Says who is signed in, if anyone, whether the deployment has an administrator to sign in as, which sign-in methods are offered beside a password, and whether a password is taken from administrators alone.</description></item>
 /// <item><term>POST /session</term><description>Signs in with a name and a password, and gives the browser the session's cookie.</description></item>
 /// <item><term>DELETE /session</term><description>Signs out: ends the session and takes its cookie away.</description></item>
 /// <item><term>PUT /session/password</term><description>Gives the user who is signed in another password, which ends every session they have and begins a new one here.</description></item>
 /// <item><term>POST /setup</term><description>Makes the first administrator of a deployment that has none, with the setup code the host wrote to its log, after setting the database up, and signs them in.</description></item>
 /// </list>
+/// <para>
+/// Signing in with a sign-in method goes through the endpoints of <see cref="ProviderSignInEndpoints"/>,
+/// which are mapped here too.
+/// </para>
 /// <para>
 /// These are the endpoints that can be asked by someone who is not signed in, as they are
 /// how someone comes to be. None says why a name and a password were not taken, and none
@@ -29,6 +33,7 @@ internal static class SessionEndpoints
         session.MapPost("/", SignInAsync);
         session.MapDelete("/", SignOutAsync);
         session.MapPut("/password", ChangePasswordAsync);
+        session.MapProviderSignInEndpoints();
         api.MapPost("/setup", SetUpAsync).AllowAnonymous();
     }
 
@@ -46,13 +51,18 @@ internal static class SessionEndpoints
 
         if (ApiUser.Describe(http.User) is { } user)
         {
-            return Results.Ok(new SessionDto(user, NeedsSetup: false));
+            return Results.Ok(new SessionDto(
+                user with { SignInMethod = await SignInMethodNameOfAsync(sql, user.Name, cancellationToken) }, NeedsSetup: false, []));
         }
 
         bool hasAdministrator;
+        bool passwordsAreForAdministrators;
+        IReadOnlyList<SignInMethod> offered;
         try
         {
             hasAdministrator = await new UserController(sql).HasAdministratorAsync(cancellationToken: cancellationToken);
+            offered = await new SignInMethodController(sql).ListOfferedAsync(cancellationToken);
+            passwordsAreForAdministrators = await new PasswordSignIn(sql).AreForAdministratorsOnlyAsync(cancellationToken);
         }
         catch (Exception unanswered) when (unanswered is not OperationCanceledException)
         {
@@ -65,7 +75,24 @@ internal static class SessionEndpoints
             setupCode.Announce();
         }
 
-        return Results.Ok(new SessionDto(null, NeedsSetup: !hasAdministrator));
+        return Results.Ok(new SessionDto(
+            null,
+            NeedsSetup: !hasAdministrator,
+            offered.Select(method => new OfferedSignInMethodDto(method.Id, method.Name)).ToArray(),
+            passwordsAreForAdministrators));
+    }
+
+    /// <summary>What the method a user signs in with is called, or null for one who signs in with a password.</summary>
+    private static async Task<string?> SignInMethodNameOfAsync(
+        ISqlDbController sql, string userName, CancellationToken cancellationToken)
+    {
+        if (await new ProviderSignIn(sql).FindAsync(userName, cancellationToken: cancellationToken) is not { } identity)
+        {
+            return null;
+        }
+
+        var method = await new SignInMethodController(sql).FindAsync(identity.MethodId, cancellationToken: cancellationToken);
+        return method?.Name ?? identity.MethodId;
     }
 
     private static async Task<IResult> SignInAsync(
@@ -108,6 +135,12 @@ internal static class SessionEndpoints
                 title: "Not signed in",
                 detail: "You are not signed in, or your session has ended. Sign in to go on.",
                 extensions: new Dictionary<string, object?> { ["code"] = SessionAuthentication.NotSignedInCode });
+        }
+
+        if (await SignInMethodNameOfAsync(sql, name, cancellationToken) is { } method)
+        {
+            throw new InvalidOperationException(
+                $"You sign in with {method}, so you have no password here to change. What you sign in with there is changed there.");
         }
 
         var passwords = new PasswordSignIn(sql, clock);
@@ -166,7 +199,8 @@ internal static class SessionEndpoints
         var context = new SqlContext { User = name };
         await new AbcDwDatabase(sql).SetUpAsync(context, cancellationToken);
 
-        // Someone who was a user before, and is the one to run the deployment now, is made its administrator.
+        // Someone who was a user before, and is the one to run the deployment now, is made its
+        // administrator, and signs in with the password from now on, whatever they signed in with.
         var existing = await users.FindAsync(name, context, cancellationToken);
         var account = existing is null
             ? await users.PlanAddAsync(name, UserRole.Administrator, context, cancellationToken)
@@ -175,6 +209,7 @@ internal static class SessionEndpoints
             new BatchCommand(
             [
                 .. account.Commands,
+                .. (await new ProviderSignIn(sql, clock).PlanForgetAsync(name, context, cancellationToken)).Commands,
                 .. new PasswordSignIn(sql, clock).PlanSet(name, password, mustChange: false).Commands,
             ]),
             context,
@@ -184,8 +219,25 @@ internal static class SessionEndpoints
         return await BeginAsync(http, sql, clock, administrator, mustChangePassword: false, cancellationToken);
     }
 
-    /// <summary>Begins a session for a user who has proved who they are, and gives the browser its cookie.</summary>
+    /// <summary>Begins a session for a user who signed in with their password, and answers with who is signed in.</summary>
     private static async Task<IResult> BeginAsync(
+        HttpContext http,
+        ISqlDbController sql,
+        TimeProvider clock,
+        User user,
+        bool mustChangePassword,
+        CancellationToken cancellationToken)
+    {
+        await BeginSessionAsync(http, sql, clock, user, mustChangePassword, cancellationToken);
+        return Results.Ok(new SessionDto(
+            new SessionUserDto(user.Name, user.Role, mustChangePassword, SignInMethod: null), NeedsSetup: false, []));
+    }
+
+    /// <summary>
+    /// Begins a session for a user who has proved who they are, by whichever way, and gives
+    /// the browser its cookie.
+    /// </summary>
+    internal static async Task BeginSessionAsync(
         HttpContext http,
         ISqlDbController sql,
         TimeProvider clock,
@@ -199,6 +251,5 @@ internal static class SessionEndpoints
         await sessions.EndAsync(SessionAuthentication.TokenOf(http), cancellationToken);
         var token = await sessions.StartAsync(user, mustChangePassword, cancellationToken);
         SessionAuthentication.Keep(http, token);
-        return Results.Ok(new SessionDto(new SessionUserDto(user.Name, user.Role, mustChangePassword), NeedsSetup: false));
     }
 }

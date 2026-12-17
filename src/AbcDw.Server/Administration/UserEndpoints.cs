@@ -7,16 +7,21 @@ namespace AbcDw.Server;
 /// <summary>The endpoints for the deployment's users: who may sign in, and what each may do.</summary>
 /// <remarks>
 /// <list type="table">
-/// <item><term>GET /administration/users</term><description>Lists the users by name, with the role of each, whether they may sign in, and what is known of their password. Never a password.</description></item>
-/// <item><term>POST /administration/users</term><description>Adds a user with a role and a password to sign in with once.</description></item>
-/// <item><term>PUT /administration/users/{name}</term><description>Gives a user another role, or lets them sign in or not, which ends the sessions they have.</description></item>
-/// <item><term>PUT /administration/users/{name}/password</term><description>Gives a user another password to sign in with once, which ends the sessions they have and lets one who was held back try again.</description></item>
+/// <item><term>GET /administration/users</term><description>Lists the users by name, with the role of each and whether it is their provider's to say, whether they may sign in, and what each signs in with: what is known of their password, or the sign-in method and what its provider calls them. Never a password.</description></item>
+/// <item><term>POST /administration/users</term><description>Adds a user with a role, and a password to sign in with once or the sign-in method they sign in with.</description></item>
+/// <item><term>PUT /administration/users/{name}</term><description>Gives a user another role, or lets them sign in or not, which ends the sessions they have. The role of a user whose sign-in method gives roles for the provider's groups is changed at the provider.</description></item>
+/// <item><term>PUT /administration/users/{name}/password</term><description>Gives a user another password to sign in with once, which ends the sessions they have and lets one who was held back try again. One who signed in with a sign-in method signs in with the password from now on.</description></item>
+/// <item><term>PUT /administration/users/{name}/sign-in-method</term><description>Has a user sign in with a sign-in method from now on, under what its provider calls them, which ends the sessions they have and takes their password away.</description></item>
 /// <item><term>DELETE /administration/users/{name}</term><description>Takes a user away, with their password and their sessions. What they did stays recorded under their name.</description></item>
 /// </list>
 /// <para>
 /// Administrators change users, and nobody changes themselves here: what an administrator
 /// may do is changed by another, so that there is always one left, and a password of one's
 /// own is changed where one is signed in, by someone who knows the one it replaces.
+/// </para>
+/// <para>
+/// Where passwords are for administrators alone, nobody else is given one: it would be a
+/// password that is not taken.
 /// </para>
 /// </remarks>
 internal static class UserEndpoints
@@ -28,6 +33,7 @@ internal static class UserEndpoints
         users.MapPost("/", AddAsync);
         users.MapPut("/{name}", ChangeAsync);
         users.MapPut("/{name}/password", SetPasswordAsync);
+        users.MapPut("/{name}/sign-in-method", SetSignInMethodAsync);
         users.MapDelete("/{name}", RemoveAsync);
     }
 
@@ -38,7 +44,24 @@ internal static class UserEndpoints
         var users = await new UserController(sql).ListAsync(context, cancellationToken);
         var passwords = (await new PasswordSignIn(sql, clock).ListAsync(context, cancellationToken))
             .ToDictionary(password => password.UserName);
-        return Results.Ok(users.Select(user => UserDto.From(user, passwords.GetValueOrDefault(user.Name), context.User)));
+        var identities = (await new ProviderSignIn(sql, clock).ListAsync(context, cancellationToken))
+            .GroupBy(identity => identity.UserName)
+            .ToDictionary(group => group.Key, group => group.First());
+        var methods = identities.Count == 0
+            ? []
+            : (await new SignInMethodController(sql).ListAsync(context, cancellationToken)).ToDictionary(method => method.Id);
+        var forAdministrators = await new PasswordSignIn(sql, clock).AreForAdministratorsOnlyAsync(cancellationToken);
+        return Results.Ok(users.Select(user =>
+        {
+            var identity = identities.GetValueOrDefault(user.Name);
+            return UserDto.From(
+                user,
+                passwords.GetValueOrDefault(user.Name),
+                identity,
+                identity is null ? null : methods.GetValueOrDefault(identity.MethodId),
+                forAdministrators,
+                context.User);
+        }));
     }
 
     private static async Task<IResult> AddAsync(
@@ -49,14 +72,27 @@ internal static class UserEndpoints
             return ApiErrors.BadRequest("The role of the user was not given.");
         }
 
+        var signsInWithMethod = !string.IsNullOrWhiteSpace(request.SignInMethod);
+        if (signsInWithMethod && !string.IsNullOrEmpty(request.Password))
+        {
+            return ApiErrors.BadRequest(
+                "A user signs in one way: with a password, or with a sign-in method. The request gives both.");
+        }
+
         var context = ApiUser.Context(http);
         var name = request.Name ?? "";
-        var passwords = new PasswordSignIn(sql, clock);
+        if (!signsInWithMethod)
+        {
+            await RefuseAPasswordThatIsNotTakenAsync(name, role, sql, clock, cancellationToken);
+        }
 
         // The user and what they sign in with come to be together or not at all.
         var add = await new UserController(sql).PlanAddAsync(name, role, context, cancellationToken);
-        var password = passwords.PlanSet(name, new SqlSecret(request.Password ?? ""), mustChange: true);
-        await sql.ExecuteAsync(new BatchCommand([.. add.Commands, .. password.Commands]), context, cancellationToken);
+        var way = signsInWithMethod
+            ? await new ProviderSignIn(sql, clock).PlanExpectAsync(
+                name, request.SignInMethod!.Trim(), request.NameAtProvider, userIsNew: true, context, cancellationToken)
+            : new PasswordSignIn(sql, clock).PlanSet(name, new SqlSecret(request.Password ?? ""), mustChange: true);
+        await sql.ExecuteAsync(new BatchCommand([.. add.Commands, .. way.Commands]), context, cancellationToken);
         return Results.Created(
             $"{AbcDwApi.BasePath}/administration/users/{name}", await DescribeAsync(name, sql, clock, context, cancellationToken));
     }
@@ -76,12 +112,22 @@ internal static class UserEndpoints
 
         var context = ApiUser.Context(http);
         var users = new UserController(sql);
-        if (await users.FindAsync(name, context, cancellationToken) is null)
+        if (await users.FindAsync(name, context, cancellationToken) is not { } user)
         {
             return NoSuchUser(name);
         }
 
         RefuseOneself(name, context, "change what you yourself may do");
+
+        // A role the provider's groups give is given again the next time they sign in, so it is not given here.
+        if (role != user.Role
+            && await MethodOfAsync(name, sql, clock, context, cancellationToken) is { WhoGetsIn: WhoGetsIn.ThoseWithARole } method)
+        {
+            throw new InvalidOperationException(
+                $"The role of '{name}' is what {method.Name} says of their groups each time they sign in, so it is " +
+                "changed there. Whether they may sign in is changed here.");
+        }
+
         await users.ChangeAsync(name, role, isEnabled, context, cancellationToken);
         return Results.Ok(await DescribeAsync(name, sql, clock, context, cancellationToken));
     }
@@ -95,7 +141,7 @@ internal static class UserEndpoints
         CancellationToken cancellationToken)
     {
         var context = ApiUser.Context(http);
-        if (await new UserController(sql).FindAsync(name, context, cancellationToken) is null)
+        if (await new UserController(sql).FindAsync(name, context, cancellationToken) is not { } user)
         {
             return NoSuchUser(name);
         }
@@ -107,8 +153,51 @@ internal static class UserEndpoints
                 "is asked for.");
         }
 
-        await new PasswordSignIn(sql, clock)
-            .SetAsync(name, new SqlSecret(request.Password ?? ""), mustChange: true, context, cancellationToken);
+        await RefuseAPasswordThatIsNotTakenAsync(name, user.Role, sql, clock, cancellationToken);
+
+        // One who signed in with a sign-in method signs in with the password from now on, all at once.
+        var passwords = new PasswordSignIn(sql, clock);
+        var password = new SqlSecret(request.Password ?? "");
+        var forget = await new ProviderSignIn(sql, clock).PlanForgetAsync(name, context, cancellationToken);
+        if (forget.Commands.Count == 0)
+        {
+            await passwords.SetAsync(name, password, mustChange: true, context, cancellationToken);
+        }
+        else
+        {
+            await sql.ExecuteAsync(
+                new BatchCommand([.. forget.Commands, .. passwords.PlanSet(name, password, mustChange: true).Commands]),
+                context,
+                cancellationToken);
+        }
+
+        return Results.Ok(await DescribeAsync(name, sql, clock, context, cancellationToken));
+    }
+
+    private static async Task<IResult> SetSignInMethodAsync(
+        string name,
+        SetUserSignInMethodRequest request,
+        HttpContext http,
+        ISqlDbController sql,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Method))
+        {
+            return ApiErrors.BadRequest("The sign-in method the user is to sign in with was not given.");
+        }
+
+        var context = ApiUser.Context(http);
+        if (await new UserController(sql).FindAsync(name, context, cancellationToken) is null)
+        {
+            return NoSuchUser(name);
+        }
+
+        // An administrator who took their own password away, and could not sign in with the
+        // method, would have no way back in.
+        RefuseOneself(name, context, "change how you yourself sign in");
+        await new ProviderSignIn(sql, clock)
+            .ExpectAsync(name, request.Method.Trim(), request.NameAtProvider, context, cancellationToken);
         return Results.Ok(await DescribeAsync(name, sql, clock, context, cancellationToken));
     }
 
@@ -137,13 +226,37 @@ internal static class UserEndpoints
         }
     }
 
+    // Where passwords are for administrators alone, a password for anyone else would be kept and never taken.
+    private static async Task RefuseAPasswordThatIsNotTakenAsync(
+        string name, UserRole role, ISqlDbController sql, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        if (role != UserRole.Administrator && await new PasswordSignIn(sql, clock).AreForAdministratorsOnlyAsync(cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"Passwords are for administrators alone in this deployment, so one would not be taken from '{name}'. " +
+                "Have them sign in with a sign-in method, or take passwords from everyone again.");
+        }
+    }
+
+    /// <summary>The sign-in method a user signs in with, or null for one who signs in with a password.</summary>
+    private static async Task<SignInMethod?> MethodOfAsync(
+        string name, ISqlDbController sql, TimeProvider clock, SqlContext context, CancellationToken cancellationToken) =>
+        await new ProviderSignIn(sql, clock).FindAsync(name, context, cancellationToken) is { } identity
+            ? await new SignInMethodController(sql).FindAsync(identity.MethodId, context, cancellationToken)
+            : null;
+
     private static async Task<UserDto> DescribeAsync(
         string name, ISqlDbController sql, TimeProvider clock, SqlContext context, CancellationToken cancellationToken)
     {
         var user = await new UserController(sql).GetAsync(name, context, cancellationToken);
-        var password = (await new PasswordSignIn(sql, clock).ListAsync(context, cancellationToken))
-            .FirstOrDefault(each => each.UserName == name);
-        return UserDto.From(user, password, context.User);
+        var passwords = new PasswordSignIn(sql, clock);
+        var password = (await passwords.ListAsync(context, cancellationToken)).FirstOrDefault(each => each.UserName == name);
+        var identity = await new ProviderSignIn(sql, clock).FindAsync(name, context, cancellationToken);
+        var method = identity is null
+            ? null
+            : await new SignInMethodController(sql).FindAsync(identity.MethodId, context, cancellationToken);
+        return UserDto.From(
+            user, password, identity, method, await passwords.AreForAdministratorsOnlyAsync(cancellationToken), context.User);
     }
 
     private static IResult NoSuchUser(string name) => ApiErrors.NotFound($"There is no user named '{name}'.");

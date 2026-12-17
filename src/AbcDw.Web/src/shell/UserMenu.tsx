@@ -122,21 +122,27 @@ export function UserMenu() {
           >
             <div className="user-menu-who" id={whoId}>
               <strong>{user.name}</strong>
-              <span>{user.role}</span>
+              <span>
+                {user.role}
+                {user.signInMethod !== null && `, signed in with ${user.signInMethod}`}
+              </span>
               <small>Changes you make are recorded under this name.</small>
             </div>
             <div role="menu" id={menuId} aria-label="Your account" aria-describedby={whoId}>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  close(false)
-                  setChangingPassword(true)
-                }}
-              >
-                <KeyIcon />
-                <span>Change password</span>
-              </button>
+              {/* A password is theirs to change who signs in with one. What a provider checks is changed at the provider. */}
+              {user.signInMethod === null && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    close(false)
+                    setChangingPassword(true)
+                  }}
+                >
+                  <KeyIcon />
+                  <span>Change password</span>
+                </button>
+              )}
               <button type="button" role="menuitem" disabled={leaving.isPending} onClick={() => leaving.mutate()}>
                 <SignOutIcon />
                 <span>Sign out</span>

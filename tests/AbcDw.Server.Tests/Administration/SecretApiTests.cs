@@ -66,7 +66,7 @@ public sealed class SecretApiTests(ApiFixture api) : ApiTests(api), IDisposable
 
         var secret = await ReadAsync(kept, HttpStatusCode.OK);
         Assert.Equal(
-            ["name", "origin", "description", "changedAt", "changedBy", "isUnderCurrentKey", "usedBy"],
+            ["name", "origin", "description", "changedAt", "changedBy", "isUnderCurrentKey", "usedBy", "usedBySignInMethods"],
             secret.AsObject().Select(property => property.Key));
         Assert.Equal("erp_reader", secret["name"]!.GetValue<string>());
         Assert.Equal("Kept", secret["origin"]!.GetValue<string>());

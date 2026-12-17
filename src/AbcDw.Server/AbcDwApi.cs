@@ -63,6 +63,16 @@ public static class AbcDwApi
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<SetupCode>();
 
+        // Signing in with a sign-in method: what the host remembers of an attempt while its
+        // browser is at the provider, and how providers are asked. A provider is asked through
+        // a client of its own name, which follows no redirect a provider answers with, so that
+        // the secret it is shown goes nowhere but where the provider said.
+        services.AddSingleton<SignInAttempts>();
+        services.AddSingleton<OpenIdConnectProvider>();
+        services
+            .AddHttpClient(OpenIdConnectProvider.ClientName, client => client.Timeout = OpenIdConnectProvider.Timeout)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+
         // Only what telling who a request is made by needs. The whole of ASP.NET Core's
         // authentication would also keep keys of its own on the host's disk, for cookies it
         // encrypts itself, and there are none of those here: a session's cookie is a token
@@ -129,6 +139,7 @@ public static class AbcDwApi
         api.MapSessionEndpoints();
         api.MapAdministrationEndpoints();
         api.MapUserEndpoints();
+        api.MapSignInMethodEndpoints();
         api.MapSecretEndpoints();
         api.MapReferenceEndpoints();
         api.MapConnectionEndpoints();

@@ -13,7 +13,8 @@ namespace AbcDw;
 /// <param name="ChangedBy">Who made that change, when that is known.</param>
 /// <remarks>
 /// A user says who someone is to AbcDw and nothing of how they prove it: what a user signs in
-/// with is kept apart, by what checks it, as <see cref="PasswordSignIn"/> does for a password.
+/// with is kept apart, by what checks it, as <see cref="PasswordSignIn"/> does for a password
+/// and <see cref="ProviderSignIn"/> for a provider that says who they are.
 /// </remarks>
 public sealed record User(
     string Name,

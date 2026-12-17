@@ -152,17 +152,23 @@ public sealed class UserController(ISqlDbController sql)
                 "administrator first.");
         }
 
+        // Who they are to a provider goes with them, in a database that keeps that.
+        var identitiesAreKept = await sql.QueryAsync(
+            new ObjectExistsQuery(AccessRegistry.Identities, SqlObjectKind.Table), context, cancellationToken);
         return new BatchCommand(
         [
             AccessRegistry.EndAllOf(name),
             AccessRegistry.ForgetPassword(name),
+            .. identitiesAreKept ? [AccessRegistry.ForgetIdentitiesOf(name)] : Array.Empty<ISqlCommand>(),
             AccessRegistry.Remove(name),
         ]);
     }
 
-    private static bool IsActingAdministrator(User user) => user is { Role: UserRole.Administrator, IsEnabled: true };
+    /// <summary>Whether a user is an administrator who may sign in.</summary>
+    internal static bool IsActingAdministrator(User user) => user is { Role: UserRole.Administrator, IsEnabled: true };
 
-    private static bool IsTheOnlyOne(User administrator, IReadOnlyList<User> users) =>
+    /// <summary>Whether no other user is an administrator who may sign in.</summary>
+    internal static bool IsTheOnlyOne(User administrator, IReadOnlyList<User> users) =>
         !users.Any(other => other.Name != administrator.Name && IsActingAdministrator(other));
 
     private static void CheckRole(UserRole role)

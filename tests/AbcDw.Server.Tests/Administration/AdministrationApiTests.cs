@@ -20,7 +20,8 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     ];
 
     /// <summary>The tables of its own that AbcDw keeps of who may sign in.</summary>
-    private static readonly string[] AccessTables = ["user_account", "user_password", "user_session"];
+    private static readonly string[] AccessTables =
+        ["user_account", "user_password", "user_session", "sign_in_method", "user_identity", "sign_in_rule"];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of data sources.</summary>
     private static readonly string[] SourceTables =

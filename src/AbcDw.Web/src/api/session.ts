@@ -26,14 +26,27 @@ export interface SessionUser {
   role: UserRole
   /** True when someone else chose the user's password, so that they do nothing until they have chosen another. */
   mustChangePassword: boolean
+  /** What the sign-in method the user signs in with is called, or null for one who signs in with a password. */
+  signInMethod: string | null
 }
 
-/** Who is signed in, and whether the deployment has anyone to sign in as. */
+/** A sign-in method that is offered beside a password to someone who is about to sign in. */
+export interface OfferedSignInMethod {
+  id: string
+  /** What it is called, as in "Sign in with Contoso". */
+  name: string
+}
+
+/** Who is signed in, and for someone who is not, whether there is anyone to sign in as and how one signs in. */
 export interface Session {
   /** The user who is signed in, or null when nobody is. */
   user: SessionUser | null
   /** True when the deployment has no administrator who may sign in, so that its first one is to be made. */
   needsSetup: boolean
+  /** The sign-in methods that are offered beside a password. Empty for someone who is signed in. */
+  methods: OfferedSignInMethod[]
+  /** True when a password is taken from administrators alone, for someone who is about to sign in to be told. */
+  passwordsAreForAdministrators: boolean
 }
 
 /** The shortest and the longest password a user can have, and the longest name. */
@@ -58,6 +71,46 @@ export const signOut = () => api.delete<void>('/session')
 /** Gives the user who is signed in another password. Every session they have ends, and one begins here. */
 export const changePassword = (current: string, replacement: string) =>
   api.put<Session>('/session/password', { current, replacement })
+
+/**
+ * The address a browser goes to, to sign in with a sign-in method: it is sent to the method's
+ * provider, and ends up on a page of the application once it is back.
+ */
+export const signInMethodAddress = (id: string, returnTo: string) =>
+  `/api/session/methods/${encodeURIComponent(id)}/start?returnTo=${encodeURIComponent(returnTo)}`
+
+/** Why signing in with a sign-in method did not work, as the host left it for the page that signs in. */
+export interface SignInProblem {
+  /** Why, as one of the words the host has for it, such as `not-added` or `no-role`. */
+  code: string
+  /** What the method is called, when it was through one that is there. */
+  method: string | null
+  /** What the provider calls whoever signed in there, when the provider said so. */
+  name: string | null
+}
+
+/** The cookie the host leaves why in. It lasts two minutes, and is taken away once it has been read. */
+const signInProblemCookie = 'abcdw_sign_in_problem'
+
+/** Why signing in with a method did not work just now, or null when nothing is left to say. */
+export function readSignInProblem(): SignInProblem | null {
+  const left = document.cookie.split('; ').find((cookie) => cookie.startsWith(`${signInProblemCookie}=`))
+  if (left === undefined) {
+    return null
+  }
+
+  try {
+    const problem = JSON.parse(decodeURIComponent(left.slice(signInProblemCookie.length + 1))) as Partial<SignInProblem>
+    return typeof problem.code === 'string' ? { code: problem.code, method: problem.method ?? null, name: problem.name ?? null } : null
+  } catch {
+    return null
+  }
+}
+
+/** Takes away what the host left of why, so that it is said once. */
+export function forgetSignInProblem() {
+  document.cookie = `${signInProblemCookie}=; Max-Age=0; Path=/`
+}
 
 /** Makes the first administrator of a deployment that has none, with the setup code from the host's log. */
 export const setUp = (code: string, name: string, password: string) =>

@@ -1,5 +1,5 @@
-# The AbcDw database for development on this machine only, and a second PostgreSQL server that
-# stands for another system to connect to.
+# The AbcDw database for development on this machine only, a second PostgreSQL server that
+# stands for another system to connect to, and an identity provider to sign in with.
 #
 #   docker compose -f .dev/docker-compose.yml up -d      start them
 #   docker compose -f .dev/docker-compose.yml down -v    stop them and throw their data away
@@ -21,6 +21,25 @@
 #
 # What it holds is in seed/source-server. The AbcDw database also gets a schema named landed,
 # with tables to register as datasets, from seed/warehouse/landed.sql.
+#
+# To sign in with the identity provider, keep its client secret under Secrets on the
+# Administration page, then add a sign-in method under Users, below the users:
+#
+#   provider address  http://localhost:15480/realms/abcdw
+#   client ID         abcdw
+#   client secret     abcdw_client_dev_only
+#   people            ana, password ana_dev_only        in the group abcdw-engineers
+#                     ben, password ben_dev_only        in no group
+#                     carla, password carla_dev_only    in abcdw-administrators and abcdw-consumers
+#   groups            abcdw-administrators, abcdw-engineers, abcdw-consumers, named in the claim
+#                     groups
+#
+# A method that lets in only people an administrator added signs someone in once they are a user
+# who signs in with it, under Users. One that lets in whoever the provider gives a role takes the
+# groups above, each with the role it is to give: ana and carla then come in by themselves, and
+# ben is told that he is in none of them. The provider's own console is at http://localhost:15480,
+# as admin, password admin_dev_only. What it holds is in seed/keycloak, and is read again each
+# time its container is made, so after a change there the container is removed and started again.
 name: abcdw-dev
 
 services:
@@ -95,6 +114,21 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+
+  # An identity provider that speaks OpenID Connect, for a sign-in method to ask: Keycloak, in
+  # the mode it has for development, over plain HTTP, which AbcDw takes from a provider on its
+  # own machine alone. The realm in seed/keycloak has AbcDw as a client and two people. It keeps
+  # nothing between one container and the next.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2-2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin_dev_only
+    ports:
+      - "127.0.0.1:15480:8080"
+    volumes:
+      - ./seed/keycloak:/opt/keycloak/data/import:ro
 
 volumes:
   warehouse-data:

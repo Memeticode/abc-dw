@@ -171,8 +171,15 @@ export function SecretsCard() {
                     {secret.description && <div className="muted">{secret.description}</div>}
                   </td>
                   <td>{secret.origin === 'Kept' ? 'Kept here, encrypted' : 'Given to the deployment'}</td>
-                  <td className="mono wrap">
-                    {secret.usedBy.length === 0 ? <span className="muted">Nothing</span> : secret.usedBy.join(', ')}
+                  <td className="wrap">
+                    {secret.usedBy.length + secret.usedBySignInMethods.length === 0 && <span className="muted">Nothing</span>}
+                    {secret.usedBy.length > 0 && <span className="mono">{secret.usedBy.join(', ')}</span>}
+                    {secret.usedBySignInMethods.length > 0 && (
+                      <div>
+                        Sign-in {secret.usedBySignInMethods.length === 1 ? 'method' : 'methods'}{' '}
+                        <span className="mono">{secret.usedBySignInMethods.join(', ')}</span>
+                      </div>
+                    )}
                   </td>
                   <td className="wrap">
                     {secret.changedAt === null ? (
@@ -201,8 +208,14 @@ export function SecretsCard() {
                           type="button"
                           className="icon-button danger for-administrator"
                           aria-label={`Delete secret ${secret.name}`}
-                          title={secret.usedBy.length > 0 ? 'A connection still signs in with it' : 'Delete'}
-                          disabled={secret.usedBy.length > 0}
+                          title={
+                            secret.usedBy.length > 0
+                              ? 'A connection still signs in with it'
+                              : secret.usedBySignInMethods.length > 0
+                                ? 'A sign-in method is still let into its provider with it'
+                                : 'Delete'
+                          }
+                          disabled={secret.usedBy.length + secret.usedBySignInMethods.length > 0}
                           onClick={() => setDropping(secret)}
                         >
                           <TrashIcon />

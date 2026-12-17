@@ -8,8 +8,11 @@ import { administrator, readEnvironment, setupCodeOf, sql, startHost } from './s
 
 const features = (page: Page) => page.getByRole('navigation', { name: 'Features' })
 
-/** The section of the Administration page that lists the users. */
-const users = (page: Page) => page.locator('section[aria-labelledby="users"]')
+/** The users, which are the first part of the section of that name: how they sign in is said under them. */
+const users = (page: Page) =>
+  page
+    .locator('section[aria-labelledby="users"] .connections-part')
+    .filter({ has: page.getByRole('heading', { level: 3, name: 'Users', exact: true }) })
 
 /** The list of the sections of the Administration page. */
 const sections = (page: Page) => page.getByRole('complementary', { name: 'Sections of Administration' })
@@ -223,7 +226,9 @@ test('an administrator adds a user, who chooses a password of their own and is o
     await sections(ben).getByRole('link', { name: section, exact: true }).click()
     await expect(ben.getByRole('region', { name: section, exact: true })).toBeVisible()
     await ben.waitForLoadState('networkidle')
-    await expect(ben.getByRole('button', { name: /New user|New secret|New connection|Change user|Remove user|Save/ })).toHaveCount(0)
+    await expect(
+      ben.getByRole('button', { name: /New user|New method|New secret|New connection|Change user|Remove user|Save/ }),
+    ).toHaveCount(0)
   }
 })
 

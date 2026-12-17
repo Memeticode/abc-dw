@@ -20,11 +20,18 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
         ("DELETE", "/api/session"),
         ("PUT", "/api/session/password"),
         ("POST", "/api/setup"),
+
+        // Where a browser is sent to sign in with a sign-in method, and where its provider sends it back to.
+        ("GET", "/api/session/methods/nothing_of_this_name/start"),
+        ("GET", "/api/session/methods/nothing_of_this_name/callback"),
     ];
 
     /// <summary>The parts of the API that say how the deployment is set up, which a consumer does not read.</summary>
     private static readonly string[] ForEngineersToRead =
-        ["/api/administration/database", "/api/administration/secrets", "/api/administration/users"];
+        [
+            "/api/administration/database", "/api/administration/secrets", "/api/administration/users",
+            "/api/administration/sign-in-methods", "/api/administration/password-sign-in",
+        ];
 
     /// <summary>The parts of the API that only an administrator changes.</summary>
     private static readonly string[] ForAdministratorsToChange = ["/api/administration/", "/api/connections"];

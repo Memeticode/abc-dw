@@ -90,12 +90,17 @@ public sealed class ApiFixture : IAsyncLifetime
     /// development with no proxy and no public address, as a host is told nothing. A client of
     /// the test server comes from no address, as one on the host's own machine can.
     /// </param>
+    /// <param name="provider">
+    /// What stands in the place of the network when the API asks the provider of a sign-in
+    /// method, such as a <see cref="FakeProvider"/>. Left out, the API asks over the network.
+    /// </param>
     public async Task<TestApi> StartApiAsync(
         string connectionString,
         SecretStoreSettings? secrets = null,
         TimeProvider? clock = null,
         bool signedIn = true,
-        HttpsSettings? https = null)
+        HttpsSettings? https = null,
+        HttpMessageHandler? provider = null)
     {
         var controller = new PostgresSqlDbController(connectionString);
         var log = new RecordedLog();
@@ -117,6 +122,10 @@ public sealed class ApiFixture : IAsyncLifetime
         builder.Services.AddAbcDwHttps(https ?? new HttpsSettings());
         builder.Services.AddAbcDwApi();
         builder.Services.AddSingleton<ISqlDbController>(controller);
+        if (provider is not null)
+        {
+            builder.Services.AddHttpClient(TestApi.SignInClient).ConfigurePrimaryHttpMessageHandler(() => provider);
+        }
 
         var app = builder.Build();
         app.UseAbcDwHttps();
@@ -227,6 +236,15 @@ public sealed class TestApi(WebApplication app, PostgresSqlDbController controll
 
     /// <summary>The header a request that is not a GET carries.</summary>
     public const string RequestHeader = "X-AbcDw-Request";
+
+    /// <summary>The name of the HTTP client the API asks the providers of sign-in methods with.</summary>
+    public const string SignInClient = "AbcDw.SignIn";
+
+    /// <summary>The name of the cookie that holds an attempt to sign in with a method while its browser is at the provider.</summary>
+    public const string SignInAttemptCookie = "abcdw_sign_in";
+
+    /// <summary>The name of the cookie that says why signing in with a method did not work.</summary>
+    public const string SignInProblemCookie = "abcdw_sign_in_problem";
 
     private readonly List<HttpClient> _others = [];
 

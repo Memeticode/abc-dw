@@ -1,0 +1,81 @@
+{
+  "realm": "abcdw",
+  "displayName": "AbcDw development",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "groups": [
+    { "name": "abcdw-administrators", "path": "/abcdw-administrators" },
+    { "name": "abcdw-engineers", "path": "/abcdw-engineers" },
+    { "name": "abcdw-consumers", "path": "/abcdw-consumers" }
+  ],
+  "clients": [
+    {
+      "clientId": "abcdw",
+      "name": "AbcDw",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "abcdw_client_dev_only",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:5080/api/session/methods/*",
+        "http://localhost:5173/api/session/methods/*",
+        "http://127.0.0.1:*"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "ana",
+      "enabled": true,
+      "email": "ana@abcdw.example",
+      "emailVerified": true,
+      "firstName": "Ana",
+      "lastName": "Silva",
+      "credentials": [{ "type": "password", "value": "ana_dev_only", "temporary": false }],
+      "groups": ["/abcdw-engineers"]
+    },
+    {
+      "username": "ben",
+      "enabled": true,
+      "email": "ben@abcdw.example",
+      "emailVerified": true,
+      "firstName": "Ben",
+      "lastName": "Okafor",
+      "credentials": [{ "type": "password", "value": "ben_dev_only", "temporary": false }]
+    },
+    {
+      "username": "carla",
+      "enabled": true,
+      "email": "carla@abcdw.example",
+      "emailVerified": true,
+      "firstName": "Carla",
+      "lastName": "Mendes",
+      "credentials": [{ "type": "password", "value": "carla_dev_only", "temporary": false }],
+      "groups": ["/abcdw-administrators", "/abcdw-consumers"]
+    }
+  ]
+}

@@ -116,6 +116,8 @@ export interface Secret {
   isUnderCurrentKey: boolean | null
   /** The IDs of the connections that sign in with it. */
   usedBy: string[]
+  /** The IDs of the sign-in methods that are let into their provider with it. */
+  usedBySignInMethods: string[]
 }
 
 /** The deployment's secrets, and whether it can keep any. */

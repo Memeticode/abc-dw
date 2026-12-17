@@ -1,0 +1,143 @@
+import { api } from './client'
+import type { UserRole } from './session'
+
+// The endpoints for the deployment's sign-in methods: the ways of signing in besides the
+// password AbcDw keeps. A method names the secret it is let into its provider with, and no
+// answer holds the secret. And the endpoints for whom a password is taken from.
+
+/** What a sign-in method says of a provider that speaks OpenID Connect. */
+export interface OpenIdConnectSettings {
+  /** The address the provider is known by, such as https://sso.example.com/realms/main. */
+  authority: string
+  /** The ID the provider gave the deployment when it was registered there. */
+  clientId: string
+  /** The claim that holds what the provider calls someone, by which a user is told the first time they come. */
+  nameClaim: string
+  /** The claim that names the groups someone is in, for a method that gives roles for groups, or null for one that gives none. */
+  groupClaim: string | null
+  /** The scopes the provider is asked for besides `openid profile email`, with a blank between them, or null for no other. */
+  scopes: string | null
+}
+
+/**
+ * Who a method lets in, of those its provider says signed in there: only users an administrator
+ * added, everyone, who is made a user as a consumer the first time they come, or whoever the
+ * provider's groups give a role, each time they sign in.
+ */
+export type WhoGetsIn = 'ThoseAdded' | 'Everyone' | 'ThoseWithARole'
+
+/** A group at a method's provider, and the role it gives whoever is in it. */
+export interface GroupRole {
+  /** The group as the provider names it: a name, a path, or an ID, or a role the provider has of its own. */
+  group: string
+  role: UserRole
+}
+
+/** A way of signing in to the deployment besides the password AbcDw keeps. */
+export interface SignInMethod {
+  /** The method's ID, which is part of the address the provider sends people back to. */
+  id: string
+  /** What the method is called where people pick it, as in "Sign in with Contoso". */
+  name: string
+  kind: 'OpenIdConnect'
+  /** False for a method that is kept and not offered. */
+  isEnabled: boolean
+  /** The name of the secret the method is let into its provider with, or null when it names none. */
+  secret: string | null
+  openIdConnect: OpenIdConnectSettings | null
+  whoGetsIn: WhoGetsIn
+  /** Which role each of the provider's groups gives, for a method that lets in those with a role. */
+  groupRoles: GroupRole[]
+  /** For how many hours someone who came in through the method stays signed in. */
+  sessionHours: number
+  /** The address the provider sends people back to, which the provider is given when the deployment is registered with it. */
+  callbackUrl: string
+  /** How many users sign in with the method. */
+  userCount: number
+  createdAt: string
+  createdBy: string | null
+  changedAt: string
+  changedBy: string | null
+}
+
+/** The deployment's sign-in methods, and the address a provider is given for one. */
+export interface SignInMethods {
+  /** The address the provider of a method sends people back to, with `{id}` where the method's ID stands. */
+  callbackUrl: string
+  methods: SignInMethod[]
+}
+
+/** A method as it is asked for: everything as it is to be from now on. */
+export interface SignInMethodDraft {
+  id: string
+  name: string
+  isEnabled: boolean
+  secret: string | null
+  openIdConnect: OpenIdConnectSettings
+  whoGetsIn: WhoGetsIn
+  groupRoles: GroupRole[]
+  sessionHours: number
+}
+
+/** What the provider of a method said of itself when it was asked just now. */
+export interface SignInMethodTrial {
+  issuer: string
+  authorizationEndpoint: string
+  tokenEndpoint: string
+  /** True when the method names a secret the deployment does not have. */
+  secretIsMissing: boolean
+}
+
+/** The claim a method takes for what its provider calls someone when it names no other. */
+export const defaultNameClaim = 'preferred_username'
+
+/** The claim a method that gives roles for groups reads the groups from when it names no other. */
+export const defaultGroupClaim = 'groups'
+
+export const maxSignInMethodIdLength = 40
+export const maxSignInMethodNameLength = 60
+
+/** For how many hours someone who came in through a method stays signed in: when it says nothing else, and at the least and the most. */
+export const defaultSessionHours = 10
+export const minSessionHours = 1
+export const maxSessionHours = 168
+
+export const signInMethodKeys = {
+  all: ['sign-in-methods'] as const,
+}
+
+const path = (id: string) => `/administration/sign-in-methods/${encodeURIComponent(id)}`
+
+export const getSignInMethods = () => api.get<SignInMethods>('/administration/sign-in-methods')
+
+export const addSignInMethod = (method: SignInMethodDraft) => api.post<SignInMethod>('/administration/sign-in-methods', method)
+
+/** Changes everything of a method but its ID. One that stops being offered signs out the users who sign in with it. */
+export const changeSignInMethod = (method: SignInMethodDraft) => api.put<SignInMethod>(path(method.id), method)
+
+/** Takes a method away, which no user may still sign in with. */
+export const removeSignInMethod = (id: string) => api.delete<void>(path(id))
+
+/** Asks the provider of a method what it says of itself, to see that it answers. Nobody is signed in. */
+export const trySignInMethod = (id: string) => api.post<SignInMethodTrial>(`${path(id)}/try`, {})
+
+/** Whom the password AbcDw keeps is taken from. */
+export interface PasswordSignIn {
+  /** True when a password is taken from administrators alone, and everyone else signs in with a sign-in method. */
+  administratorsOnly: boolean
+  /** The users who have a password and are no administrators: the ones kept out when passwords are for administrators alone. */
+  usersKeptOut: string[]
+}
+
+export const passwordSignInKeys = {
+  all: ['password-sign-in'] as const,
+}
+
+export const getPasswordSignIn = () => api.get<PasswordSignIn>('/administration/password-sign-in')
+
+/**
+ * Says whom a password is taken from. Kept for administrators alone, everyone else who signed in
+ * with a password is signed out.
+ */
+export const setPasswordSignIn = (administratorsOnly: boolean) =>
+  api.put<PasswordSignIn>('/administration/password-sign-in', { administratorsOnly })

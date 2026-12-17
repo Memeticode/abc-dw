@@ -27,6 +27,7 @@ public sealed record SecretsDto(bool CanKeep, string? KeyId, string? ProvidedDir
 /// an earlier key encrypted and that has not been encrypted again since. Null for one that is provided.
 /// </param>
 /// <param name="UsedBy">The IDs of the connections that sign in with it, in order.</param>
+/// <param name="UsedBySignInMethods">The IDs of the sign-in methods that are let into their provider with it, in order.</param>
 public sealed record SecretDto(
     string Name,
     SecretOrigin Origin,
@@ -34,9 +35,11 @@ public sealed record SecretDto(
     DateTimeOffset? ChangedAt,
     string? ChangedBy,
     bool? IsUnderCurrentKey,
-    IReadOnlyList<string> UsedBy)
+    IReadOnlyList<string> UsedBy,
+    IReadOnlyList<string> UsedBySignInMethods)
 {
-    public static SecretDto From(SecretInfo secret, string? currentKey, IEnumerable<DataConnection> connections) => new(
+    public static SecretDto From(
+        SecretInfo secret, string? currentKey, IEnumerable<DataConnection> connections, IEnumerable<SignInMethod> methods) => new(
         secret.Name,
         secret.Origin,
         secret.Description,
@@ -46,6 +49,11 @@ public sealed record SecretDto(
         connections
             .Where(connection => connection.PasswordSecret == secret.Name)
             .Select(connection => connection.Id)
+            .Order(StringComparer.Ordinal)
+            .ToArray(),
+        methods
+            .Where(method => method.Secret == secret.Name)
+            .Select(method => method.Id)
             .Order(StringComparer.Ordinal)
             .ToArray());
 }

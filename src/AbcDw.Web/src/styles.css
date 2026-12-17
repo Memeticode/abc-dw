@@ -181,6 +181,43 @@ a {
   gap: 8px;
 }
 
+.gate-box > .note {
+  margin-bottom: 16px;
+}
+
+/* What is said of the password before anyone types one, right above the form. */
+.gate-box > .field-hint {
+  margin: 0 0 12px;
+}
+
+/* The sign-in methods that are offered, each a button as wide as the box, above the password. */
+.gate-methods {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.gate-methods .button {
+  padding: 8px 12px;
+}
+
+/* What stands between the methods and the password: a line through the box with the words on it. */
+.gate-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.gate-or::before,
+.gate-or::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
 /* The shell: the features on the left, the page of one feature on the right. */
 
 /*
@@ -857,6 +894,49 @@ fieldset.bare {
 
 .grid.users .badge {
   margin-left: 4px;
+}
+
+/* A role is one word, and when a user was added a date and a time: neither reads well a few letters to the line. */
+.grid.users td:nth-child(2) {
+  min-width: 9em;
+}
+
+.grid.users td:nth-child(4) {
+  min-width: 8em;
+}
+
+/* The sign-in methods: the provider's addresses are long, so that column has what the others leave. */
+.grid.sign-in-methods td:first-child {
+  min-width: 9em;
+}
+
+/* Who gets in is a few words and, under them, the groups that give a role: room enough to read each on a line. */
+.grid.sign-in-methods td:nth-child(3) {
+  min-width: 15em;
+}
+
+.grid.sign-in-methods td:nth-child(4) {
+  white-space: nowrap;
+}
+
+/* The groups of a provider that give a role, one to a line, as part of what is said of a method. */
+.group-roles-said {
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.group-roles-said .mono {
+  overflow-wrap: anywhere;
+}
+
+.grid.sign-in-methods td:nth-child(2) .mono {
+  overflow-wrap: anywhere;
+}
+
+.grid.sign-in-methods td.actions .button {
+  margin-right: 4px;
 }
 
 /* The kinds of connection: the last cell holds the state and, beside it, what can be done about it. */
@@ -2078,6 +2158,30 @@ textarea:disabled {
 .field-row input,
 .field-row select {
   width: 100%;
+}
+
+/* A group of a provider and the role it gives, on one line, with what leaves the line out at its end. */
+.group-role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px auto;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.group-role input,
+.group-role select {
+  width: 100%;
+}
+
+.group-role + .button {
+  justify-self: start;
+  margin: 2px 0 6px;
+}
+
+/* A number of hours is a few digits. */
+.field input.hours {
+  width: 7em;
 }
 
 /* A hint about a row of fields, under the row. */

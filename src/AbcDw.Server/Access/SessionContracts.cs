@@ -3,13 +3,30 @@ namespace AbcDw.Server;
 // The JSON documents the endpoints for signing in take and return. A password and a setup
 // code are taken, and are part of no answer.
 
-/// <summary>Who is signed in, and whether the deployment has anyone to sign in as.</summary>
+/// <summary>Who is signed in, and for someone who is not, whether there is anyone to sign in as and how one signs in.</summary>
 /// <param name="User">The user who is signed in, or null when nobody is.</param>
 /// <param name="NeedsSetup">
 /// True when the deployment has no administrator who may sign in, so that its first one is
 /// to be made with the setup code the host writes to its log.
 /// </param>
-public sealed record SessionDto(SessionUserDto? User, bool NeedsSetup);
+/// <param name="Methods">
+/// The sign-in methods that are offered beside a password, by ID, to someone who is not
+/// signed in. Empty for someone who is.
+/// </param>
+/// <param name="PasswordsAreForAdministrators">
+/// True when a password is taken from administrators alone, for someone who is not signed in
+/// to be told before they type one. False for someone who is signed in.
+/// </param>
+public sealed record SessionDto(
+    SessionUserDto? User,
+    bool NeedsSetup,
+    IReadOnlyList<OfferedSignInMethodDto> Methods,
+    bool PasswordsAreForAdministrators = false);
+
+/// <summary>A sign-in method that is offered to someone who is about to sign in.</summary>
+/// <param name="Id">Its ID. A browser signs in with it at <c>/api/session/methods/{id}/start</c>.</param>
+/// <param name="Name">What it is called, as in "Sign in with Contoso".</param>
+public sealed record OfferedSignInMethodDto(string Id, string Name);
 
 /// <summary>The user who is signed in.</summary>
 /// <param name="Name">The name that changes made by this user are recorded under.</param>
@@ -18,7 +35,11 @@ public sealed record SessionDto(SessionUserDto? User, bool NeedsSetup);
 /// True when the user's password was chosen by someone else, so that they may do nothing
 /// until they have given themselves another.
 /// </param>
-public sealed record SessionUserDto(string Name, UserRole Role, bool MustChangePassword);
+/// <param name="SignInMethod">
+/// What the sign-in method the user signs in with is called, or null for one who signs in
+/// with a password, which only such a user has to change.
+/// </param>
+public sealed record SessionUserDto(string Name, UserRole Role, bool MustChangePassword, string? SignInMethod = null);
 
 /// <summary>The request to sign in with a name and a password.</summary>
 /// <param name="Name">The user's name. Capitals and the blanks around it do not matter.</param>

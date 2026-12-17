@@ -1,19 +1,27 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace AbcDw;
 
 /// <summary>
 /// The tables that record who may sign in to the deployment, in the <see cref="Schema"/>
 /// schema: the users with the role of each, the hash of the password a user signs in with,
-/// and the sessions of those who are signed in. And how a row of each is written and read.
+/// the sessions of those who are signed in, the ways of signing in besides a password, who a
+/// user is to the provider of one, and the rules that hold for signing in as a whole. And how
+/// a row of each is written and read.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The tables are AbcDw's own. They are created when the database is set up, as
 /// <see cref="AbcDwDatabase"/> describes, and never on the way to changing what they hold.
+/// Each is asked for by what needs it and nothing else, so that a database that was set up
+/// before a later table was kept goes on letting its users in.
 /// </para>
 /// <para>
 /// Nothing here can be signed in with as it is kept. A password is here as its
 /// <see cref="PasswordHash"/>, and a session as the hash of the token the browser holds, so
-/// someone who reads these tables has neither.
+/// someone who reads these tables has neither. A way of signing in names the secret it is
+/// let into its provider with, and holds no secret.
 /// </para>
 /// </remarks>
 internal static class AccessRegistry
@@ -23,6 +31,9 @@ internal static class AccessRegistry
     public static readonly SqlObjectName Users = new(Schema, "user_account");
     public static readonly SqlObjectName Passwords = new(Schema, "user_password");
     public static readonly SqlObjectName Sessions = new(Schema, "user_session");
+    public static readonly SqlObjectName SignInMethods = new(Schema, "sign_in_method");
+    public static readonly SqlObjectName Identities = new(Schema, "user_identity");
+    public static readonly SqlObjectName Rules = new(Schema, "sign_in_rule");
 
     private static readonly SqlColumnName Name = new("name");
     private static readonly SqlColumnName Role = new("role");
@@ -38,12 +49,28 @@ internal static class AccessRegistry
     private static readonly SqlColumnName LockedUntil = new("locked_until");
     private static readonly SqlColumnName TokenHash = new("token_hash");
     private static readonly SqlColumnName LastSeenAt = new("last_seen_at");
+    private static readonly SqlColumnName Id = new("id");
+    private static readonly SqlColumnName Kind = new("kind");
+    private static readonly SqlColumnName Settings = new("settings");
+    private static readonly SqlColumnName Secret = new("secret");
+    private static readonly SqlColumnName MethodId = new("method_id");
+    private static readonly SqlColumnName NameAtProvider = new("name_at_provider");
+    private static readonly SqlColumnName Subject = new("subject");
+    private static readonly SqlColumnName LinkedAt = new("linked_at");
+    private static readonly SqlColumnName Value = new("value");
 
     /// <summary>The longest name of a role that is kept, which leaves room for roles to come.</summary>
     private const int MaxRoleLength = 20;
 
     /// <summary>The length of the hash of a session's token: SHA-256, as hexadecimal.</summary>
     private const int TokenHashLength = 64;
+
+    /// <summary>The longest name of a kind of sign-in method that is kept, which leaves room for kinds to come.</summary>
+    private const int MaxKindLength = 40;
+
+    /// <summary>The longest name of a rule for signing in, and the longest text one is set to.</summary>
+    private const int MaxRuleNameLength = 60;
+    private const int MaxRuleValueLength = 400;
 
     /// <summary>The tables, each after the ones its foreign keys refer to.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
@@ -117,6 +144,83 @@ internal static class AccessRegistry
                     ReferencedColumns = [Name],
                 },
             ],
+        },
+
+        // The ways of signing in besides the password AbcDw keeps: each an identity provider,
+        // with what its kind needs to ask the provider who someone is, who it lets in, and for
+        // how long. All of that but its name and whether it is offered is kept as one
+        // document, so that a kind to come, or something more to say of a method, needs no
+        // other column. The secret a method is let into its provider with is here by its name
+        // alone, in a column of its own.
+        new SqlTable
+        {
+            Name = SignInMethods,
+            Columns =
+            [
+                Text(Id, SignInMethod.MaxIdLength),
+                Text(Name, SignInMethod.MaxNameLength),
+                Text(Kind, MaxKindLength),
+                new SqlColumn { Name = IsEnabled, DataKind = SqlDataKind.Boolean, IsNullable = false },
+                new SqlColumn { Name = Settings, DataKind = SqlDataKind.String, IsNullable = false },
+                Text(Secret, SecretRules.MaxNameLength, isNullable: true),
+                new SqlColumn { Name = CreatedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(CreatedBy, SqlContext.MaxUserLength, isNullable: true),
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
+            ],
+            KeyColumns = [Id],
+        },
+
+        // Who a user is to the provider of the method they sign in with: what the provider
+        // calls them, by which they are told the first time they come, and from then on the
+        // ID the provider knows them by for good, which a new name at the provider leaves as it is.
+        new SqlTable
+        {
+            Name = Identities,
+            Columns =
+            [
+                Text(UserName, UserRules.MaxNameLength),
+                Text(MethodId, SignInMethod.MaxIdLength),
+                Text(NameAtProvider, UserIdentity.MaxNameAtProviderLength),
+                Text(Subject, UserIdentity.MaxSubjectLength, isNullable: true),
+                new SqlColumn { Name = LinkedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = true },
+                new SqlColumn { Name = CreatedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(CreatedBy, SqlContext.MaxUserLength, isNullable: true),
+            ],
+            KeyColumns = [UserName, MethodId],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_user_identity_user_account",
+                    Columns = [UserName],
+                    ReferencedTable = Users,
+                    ReferencedColumns = [Name],
+                },
+                new SqlForeignKey
+                {
+                    Name = "fk_user_identity_sign_in_method",
+                    Columns = [MethodId],
+                    ReferencedTable = SignInMethods,
+                    ReferencedColumns = [Id],
+                },
+            ],
+        },
+
+        // What holds for signing in to the deployment as a whole, each rule by its name with
+        // what it is set to. A rule that has no row is as it is when nobody has set it, so a
+        // rule to come needs no other table.
+        new SqlTable
+        {
+            Name = Rules,
+            Columns =
+            [
+                Text(Name, MaxRuleNameLength),
+                Text(Value, MaxRuleValueLength),
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
+            ],
+            KeyColumns = [Name],
         },
     ];
 
@@ -262,6 +366,240 @@ internal static class AccessRegistry
         (bool)row[MustChange]!,
         (DateTimeOffset)row[CreatedAt]!,
         (DateTimeOffset)row[LastSeenAt]!);
+
+    // Sign-in methods.
+
+    /// <summary>The order sign-in methods are listed in: by ID.</summary>
+    public static SqlSort[] ById { get; } = [new(Id)];
+
+    /// <summary>The filter that finds one sign-in method.</summary>
+    public static SqlFilter[] MethodIs(string id) => [new(Id, SqlFilterOperator.Equal, id)];
+
+    /// <summary>The command that adds a sign-in method. It fails when there is one of that ID already.</summary>
+    public static InsertRowsCommand Add(SignInMethod method) => new(
+        SignInMethods,
+        [Id, Name, Kind, IsEnabled, Settings, Secret, CreatedAt, CreatedBy, ChangedAt, ChangedBy],
+        [[
+            method.Id,
+            method.Name,
+            method.Kind.ToString(),
+            method.IsEnabled,
+            SettingsOf(method),
+            method.Secret,
+            method.CreatedAt,
+            method.CreatedBy,
+            method.ChangedAt,
+            method.ChangedBy,
+        ]]);
+
+    /// <summary>The command that changes everything of a sign-in method but its ID and its kind.</summary>
+    public static UpdateRowsCommand Change(SignInMethod method) => new(
+        SignInMethods,
+        [
+            new(Name, method.Name),
+            new(IsEnabled, method.IsEnabled),
+            new(Settings, SettingsOf(method)),
+            new(Secret, method.Secret),
+            new(ChangedAt, method.ChangedAt),
+            new(ChangedBy, method.ChangedBy),
+        ])
+    {
+        Filters = MethodIs(method.Id),
+        ExpectedRowCount = 1,
+    };
+
+    /// <summary>The command that takes a sign-in method away. No user may still sign in with it.</summary>
+    public static DeleteRowsCommand RemoveMethod(string id) => new(SignInMethods) { Filters = MethodIs(id), ExpectedRowCount = 1 };
+
+    /// <summary>The sign-in method a row of the table records.</summary>
+    /// <exception cref="InvalidOperationException">The row is of a kind this version does not know, or lacks what its kind needs.</exception>
+    public static SignInMethod ToMethod(RegistryRow row)
+    {
+        var id = row.Text(Id);
+        if (!Enum.TryParse<SignInMethodKind>(row.Text(Kind), out var kind) || !Enum.IsDefined(kind))
+        {
+            throw new InvalidOperationException(
+                $"Sign-in method '{id}' is of the kind '{row.Text(Kind)}', which this version does not know.");
+        }
+
+        MethodDocument document;
+        try
+        {
+            document = JsonSerializer.Deserialize<MethodDocument>(row.Text(Settings), DocumentFormat) ?? new MethodDocument();
+        }
+        catch (JsonException unreadable)
+        {
+            // Such as who it lets in, in a word a later version kept and this one does not know.
+            throw new InvalidOperationException(
+                $"What sign-in method '{id}' is set to cannot be read by this version: {unreadable.Message}", unreadable);
+        }
+
+        if (kind == SignInMethodKind.OpenIdConnect && (document.Authority is null || document.ClientId is null))
+        {
+            throw new InvalidOperationException($"Sign-in method '{id}' says nothing of its provider.");
+        }
+
+        return new SignInMethod
+        {
+            Id = id,
+            Name = row.Text(Name),
+            Kind = kind,
+            IsEnabled = (bool)row[IsEnabled]!,
+            OpenIdConnect = kind == SignInMethodKind.OpenIdConnect
+                ? new OpenIdConnectSettings
+                {
+                    Authority = document.Authority!,
+                    ClientId = document.ClientId!,
+                    NameClaim = document.NameClaim ?? OpenIdConnectSettings.DefaultNameClaim,
+                    GroupClaim = document.GroupClaim,
+                    Scopes = document.Scopes,
+                }
+                : null,
+            WhoGetsIn = document.WhoGetsIn,
+            GroupRoles = document.GroupRoles ?? [],
+            SessionHours = document.SessionHours ?? SignInMethod.DefaultSessionHours,
+            Secret = (string?)row[Secret],
+            CreatedAt = (DateTimeOffset)row[CreatedAt]!,
+            CreatedBy = (string?)row[CreatedBy],
+            ChangedAt = (DateTimeOffset)row[ChangedAt]!,
+            ChangedBy = (string?)row[ChangedBy],
+        };
+    }
+
+    // The document says a role and who gets in by their names, so that it reads the same
+    // whatever order a later version lists them in, and leaves out what a method does not say.
+    private static readonly JsonSerializerOptions DocumentFormat = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static string SettingsOf(SignInMethod method) => JsonSerializer.Serialize(
+        new MethodDocument
+        {
+            Authority = method.OpenIdConnect?.Authority,
+            ClientId = method.OpenIdConnect?.ClientId,
+            NameClaim = method.OpenIdConnect?.NameClaim,
+            GroupClaim = method.OpenIdConnect?.GroupClaim,
+            Scopes = method.OpenIdConnect?.Scopes,
+            WhoGetsIn = method.WhoGetsIn,
+            GroupRoles = method.GroupRoles.Count == 0 ? null : method.GroupRoles,
+            SessionHours = method.SessionHours,
+        },
+        DocumentFormat);
+
+    /// <summary>
+    /// What is kept of a sign-in method as one document: what its kind needs to ask its
+    /// provider, who it lets in, and for how long. What a method does not say is left out, and
+    /// what a document leaves out is as it is for a method that never said it, so a document
+    /// that was kept before something more could be said of a method is still read.
+    /// </summary>
+    private sealed record MethodDocument
+    {
+        public string? Authority { get; init; }
+
+        public string? ClientId { get; init; }
+
+        public string? NameClaim { get; init; }
+
+        public string? GroupClaim { get; init; }
+
+        public string? Scopes { get; init; }
+
+        public WhoGetsIn WhoGetsIn { get; init; }
+
+        public IReadOnlyList<GroupRole>? GroupRoles { get; init; }
+
+        public int? SessionHours { get; init; }
+    }
+
+    // Identities.
+
+    /// <summary>The order identities are listed in: by user.</summary>
+    public static SqlSort[] ByUser { get; } = [new(UserName), new(MethodId)];
+
+    /// <summary>The filter that finds who one user is to their provider.</summary>
+    public static SqlFilter[] IdentityOf(string userName) => [new(UserName, SqlFilterOperator.Equal, userName)];
+
+    /// <summary>The filter that finds the users who sign in with one method.</summary>
+    public static SqlFilter[] IdentitiesOf(string methodId) => [new(MethodId, SqlFilterOperator.Equal, methodId)];
+
+    /// <summary>The filter that finds whom a provider knows by an ID.</summary>
+    public static SqlFilter[] KnownAs(string methodId, string subject) =>
+        [new(MethodId, SqlFilterOperator.Equal, methodId), new(Subject, SqlFilterOperator.Equal, subject)];
+
+    /// <summary>The filter that finds whom a provider calls by a name.</summary>
+    public static SqlFilter[] CalledAt(string methodId, string nameAtProvider) =>
+        [new(MethodId, SqlFilterOperator.Equal, methodId), new(NameAtProvider, SqlFilterOperator.Equal, nameAtProvider)];
+
+    /// <summary>The command that records who a user is to a provider. It fails when that is recorded for the user and the method already.</summary>
+    public static InsertRowsCommand Add(UserIdentity identity) => new(
+        Identities,
+        [UserName, MethodId, NameAtProvider, Subject, LinkedAt, CreatedAt, CreatedBy],
+        [[
+            identity.UserName,
+            identity.MethodId,
+            identity.NameAtProvider,
+            identity.Subject,
+            identity.LinkedAt,
+            identity.CreatedAt,
+            identity.CreatedBy,
+        ]]);
+
+    /// <summary>
+    /// The command that records the ID a provider knows a user by, the first time they come.
+    /// It fails when an ID is recorded for them already: someone else got there first.
+    /// </summary>
+    public static UpdateRowsCommand Link(UserIdentity identity, string subject, DateTimeOffset at) => new(
+        Identities, [new(Subject, subject), new(LinkedAt, at)])
+    {
+        Filters =
+        [
+            new(UserName, SqlFilterOperator.Equal, identity.UserName),
+            new(MethodId, SqlFilterOperator.Equal, identity.MethodId),
+            new(Subject, SqlFilterOperator.IsNull),
+        ],
+        ExpectedRowCount = 1,
+    };
+
+    /// <summary>The command that records what a provider calls a user now, who is known to it by an ID.</summary>
+    public static UpdateRowsCommand Rename(UserIdentity identity, string nameAtProvider) => new(
+        Identities, [new(NameAtProvider, nameAtProvider)])
+    {
+        Filters =
+        [
+            new(UserName, SqlFilterOperator.Equal, identity.UserName),
+            new(MethodId, SqlFilterOperator.Equal, identity.MethodId),
+        ],
+    };
+
+    /// <summary>The command that forgets who a user is to any provider, when that is recorded.</summary>
+    public static DeleteRowsCommand ForgetIdentitiesOf(string userName) => new(Identities) { Filters = IdentityOf(userName) };
+
+    /// <summary>Who a user is to a provider, as a row of the table records it.</summary>
+    public static UserIdentity ToIdentity(RegistryRow row) => new(
+        row.Text(UserName),
+        row.Text(MethodId),
+        row.Text(NameAtProvider),
+        (string?)row[Subject],
+        (DateTimeOffset?)row[LinkedAt],
+        (DateTimeOffset)row[CreatedAt]!,
+        (string?)row[CreatedBy]);
+
+    // Rules.
+
+    /// <summary>The name of the rule that says whom a password is taken from.</summary>
+    public const string PasswordsAreFor = "passwords_are_for";
+
+    /// <summary>The filter that finds one rule.</summary>
+    public static SqlFilter[] RuleIs(string name) => [new(Name, SqlFilterOperator.Equal, name)];
+
+    /// <summary>The command that sets a rule, in place of what it was set to when it was set.</summary>
+    public static UpsertRowsCommand Set(string name, string value, DateTimeOffset at, string? by) => new(
+        Rules, [Name, Value, ChangedAt, ChangedBy], [[name, value, at, by]]);
+
+    /// <summary>What a row of the table sets its rule to.</summary>
+    public static string ToRuleValue(RegistryRow row) => row.Text(Value);
 }
 
 /// <summary>What is kept of a user's password: its hash, and how signing in with it has gone.</summary>

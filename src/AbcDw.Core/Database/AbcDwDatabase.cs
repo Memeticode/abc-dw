@@ -53,7 +53,8 @@ public sealed class AbcDwDatabase
             "What the deployment calls itself: every revision of its name, its environment tag, and its colour."),
         new(AccessRegistry.Schema, AbcDwSchemaGroup.Deployment,
             "Who may sign in: the users and the role of each, what a user signs in with, kept as a hash that " +
-            "cannot be signed in with, and the sessions of those who are signed in."),
+            "cannot be signed in with, the sessions of those who are signed in, the ways of signing in besides " +
+            "a password, who a user is to the provider of one, and the rules that hold for signing in as a whole."),
     ];
 
     /// <summary>
