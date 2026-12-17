@@ -37,7 +37,6 @@ internal static class DataRefreshRegistry
 
     private static readonly SqlColumnName Id = new("id");
     private static readonly SqlColumnName Scope = new("scope");
-    private static readonly SqlColumnName Reload = new("reload");
     private static readonly SqlColumnName RequestedBy = new("requested_by");
     private static readonly SqlColumnName Comment = new("comment");
     private static readonly SqlColumnName Status = new("status");
@@ -55,7 +54,7 @@ internal static class DataRefreshRegistry
     private static readonly SqlColumnName RowsChanged = new("rows_changed");
     private static readonly SqlColumnName RowsBefore = new("rows_before");
     private static readonly SqlColumnName RowsAfter = new("rows_after");
-    private static readonly SqlColumnName Reloaded = new("reloaded");
+    private static readonly SqlColumnName RowsDeleted = new("rows_deleted");
     private static readonly SqlColumnName Validations = new("validations");
     private static readonly SqlColumnName ValidationWarnings = new("validation_warnings");
     private static readonly SqlColumnName ValidationErrors = new("validation_errors");
@@ -74,7 +73,6 @@ internal static class DataRefreshRegistry
             [
                 new SqlColumn { Name = Id, DataKind = SqlDataKind.Uuid, IsNullable = false },
                 Text(Scope, 40),
-                new SqlColumn { Name = Reload, DataKind = SqlDataKind.Boolean, IsNullable = false },
                 Text(RequestedBy, SqlContext.MaxUserLength, isNullable: true),
                 Text(Comment, SqlContext.MaxCommentLength, isNullable: true),
                 Text(Status, 40),
@@ -109,11 +107,11 @@ internal static class DataRefreshRegistry
                 new SqlColumn { Name = RowsRead, DataKind = SqlDataKind.Int64 },
                 new SqlColumn { Name = RowsAdded, DataKind = SqlDataKind.Int64 },
                 new SqlColumn { Name = RowsChanged, DataKind = SqlDataKind.Int64 },
+                new SqlColumn { Name = RowsDeleted, DataKind = SqlDataKind.Int64 },
 
-                // What the table held before and after, and whether it was emptied in between.
+                // What the table held before and after.
                 new SqlColumn { Name = RowsBefore, DataKind = SqlDataKind.Int64 },
                 new SqlColumn { Name = RowsAfter, DataKind = SqlDataKind.Int64 },
-                new SqlColumn { Name = Reloaded, DataKind = SqlDataKind.Boolean },
 
                 // How the transformation's validations went when they were checked against
                 // what it published: how many there were, and how many of each severity did
@@ -226,9 +224,9 @@ internal static class DataRefreshRegistry
     {
         yield return new InsertRowsCommand(
             Runs,
-            [Id, Scope, Reload, RequestedBy, Comment, Status, StartedAt, CompletedAt],
+            [Id, Scope, RequestedBy, Comment, Status, StartedAt, CompletedAt],
             [[
-                run.Id, run.Scope.ToString(), run.Reload, run.RequestedBy, run.Comment, run.Status.ToString(),
+                run.Id, run.Scope.ToString(), run.RequestedBy, run.Comment, run.Status.ToString(),
                 run.StartedAt, run.CompletedAt,
             ]]);
 
@@ -249,9 +247,9 @@ internal static class DataRefreshRegistry
                 execution.RowsRead,
                 execution.RowsAdded,
                 execution.RowsChanged,
+                execution.RowsDeleted,
                 execution.RowsBefore,
                 execution.RowsAfter,
-                execution.Reloaded,
             ])
             .ToArray();
         foreach (var chunk in executions.Chunk(InsertRowsCommand.MaxRows))
@@ -260,7 +258,7 @@ internal static class DataRefreshRegistry
                 Executions,
                 [
                     Id, RunId, RunStartedAt, TransformationId, Position, Requested, Revision, Status, StartedAt,
-                    CompletedAt, Reason, RowsRead, RowsAdded, RowsChanged, RowsBefore, RowsAfter, Reloaded,
+                    CompletedAt, Reason, RowsRead, RowsAdded, RowsChanged, RowsDeleted, RowsBefore, RowsAfter,
                 ],
                 chunk);
         }
@@ -287,17 +285,15 @@ internal static class DataRefreshRegistry
     /// </summary>
     /// <param name="executionId">The execution.</param>
     /// <param name="completedAt">When its rows were published.</param>
-    /// <param name="counts">What the load said it read, added, and changed, when it said.</param>
-    /// <param name="rowsBefore">How many rows the table held before it was emptied or loaded.</param>
+    /// <param name="counts">What the load said it read, added, changed, and deleted, when it said.</param>
+    /// <param name="rowsBefore">How many rows the table held before it was loaded.</param>
     /// <param name="rowsAfter">How many rows it holds now.</param>
-    /// <param name="reloaded">Whether it was emptied before it was loaded.</param>
     public static UpdateRowsCommand Succeed(
         Guid executionId,
         DateTimeOffset completedAt,
         SqlLoadCounts? counts,
         long rowsBefore,
-        long rowsAfter,
-        bool reloaded) => new(
+        long rowsAfter) => new(
         Executions,
         [
             new SqlColumnValue(Status, nameof(DataRefreshStatus.Succeeded)),
@@ -305,9 +301,9 @@ internal static class DataRefreshRegistry
             new SqlColumnValue(RowsRead, counts?.Read),
             new SqlColumnValue(RowsAdded, counts?.Added),
             new SqlColumnValue(RowsChanged, counts?.Changed),
+            new SqlColumnValue(RowsDeleted, counts?.Deleted),
             new SqlColumnValue(RowsBefore, rowsBefore),
             new SqlColumnValue(RowsAfter, rowsAfter),
-            new SqlColumnValue(Reloaded, reloaded),
         ])
     {
         Filters = [Is(Id, executionId), StatusIs(DataRefreshStatus.Running)],
@@ -486,7 +482,6 @@ internal static class DataRefreshRegistry
         RegistryRow row, IEnumerable<RegistryRow> executions, DateTimeOffset? cancelRequestedAt) => new(
         (Guid)row[Id]!,
         Enum.Parse<DataRefreshScope>(row.Text(Scope)),
-        (bool)row[Reload]!,
         (string?)row[RequestedBy],
         (string?)row[Comment],
         Enum.Parse<DataRefreshStatus>(row.Text(Status)),
@@ -514,9 +509,9 @@ internal static class DataRefreshRegistry
         (long?)row[RowsRead],
         (long?)row[RowsAdded],
         (long?)row[RowsChanged],
+        (long?)row[RowsDeleted],
         (long?)row[RowsBefore],
         (long?)row[RowsAfter],
-        (bool?)row[Reloaded],
         (int?)row[Validations],
         (int?)row[ValidationWarnings],
         (int?)row[ValidationErrors]);

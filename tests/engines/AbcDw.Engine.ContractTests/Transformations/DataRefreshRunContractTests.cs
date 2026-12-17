@@ -38,7 +38,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         var (first, second) = (run.Executions[0], run.Executions[1]);
         Assert.Equal((3L, 3L, 0L), (first.RowsRead, first.RowsAdded, first.RowsChanged));
         Assert.Equal((2L, 2L, 0L), (second.RowsRead, second.RowsAdded, second.RowsChanged));
-        Assert.Equal([(0L, 3L, false), (0L, 2L, false)], run.Executions.Select(Table));
+        Assert.Equal([(0L, 3L), (0L, 2L)], run.Executions.Select(Table));
         Assert.All(run.Executions, execution => Assert.Equal(run.StartedAt, execution.RunStartedAt));
         Assert.True(first.CompletedAt <= second.StartedAt);
         Assert.Equal(
@@ -121,7 +121,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
             ],
             Outline(fromNorth));
         Assert.Null((await Refreshes.GetStateAsync(south.Id)).LatestExecution);
-        Assert.Equal((0L, 0L, false), Table(ExecutionOf(fromNorth, totals)));
+        Assert.Equal((0L, 0L), Table(ExecutionOf(fromNorth, totals)));
 
         // Once the south has rows, the next refresh from the north joins them.
         await Refreshes.RefreshAsync(south.Id);
@@ -141,7 +141,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
     }
 
     [Fact]
-    public async Task AReloadEmptiesEveryTableOfTheRun()
+    public async Task ARowThatLeavesTheInputIsDeletedFromEveryTableOfTheRunItReaches()
     {
         var (orders, sales) = await RegisterSalesAsync();
         var activity = await RegisterActivityAsync(sales);
@@ -150,17 +150,12 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         // The one order of globex leaves the input.
         await RemoveOrderAsync(orders, 2);
-        var kept = await Refreshes.RefreshAsync(activity.Id, withUpstream: true);
-        var customersKept = (await RowsAsync(totals, "customer")).Select(row => (string)row[0]!).Order().ToArray();
-        var reloaded = await Refreshes.RefreshAsync(activity.Id, reload: true, withUpstream: true);
+        var run = await Refreshes.RefreshAsync(activity.Id, withUpstream: true);
 
-        Assert.Equal(DataRefreshStatus.Succeeded, kept.Status);
-        Assert.Equal(["acme", "globex"], customersKept);
-        Assert.Equal([(3L, 3L, false), (2L, 2L, false)], kept.Executions.Select(Table));
-        Assert.Equal((DataRefreshStatus.Succeeded, true), (reloaded.Status, reloaded.Reload));
-
-        // Each table of the run says that it was emptied, and holds fewer rows than it did.
-        Assert.Equal([(3L, 2L, true), (2L, 1L, true)], reloaded.Executions.Select(Table));
+        // Each table of the run holds fewer rows than it did, and says how many it deleted.
+        Assert.Equal(DataRefreshStatus.Succeeded, run.Status);
+        Assert.Equal([(3L, 2L), (2L, 1L)], run.Executions.Select(Table));
+        Assert.Equal([1L, 1L], run.Executions.Select(execution => execution.RowsDeleted));
         Assert.Equal(new long[] { 1, 3 }, (await PublishedAsync(sales)).Select(row => (long)row[0]!));
         Assert.Equal(new object?[][] { ["acme", 10.5m] }, await RowsAsync(totals, "customer", "total"));
     }
@@ -211,8 +206,8 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         Assert.NotNull(broken.CompletedAt);
         Assert.Equal(DataRefreshStatus.Failed, ExecutionOf(broken, north).Status);
         Assert.StartsWith(refused, ExecutionOf(broken, north).Reason);
-        Assert.Equal((3L, null, null), Table(ExecutionOf(broken, north)));
-        Assert.Equal((3L, 4L, false), Table(ExecutionOf(broken, south)));
+        Assert.Equal((3L, null), Table(ExecutionOf(broken, north)));
+        Assert.Equal((3L, 4L), Table(ExecutionOf(broken, south)));
         Assert.Equal(DataRefreshStatus.Succeeded, ExecutionOf(broken, south).Status);
         Assert.Equal(4, (await Refreshes.GetStateAsync(south.Id)).Publication!.RowCount);
         var skipped = ExecutionOf(broken, totals);
@@ -223,7 +218,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         Assert.Equal((null, null, null), (skipped.RowsRead, skipped.RowsAdded, skipped.RowsChanged));
 
         // What was skipped never looked at its table.
-        Assert.Equal((null, null, null), Table(skipped));
+        Assert.Equal((null, null), Table(skipped));
         Assert.Equal(
             (DataRefreshStatus.Skipped, $"{totals.Id}, which it reads, was skipped in this run."),
             (ExecutionOf(broken, report).Status, ExecutionOf(broken, report).Reason));
@@ -339,7 +334,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
                 (stock.Id, 2, true, DataRefreshStatus.Succeeded),
             ],
             Outline(chosen));
-        Assert.Equal([(0L, 3L, false), (0L, 2L, false), (0L, 3L, false)], chosen.Executions.Select(Table));
+        Assert.Equal([(0L, 3L), (0L, 2L), (0L, 3L)], chosen.Executions.Select(Table));
 
         // The one that was not chosen was left alone.
         Assert.Null((await Refreshes.GetStateAsync(other.Id)).LatestExecution);
@@ -615,10 +610,10 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         // The one that was stopped published nothing. Whether it had counted its rows by then
         // depends on the engine: one lets the count through while the table is held up, and
         // another makes it wait. The one whose turn never came says nothing of its table.
-        Assert.Equal((0L, 3L, false), Table(run.Executions[0]));
-        Assert.Equal((null, null), (run.Executions[1].RowsAfter, run.Executions[1].Reloaded));
+        Assert.Equal((0L, 3L), Table(run.Executions[0]));
+        Assert.Equal((null, null), (run.Executions[1].RowsAfter, run.Executions[1].RowsDeleted));
         Assert.Contains(run.Executions[1].RowsBefore, new long?[] { 0, null });
-        Assert.Equal((null, null, null), Table(run.Executions[2]));
+        Assert.Equal((null, null), Table(run.Executions[2]));
         Assert.Equal(3, (await PublishedAsync(sales)).Length);
         Assert.Empty(await PublishedAsync(copy));
         var state = await Refreshes.GetStateAsync(copy.Id);
@@ -702,8 +697,8 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         var run = Guid.CreateVersion7(startedAt);
         await InsertRowsAsync(
             new SqlObjectName("transformation_registry", "refresh_run"),
-            ["id", "scope", "reload", "status", "started_at"],
-            [run, "All", false, "Running", startedAt]);
+            ["id", "scope", "status", "started_at"],
+            [run, "All", "Running", startedAt]);
         await InsertRowsAsync(
             new SqlObjectName("transformation_registry", "refresh_execution"),
             [
@@ -745,7 +740,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         Assert.Null(run.Executions[2].StartedAt);
 
         // The host that knew what the table held is gone, so the executions it left say nothing of it.
-        Assert.All(run.Executions.Skip(1), execution => Assert.Equal((null, null, null), Table(execution)));
+        Assert.All(run.Executions.Skip(1), execution => Assert.Equal((null, null), Table(execution)));
 
         // A run that ended is left as it is.
         var kept = (await Refreshes.GetRunAsync(done.Id))!;

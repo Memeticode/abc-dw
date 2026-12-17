@@ -477,6 +477,77 @@ public sealed class DataTransformationController(ISqlDbController sql)
         return commands;
     }
 
+    /// <summary>
+    /// The procedures of the registered transformations that the database does not have as
+    /// AbcDw generates them from what is registered: one that is missing, one whose body is
+    /// another, as it is in a database whose procedures were made by a version of AbcDw that
+    /// wrote them differently or changed by hand, and one that runs as another role. Each is
+    /// given as it is to be, in order of the transformations and then create, load, delete.
+    /// </summary>
+    /// <remarks>
+    /// Setting the database up makes them again, as <see cref="AbcDwDatabase.PlanSetUpAsync"/>
+    /// describes. The tables are not looked at, and neither are the input views.
+    /// </remarks>
+    internal async Task<IReadOnlyList<SqlProcedure>> GetOutdatedProceduresAsync(CancellationToken cancellationToken)
+    {
+        var outdated = new List<SqlProcedure>();
+        foreach (var listed in await ListAsync(cancellationToken: cancellationToken))
+        {
+            if (await GetAsync(listed.Id, cancellationToken: cancellationToken) is not { } transformation)
+            {
+                continue;
+            }
+
+            var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+            foreach (var procedure in new[] { objects.CreateProcedure, objects.LoadProcedure, objects.DeleteProcedure })
+            {
+                if (await GetDifferenceAsync(procedure, null, cancellationToken) is not null)
+                {
+                    outdated.Add(procedure);
+                }
+            }
+        }
+
+        return outdated;
+    }
+
+    /// <summary>
+    /// How a procedure in the database differs from the one AbcDw generates, as the end of a
+    /// sentence about it, or null when it is that procedure.
+    /// </summary>
+    private async Task<string?> GetDifferenceAsync(
+        SqlProcedure procedure, SqlContext? context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var actual = await sql.QueryAsync(new GetProcedureQuery(procedure.Name), context, cancellationToken);
+            if (actual is null)
+            {
+                return "is missing.";
+            }
+
+            if (actual.Definition != procedure.Definition)
+            {
+                return "is not the one AbcDw generates for what is registered.";
+            }
+
+            if (sql.Dialect.RunsAsRoles && actual.RunsAs != procedure.RunsAs)
+            {
+                return procedure.RunsAs is { } role
+                    ? $"does not run as role {role}, so what the input calls has the rights of whoever refreshes it."
+                    : $"runs as role {actual.RunsAs}, and is to run as whoever calls it.";
+            }
+
+            return null;
+        }
+        catch (NotSupportedException changed)
+        {
+            // A procedure of AbcDw's takes no parameters, so there is nothing in one that
+            // the model cannot describe.
+            return $"is not the one AbcDw generates for what is registered. {changed.Message}";
+        }
+    }
+
     // Registering and removing
 
     /// <summary>
@@ -725,7 +796,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// <para>
     /// After a new revision the table still holds what the revision before it produced, with
     /// nothing in a column that was added, and what is recorded of the table says so. The
-    /// next refresh empties the table before it loads it, as a reload does.
+    /// next refresh brings it to what the new revision returns, as every refresh does: rows
+    /// are added, changed, and deleted, and a row that stays keeps its place.
     /// </para>
     /// <para>
     /// When columns are added, the views of the transformation's validations are made again
@@ -937,7 +1009,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// columns, reads what was recorded, and is the view the registered SQL defines; that
     /// each thing it reads is still a dataset, a reference, or the table of a transformation;
     /// that the table is there with the registered columns and key; and that the three
-    /// procedures are there and are the ones AbcDw generates.
+    /// procedures are there and are the ones AbcDw generates. A procedure that is not is made
+    /// again when the database is set up, as <see cref="AbcDwDatabase.PlanSetUpAsync"/> describes.
     /// </para>
     /// <para>
     /// The rows of the table are not looked at, and neither are the transformation's
@@ -966,30 +1039,12 @@ public sealed class DataTransformationController(ISqlDbController sql)
         ];
         foreach (var (procedure, does) in procedures)
         {
-            var what = $"The procedure that {does} its table, {Label(procedure.Name)},";
-            try
+            // Setting the database up makes such a procedure again, so the problem says where that is done.
+            if (await GetDifferenceAsync(procedure, context, cancellationToken) is { } difference)
             {
-                var actual = await sql.QueryAsync(new GetProcedureQuery(procedure.Name), context, cancellationToken);
-                if (actual is null)
-                {
-                    problems.Add($"{what} is missing.");
-                }
-                else if (actual.Definition != procedure.Definition)
-                {
-                    problems.Add($"{what} is not the one AbcDw generates for what is registered.");
-                }
-                else if (sql.Dialect.RunsAsRoles && actual.RunsAs != procedure.RunsAs)
-                {
-                    problems.Add(procedure.RunsAs is { } role
-                        ? $"{what} does not run as role {role}, so what the input calls has the rights of whoever refreshes it."
-                        : $"{what} runs as role {actual.RunsAs}, and is to run as whoever calls it.");
-                }
-            }
-            catch (NotSupportedException changed)
-            {
-                // A procedure of AbcDw's takes no parameters, so there is nothing in one that
-                // the model cannot describe.
-                problems.Add($"{what} is not the one AbcDw generates for what is registered. {changed.Message}");
+                problems.Add(
+                    $"The procedure that {does} its table, {Label(procedure.Name)}, {difference} " +
+                    "Setting up the database on the Administration page makes it again.");
             }
         }
 

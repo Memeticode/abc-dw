@@ -109,7 +109,7 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
     }
 
     [Fact]
-    public async Task ALaterLoadChangesTheRowsThatAreThereAddsTheNewOnesAndKeepsTheOnesThatAreGone()
+    public async Task ALaterLoadChangesTheRowsThatAreThereAddsTheNewOnesAndDeletesTheOnesThatAreGone()
     {
         var load = await CreateOrdersLoadAsync();
         await InputAsync(load, [1L, "Ada", 10m], [2L, "Grace", 20m], [3L, "Ada", 30m]);
@@ -123,8 +123,22 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
         await RunAsync(load);
 
         Assert.Equal(
-            new object?[][] { [1L, "Lovelace", 11m], [2L, "Grace", 20m], [3L, "Ada", 30m], [4L, "Edsger", 40m] },
+            new object?[][] { [1L, "Lovelace", 11m], [3L, "Ada", 30m], [4L, "Edsger", 40m] },
             await LoadedAsync(load));
+    }
+
+    [Fact]
+    public async Task ARelationThatReturnsNoRowsLeavesTheTableEmpty()
+    {
+        var load = await CreateOrdersLoadAsync();
+        await InputAsync(load, [1L, "Ada", 10m], [2L, "Grace", 20m]);
+        await RunAsync(load);
+
+        await Controller.ExecuteAsync(new DeleteRowsCommand(load.From) { AllRows = true });
+        var counts = await RunAndCountAsync(load);
+
+        Assert.Equal(new SqlLoadCounts(Read: 0, Added: 0, Changed: 0, Deleted: 2), counts);
+        Assert.Empty(await LoadedAsync(load));
     }
 
     [Fact]
@@ -515,7 +529,7 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
     }
 
     [Fact]
-    public async Task ALoadSaysHowManyRowsItReadAddedAndChanged()
+    public async Task ALoadSaysHowManyRowsItReadAddedChangedAndDeleted()
     {
         var load = await CreateOrdersLoadAsync();
         await InputAsync(load, [1L, "Ada", 10m], [2L, "Grace", 20m], [3L, "Ada", 30m]);
@@ -530,10 +544,10 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
         await InputAsync(load, [4L, "Edsger", 40m], [5L, "Barbara", 50m]);
         var later = await RunAndCountAsync(load);
 
-        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 3, Changed: 0), first);
-        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 0, Changed: 0), again);
-        Assert.Equal(new SqlLoadCounts(Read: 4, Added: 2, Changed: 1), later);
-        Assert.Equal(5, (await LoadedAsync(load)).Length);
+        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 3, Changed: 0, Deleted: 0), first);
+        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 0, Changed: 0, Deleted: 0), again);
+        Assert.Equal(new SqlLoadCounts(Read: 4, Added: 2, Changed: 1, Deleted: 1), later);
+        Assert.Equal(4, (await LoadedAsync(load)).Length);
     }
 
     [Fact]
@@ -546,8 +560,8 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
 
         var later = await RunAndCountAsync(load);
 
-        Assert.Equal(new SqlLoadCounts(Read: 2, Added: 2, Changed: 0), first);
-        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 1, Changed: 0), later);
+        Assert.Equal(new SqlLoadCounts(Read: 2, Added: 2, Changed: 0, Deleted: 0), first);
+        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 1, Changed: 0, Deleted: 0), later);
     }
 
     [Fact]
@@ -563,13 +577,13 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
             Assert.Null(await batch.QueryAsync(new GetLoadCountsQuery()));
 
             await batch.ExecuteAsync(new ExecuteProcedureCommand(first.Procedure));
-            Assert.Equal(new SqlLoadCounts(1, 1, 0), await batch.QueryAsync(new GetLoadCountsQuery()));
+            Assert.Equal(new SqlLoadCounts(1, 1, 0, 0), await batch.QueryAsync(new GetLoadCountsQuery()));
             Assert.Null(await batch.QueryAsync(new GetLoadCountsQuery()));
 
             // The load that ran last is the one that is heard.
             await batch.ExecuteAsync(new ExecuteProcedureCommand(first.Procedure));
             await batch.ExecuteAsync(new ExecuteProcedureCommand(second.Procedure));
-            Assert.Equal(new SqlLoadCounts(2, 2, 0), await batch.QueryAsync(new GetLoadCountsQuery()));
+            Assert.Equal(new SqlLoadCounts(2, 2, 0, 0), await batch.QueryAsync(new GetLoadCountsQuery()));
             await batch.CommitAsync();
         }
 
@@ -599,8 +613,8 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
         await InputAsync(load, Row(3, 3));
         var later = await RunAndCountAsync(load);
 
-        Assert.Equal(new SqlLoadCounts(2, 2, 0), first);
-        Assert.Equal(new SqlLoadCounts(3, 1, 1), later);
+        Assert.Equal(new SqlLoadCounts(2, 2, 0, 0), first);
+        Assert.Equal(new SqlLoadCounts(3, 1, 1, 0), later);
         Assert.Equal(new long[] { 1, 2, 3 }, (await LoadedAsync(load)).Select(row => (long)row[0]!));
 
         // A value that is missing and a key that is repeated are told with the columns' own names.

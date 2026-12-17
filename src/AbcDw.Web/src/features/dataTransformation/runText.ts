@@ -39,14 +39,22 @@ export function rowCount(rows: number | null): string {
 }
 
 /**
- * What a load did with the rows it read, in a few words: how many it added to the table and
- * how many of the table's it changed. Nothing for a load that did not say.
+ * What a load did with the rows it read, in a few words: how many it added to the table, how
+ * many of the table's it changed, and how many it deleted because the input no longer returns
+ * them. Nothing for a load that did not say.
  */
 export function loadText(execution: RefreshExecution): string {
   const { rowsAdded: added, rowsChanged: changed } = execution
   if (added === null || changed === null) return ''
-  if (added === 0 && changed === 0) return 'nothing new'
-  return [added > 0 ? `${added.toLocaleString()} added` : '', changed > 0 ? `${changed.toLocaleString()} changed` : '']
+
+  // A load that was recorded before deleted rows were counted deleted none.
+  const deleted = execution.rowsDeleted ?? 0
+  if (added === 0 && changed === 0 && deleted === 0) return 'nothing new'
+  return [
+    added > 0 ? `${added.toLocaleString()} added` : '',
+    changed > 0 ? `${changed.toLocaleString()} changed` : '',
+    deleted > 0 ? `${deleted.toLocaleString()} deleted` : '',
+  ]
     .filter((part) => part !== '')
     .join(', ')
 }

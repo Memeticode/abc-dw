@@ -67,7 +67,7 @@ export function RunDetail() {
           </div>
           <p className="muted">
             <span className="mono">{scopeText(data.scope, requested)}</span>
-            {data.reload && ' · reload'} · asked for by {data.requestedBy ?? 'nobody known'}
+            {' '}· asked for by {data.requestedBy ?? 'nobody known'}
             {data.comment && <> · “{data.comment}”</>} · {going ? 'still running' : `took ${took(data.startedAt, data.completedAt)}`}
           </p>
         </div>

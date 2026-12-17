@@ -58,6 +58,12 @@ export interface DatabaseState {
   loginIsSuperuser: boolean
   /** The names of the roles the database lacks, or has given nothing here. */
   missingRoles: string[]
+  /**
+   * The procedures of the transformations that are not the ones this version of AbcDw generates:
+   * made by a version that wrote them differently, changed by hand, or missing. Setting the
+   * database up makes them again.
+   */
+  outdatedProcedures: { schema: string; name: string }[]
 }
 
 /** The colours a deployment can be marked with, in the order they are offered. */

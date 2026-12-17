@@ -78,6 +78,11 @@ public sealed record SchemaDto(string Name, AbcDwSchemaGroup Group, string Holds
 /// The names of the roles AbcDw keeps in the database that it lacks, or that it has given
 /// nothing here. Empty on an engine where SQL is not run as a role.
 /// </param>
+/// <param name="OutdatedProcedures">
+/// The procedures of the registered transformations that are not the ones this version of AbcDw
+/// generates for what is registered, each as schema and name: made by a version that wrote them
+/// differently, changed by hand, or missing. Setting the database up makes them again.
+/// </param>
 /// <remarks>The lists are empty when the database did not answer, because nothing is known about it then.</remarks>
 public sealed record DatabaseStateDto(
     bool Answers,
@@ -87,7 +92,8 @@ public sealed record DatabaseStateDto(
     IReadOnlyList<RelationNameDto> MissingTables,
     string? Login,
     bool LoginIsSuperuser,
-    IReadOnlyList<string> MissingRoles)
+    IReadOnlyList<string> MissingRoles,
+    IReadOnlyList<RelationNameDto> OutdatedProcedures)
 {
     public static DatabaseStateDto From(AbcDwDatabaseState state) => new(
         state.Answers,
@@ -97,7 +103,8 @@ public sealed record DatabaseStateDto(
         state.MissingTables.Select(table => RelationNameDto.From(table.Name)).ToArray(),
         state.Login?.Name,
         state.Login?.IsSuperuser ?? false,
-        state.MissingRoles);
+        state.MissingRoles,
+        state.OutdatedProcedures.Select(RelationNameDto.From).ToArray());
 }
 
 /// <summary>

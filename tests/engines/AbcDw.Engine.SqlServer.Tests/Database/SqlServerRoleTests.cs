@@ -671,7 +671,8 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
                 {
                     $"Its input view, {view}, does not belong to role abcdw_engineer, so it reads with the rights of another.",
                     $"The procedure that loads its table, {load}, does not run as role abcdw_engineer, so what the input " +
-                    "calls has the rights of whoever refreshes it.",
+                    "calls has the rights of whoever refreshes it. Setting up the database on the Administration page " +
+                    "makes it again.",
                 }.Order(),
                 (await Transformations.GetProblemsAsync(asking.Id)).Order());
 

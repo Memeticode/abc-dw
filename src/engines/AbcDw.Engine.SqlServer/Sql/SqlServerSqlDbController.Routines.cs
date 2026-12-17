@@ -82,15 +82,17 @@ public sealed partial class SqlServerSqlDbController
             $"""
             DECLARE @read bigint = CAST(SESSION_CONTEXT(N'{LoadReadKey}') AS bigint),
                     @added bigint = CAST(SESSION_CONTEXT(N'{LoadAddedKey}') AS bigint),
-                    @changed bigint = CAST(SESSION_CONTEXT(N'{LoadChangedKey}') AS bigint);
+                    @changed bigint = CAST(SESSION_CONTEXT(N'{LoadChangedKey}') AS bigint),
+                    @deleted bigint = CAST(SESSION_CONTEXT(N'{LoadDeletedKey}') AS bigint);
             EXEC sys.sp_set_session_context @key = N'{LoadReadKey}', @value = NULL;
             EXEC sys.sp_set_session_context @key = N'{LoadAddedKey}', @value = NULL;
             EXEC sys.sp_set_session_context @key = N'{LoadChangedKey}', @value = NULL;
-            SELECT @read, @added, @changed;
+            EXEC sys.sp_set_session_context @key = N'{LoadDeletedKey}', @value = NULL;
+            SELECT @read, @added, @changed, @deleted;
             """,
-            reader => reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2)
+            reader => reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3)
                 ? null
-                : new SqlLoadCounts(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2)),
+                : new SqlLoadCounts(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3)),
             cancellationToken);
         return said[0];
     }

@@ -42,7 +42,7 @@ function SingleOutcome({ execution }: { execution: RefreshExecution }) {
   if (isUnderWay(execution.status)) return '–'
 
   if (execution.rowsAfter !== null) {
-    const done = [loadText(execution), execution.reloaded ? 'reloaded' : ''].filter((part) => part !== '')
+    const done = [loadText(execution)].filter((part) => part !== '')
     const validations = summaryOfExecution(execution)
     return (
       <>
@@ -181,7 +181,6 @@ export function RefreshRuns() {
                               <span className="mono">{single.transformationId}</span>
                             </>
                           )}
-                          {run.reload && <span className="muted"> · reload</span>}
                         </td>
                         <td className="reason">{single ? <SingleOutcome execution={single} /> : outcome(run)}</td>
                         <td>{took(run.startedAt, run.completedAt)}</td>

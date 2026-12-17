@@ -415,7 +415,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
             [DataRefreshStatus.Succeeded, DataRefreshStatus.Cancelled], run.Executions.Select(execution => execution.Status));
         Assert.Equal([null, "The run was cancelled before its turn came."], run.Executions.Select(execution => execution.Reason));
         var execution = run.Executions[0];
-        Assert.Equal((0L, 3L, false), Table(execution));
+        Assert.Equal((0L, 3L), Table(execution));
         Assert.Equal(3, (await PublishedAsync(sales)).Length);
         Assert.Equal(execution.Id, (await Refreshes.GetStateAsync(sales.Id)).Publication!.ExecutionId);
         Assert.Empty(await RowsAsync(TableOf(activity), "customer"));
@@ -485,7 +485,7 @@ public abstract class DataValidationRefreshContractTests(SqlEngineFixture engine
         Assert.Equal(DataRefreshStatus.Succeeded, run.Status);
         var execution = ExecutionOf(run);
         Assert.Equal(DataRefreshStatus.Succeeded, execution.Status);
-        Assert.Equal((0L, 3L, false), Table(execution));
+        Assert.Equal((0L, 3L), Table(execution));
         Assert.Equal((null, null, null), ValidationsOf(execution));
         Assert.Equal([2], (await Validations.ListChecksOfExecutionAsync(execution.Id)).Select(check => check.Number));
         Assert.Equal(

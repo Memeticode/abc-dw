@@ -16,6 +16,12 @@ namespace AbcDw;
 /// operation that needs one of them does not create it on the way: it fails with
 /// <see cref="DatabaseNotSetUpException"/> until the database has been set up.
 /// </para>
+/// <para>
+/// Setting up is also where the procedures of the transformations are brought in line with
+/// the version of AbcDw that runs: the procedures are generated, and a later version can
+/// generate them differently, as it did when a load began to delete the rows its input no
+/// longer returns. A table of AbcDw's own that is there is still never changed.
+/// </para>
 /// </remarks>
 public sealed class AbcDwDatabase
 {
@@ -111,6 +117,7 @@ public sealed class AbcDwDatabase
             {
                 Login = await _sql.QueryAsync(new GetLoginQuery(), cancellationToken: cancellationToken),
                 MissingRoles = await GetMissingRolesAsync(cancellationToken),
+                OutdatedProcedures = await GetOutdatedProcedureNamesAsync(cancellationToken),
             };
         }
         catch (Exception error) when (error is not OperationCanceledException)
@@ -121,19 +128,80 @@ public sealed class AbcDwDatabase
 
     /// <summary>
     /// Works out the commands that create what the database lacks: the schemas first, then
-    /// the tables, then the roles of <see cref="AbcDwRoles"/> with what each is given. The
-    /// batch is empty when it lacks nothing.
+    /// the tables, then the roles of <see cref="AbcDwRoles"/> with what each is given. Last
+    /// come the procedures of the transformations that are not the ones AbcDw generates, each
+    /// made again. The batch is empty when the database lacks nothing and every procedure is
+    /// the generated one.
     /// </summary>
+    /// <remarks>
+    /// A procedure is made again whenever it differs from what is generated for what is
+    /// registered: because it was made by a version of AbcDw that wrote it differently,
+    /// because it was changed by hand, or because it is missing. Nothing is made again while a
+    /// refresh runs: running the batch is then refused, and nothing of it is done.
+    /// </remarks>
     public async Task<BatchCommand> PlanSetUpAsync(CancellationToken cancellationToken = default)
     {
         var schemas = await GetMissingSchemasAsync(cancellationToken);
         var tables = await GetMissingTablesAsync(cancellationToken);
+        var roles = await PlanRolesAsync(tables, cancellationToken);
+
+        // Giving the engineer what it is to have makes the procedures that load a table again already.
+        var madeAgain = roles.OfType<CreateOrReplaceProcedureCommand>().Select(command => command.Procedure.Name).ToHashSet();
+        var outdated = (await GetOutdatedProceduresAsync(cancellationToken))
+            .Where(procedure => !madeAgain.Contains(procedure.Name))
+            .ToArray();
         return new BatchCommand(
         [
             .. schemas.Select(schema => new CreateSchemaCommand(schema.Name)),
             .. tables.Select(table => new CreateTableCommand(table)),
-            .. await PlanRolesAsync(tables, cancellationToken),
+            .. roles,
+            .. outdated.Length > 0 ? [ProceduresLock] : Array.Empty<ISqlCommand>(),
+            .. outdated.Select(procedure => new CreateOrReplaceProcedureCommand(procedure)),
         ]);
+    }
+
+    /// <summary>What keeps the procedures from being made again while a refresh runs them.</summary>
+    private static readonly ShareLockCommand ProceduresLock = new(
+        DataRefreshRegistry.Lock,
+        "A refresh is running. The procedures of the transformations cannot be made again until it has ended.");
+
+    /// <summary>
+    /// The names of the procedures that are to be made again, for the state of the database.
+    /// None when the transformations cannot be read: that is no reason to say the database
+    /// does not answer, and what is wrong with them is said where they are shown.
+    /// </summary>
+    private async Task<IReadOnlyList<SqlObjectName>> GetOutdatedProcedureNamesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await GetOutdatedProceduresAsync(cancellationToken)).Select(procedure => procedure.Name).ToArray();
+        }
+        catch (Exception unreadable) when (unreadable is not OperationCanceledException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// The procedures of the registered transformations that are not the ones AbcDw generates,
+    /// each as it is to be. None for a database that is not to hold transformations, and for
+    /// one that lacks the tables that record them, which has none.
+    /// </summary>
+    private async Task<IReadOnlyList<SqlProcedure>> GetOutdatedProceduresAsync(CancellationToken cancellationToken)
+    {
+        if (Schemas.All(schema => schema.Name != DataTransformationInternalDefinition.InputSchema))
+        {
+            return [];
+        }
+
+        try
+        {
+            return await new DataTransformationController(_sql).GetOutdatedProceduresAsync(cancellationToken);
+        }
+        catch (DatabaseNotSetUpException)
+        {
+            return [];
+        }
     }
 
     /// <summary>
@@ -188,9 +256,11 @@ public sealed class AbcDwDatabase
     }
 
     /// <summary>
-    /// Creates the schemas and tables the database lacks, all of them or none. What it already
-    /// has is left as it is.
+    /// Creates the schemas, tables, and roles the database lacks, and makes the procedures of
+    /// the transformations that are not the generated ones again, all of it or none. Every
+    /// table it already has is left as it is.
     /// </summary>
+    /// <exception cref="InvalidOperationException">A procedure is to be made again and a refresh is running.</exception>
     public async Task SetUpAsync(SqlContext? context = null, CancellationToken cancellationToken = default) =>
         await _sql.ExecuteAsync(await PlanSetUpAsync(cancellationToken), context, cancellationToken);
 
@@ -334,9 +404,21 @@ public sealed record AbcDwDatabaseState(
     /// </summary>
     public IReadOnlyList<string> MissingRoles { get; init; } = [];
 
+    /// <summary>
+    /// The procedures of the registered transformations that are not the ones this version of
+    /// AbcDw generates for what is registered: made by a version that wrote them differently,
+    /// changed by hand, or missing. Setting the database up makes them again. Empty when the
+    /// database did not answer.
+    /// </summary>
+    public IReadOnlyList<SqlObjectName> OutdatedProcedures { get; init; } = [];
+
     /// <summary>True when the database answered.</summary>
     public bool Answers => Error is null;
 
-    /// <summary>True when the database answered and lacks nothing.</summary>
+    /// <summary>
+    /// True when the database answered and lacks nothing. The procedures that are to be made
+    /// again are told apart, by <see cref="OutdatedProcedures"/>: with them the database has
+    /// everything, and what a refresh runs is behind the version of AbcDw.
+    /// </summary>
     public bool IsSetUp => Answers && MissingSchemas.Count == 0 && MissingTables.Count == 0 && MissingRoles.Count == 0;
 }

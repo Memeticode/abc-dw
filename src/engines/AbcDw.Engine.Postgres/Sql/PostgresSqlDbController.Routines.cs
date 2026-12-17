@@ -92,17 +92,19 @@ public sealed partial class PostgresSqlDbController
             WITH said AS MATERIALIZED (
                 SELECT NULLIF(current_setting('{LoadReadSetting}', true), '') AS rows_read,
                        NULLIF(current_setting('{LoadAddedSetting}', true), '') AS rows_added,
-                       NULLIF(current_setting('{LoadChangedSetting}', true), '') AS rows_changed
+                       NULLIF(current_setting('{LoadChangedSetting}', true), '') AS rows_changed,
+                       NULLIF(current_setting('{LoadDeletedSetting}', true), '') AS rows_deleted
             )
-            SELECT rows_read::bigint, rows_added::bigint, rows_changed::bigint,
+            SELECT rows_read::bigint, rows_added::bigint, rows_changed::bigint, rows_deleted::bigint,
                    set_config('{LoadReadSetting}', '', true),
                    set_config('{LoadAddedSetting}', '', true),
-                   set_config('{LoadChangedSetting}', '', true)
+                   set_config('{LoadChangedSetting}', '', true),
+                   set_config('{LoadDeletedSetting}', '', true)
             FROM said
             """,
-            reader => reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2)
+            reader => reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3)
                 ? null
-                : new SqlLoadCounts(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2)),
+                : new SqlLoadCounts(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3)),
             cancellationToken);
         return said[0];
     }

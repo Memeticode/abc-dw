@@ -107,12 +107,12 @@ export interface RefreshExecution {
   rowsRead: number | null
   rowsAdded: number | null
   rowsChanged: number | null
-  /** How many rows its table held when its turn came, before anything was emptied or loaded. Null when it did not get as far as counting them. */
+  /** How many rows of its table it deleted, because its input no longer returned them. */
+  rowsDeleted: number | null
+  /** How many rows its table held when its turn came, before anything was loaded. Null when it did not get as far as counting them. */
   rowsBefore: number | null
   /** How many rows its table held when it published its rows. Null when it published nothing, and its table holds what it held. */
   rowsAfter: number | null
-  /** Whether its table was emptied before it was loaded. Null when it published nothing. */
-  reloaded: boolean | null
   /**
    * How many validations its transformation had when they were checked against the rows it
    * published. Null when it published nothing, and when they were not all checked: they are
@@ -152,7 +152,6 @@ export interface RefreshRun {
   id: string
   type: RefreshType
   scope: RefreshScope
-  reload: boolean
   requestedBy: string | null
   comment: string | null
   status: RefreshStatus
@@ -215,13 +214,9 @@ export interface Page<T> {
  * transformation they depend on and every transformation that depends on them. A request has
  * to say one of the two.
  */
-export type RefreshRequest = (
+export type RefreshRequest =
   | { all: true }
   | { transformationIds: string[]; withUpstream?: boolean; withDownstream?: boolean }
-) & {
-  /** True to empty each table before it is loaded. */
-  reload?: boolean
-}
 
 const path = (id: string) => `/transformations/${encodeURIComponent(id)}`
 

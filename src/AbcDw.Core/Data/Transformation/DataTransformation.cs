@@ -88,7 +88,7 @@ public sealed class DataTransformation
     public required IReadOnlyList<SqlColumnName> MergeKeyColumns { get; init; }
 
     /// <summary>How the rows of the input are applied to the transformation's table.</summary>
-    public DataTransformationLoadStrategy LoadStrategy { get; init; } = DataTransformationLoadStrategy.KeyedUpsert;
+    public DataTransformationLoadStrategy LoadStrategy { get; init; } = DataTransformationLoadStrategy.KeyedMerge;
 
     /// <summary>
     /// Which registered version of the definition this is: 1 when the transformation was
@@ -213,10 +213,12 @@ public enum DataTransformationLoadStrategy
 {
     /// <summary>
     /// A row of the input is added when the table has no row with its merge key, and replaces
-    /// the row with its merge key when it has one. A row of the table whose merge key the input no longer returns
-    /// stays, so the table is not always exactly what the input returns now.
+    /// the row with its merge key when it has one and differs from it. A row of the table whose
+    /// merge key the input no longer returns is deleted. So after a load the table holds
+    /// exactly what the input returned, and a row that stays keeps its place in the table from
+    /// one load to the next.
     /// </summary>
-    KeyedUpsert,
+    KeyedMerge,
 }
 
 /// <summary>What the database says about a SELECT statement that is to be a transformation's input.</summary>

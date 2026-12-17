@@ -199,10 +199,12 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         var execution = Assert.Single(ended["executions"]!.AsArray())!;
         Assert.Equal(("Succeeded", 3L), (StatusOf(execution), execution["rowsAdded"]!.GetValue<long>()));
 
-        // What its table held before and after, and that it was not emptied on the way.
+        // What its table held before and after, and that nothing was deleted on the way.
         Assert.Equal(
-            (0L, 3L, false),
-            (execution["rowsBefore"]!.GetValue<long>(), execution["rowsAfter"]!.GetValue<long>(), execution["reloaded"]!.GetValue<bool>()));
+            (0L, 3L, 0L),
+            (execution["rowsBefore"]!.GetValue<long>(), execution["rowsAfter"]!.GetValue<long>(), execution["rowsDeleted"]!.GetValue<long>()));
+        Assert.Null(execution["reloaded"]);
+        Assert.Null(ended["reload"]);
         Assert.Equal(3, history["items"]![0]!["rowsAfter"]!.GetValue<long>());
         Assert.Equal(3, read["publication"]!["rowCount"]!.GetValue<long>());
         Assert.Equal(execution["id"]!.GetValue<string>(), read["latestExecution"]!["id"]!.GetValue<string>());
@@ -299,7 +301,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         await RegisterSalesAsync();
 
         var chosen = await ReadAsync(
-            await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { second, first }, reload = true }),
+            await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { second, first } }),
             HttpStatusCode.Accepted);
         var chosenEnded = await ReadOnceEndedAsync(Client, chosen["id"]!.GetValue<string>());
         var everything = await ReadAsync(
@@ -313,7 +315,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         var allNamed = await ReadAsync(
             await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = registered }), HttpStatusCode.Accepted);
         await ReadOnceEndedAsync(Client, allNamed["id"]!.GetValue<string>());
-        var neither = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", new { reload = true }), HttpStatusCode.BadRequest);
+        var neither = await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", new { comment = "Nothing named" }), HttpStatusCode.BadRequest);
         var noneNamed = await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = Array.Empty<string>() });
         var both = await ReadAsync(
             await Client.PostAsJsonAsync("/api/refreshes", new { all = true, transformationIds = new[] { first } }),
@@ -321,15 +323,14 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         var listed = await ReadAsync(await Client.GetAsync("/api/refreshes?limit=2"), HttpStatusCode.OK);
 
         // The two that were named, in one run, each with what its table held before and after.
-        Assert.Equal(("Partial", "Selected", true), (
-            chosen["type"]!.GetValue<string>(), chosen["scope"]!.GetValue<string>(), chosen["reload"]!.GetValue<bool>()));
+        Assert.Equal(("Partial", "Selected"), (chosen["type"]!.GetValue<string>(), chosen["scope"]!.GetValue<string>()));
         Assert.Equal("Succeeded", StatusOf(chosenEnded));
         Assert.Equal(
             new[] { first, second }.Order(StringComparer.Ordinal),
             chosenEnded["executions"]!.AsArray().Select(each => each!["transformationId"]!.GetValue<string>()));
         Assert.All(chosenEnded["executions"]!.AsArray(), each => Assert.Equal(
-            (0L, 3L, true),
-            (each!["rowsBefore"]!.GetValue<long>(), each["rowsAfter"]!.GetValue<long>(), each["reloaded"]!.GetValue<bool>())));
+            (0L, 3L, 0L),
+            (each!["rowsBefore"]!.GetValue<long>(), each["rowsAfter"]!.GetValue<long>(), each["rowsDeleted"]!.GetValue<long>())));
 
         // Everything, which is the two of this test and whatever other tests registered.
         Assert.Equal(("Full", "All"), (everything["type"]!.GetValue<string>(), everything["scope"]!.GetValue<string>()));
@@ -513,8 +514,8 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         var left = Guid.CreateVersion7(startedAt);
         await database.ExecuteAsync(new InsertRowsCommand(
             new SqlObjectName("transformation_registry", "refresh_run"),
-            [new("id"), new("scope"), new("reload"), new("status"), new("started_at")],
-            [[left, "All", false, "Running", startedAt]]));
+            [new("id"), new("scope"), new("status"), new("started_at")],
+            [[left, "All", "Running", startedAt]]));
 
         await using var host = await Api.StartApiAsync(connectionString);
         var run = await ReadOnceEndedAsync(host.Client, left.ToString());

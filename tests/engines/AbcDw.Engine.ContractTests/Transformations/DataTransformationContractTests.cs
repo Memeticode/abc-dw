@@ -350,7 +350,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         Assert.Equal([null, null, 12], read.Columns.Select(column => column.Precision));
         Assert.Equal([null, null, 2], read.Columns.Select(column => column.Scale));
         Assert.Equal(["order_id"], read.MergeKeyColumns.Select(column => column.Name));
-        Assert.Equal(DataTransformationLoadStrategy.KeyedUpsert, read.LoadStrategy);
+        Assert.Equal(DataTransformationLoadStrategy.KeyedMerge, read.LoadStrategy);
         Assert.Equal(1, read.Revision);
 
         // A merge key column always has a value, whatever the definition said.
@@ -1343,13 +1343,14 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         await Controller.ExecuteAsync(new DropObjectCommand(
             DataTransformationInternalDefinition.OutputTableOf(id), SqlObjectKind.Table));
 
+        const string again = "Setting up the database on the Administration page makes it again.";
         Assert.Equal(
             [
                 $"Its input view, transform.v_input_{id}, is missing.",
                 $"Its table, warehouse.{id}, is missing.",
-                $"The procedure that creates its table, transform.up_create_{id}, is missing.",
-                $"The procedure that loads its table, transform.up_load_{id}, is missing.",
-                $"The procedure that deletes its table, transform.up_delete_{id}, is missing.",
+                $"The procedure that creates its table, transform.up_create_{id}, is missing. {again}",
+                $"The procedure that loads its table, transform.up_load_{id}, is missing. {again}",
+                $"The procedure that deletes its table, transform.up_delete_{id}, is missing. {again}",
             ],
             await Transformations.GetProblemsAsync(id));
     }
@@ -1501,7 +1502,10 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         var problems = await Transformations.GetProblemsAsync(sales.Id);
 
         Assert.Equal(
-            [$"The procedure that loads its table, {Label(load)}, is not the one AbcDw generates for what is registered."],
+            [
+                $"The procedure that loads its table, {Label(load)}, is not the one AbcDw generates for what is " +
+                "registered. Setting up the database on the Administration page makes it again.",
+            ],
             problems);
     }
 

@@ -10,10 +10,6 @@ namespace AbcDw;
 /// </remarks>
 /// <param name="Id">The run's ID, which the host gives it. A later run has a later ID.</param>
 /// <param name="Scope">What was asked to be refreshed.</param>
-/// <param name="Reload">
-/// Whether each table was emptied before it was loaded, in the same transaction, so that it
-/// holds exactly what its input returned and no row from an earlier load.
-/// </param>
 /// <param name="RequestedBy">Who asked for the refresh. Null when that was not known.</param>
 /// <param name="Comment">Why it was asked for, in the user's words. Null when no reason was given.</param>
 /// <param name="Status">How the run stands.</param>
@@ -38,7 +34,6 @@ namespace AbcDw;
 public sealed record DataRefreshRun(
     Guid Id,
     DataRefreshScope Scope,
-    bool Reload,
     string? RequestedBy,
     string? Comment,
     DataRefreshStatus Status,
@@ -90,19 +85,18 @@ public sealed record DataRefreshRun(
 /// How many rows of the table were given other values. A row that was already there with the
 /// same values counts as neither added nor changed. Null like <paramref name="RowsRead"/>.
 /// </param>
+/// <param name="RowsDeleted">
+/// How many rows of the table were deleted, because the input no longer returned a row with
+/// their merge key. Null like <paramref name="RowsRead"/>.
+/// </param>
 /// <param name="RowsBefore">
-/// How many rows the table held when the execution's turn came, before anything was emptied or
+/// How many rows the table held when the execution's turn came, before anything was
 /// loaded. Null for an execution that did not get as far as counting them: one that was
 /// skipped, never started, or was stopped before it looked at its table.
 /// </param>
 /// <param name="RowsAfter">
 /// How many rows the table held when the execution published its rows. Null for an execution
 /// that published nothing, whose table still holds what it held before.
-/// </param>
-/// <param name="Reloaded">
-/// Whether the table was emptied before it was loaded: because the run was a reload, or
-/// because the table held what another revision of the definition produced. Null for an
-/// execution that published nothing.
 /// </param>
 /// <param name="Validations">
 /// How many validations the transformation had when they were checked against the rows the
@@ -131,9 +125,9 @@ public sealed record DataRefreshRun(
 /// <see cref="DataValidationController"/>.
 /// </para>
 /// <para>
-/// A load adds rows and changes rows and takes none away. So without a reload the table
-/// holds as many rows afterwards as before, and as many more as were added. Only a reload
-/// can leave it with fewer, which is why an execution says whether it was one.
+/// A load adds rows, changes rows, and deletes the rows the input no longer returns. So the
+/// table holds as many rows afterwards as before, with as many more as were added and as
+/// many fewer as were deleted.
 /// </para>
 /// </remarks>
 public sealed record DataRefreshExecution(
@@ -151,9 +145,9 @@ public sealed record DataRefreshExecution(
     long? RowsRead,
     long? RowsAdded,
     long? RowsChanged,
+    long? RowsDeleted,
     long? RowsBefore,
     long? RowsAfter,
-    bool? Reloaded,
     int? Validations,
     int? ValidationWarnings,
     int? ValidationErrors)

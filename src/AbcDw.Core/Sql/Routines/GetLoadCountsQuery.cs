@@ -2,7 +2,7 @@ namespace AbcDw;
 
 /// <summary>
 /// Reads how many rows the procedure that loaded a table last in the current batch says it
-/// read, added, and changed. The answer is null when no procedure has said so.
+/// read, added, changed, and deleted. The answer is null when no procedure has said so.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,4 +25,5 @@ public sealed record GetLoadCountsQuery : ISqlQuery<SqlLoadCounts?>;
 /// How many rows of the table were given other values. A row that was already there with
 /// the same values counts as neither added nor changed.
 /// </param>
-public sealed record SqlLoadCounts(long Read, long Added, long Changed);
+/// <param name="Deleted">How many rows of the table were deleted, because the relation returned no row with their key.</param>
+public sealed record SqlLoadCounts(long Read, long Added, long Changed, long Deleted);

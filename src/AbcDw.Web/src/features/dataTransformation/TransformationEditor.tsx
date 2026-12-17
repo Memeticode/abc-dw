@@ -204,7 +204,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
           </div>
           <p className="muted">
             {existing
-              ? 'The name, the description, and the SQL can be changed, and columns can be added after the ones it has. Its table keeps its rows until the next refresh, which then reloads it.'
+              ? 'The name, the description, and the SQL can be changed, and columns can be added after the ones it has. Its table keeps its rows until the next refresh, which brings it to what the SQL then returns.'
               : 'One SELECT statement, in the SQL of the database, whose rows are published in a table of the warehouse. It can read registered datasets, references, and the tables of other transformations.'}
           </p>
         </div>
@@ -350,8 +350,8 @@ function Editor({ existing }: { existing: Transformation | null }) {
               </table>
             </div>
             <p className="field-hint">
-              The merge key tells one row from another: a refresh changes the row that has the same merge key and adds the
-              ones that are new. The database does not always know how long text can be or whether a column can be
+              The merge key tells one row from another: a refresh changes the row that has the same merge key, adds the
+              ones that are new, and deletes the ones the SQL no longer returns. The database does not always know how long text can be or whether a column can be
               empty, so those are yours to say.
               {existing && ' The columns it already has cannot be changed, and neither can its merge key.'}
             </p>

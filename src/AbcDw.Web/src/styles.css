@@ -3368,12 +3368,6 @@ ins.sql-diff-key {
   white-space: normal;
 }
 
-/* That an execution emptied its table first, said beside how it ended. */
-.badge.reloaded {
-  margin-left: 6px;
-  font-weight: 500;
-}
-
 /* Choosing some of the transformations to refresh: a list to tick, under a way to find one. */
 .search.choose-search {
   margin: 0 0 8px;

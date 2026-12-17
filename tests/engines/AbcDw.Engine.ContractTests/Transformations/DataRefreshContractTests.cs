@@ -25,7 +25,6 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
 
         Assert.Equal(DataRefreshStatus.Succeeded, run.Status);
         Assert.Equal(DataRefreshScope.Selected, run.Scope);
-        Assert.False(run.Reload);
         Assert.Equal(("ada", "First load"), (run.RequestedBy, run.Comment));
         Assert.InRange(run.StartedAt, before, DateTimeOffset.UtcNow);
         Assert.InRange(run.CompletedAt!.Value, run.StartedAt, DateTimeOffset.UtcNow);
@@ -40,9 +39,10 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.InRange(execution.StartedAt!.Value, run.StartedAt, run.CompletedAt.Value);
         Assert.InRange(execution.CompletedAt!.Value, execution.StartedAt.Value, run.CompletedAt.Value);
         Assert.Equal((3L, 3L, 0L), Counts(run));
+        Assert.Equal(0, Deleted(run));
 
-        // The table was empty before, holds the three rows now, and was not emptied on the way.
-        Assert.Equal((0L, 3L, false), Table(run));
+        // The table was empty before and holds the three rows now.
+        Assert.Equal((0L, 3L), Table(run));
         Assert.Equal(DataRefreshType.Single, run.Type);
 
         Assert.Equal(
@@ -57,7 +57,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
     }
 
     [Fact]
-    public async Task ALaterRefreshAddsNewRowsChangesTheOnesThatChangedAndKeepsTheOnesThatLeftTheInput()
+    public async Task ALaterRefreshAddsNewRowsChangesTheOnesThatChangedAndDeletesTheOnesThatLeftTheInput()
     {
         var (orders, sales) = await RegisterSalesAsync();
         var first = await Refreshes.RefreshAsync(sales.Id);
@@ -70,16 +70,17 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
 
         Assert.Equal(DataRefreshStatus.Succeeded, later.Status);
         Assert.Equal((3L, 1L, 1L), Counts(later));
+        Assert.Equal(1, Deleted(later));
 
-        // The row that left the input is kept, so the table holds one row more than before.
-        Assert.Equal((3L, 4L, false), Table(later));
+        // The row that left the input is gone and another came, so the table holds as many rows as before.
+        Assert.Equal((3L, 3L), Table(later));
         Assert.Equal(
-            new object?[][] { [1L, "acme", 11m], [2L, "globex", 20m], [3L, "acme", null], [4L, "initech", 40m] },
+            new object?[][] { [1L, "acme", 11m], [3L, "acme", null], [4L, "initech", 40m] },
             await PublishedAsync(sales));
 
         var publication = (await Refreshes.GetStateAsync(sales.Id)).Publication!;
         Assert.Equal(ExecutionOf(later).Id, publication.ExecutionId);
-        Assert.Equal(4, publication.RowCount);
+        Assert.Equal(3, publication.RowCount);
         Assert.True(publication.PublishedAt > ExecutionOf(first).CompletedAt);
     }
 
@@ -94,35 +95,42 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
 
         Assert.Equal(DataRefreshStatus.Succeeded, again.Status);
         Assert.Equal((3L, 0L, 0L), Counts(again));
-        Assert.Equal((3L, 3L, false), Table(again));
+        Assert.Equal(0, Deleted(again));
+        Assert.Equal((3L, 3L), Table(again));
         Assert.Equal(rows, await PublishedAsync(sales));
         var publication = (await Refreshes.GetStateAsync(sales.Id)).Publication!;
         Assert.Equal((ExecutionOf(again).Id, 3L), (publication.ExecutionId, publication.RowCount));
     }
 
     [Fact]
-    public async Task AReloadLeavesTheTableWithExactlyWhatTheInputReturns()
+    public async Task EveryRefreshLeavesTheTableWithExactlyWhatTheInputReturnsAlsoWhenThatIsNothing()
     {
         var (orders, sales) = await RegisterSalesAsync();
         await Refreshes.RefreshAsync(sales.Id);
+
+        // One order leaves the input, and the rows that stay are not written again.
         await RemoveOrderAsync(orders, 2);
+        var fewer = await Refreshes.RefreshAsync(sales.Id);
+        var afterFewer = await PublishedAsync(sales);
 
-        var kept = await Refreshes.RefreshAsync(sales.Id);
-        var afterKept = await PublishedAsync(sales);
-        var reloaded = await Refreshes.RefreshAsync(sales.Id, reload: true);
+        // Then the input returns nothing at all.
+        await RemoveOrderAsync(orders, 1);
+        await RemoveOrderAsync(orders, 3);
+        var none = await Refreshes.RefreshAsync(sales.Id);
 
-        // A refresh keeps a row that left the input, and a reload does not.
-        Assert.False(kept.Reload);
-        Assert.Equal(new long[] { 1, 2, 3 }, afterKept.Select(row => (long)row[0]!));
-        Assert.Equal((3L, 3L, false), Table(kept));
-        Assert.True(reloaded.Reload);
-        Assert.Equal(DataRefreshStatus.Succeeded, reloaded.Status);
-        Assert.Equal((2L, 2L, 0L), Counts(reloaded));
+        Assert.Equal(DataRefreshStatus.Succeeded, fewer.Status);
+        Assert.Equal((2L, 0L, 0L), Counts(fewer));
+        Assert.Equal(1, Deleted(fewer));
+        Assert.Equal((3L, 2L), Table(fewer));
+        Assert.Equal(new object?[][] { [1L, "acme", 10.5m], [3L, "acme", null] }, afterFewer);
 
-        // Only a reload leaves a table with fewer rows than it had, and the execution says that it was one.
-        Assert.Equal((3L, 2L, true), Table(reloaded));
-        Assert.Equal(new object?[][] { [1L, "acme", 10.5m], [3L, "acme", null] }, await PublishedAsync(sales));
-        Assert.Equal(2, (await Refreshes.GetStateAsync(sales.Id)).Publication!.RowCount);
+        // An input without rows is no failure: it empties the table.
+        Assert.Equal(DataRefreshStatus.Succeeded, none.Status);
+        Assert.Equal((0L, 0L, 0L), Counts(none));
+        Assert.Equal(2, Deleted(none));
+        Assert.Equal((2L, 0L), Table(none));
+        Assert.Empty(await PublishedAsync(sales));
+        Assert.Equal(0, (await Refreshes.GetStateAsync(sales.Id)).Publication!.RowCount);
     }
 
     [Fact]
@@ -138,9 +146,9 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         var filled = await Refreshes.RefreshAsync(activity.Id);
         var first = await RowsAsync(totals, "customer", "total");
 
-        // The table is emptied and filled, not made again: what reads it is still there.
+        // The table is loaded again, not made again: what reads it is still there.
         await SetAmountAsync(orders, 3, 5m);
-        var reloaded = await Refreshes.RefreshAsync(sales.Id, reload: true);
+        var again = await Refreshes.RefreshAsync(sales.Id);
         await Refreshes.RefreshAsync(activity.Id);
         var second = await RowsAsync(totals, "customer", "total");
 
@@ -148,7 +156,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.Equal((DataRefreshStatus.Succeeded, (2L, 2L, 0L)), (filled.Status, Counts(filled)));
         Assert.Equal(
             new object?[][] { ["acme", 10.5m], ["globex", 20m] }, first.OrderBy(row => (string)row[0]!).ToArray());
-        Assert.Equal(DataRefreshStatus.Succeeded, reloaded.Status);
+        Assert.Equal(DataRefreshStatus.Succeeded, again.Status);
         Assert.Equal(
             new object?[][] { ["acme", 15.5m], ["globex", 20m] }, second.OrderBy(row => (string)row[0]!).ToArray());
         Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
@@ -156,7 +164,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
     }
 
     [Fact]
-    public async Task TheFirstRefreshAfterTheDefinitionChangedEmptiesTheTableAndTheNextDoesNot()
+    public async Task TheFirstRefreshAfterTheDefinitionChangedBringsTheTableToWhatTheNewSqlReturnsAndKeepsTheRowsThatStay()
     {
         var (orders, sales) = await RegisterSalesAsync();
         await Refreshes.RefreshAsync(sales.Id);
@@ -168,7 +176,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         var first = await Refreshes.RefreshAsync(sales.Id);
         var afterFirst = await PublishedAsync(sales);
 
-        // An order that leaves the input after that is kept, as a refresh keeps it.
+        // An order that leaves the input after that is deleted in the same way.
         await RemoveOrderAsync(orders, 3);
         var second = await Refreshes.RefreshAsync(sales.Id);
 
@@ -176,17 +184,19 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.Equal((1, 3L), (changed.Publication!.Revision, changed.Publication.RowCount));
         Assert.Equal(3, rowsOfBefore.Length);
 
-        Assert.Equal((DataRefreshStatus.Succeeded, false), (first.Status, first.Reload));
+        // The table is not emptied for the new revision: the two rows that stay are not written
+        // again, and the one the new SQL no longer returns is deleted.
+        Assert.Equal(DataRefreshStatus.Succeeded, first.Status);
         Assert.Equal(2, ExecutionOf(first).Revision);
-        Assert.Equal((2L, 2L, 0L), Counts(first));
+        Assert.Equal((2L, 0L, 0L), Counts(first));
+        Assert.Equal(1, Deleted(first));
         Assert.Equal(new long[] { 1, 3 }, afterFirst.Select(row => (long)row[0]!));
-
-        // The run was not asked to reload, and the execution says that the table was emptied all the same.
-        Assert.Equal((3L, 2L, true), Table(first));
+        Assert.Equal((3L, 2L), Table(first));
 
         Assert.Equal((DataRefreshStatus.Succeeded, (1L, 0L, 0L)), (second.Status, Counts(second)));
-        Assert.Equal((2L, 2L, false), Table(second));
-        Assert.Equal(new long[] { 1, 3 }, (await PublishedAsync(sales)).Select(row => (long)row[0]!));
+        Assert.Equal(1, Deleted(second));
+        Assert.Equal((2L, 1L), Table(second));
+        Assert.Equal(new long[] { 1 }, (await PublishedAsync(sales)).Select(row => (long)row[0]!));
         Assert.Equal(2, (await Refreshes.GetStateAsync(sales.Id)).Publication!.Revision);
     }
 
@@ -216,7 +226,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.Equal((null, null, null), Counts(failed));
 
         // It says what the table held when it looked, which is what it still holds, and nothing of afterwards.
-        Assert.Equal((3L, null, null), Table(failed));
+        Assert.Equal((3L, null), Table(failed));
 
         // The table holds what it held, and what is recorded of it has not moved.
         Assert.Equal(rows, await PublishedAsync(sales));
@@ -229,8 +239,74 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         var recovered = await Refreshes.RefreshAsync(sales.Id);
         Assert.Equal(DataRefreshStatus.Succeeded, recovered.Status);
         Assert.Equal((4L, 1L, 1L), Counts(recovered));
-        Assert.Equal((3L, 4L, false), Table(recovered));
+        Assert.Equal((3L, 4L), Table(recovered));
         Assert.Equal(ExecutionOf(recovered).Id, (await Refreshes.GetStateAsync(sales.Id)).Publication!.ExecutionId);
+    }
+
+    [Fact]
+    public async Task SettingTheDatabaseUpMakesTheProceduresAgainThatAreNotTheOnesAbcDwGenerates()
+    {
+        var (orders, sales) = await RegisterSalesAsync();
+        await Refreshes.RefreshAsync(sales.Id);
+        var objects = new DataTransformationInternalDefinition((await Transformations.GetAsync(sales.Id))!, Dialect);
+        var (create, load, delete) = (objects.CreateProcedure.Name, objects.LoadProcedure.Name, objects.DeleteProcedure.Name);
+        var database = new AbcDwDatabase(Controller);
+
+        // What other tests of the class left is made again first, so that what follows is of this one.
+        await database.SetUpAsync();
+        Assert.Empty((await database.PlanSetUpAsync()).Commands);
+        Assert.Empty((await database.GetStateAsync()).OutdatedProcedures);
+
+        // A load as a version of AbcDw left it that only added and changed rows, and a procedure that is gone.
+        await Controller.ExecuteAsync(new CreateOrReplaceProcedureCommand(new SqlProcedure
+        {
+            Name = load,
+            Definition =
+                $"INSERT INTO {Dialect.Quote(TableOf(sales))} (order_id, customer, amount) " +
+                $"SELECT order_id, customer, amount FROM {Dialect.Quote(objects.InputView.Name)} WHERE order_id > 1000;",
+            RunsAs = objects.LoadProcedure.RunsAs,
+        }));
+        await Controller.ExecuteAsync(new DropObjectCommand(delete, SqlObjectKind.Procedure));
+        await RemoveOrderAsync(orders, 2);
+
+        // The database lacks nothing, and says which procedures are behind. Until it is set up
+        // the transformation is not refreshed, and says where that is done.
+        var before = await database.GetStateAsync();
+        var failed = await Refreshes.RefreshAsync(sales.Id);
+        Assert.True(before.IsSetUp);
+        Assert.Equal([load, delete], before.OutdatedProcedures);
+        Assert.Equal(DataRefreshStatus.Failed, failed.Status);
+        Assert.EndsWith("Setting up the database on the Administration page makes it again.", ExecutionOf(failed).Reason);
+
+        // Nothing is made again while a refresh runs.
+        var plan = await database.PlanSetUpAsync();
+        await using (var held = await Controller.TryLockAsync("abcdw_refresh"))
+        {
+            Assert.NotNull(held);
+            var busy = await Assert.ThrowsAsync<SqlBatchException>(() => database.SetUpAsync());
+            Assert.Equal(
+                "A refresh is running. The procedures of the transformations cannot be made again until it has ended.",
+                busy.Failure.Reason);
+        }
+
+        Assert.Equal([load, delete], (await database.GetStateAsync()).OutdatedProcedures);
+
+        // Setting up makes the two again and nothing else: the one that is as generated is left alone.
+        var steps = plan.Commands.Select(SqlCommandDescriptions.Describe).ToArray();
+        Assert.Equal(3, steps.Length);
+        Assert.Equal([$"Create or replace procedure {Label(load)}", $"Create or replace procedure {Label(delete)}"], steps[1..]);
+        Assert.DoesNotContain(steps, step => step.Contains(create.Name, StringComparison.Ordinal));
+        await database.SetUpAsync();
+
+        Assert.Empty((await database.GetStateAsync()).OutdatedProcedures);
+        Assert.Empty((await database.PlanSetUpAsync()).Commands);
+        Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
+
+        // The table kept its rows, and the load is the one that deletes what left the input.
+        var refreshed = await Refreshes.RefreshAsync(sales.Id);
+        Assert.Equal(DataRefreshStatus.Succeeded, refreshed.Status);
+        Assert.Equal((3L, 2L), Table(refreshed));
+        Assert.Equal(1, Deleted(refreshed));
     }
 
     [Fact]
@@ -250,11 +326,12 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.Equal(DataRefreshStatus.Failed, failed.Status);
         Assert.Equal(
             "It no longer agrees with what is registered, so it was not refreshed. " +
-            $"The procedure that loads its table, {Label(load)}, is not the one AbcDw generates for what is registered.",
+            $"The procedure that loads its table, {Label(load)}, is not the one AbcDw generates for what is registered. " +
+            "Setting up the database on the Administration page makes it again.",
             ExecutionOf(failed).Reason);
 
         // It did not get as far as looking at its table.
-        Assert.Equal((null, null, null), Table(failed));
+        Assert.Equal((null, null), Table(failed));
         Assert.Equal(3, (await PublishedAsync(sales)).Length);
         Assert.Equal(published.Publication, (await Refreshes.GetStateAsync(sales.Id)).Publication);
     }
@@ -279,7 +356,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
         Assert.Equal(DataRefreshStatus.Failed, failed.Status);
         Assert.False(string.IsNullOrWhiteSpace(ExecutionOf(failed).Reason));
         Assert.DoesNotContain("Its input was refused", ExecutionOf(failed).Reason);
-        Assert.Equal((0L, null, null), Table(failed));
+        Assert.Equal((0L, null), Table(failed));
         Assert.Empty(await PublishedAsync(sales));
         var state = await Refreshes.GetStateAsync(sales.Id);
         Assert.Null(state.Publication);
@@ -343,7 +420,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
     {
         var (_, sales) = await RegisterSalesAsync();
         var first = await Refreshes.RefreshAsync(sales.Id, context: new SqlContext { User = "ada" });
-        var second = await Refreshes.RefreshAsync(sales.Id, reload: true, context: new SqlContext { User = "grace" });
+        var second = await Refreshes.RefreshAsync(sales.Id, context: new SqlContext { User = "grace" });
 
         var read = await Refreshes.GetRunAsync(first.Id);
         var listed = await Refreshes.ListRunsAsync(GetRowsQuery.MaxLimit);

@@ -51,6 +51,7 @@ export function DatabaseCard({ database }: { database: Database }) {
   // What the database answered, or null while it has not, or when it could not be reached.
   const answer = state.data?.answers ? state.data : null
   const missing = answer ? describeMissing(answer) : ''
+  const outdated = answer?.outdatedProcedures ?? []
 
   return (
     <div className="panel database-card">
@@ -174,12 +175,29 @@ export function DatabaseCard({ database }: { database: Database }) {
         </section>
       )}
 
-      {missing !== '' && (
+      {(missing !== '' || outdated.length > 0) && (
         <div className="set-up">
-          <p>
-            The database lacks {missing}. AbcDw creates nothing in a database on its own: a feature that
-            needs what is missing says so until the database is set up here.
-          </p>
+          {missing !== '' && (
+            <p>
+              The database lacks {missing}. AbcDw creates nothing in a database on its own: a feature that
+              needs what is missing says so until the database is set up here.
+            </p>
+          )}
+          {outdated.length > 0 && (
+            <p>
+              {countOf(outdated.length, 'procedure', 'procedures')} of the transformations{' '}
+              {outdated.length === 1 ? 'is' : 'are'} not what this version of AbcDw generates:{' '}
+              <span className="mono">
+                {outdated
+                  .slice(0, 5)
+                  .map((procedure) => `${procedure.schema}.${procedure.name}`)
+                  .join(', ')}
+              </span>
+              {outdated.length > 5 && ` and ${outdated.length - 5} more`}. A transformation whose procedure is
+              not the generated one is not refreshed. Setting up the database makes {outdated.length === 1 ? 'it' : 'them'}{' '}
+              again, and changes no table.
+            </p>
+          )}
           <button type="button" className="button primary for-administrator" onClick={() => setSettingUp(true)}>
             <PlusIcon />
             Set up the database
@@ -203,7 +221,8 @@ export function DatabaseCard({ database }: { database: Database }) {
           <p>
             Each schema that is missing is created empty, and each table of AbcDw's own that is missing is
             created empty in its schema. Each role that is missing is made and given what it is to have, and what
-            holds SQL that users wrote is made the engineer's. What the database already has is left as it is.
+            holds SQL that users wrote is made the engineer's. A procedure of a transformation that is not the one
+            this version of AbcDw generates is made again. Every table the database already has is left as it is.
           </p>
         </ConfirmChangeDialog>
       )}

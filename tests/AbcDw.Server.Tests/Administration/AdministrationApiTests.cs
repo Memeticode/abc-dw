@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Npgsql;
 using Xunit;
@@ -277,6 +278,50 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Empty(preview["steps"]!.AsArray());
         Assert.Empty(Texts(again["missingSchemas"]));
         Assert.Empty(MissingTables(again));
+        Assert.Empty(again["outdatedProcedures"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task AProcedureThatIsNotTheOneAbcDwGeneratesIsToldAndSettingUpMakesItAgain()
+    {
+        await using var own = await StartApiOverNewDatabaseAsync();
+        await PostAsync(own.Client, "/api/administration/database/setup");
+        var registered = await own.Client.PostAsJsonAsync("/api/transformations", new
+        {
+            id = "sales",
+            sql = "SELECT CAST(1 AS bigint) AS id",
+            columns = new[] { new { name = "id", dataKind = "Int64", isNullable = false } },
+            mergeKeyColumns = new[] { "id" },
+        });
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+
+        // As a version of AbcDw that wrote a load differently would have left it.
+        var load = DataTransformationInternalDefinition.LoadProcedureOf("sales");
+        await own.Sql.ExecuteAsync(new CreateOrReplaceProcedureCommand(new SqlProcedure
+        {
+            Name = load,
+            Definition = "DELETE FROM warehouse.sales;",
+            RunsAs = AbcDwRoles.Engineer,
+        }));
+
+        var before = await GetAsync(own.Client, "/api/administration/database/state");
+        var preview = await PostAsync(own.Client, "/api/administration/database/setup?preview=true");
+        var after = await PostAsync(own.Client, "/api/administration/database/setup");
+
+        // The database lacks nothing, and says which procedure is behind.
+        Assert.Empty(Texts(before["missingSchemas"]));
+        Assert.Empty(MissingTables(before));
+        Assert.Empty(Texts(before["missingRoles"]));
+        Assert.Equal(
+            """[{"schema":"transform","name":"up_load_sales"}]""", before["outdatedProcedures"]!.ToJsonString());
+
+        // Setting up makes that one again, and nothing else.
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(2, Descriptions(preview).Length);
+        Assert.Equal("Create or replace procedure transform.up_load_sales", Descriptions(preview)[^1]);
+        Assert.Empty(after["outdatedProcedures"]!.AsArray());
+        Assert.Empty((await PostAsync(own.Client, "/api/administration/database/setup?preview=true"))["steps"]!.AsArray());
+        Assert.Empty((await new DataTransformationController(own.Sql).GetProblemsAsync("sales")));
     }
 
     [Fact]

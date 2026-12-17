@@ -109,14 +109,15 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
     /// <summary>The table the statements of <see cref="LoadSql"/> read the rows into, which only their own session sees.</summary>
     private const string LoadStage = "pg_temp.abcdw_load";
 
-    // The settings in which the statements of LoadSql say how many rows they read, added, and
-    // changed. Each is set for the transaction the procedure is run in, and gone with it.
+    // The settings in which the statements of LoadSql say how many rows they read, added,
+    // changed, and deleted. Each is set for the transaction the procedure is run in, and gone with it.
     internal const string LoadReadSetting = "abcdw.load_rows_read";
     internal const string LoadAddedSetting = "abcdw.load_rows_added";
     internal const string LoadChangedSetting = "abcdw.load_rows_changed";
+    internal const string LoadDeletedSetting = "abcdw.load_rows_deleted";
 
-    // PostgreSQL adds and changes rows in one statement, which leaves a row alone when it is
-    // told to and says of each row it wrote whether it added or changed it. That is how the
+    // PostgreSQL adds, changes, and deletes rows in one statement, which leaves a row alone
+    // when it is told to and says of each row it wrote whether it added, changed, or deleted it. That is how the
     // rows are counted, so the counts are what the statement did, also when another load of
     // the table runs beside it. A statement can say so from PostgreSQL 17 on.
     //
@@ -145,6 +146,7 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
             "  read$ bigint;",
             "  added$ bigint;",
             "  changed$ bigint;",
+            "  deleted$ bigint;",
             "BEGIN",
             "  -- Read the input once, so that the rows that are checked are the rows that are loaded.",
             $"  CREATE TEMPORARY TABLE {LoadStage} (" +
@@ -182,30 +184,35 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
         lines.Add(refuse);
 
         // A row whose key is in the table is changed when it differs and left alone when it
-        // does not, and a row whose key is not there is added.
+        // does not, a row whose key is not there is added, and a row of the table whose key
+        // the input does not return is deleted.
         var whenMatched = others.Count == 0
             ? ""
             : $"WHEN MATCHED AND ({string.Join(", ", others.Select(column => $"t$.{column}"))}) IS DISTINCT FROM " +
               $"({string.Join(", ", others.Select(column => $"s$.{column}"))}) " +
               $"THEN UPDATE SET {string.Join(", ", others.Select(column => $"{column} = s$.{column}"))} ";
         lines.Add(others.Count == 0
-            ? "  -- Add the rows whose key is not in the table yet."
-            : "  -- Add the rows whose key is not in the table yet, and change the ones that are there and differ.");
+            ? "  -- Add the rows whose key is not in the table yet, and delete the ones the input no longer returns."
+            : "  -- Add the rows whose key is not in the table yet, change the ones that are there and differ, " +
+              "and delete the ones the input no longer returns.");
         lines.Add(
             $"  WITH applied$ AS (MERGE INTO {Quote(into.Name)} AS t$ USING {LoadStage} AS s$ " +
             $"ON {string.Join(" AND ", keys.Select(key => $"t$.{key} = s$.{key}"))} " +
             whenMatched +
             $"WHEN NOT MATCHED THEN INSERT ({columnList}) " +
             $"VALUES ({string.Join(", ", columns.Select(column => $"s$.{column}"))}) " +
+            "WHEN NOT MATCHED BY SOURCE THEN DELETE " +
             "RETURNING merge_action() AS action$) " +
-            "SELECT count(*) FILTER (WHERE action$ = 'INSERT'), count(*) FILTER (WHERE action$ = 'UPDATE') " +
-            "INTO added$, changed$ FROM applied$;");
+            "SELECT count(*) FILTER (WHERE action$ = 'INSERT'), count(*) FILTER (WHERE action$ = 'UPDATE'), " +
+            "count(*) FILTER (WHERE action$ = 'DELETE') " +
+            "INTO added$, changed$, deleted$ FROM applied$;");
         lines.Add($"  DROP TABLE {LoadStage};");
-        lines.Add("  -- Tell the transaction the procedure is run in how many rows it read, added, and changed.");
+        lines.Add("  -- Tell the transaction the procedure is run in how many rows it read, added, changed, and deleted.");
         lines.Add(
             $"  PERFORM set_config('{LoadReadSetting}', read$::text, true), " +
             $"set_config('{LoadAddedSetting}', added$::text, true), " +
-            $"set_config('{LoadChangedSetting}', changed$::text, true);");
+            $"set_config('{LoadChangedSetting}', changed$::text, true), " +
+            $"set_config('{LoadDeletedSetting}', deleted$::text, true);");
         lines.Add("END;");
         return string.Join("\n", lines);
     }

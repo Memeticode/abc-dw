@@ -254,14 +254,12 @@ public sealed record PublicationDto(int Revision, Guid ExecutionId, DateTimeOffs
 /// <param name="TransformationIds">The transformations to refresh, when not all of them.</param>
 /// <param name="WithUpstream">True to refresh, before the ones that are named, every transformation they read.</param>
 /// <param name="WithDownstream">True to refresh, after the ones that are named, every transformation that reads them.</param>
-/// <param name="Reload">True to empty each table before it is loaded.</param>
 /// <param name="Comment">Why the refresh is asked for.</param>
 public sealed record StartRefreshRequest(
     bool? All,
     IReadOnlyList<string>? TransformationIds,
     bool? WithUpstream,
     bool? WithDownstream,
-    bool? Reload,
     string? Comment);
 
 /// <summary>
@@ -272,7 +270,6 @@ public sealed record RefreshRunDto(
     Guid Id,
     DataRefreshType Type,
     DataRefreshScope Scope,
-    bool Reload,
     string? RequestedBy,
     string? Comment,
     DataRefreshStatus Status,
@@ -285,7 +282,6 @@ public sealed record RefreshRunDto(
         run.Id,
         run.Type,
         run.Scope,
-        run.Reload,
         run.RequestedBy,
         run.Comment,
         run.Status,
@@ -297,8 +293,8 @@ public sealed record RefreshRunDto(
 
 /// <summary>
 /// What one transformation did in a refresh run. The rows its table held before and after
-/// are there for an execution that got as far as counting them, and whether the table was
-/// emptied first for one that published. How its validations went is there once every one of
+/// are there for an execution that got as far as counting them, and how many rows it read,
+/// added, changed, and deleted for one that published. How its validations went is there once every one of
 /// them has been checked against what it published: how many there were, how many warnings
 /// and errors did not pass, and what that comes to.
 /// </summary>
@@ -317,9 +313,9 @@ public sealed record RefreshExecutionDto(
     long? RowsRead,
     long? RowsAdded,
     long? RowsChanged,
+    long? RowsDeleted,
     long? RowsBefore,
     long? RowsAfter,
-    bool? Reloaded,
     int? Validations,
     int? ValidationWarnings,
     int? ValidationErrors,
@@ -342,9 +338,9 @@ public sealed record RefreshExecutionDto(
             execution.RowsRead,
             execution.RowsAdded,
             execution.RowsChanged,
+            execution.RowsDeleted,
             execution.RowsBefore,
             execution.RowsAfter,
-            execution.Reloaded,
             execution.Validations,
             execution.ValidationWarnings,
             execution.ValidationErrors,

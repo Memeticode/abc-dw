@@ -64,6 +64,7 @@ export function ExecutionsTable({ executions, by, scope }: ExecutionsTableProps)
             <th scope="col" className="num"><span className="th-label">Read</span></th>
             <th scope="col" className="num"><span className="th-label">Added</span></th>
             <th scope="col" className="num"><span className="th-label">Changed</span></th>
+            <th scope="col" className="num"><span className="th-label">Deleted</span></th>
             <th scope="col"><span className="th-label">Took</span></th>
             <th scope="col"><span className="th-label">Why</span></th>
           </tr>
@@ -86,11 +87,6 @@ export function ExecutionsTable({ executions, by, scope }: ExecutionsTableProps)
               )}
               <td>
                 <StatusBadge status={execution.status} />
-                {execution.reloaded && (
-                  <span className="badge reloaded" title="Its table was emptied before it was loaded.">
-                    Reloaded
-                  </span>
-                )}
               </td>
               <td>
                 <Validations execution={execution} />
@@ -103,6 +99,7 @@ export function ExecutionsTable({ executions, by, scope }: ExecutionsTableProps)
               <td className="num">{rowCount(execution.rowsRead)}</td>
               <td className="num">{rowCount(execution.rowsAdded)}</td>
               <td className="num">{rowCount(execution.rowsChanged)}</td>
+              <td className="num">{rowCount(execution.rowsDeleted)}</td>
               <td>{took(execution.startedAt, execution.completedAt)}</td>
               <td className="reason">{execution.reason ?? ''}</td>
             </tr>

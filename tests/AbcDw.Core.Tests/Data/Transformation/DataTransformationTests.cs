@@ -38,7 +38,7 @@ public sealed class DataTransformationTests
 
         Assert.Equal("Sales orders", orders.Label);
         Assert.Equal("sales_orders", SalesOrders().Label);
-        Assert.Equal(DataTransformationLoadStrategy.KeyedUpsert, orders.LoadStrategy);
+        Assert.Equal(DataTransformationLoadStrategy.KeyedMerge, orders.LoadStrategy);
         Assert.Equal(0, orders.Revision);
     }
 

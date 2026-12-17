@@ -296,7 +296,6 @@ internal static class TransformationEndpoints
         StartRefreshRequest request, HttpContext http, HostedRefreshRuns runs, CancellationToken cancellationToken)
     {
         var context = ApiUser.Context(http, request.Comment);
-        var reload = request.Reload == true;
         var all = request.All == true;
         var named = request.TransformationIds ?? [];
         if (all == named.Count > 0)
@@ -308,10 +307,9 @@ internal static class TransformationEndpoints
 
         // The request ends when the run has been recorded. The run does not end with it.
         var run = await runs.StartAsync(refreshes => all
-            ? refreshes.StartAllAsync(reload, context: context, cancellationToken: cancellationToken)
+            ? refreshes.StartAllAsync(context: context, cancellationToken: cancellationToken)
             : refreshes.StartManyAsync(
                 named,
-                reload,
                 request.WithUpstream == true,
                 request.WithDownstream == true,
                 context: context,

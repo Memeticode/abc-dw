@@ -99,12 +99,14 @@ public abstract class RefreshContractTests(SqlEngineFixture engine) : Transforma
     protected static (long?, long?, long?) Counts(DataRefreshRun run) =>
         (ExecutionOf(run).RowsRead, ExecutionOf(run).RowsAdded, ExecutionOf(run).RowsChanged);
 
-    /// <summary>What an execution says its table held before and after, and whether it was emptied in between.</summary>
-    protected static (long?, long?, bool?) Table(DataRefreshExecution execution) =>
-        (execution.RowsBefore, execution.RowsAfter, execution.Reloaded);
+    /// <summary>How many rows the one execution of a run deleted, because the input no longer returned them.</summary>
+    protected static long? Deleted(DataRefreshRun run) => ExecutionOf(run).RowsDeleted;
+
+    /// <summary>What an execution says its table held before and after.</summary>
+    protected static (long?, long?) Table(DataRefreshExecution execution) => (execution.RowsBefore, execution.RowsAfter);
 
     /// <summary>The same of the one execution of a run of one.</summary>
-    protected static (long?, long?, bool?) Table(DataRefreshRun run) => Table(ExecutionOf(run));
+    protected static (long?, long?) Table(DataRefreshRun run) => Table(ExecutionOf(run));
 
     /// <summary>A sales transformation whose every row must have an amount, which the orders have to begin with.</summary>
     protected async Task<(Orders Orders, DataTransformation Sales)> RegisterSalesThatNeedAnAmountAsync()

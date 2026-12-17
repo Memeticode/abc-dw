@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './support/app.ts'
+import { readEnvironment, sql } from './support/environment.ts'
 
 // The sections of the Administration page, in the list on the left, each of which opens beside
 // it; and what the page says of the database's own login, and of the roles AbcDw keeps in the
@@ -75,4 +76,52 @@ test('the database card lists the roles AbcDw keeps in the database, which setti
     'The SQL of transformations and validations runs as it.',
   )
   await expect(page.getByText(/The database lacks/)).toHaveCount(0)
+})
+
+test('the database card says which procedures are behind, and setting the database up makes them again', async ({
+  app,
+  page,
+  request,
+}) => {
+  const registered = await request.post('/api/transformations', {
+    data: {
+      id: 'sales',
+      sql: 'SELECT CAST(1 AS bigint) AS id',
+      columns: [{ name: 'id', dataKind: 'Int64', isNullable: false }],
+      mergeKeyColumns: ['id'],
+    },
+  })
+  expect(registered.status(), await registered.text()).toBe(201)
+  await page.goto('/administration/engine')
+  const card = page.locator('.database-card', { hasText: 'ConnectionStrings:AbcDw' })
+  await expect(card.locator('.database-card-header .badge')).toHaveText('Connected')
+  await expect(card.getByRole('button', { name: 'Set up the database' })).toHaveCount(0)
+
+  // As a version of AbcDw that wrote a load differently would have left it, and a procedure that is gone.
+  sql(
+    readEnvironment(),
+    `CREATE OR REPLACE PROCEDURE transform.up_load_sales() LANGUAGE plpgsql AS $$ BEGIN DELETE FROM warehouse.sales; END $$;
+     DROP PROCEDURE transform.up_delete_sales;`,
+    app.database,
+  )
+  await page.reload()
+  const behind = card.locator('.set-up')
+  await expect(behind).toContainText('2 procedures of the transformations are not what this version of AbcDw generates')
+  await expect(behind).toContainText('transform.up_load_sales, transform.up_delete_sales')
+  await expect(behind).not.toContainText('The database lacks')
+
+  // The transformation says where that is put right.
+  const problems = await (await request.get('/api/transformations/sales')).json()
+  expect(JSON.stringify(problems)).toContain('Setting up the database on the Administration page makes it again.')
+
+  await behind.getByRole('button', { name: 'Set up the database' }).click()
+  const confirming = page.getByRole('dialog', { name: 'Set up the database' })
+  await expect(confirming).toContainText('Create or replace procedure transform.up_load_sales')
+  await expect(confirming).toContainText('Create or replace procedure transform.up_delete_sales')
+  await expect(confirming).not.toContainText('up_create_sales')
+  await confirming.getByRole('button', { name: 'Set up the database' }).click()
+  await expect(card.locator('.set-up')).toHaveCount(0)
+
+  const state = await (await request.get('/api/administration/database/state')).json()
+  expect(state.outdatedProcedures).toEqual([])
 })

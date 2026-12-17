@@ -35,7 +35,6 @@ export function RefreshDialog({ chosenAtFirst, onClose, onStarted }: RefreshDial
   const [search, setSearch] = useState('')
   const [withUpstream, setWithUpstream] = useState(false)
   const [withDownstream, setWithDownstream] = useState(false)
-  const [reload, setReload] = useState(false)
 
   const all = transformations.data ?? []
   const chosen: ReadonlySet<string> =
@@ -43,7 +42,7 @@ export function RefreshDialog({ chosenAtFirst, onClose, onStarted }: RefreshDial
   const planned = graph.data === undefined ? null : planRefresh(graph.data, chosen, withUpstream, withDownstream)
 
   const start = useMutation({
-    mutationFn: () => startRefresh({ transformationIds: [...chosen], withUpstream, withDownstream, reload }),
+    mutationFn: () => startRefresh({ transformationIds: [...chosen], withUpstream, withDownstream }),
     onSuccess: onStarted,
   })
 
@@ -140,16 +139,10 @@ export function RefreshDialog({ chosenAtFirst, onClose, onStarted }: RefreshDial
                   <span className="muted">· afterwards, every transformation that reads them, directly or through others</span>
                 </span>
               </label>
-              <label className="check-field choose-option">
-                <input type="checkbox" checked={reload} onChange={(event) => setReload(event.target.checked)} />
-                <span>
-                  Reload (deletes existing rows){' '}
-                  <span className="muted">
-                    · each table is emptied and loaded in one transaction, so it holds exactly what its input returns,
-                    and one whose load fails keeps its rows
-                  </span>
-                </span>
-              </label>
+              <p className="field-hint">
+                Each table then holds exactly what its input returns: rows are added, changed, and deleted in one
+                transaction, and a table whose load fails keeps its rows.
+              </p>
 
               <h3>What the run refreshes</h3>
               {chosen.size === 0 ? (

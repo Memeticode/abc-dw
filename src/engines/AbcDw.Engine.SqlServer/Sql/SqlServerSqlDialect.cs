@@ -109,13 +109,15 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
     private const string LoadStage = "#abcdw_load";
 
     // The values of the session's context in which the statements of LoadSql say how many rows
-    // they read, added, and changed.
+    // they read, added, changed, and deleted.
     internal const string LoadReadKey = "abcdw_load_rows_read";
     internal const string LoadAddedKey = "abcdw_load_rows_added";
     internal const string LoadChangedKey = "abcdw_load_rows_changed";
+    internal const string LoadDeletedKey = "abcdw_load_rows_deleted";
 
-    // SQL Server changes the rows that are there in one statement and adds the new ones in
-    // another, so the two are made one unit here. A transaction of the procedure's own inside
+    // SQL Server deletes the rows the input no longer returns in one statement, changes the
+    // rows that are there in another, and adds the new ones in a third, so the three are made
+    // one unit here. A transaction of the procedure's own inside
     // the caller's only counts along: the caller's is the one that is kept or undone.
     public string LoadSql(SqlObjectName from, SqlTable into)
     {
@@ -139,7 +141,7 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         {
             "SET NOCOUNT ON;",
             "SET XACT_ABORT ON;",
-            "DECLARE @refused nvarchar(2048), @read bigint, @added bigint, @changed bigint = 0;",
+            "DECLARE @refused nvarchar(2048), @read bigint, @added bigint, @changed bigint = 0, @deleted bigint;",
             "-- Read the input once, so that the rows that are checked are the rows that are loaded.",
             $"CREATE TABLE {LoadStage} ({string.Join(", ", into.Columns.Select(StageColumnSql))});",
             $"INSERT INTO {LoadStage} ({columnList}) SELECT {columnList} FROM {Quote(from)};",
@@ -175,6 +177,9 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         lines.Add(refuse);
 
         lines.Add("BEGIN TRANSACTION;");
+        lines.Add("-- Delete the rows whose key the input no longer returns.");
+        lines.Add($"DELETE t FROM {table} AS t WHERE NOT EXISTS (SELECT 1 FROM {LoadStage} AS s WHERE {sameKey});");
+        lines.Add("SET @deleted = ROWCOUNT_BIG();");
         if (others.Count > 0)
         {
             // EXCEPT tells two rows apart also where one of them holds null.
@@ -193,10 +198,11 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
             $"FROM {LoadStage} AS s WHERE NOT EXISTS (SELECT 1 FROM {table} AS t WHERE {sameKey});");
         lines.Add("SET @added = ROWCOUNT_BIG();");
         lines.Add("COMMIT TRANSACTION;");
-        lines.Add("-- Tell the session the procedure is run in how many rows it read, added, and changed.");
+        lines.Add("-- Tell the session the procedure is run in how many rows it read, added, changed, and deleted.");
         lines.Add($"EXEC sys.sp_set_session_context @key = N'{LoadReadKey}', @value = @read;");
         lines.Add($"EXEC sys.sp_set_session_context @key = N'{LoadAddedKey}', @value = @added;");
         lines.Add($"EXEC sys.sp_set_session_context @key = N'{LoadChangedKey}', @value = @changed;");
+        lines.Add($"EXEC sys.sp_set_session_context @key = N'{LoadDeletedKey}', @value = @deleted;");
         return string.Join("\n", lines);
     }
 

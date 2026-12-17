@@ -48,8 +48,9 @@ public interface ISqlDialect
     /// The statements that load a table from a relation, written as the body of a procedure
     /// that takes no parameters. Every row the relation returns is added to the table, or,
     /// when the table already has a row with the same key, that row is given the values the
-    /// relation returns. A row of the table whose key the relation does not return is left as
-    /// it is.
+    /// relation returns. A row of the table whose key the relation does not return is deleted,
+    /// so the table then holds the rows the relation returns and no others. A relation that
+    /// returns no rows leaves the table empty.
     /// </summary>
     /// <param name="from">
     /// The relation to read. It has a column for each column of the table, under the same name.
@@ -82,7 +83,7 @@ public interface ISqlDialect
     /// also when it is run outside a transaction, and it leaves a transaction it is run in open.
     /// </para>
     /// <para>
-    /// The procedure says how many rows it read, added, and changed, to the batch it is run
+    /// The procedure says how many rows it read, added, changed, and deleted, to the batch it is run
     /// in. <see cref="GetLoadCountsQuery"/> reads that.
     /// </para>
     /// </remarks>
