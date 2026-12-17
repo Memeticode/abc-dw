@@ -87,14 +87,47 @@ public sealed class DataTransformation
     /// </remarks>
     public required IReadOnlyList<SqlColumnName> MergeKeyColumns { get; init; }
 
+    /// <summary>
+    /// The name of the identity key, for a transformation that has one, or null for one that
+    /// has none: a column the table has beside the ones <see cref="InputSql"/> returns, which
+    /// the database fills with a number of its own for each row, from 1, and which is the
+    /// table's primary key in place of the merge key.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It is a surrogate key: a number that stands for the row, which other tables can keep to
+    /// refer to it. A row keeps its number for as long as the input returns its merge key,
+    /// because a load changes such a row where it is. A row that leaves the input is deleted,
+    /// and gets another number when it comes back. The numbers are not without gaps.
+    /// </para>
+    /// <para>
+    /// The input does not return the column and a load never writes it. The merge key is what
+    /// a load matches rows on all the same, and stays unique. The name is one the model can
+    /// write and that no column of the input has. A transformation can be given an identity
+    /// key when it is registered or later, and keeps it, under the name it was given.
+    /// </para>
+    /// </remarks>
+    public SqlColumnName? IdentityColumn { get; init; }
+
+    /// <summary>
+    /// The columns of the transformation's table as its rows are read: the identity key first,
+    /// when it has one, and then <see cref="Columns"/>.
+    /// </summary>
+    public IReadOnlyList<SqlColumn> TableColumns => IdentityColumn is { } identity
+        ? [new SqlColumn { Name = identity, DataKind = SqlDataKind.Int64, IsNullable = false, IsIdentity = true }, .. Columns]
+        : Columns;
+
+    /// <summary>The name an identity key is given unless another is chosen: the transformation's ID and <c>_id</c>.</summary>
+    public static SqlColumnName DefaultIdentityColumnOf(string id) => new($"{id}_id");
+
     /// <summary>How the rows of the input are applied to the transformation's table.</summary>
     public DataTransformationLoadStrategy LoadStrategy { get; init; } = DataTransformationLoadStrategy.KeyedMerge;
 
     /// <summary>
     /// Which registered version of the definition this is: 1 when the transformation was
     /// registered, and one more each time what produces its rows was changed, which is the
-    /// SQL, the columns, the merge key columns, or the load strategy. 0 for a definition that has not
-    /// been registered.
+    /// SQL, the columns, the merge key columns, or the load strategy, and when it was given an
+    /// identity key. 0 for a definition that has not been registered.
     /// </summary>
     public int Revision { get; init; }
 
@@ -115,9 +148,9 @@ public sealed class DataTransformation
     /// The ID is not valid, the name or the description is too long, there is no SQL, there
     /// are no columns, a column has a name the model cannot use, is listed twice, or is an
     /// identity column, there is no merge key column, a merge key column is listed twice, is not a column,
-    /// or holds JSON, or a column breaks a rule of <see cref="SqlColumnRules"/>. Column names
-    /// that differ only in their capitals count as the same, because not every engine tells
-    /// them apart.
+    /// or holds JSON, a column breaks a rule of <see cref="SqlColumnRules"/>, or the identity
+    /// key has a name the model cannot use or the name of a column. Column names that differ
+    /// only in their capitals count as the same, because not every engine tells them apart.
     /// </exception>
     public void Check()
     {
@@ -193,6 +226,25 @@ public sealed class DataTransformation
             }
         }
 
+        if (IdentityColumn is { } identity)
+        {
+            var name = identity.Name;
+            if (string.IsNullOrEmpty(name) || name.Length > SqlIdentifier.MaxLength || !Regex.IsMatch(name, SqlIdentifier.Pattern))
+            {
+                throw new ArgumentException(
+                    $"{label} cannot have an identity key named '{name}'. A column name is 1 to {SqlIdentifier.MaxLength} " +
+                    "characters, starts with a letter or underscore, and contains only ASCII letters, digits, and " +
+                    "underscores.");
+            }
+
+            if (names.Contains(name))
+            {
+                throw new ArgumentException(
+                    $"The identity key of transformation '{Id}' cannot be named '{name}', because its SQL returns a " +
+                    "column of that name. Give the identity key another name.");
+            }
+        }
+
         // The rules of the table itself: the sizes its columns can have.
         SqlColumnRules.Check(new SqlTable
         {
@@ -242,6 +294,7 @@ public sealed record DataTransformationInspection(
 /// before the columns of each revision were kept.
 /// </param>
 /// <param name="MergeKeyColumns">The merge key: the columns that tell one row from another, in order. Empty when <paramref name="Columns"/> is null.</param>
+/// <param name="IdentityColumn">The name of the identity key the table had from this revision on, or null when it had none.</param>
 /// <remarks>
 /// A change to the name or the description of a transformation makes no revision. It is kept
 /// as a <see cref="DataTransformationChange"/>, as a change that makes one is.
@@ -253,7 +306,8 @@ public sealed record DataTransformationRevision(
     string? CreatedBy,
     string? Comment,
     IReadOnlyList<SqlColumn>? Columns,
-    IReadOnlyList<SqlColumnName> MergeKeyColumns);
+    IReadOnlyList<SqlColumnName> MergeKeyColumns,
+    SqlColumnName? IdentityColumn = null);
 
 /// <summary>Something the input of a transformation may read, with the columns it has.</summary>
 /// <param name="Dependency">What it is and the relation an input names to read it.</param>

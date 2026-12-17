@@ -29,6 +29,7 @@ public sealed class SqlColumn
     /// <see cref="IsNullable"/> says. A table can have one, and it can be the table's key. No
     /// command can give it a value or change it. <see cref="AlterTableCommand"/> cannot add one
     /// to an existing table, make an existing column one, or change its seed or increment.
+    /// <see cref="AddIdentityKeyCommand"/> adds one to an existing table as the table's key.
     /// </para>
     /// <para>
     /// The numbers are not without gaps: a row that was not kept in the end still used one up.

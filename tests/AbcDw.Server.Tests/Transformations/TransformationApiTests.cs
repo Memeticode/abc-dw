@@ -128,6 +128,125 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode);
     }
 
+    /// <summary>The sales of a dataset with an identity key of the name given, or without one.</summary>
+    private static object KeyedSales(string id, string dataset, string? identityColumn) => new
+    {
+        id,
+        sql = $"SELECT order_id, customer, amount FROM {dataset}",
+        columns = new object[]
+        {
+            new { name = "order_id", dataKind = "Int64" },
+            new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
+            new { name = "amount", dataKind = "Decimal", precision = 12, scale = 2 },
+        },
+        mergeKeyColumns = new[] { "order_id" },
+        identityColumn,
+    };
+
+    [Fact]
+    public async Task ATransformationIsGivenAnIdentityKeyWhenItIsRegisteredOrLaterAndKeepsIt()
+    {
+        var dataset = await CreateOrdersAsync();
+        var id = Unique("sales");
+        var key = $"{id}_id";
+        var path = $"/api/transformations/{id}";
+
+        // Registered with one: it is told apart from the columns the SQL returns, and is the first column of the rows.
+        var created = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations", KeyedSales(id, dataset, key)), HttpStatusCode.Created);
+        var started = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { id } }), HttpStatusCode.Accepted);
+        await ReadOnceEndedAsync(Client, started["id"]!.GetValue<string>());
+        var rows = await ReadAsync(await Client.GetAsync($"{path}/rows?sort=-{key}"), HttpStatusCode.OK);
+        var one = await ReadAsync(await Client.GetAsync($"{path}/rows?filter={key}:Equal:2"), HttpStatusCode.OK);
+        var revisions = await ReadAsync(await Client.GetAsync($"{path}/revisions"), HttpStatusCode.OK);
+
+        Assert.Equal(key, created["identityColumn"]!.GetValue<string>());
+        Assert.Equal(["order_id", "customer", "amount"], created["columns"]!.AsArray().Select(column => column!["name"]!.GetValue<string>()));
+        Assert.Empty(created["problems"]!.AsArray());
+        Assert.Equal([key, "order_id", "customer", "amount"], rows["columns"]!.AsArray().Select(column => column!["name"]!.GetValue<string>()));
+        Assert.Equal(["3", "2", "1"], rows["rows"]!.AsArray().Select(row => row![0]!.ToString()));
+        Assert.Equal("2", Assert.Single(one["rows"]!.AsArray())![0]!.ToString());
+        Assert.Equal(key, revisions[0]!["identityColumn"]!.GetValue<string>());
+
+        // It stays, under its name, and cannot be the name of a column.
+        await AssertProblemAsync(
+            await Client.PutAsJsonAsync(path, KeyedSales(id, dataset, null)),
+            HttpStatusCode.Conflict,
+            $"The identity key of transformation '{id}', '{key}', cannot be taken away or given another name.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync("/api/transformations", KeyedSales(Unique("sales"), dataset, "customer")),
+            HttpStatusCode.BadRequest,
+            "cannot be named 'customer', because its SQL returns a column of that name.");
+
+        // Given one later: the change says what it does to the table, and makes a revision.
+        var (plain, plainDataset) = await RegisterSalesAsync();
+        var plainPath = $"/api/transformations/{plain}";
+        var before = await ReadAsync(await Client.GetAsync(plainPath), HttpStatusCode.OK);
+        var preview = await ReadAsync(
+            await Client.PutAsJsonAsync($"{plainPath}?preview=true", KeyedSales(plain, plainDataset, "sales_key")), HttpStatusCode.OK);
+        var changed = await ReadAsync(
+            await Client.PutAsJsonAsync(plainPath, KeyedSales(plain, plainDataset, "sales_key")), HttpStatusCode.OK);
+
+        Assert.Null(before["identityColumn"]);
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Contains(
+            $"Add identity column sales_key to table warehouse.{plain} and make it the key in place of order_id, which stays unique",
+            preview["steps"]!.AsArray().Select(step => step!["description"]!.GetValue<string>()));
+        Assert.Equal(("sales_key", 2), (changed["identityColumn"]!.GetValue<string>(), changed["revision"]!.GetValue<int>()));
+        Assert.Empty(changed["problems"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task AnIndexIsAddedToATransformationAndDroppedAndBothAreInItsHistory()
+    {
+        var (id, _) = await RegisterSalesAsync();
+        var path = $"/api/transformations/{id}";
+        var byCustomer = new { columns = new object[] { new { name = "customer" }, new { name = "amount", isDescending = true } }, comment = "Reports look it up" };
+
+        var preview = await ReadAsync(await Client.PostAsJsonAsync($"{path}/indexes?preview=true", byCustomer), HttpStatusCode.OK);
+        var added = await ReadAsync(await Client.PostAsJsonAsync($"{path}/indexes", byCustomer), HttpStatusCode.OK);
+        var index = Assert.Single(added["indexes"]!.AsArray())!;
+        var name = index["name"]!.GetValue<string>();
+
+        // It is shown as what it would do before it is done, and the transformation then reports it.
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(
+            $"Create an index on table warehouse.{id}, ordered by customer, amount descending",
+            preview["steps"]!.AsArray()[^1]!["description"]!.GetValue<string>());
+        Assert.Equal(
+            """[{"name":"customer","isDescending":false},{"name":"amount","isDescending":true}]""", index["columns"]!.ToJsonString());
+        Assert.Equal(1, added["revision"]!.GetValue<int>());
+        Assert.Empty(added["problems"]!.AsArray());
+
+        // What cannot be an index is refused, and one that is not there is not found.
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"{path}/indexes", new { columns = new object[] { new { name = "nothing" } } }),
+            HttpStatusCode.BadRequest,
+            $"The table of transformation '{id}' has no column named 'nothing' to order an index by.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"{path}/indexes", byCustomer),
+            HttpStatusCode.Conflict,
+            "already has an index ordered by customer, amount descending.");
+        await AssertProblemAsync(await Client.DeleteAsync($"{path}/indexes/ix_nothing"), HttpStatusCode.NotFound, "has no index named 'ix_nothing'");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"/api/transformations/{Unique("missing")}/indexes", byCustomer), HttpStatusCode.NotFound);
+
+        var dropPreview = await ReadAsync(await Client.DeleteAsync($"{path}/indexes/{name}?preview=true"), HttpStatusCode.OK);
+        var dropped = await ReadAsync(await Client.DeleteAsync($"{path}/indexes/{name}?comment=Nothing%20reads%20it"), HttpStatusCode.OK);
+        var changes = (await ReadAsync(await Client.GetAsync($"{path}/changes"), HttpStatusCode.OK)).AsArray();
+
+        Assert.True(dropPreview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Empty(dropped["indexes"]!.AsArray());
+
+        // The history has an entry for each, which says what the index was, who did it, and why.
+        Assert.Equal(["IndexDropped", "IndexAdded", "Registered"], changes.Select(change => change!["kind"]!.GetValue<string>()));
+        Assert.Equal(["Nothing reads it", "Reports look it up"], changes.Take(2).Select(change => change!["comment"]!.GetValue<string>()));
+        Assert.All(changes.Take(2), change => Assert.Equal(index.ToJsonString(), change!["index"]!.ToJsonString()));
+        Assert.Null(changes[2]!["index"]);
+        Assert.All(changes, change => Assert.Equal(1, change!["revision"]!.GetValue<int>()));
+    }
+
     [Fact]
     public async Task TheChainsATransformationIsPartOfAreReadAsAGraph()
     {

@@ -33,7 +33,8 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     private static readonly string[] TransformationTables =
     [
         "transformation", "transformation_change", "transformation_revision", "transformation_revision_column",
-        "transformation_column", "transformation_dependency",
+        "transformation_column", "transformation_dependency", "transformation_identity_column",
+        "transformation_index", "transformation_index_column",
         "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
     ];
 

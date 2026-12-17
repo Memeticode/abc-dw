@@ -26,6 +26,9 @@ internal static class DataTransformationRegistry
     public static readonly SqlObjectName RevisionColumns = new(Schema, "transformation_revision_column");
     public static readonly SqlObjectName Columns = new(Schema, "transformation_column");
     public static readonly SqlObjectName Dependencies = new(Schema, "transformation_dependency");
+    public static readonly SqlObjectName IdentityColumns = new(Schema, "transformation_identity_column");
+    public static readonly SqlObjectName Indexes = new(Schema, "transformation_index");
+    public static readonly SqlObjectName IndexColumns = new(Schema, "transformation_index_column");
 
     private static readonly SqlColumnName Id = new("id");
     private static readonly SqlColumnName Name = new("name");
@@ -50,6 +53,12 @@ internal static class DataTransformationRegistry
     private static readonly SqlColumnName Sequence = new("sequence");
     private static readonly SqlColumnName ChangedAt = new("changed_at");
     private static readonly SqlColumnName ChangedBy = new("changed_by");
+    private static readonly SqlColumnName IndexName = new("index_name");
+    private static readonly SqlColumnName AddedSequence = new("added_sequence");
+    private static readonly SqlColumnName DroppedSequence = new("dropped_sequence");
+    private static readonly SqlColumnName ColumnName = new("column_name");
+    private static readonly SqlColumnName IsDescending = new("is_descending");
+    private static readonly SqlColumnName IsIncluded = new("is_included");
 
     /// <summary>The columns of an entry in the record of a transformation's changes, in order.</summary>
     private static readonly SqlColumnName[] ChangeColumns =
@@ -174,6 +183,68 @@ internal static class DataTransformationRegistry
             KeyColumns = [TransformationId, RelationSchema, RelationName],
             ForeignKeys = [ToTransformation("fk_transformation_dependency_transformation")],
         },
+
+        // The identity key of a transformation that has one: the name of the column, for each
+        // revision from the one that gave it on. A revision without a row here had none. It is
+        // a table of its own because it came later than the others, and setting a database up
+        // creates a table that is missing and never changes one that is there.
+        new SqlTable
+        {
+            Name = IdentityColumns,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Name, SqlIdentifier.MaxLength),
+            ],
+            KeyColumns = [TransformationId, Revision],
+            ForeignKeys = [ToTransformation("fk_transformation_identity_column_transformation")],
+        },
+
+        // The indexes a transformation's table was given, each under the name AbcDw made up for
+        // it, with the entry of the transformation's changes that added it and, once it was
+        // dropped, the one that dropped it. A dropped index stays here, so that the entry that
+        // added it and the one that dropped it can still say what it was.
+        new SqlTable
+        {
+            Name = Indexes,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                Text(Name, SqlIdentifier.MaxLength),
+                new SqlColumn { Name = AddedSequence, DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = DroppedSequence, DataKind = SqlDataKind.Int32 },
+            ],
+            KeyColumns = [TransformationId, Name],
+            ForeignKeys = [ToTransformation("fk_transformation_index_transformation")],
+        },
+
+        // The columns of each of those indexes, in order: those it is ordered by, each from the
+        // smallest value up or from the largest down, and then those it only holds.
+        new SqlTable
+        {
+            Name = IndexColumns,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                Text(IndexName, SqlIdentifier.MaxLength),
+                new SqlColumn { Name = Position, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(ColumnName, SqlIdentifier.MaxLength),
+                new SqlColumn { Name = IsDescending, DataKind = SqlDataKind.Boolean, IsNullable = false },
+                new SqlColumn { Name = IsIncluded, DataKind = SqlDataKind.Boolean, IsNullable = false },
+            ],
+            KeyColumns = [TransformationId, IndexName, Position],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_transformation_index_column_index",
+                    Columns = [TransformationId, IndexName],
+                    ReferencedTable = Indexes,
+                    ReferencedColumns = [TransformationId, Name],
+                },
+            ],
+        },
     ];
 
     private static SqlColumn Text(SqlColumnName name, int maxLength, bool isNullable = false) =>
@@ -294,6 +365,11 @@ internal static class DataTransformationRegistry
             Revisions,
             [TransformationId, Revision, InputSql, CreatedAt, CreatedBy, Comment],
             [[transformation.Id, transformation.Revision, transformation.InputSql, now, context?.User, context?.Comment]]);
+        if (transformation.IdentityColumn is { } identity)
+        {
+            yield return new InsertRowsCommand(
+                IdentityColumns, [TransformationId, Revision, Name], [[transformation.Id, transformation.Revision, identity.Name]]);
+        }
 
         var ids = transformation.MergeKeyColumns.ToList();
         var columns = transformation.Columns
@@ -345,15 +421,81 @@ internal static class DataTransformationRegistry
     }
 
     /// <summary>
+    /// The commands that record an index a transformation's table is given: the index, with
+    /// the entry of the transformation's changes that adds it, and its columns.
+    /// </summary>
+    public static IEnumerable<ISqlCommand> InsertIndex(string id, DataTransformationIndex index, int addedSequence)
+    {
+        yield return new InsertRowsCommand(
+            Indexes, [TransformationId, Name, AddedSequence, DroppedSequence], [[id, index.Name, addedSequence, null]]);
+        var columns = index.KeyColumns
+            .Select(key => (key.Column.Name, key.Descending, IsIncluded: false))
+            .Concat(index.IncludedColumns.Select(column => (column.Name, Descending: false, IsIncluded: true)))
+            .Select((column, position) => (IReadOnlyList<object?>)
+                [id, index.Name, position, column.Name, column.Descending, column.IsIncluded])
+            .ToArray();
+        yield return new InsertRowsCommand(
+            IndexColumns, [TransformationId, IndexName, Position, ColumnName, IsDescending, IsIncluded], columns);
+    }
+
+    /// <summary>
+    /// The command that records that an index was dropped, by the entry of the
+    /// transformation's changes that drops it. It fails when the index is not recorded as one
+    /// the table has, which it is not once another change has dropped it.
+    /// </summary>
+    public static UpdateRowsCommand DropIndex(string id, string name, int droppedSequence) => new(
+        Indexes, [new SqlColumnValue(DroppedSequence, droppedSequence)])
+    {
+        Filters = [Is(TransformationId, id), Is(Name, name), new SqlFilter(DroppedSequence, SqlFilterOperator.IsNull)],
+        ExpectedRowCount = 1,
+    };
+
+    /// <summary>An index a transformation's table has or had, with the entries that added and dropped it.</summary>
+    /// <param name="Index">The index.</param>
+    /// <param name="AddedSequence">The entry of the transformation's changes that added it.</param>
+    /// <param name="DroppedSequence">The entry that dropped it, or null for an index the table has.</param>
+    public sealed record RecordedIndex(DataTransformationIndex Index, int AddedSequence, int? DroppedSequence);
+
+    /// <summary>
+    /// The indexes that rows of the index table record, each with the rows of the index column
+    /// table that belong to it, in the order they were added.
+    /// </summary>
+    public static IReadOnlyList<RecordedIndex> ToIndexes(IEnumerable<RegistryRow> indexes, IEnumerable<RegistryRow> columns)
+    {
+        var columnsOf = columns.ToLookup(column => column.Text(IndexName));
+        return indexes
+            .Select(row =>
+            {
+                var own = columnsOf[row.Text(Name)].OrderBy(column => (int)column[Position]!).ToArray();
+                return new RecordedIndex(
+                    new DataTransformationIndex(
+                        row.Text(Name),
+                        own.Where(column => !(bool)column[IsIncluded]!)
+                            .Select(column => new SqlSort(new SqlColumnName(column.Text(ColumnName)), (bool)column[IsDescending]!))
+                            .ToArray(),
+                        own.Where(column => (bool)column[IsIncluded]!)
+                            .Select(column => new SqlColumnName(column.Text(ColumnName)))
+                            .ToArray()),
+                    (int)row[AddedSequence]!,
+                    (int?)row[DroppedSequence]);
+            })
+            .OrderBy(index => index.AddedSequence)
+            .ToArray();
+    }
+
+    /// <summary>
     /// The commands that remove the record of a transformation: what its input reads, its
-    /// columns, the SQL of its revisions, and its changes first.
+    /// columns, the SQL of its revisions, its indexes, and its changes first.
     /// </summary>
     public static IEnumerable<ISqlCommand> Delete(string id)
     {
+        yield return new DeleteRowsCommand(IndexColumns) { Filters = OfTransformation(id) };
+        yield return new DeleteRowsCommand(Indexes) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Changes) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Dependencies) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Columns) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(RevisionColumns) { Filters = OfTransformation(id) };
+        yield return new DeleteRowsCommand(IdentityColumns) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Revisions) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Transformations)
         {
@@ -413,10 +555,12 @@ internal static class DataTransformationRegistry
 
     /// <summary>
     /// The definition that a row of the transformation table records, with the SQL of its
-    /// current revision and its columns.
+    /// current revision, its columns, and the identity key that revision has, when it has one.
     /// </summary>
-    public static DataTransformation ToTransformation(RegistryRow row, RegistryRow revision, IReadOnlyList<RegistryRow> columns) => new()
+    public static DataTransformation ToTransformation(
+        RegistryRow row, RegistryRow revision, IReadOnlyList<RegistryRow> columns, SqlColumnName? identityColumn) => new()
     {
+        IdentityColumn = identityColumn,
         Id = row.Text(Id),
         Name = (string?)row[Name],
         Description = (string?)row[Description],
@@ -435,7 +579,8 @@ internal static class DataTransformationRegistry
     /// The revision a row of the revision table records, with the rows of the revision column
     /// table that belong to it. Without such rows its columns are not known.
     /// </summary>
-    public static DataTransformationRevision ToRevision(RegistryRow row, IReadOnlyList<RegistryRow> columns) => new(
+    public static DataTransformationRevision ToRevision(
+        RegistryRow row, IReadOnlyList<RegistryRow> columns, SqlColumnName? identityColumn = null) => new(
         (int)row[Revision]!,
         row.Text(InputSql),
         (DateTimeOffset)row[CreatedAt]!,
@@ -446,9 +591,13 @@ internal static class DataTransformationRegistry
             .Where(column => column[MergeKeyPosition] is not null)
             .OrderBy(column => (int)column[MergeKeyPosition]!)
             .Select(column => new SqlColumnName(column.Text(Name)))
-            .ToArray());
+            .ToArray(),
+        identityColumn);
 
-    /// <summary>The revision a row of the revision table or of the revision column table belongs to.</summary>
+    /// <summary>The name of the identity key a row of the identity column table records.</summary>
+    public static SqlColumnName IdentityColumnOf(RegistryRow row) => new(row.Text(Name));
+
+    /// <summary>The revision a row of the revision table, the revision column table, or the identity column table belongs to.</summary>
     public static int RevisionOf(RegistryRow row) => (int)row[Revision]!;
 
     /// <summary>When the transformation that a row of the transformation table records was registered.</summary>

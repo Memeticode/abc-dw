@@ -2,7 +2,7 @@ import { api } from './client'
 import type { DataKind } from './dataKinds'
 import type { RelationName, RowsPageRequest } from './dataSources'
 import type { Preview } from './preview'
-import { rowsQuery, type RowSet } from './references'
+import { rowsQuery, type IndexColumn, type RowSet } from './references'
 import type { ValidationStatus, ValidationSummary } from './validations'
 
 // The transformation and refresh endpoints of the API, with the shapes they take and return.
@@ -52,14 +52,17 @@ export interface TransformationRevision {
   /** The columns it gave the table, or null for a revision made before the columns of each were kept. */
   columns: TransformationColumn[] | null
   mergeKeyColumns: string[]
+  /** The name of the identity key the table had from this revision on, or null when it had none. */
+  identityColumn: string | null
 }
 
 /**
  * What an entry in the record of a transformation's changes says was done. Existing says
  * that nothing was: the transformation was there before changes were kept, and the entry is
- * what it was then.
+ * what it was then. IndexAdded and IndexDropped are about an index of its table, and leave
+ * the transformation as it was.
  */
-export type TransformationChangeKind = 'Existing' | 'Registered' | 'Changed'
+export type TransformationChangeKind = 'Existing' | 'Registered' | 'Changed' | 'IndexAdded' | 'IndexDropped'
 
 /**
  * One entry in the record of what was done to a transformation, with what it was called and
@@ -79,6 +82,19 @@ export interface TransformationChange {
   changedBy: string | null
   /** Why, when whoever did it said so. */
   comment: string | null
+  /** The index an entry of the kind IndexAdded or IndexDropped is about, also once it is gone. Null for another kind. */
+  index: TransformationIndex | null
+}
+
+/** An index of a transformation's table, beyond the ones that keep its key and its merge key. */
+export interface TransformationIndex {
+  /**
+   * The name the index has in the database, which AbcDw made up. It says nothing of the index
+   * and is shown nowhere: it is what the index is dropped by.
+   */
+  name: string
+  /** What the index is ordered by, most significant first. */
+  columns: IndexColumn[]
 }
 
 /** What the database says a SELECT statement returns and reads. */
@@ -185,6 +201,13 @@ export interface Transformation extends TransformationSummary {
   sql: string
   columns: TransformationColumn[]
   mergeKeyColumns: string[]
+  /**
+   * The name of its identity key, or null when it has none: a column the database numbers, which
+   * is the table's primary key. The SQL does not return it, so it is not among `columns`.
+   */
+  identityColumn: string | null
+  /** The indexes its table was given, in the order they were added. */
+  indexes: TransformationIndex[]
   /** The table its rows are published in. */
   table: RelationName
   reads: TransformationRead[]
@@ -202,6 +225,8 @@ export interface TransformationDraft {
   sql: string
   columns: TransformationColumn[]
   mergeKeyColumns: string[]
+  /** The name of the identity key the table is to have, or null for none. One that it has stays as it is. */
+  identityColumn: string | null
 }
 
 export interface Page<T> {
@@ -260,6 +285,22 @@ export const changeTransformation = (draft: TransformationDraft, reason = '') =>
   api.put<Transformation>(path(draft.id), { ...draft, comment: why(reason) })
 export const previewChangeTransformation = (draft: TransformationDraft) =>
   api.put<Preview>(`${path(draft.id)}?preview=true`, draft)
+const indexPath = (id: string, index: TransformationIndex) => `${path(id)}/indexes/${encodeURIComponent(index.name)}`
+
+export const previewAddTransformationIndex = (id: string, columns: IndexColumn[]) =>
+  api.post<Preview>(`${path(id)}/indexes?preview=true`, { columns })
+
+/** Gives the table of the transformation an index, and answers with the transformation as it is afterwards. */
+export const addTransformationIndex = (id: string, columns: IndexColumn[], reason = '') =>
+  api.post<Transformation>(`${path(id)}/indexes`, { columns, comment: why(reason) })
+
+export const previewDropTransformationIndex = (id: string, index: TransformationIndex) =>
+  api.delete<Preview>(`${indexPath(id, index)}?preview=true`)
+
+/** Takes an index away from the table of the transformation, and answers with the transformation as it is afterwards. */
+export const dropTransformationIndex = (id: string, index: TransformationIndex, reason = '') =>
+  api.delete<Transformation>(`${indexPath(id, index)}${reason.trim() === '' ? '' : `?comment=${encodeURIComponent(reason)}`}`)
+
 export const removeTransformation = (id: string) => api.delete<void>(path(id))
 export const previewRemoveTransformation = (id: string) => api.delete<Preview>(`${path(id)}?preview=true`)
 export const listExecutions = (id: string, limit: number, offset: number) =>

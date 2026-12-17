@@ -90,7 +90,14 @@ public sealed class DataTransformationController(ISqlDbController sql)
             DataTransformationRegistry.ColumnOrder,
             context,
             cancellationToken);
-        return DataTransformationRegistry.ToTransformation(rows[0], revisions[0], columns);
+        var identity = await ReadAllAsync(
+            DataTransformationRegistry.IdentityColumns,
+            DataTransformationRegistry.RevisionIs(id, revision),
+            [],
+            context,
+            cancellationToken);
+        return DataTransformationRegistry.ToTransformation(
+            rows[0], revisions[0], columns, identity.Count == 0 ? null : DataTransformationRegistry.IdentityColumnOf(identity[0]));
     }
 
     /// <summary>
@@ -118,9 +125,19 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 context,
                 cancellationToken))
             .ToLookup(DataTransformationRegistry.RevisionOf);
+        var identities = (await ReadAllAsync(
+                DataTransformationRegistry.IdentityColumns,
+                DataTransformationRegistry.OfTransformation(id),
+                [],
+                context,
+                cancellationToken))
+            .ToDictionary(DataTransformationRegistry.RevisionOf, DataTransformationRegistry.IdentityColumnOf);
         return revisions
             .OrderByDescending(DataTransformationRegistry.RevisionOf)
-            .Select(row => DataTransformationRegistry.ToRevision(row, columns[DataTransformationRegistry.RevisionOf(row)].ToArray()))
+            .Select(row => DataTransformationRegistry.ToRevision(
+                row,
+                columns[DataTransformationRegistry.RevisionOf(row)].ToArray(),
+                identities.TryGetValue(DataTransformationRegistry.RevisionOf(row), out var identity) ? identity : null))
             .ToArray();
     }
 
@@ -304,10 +321,19 @@ public sealed class DataTransformationController(ISqlDbController sql)
         var columns = (await ReadAllAsync(
                 DataTransformationRegistry.Columns, [], DataTransformationRegistry.ColumnOrder, context, cancellationToken))
             .ToLookup(DataTransformationRegistry.TransformationOf, DataTransformationRegistry.ToColumn);
+
+        // A table with an identity key has that column too, which an input can read like the others.
+        var identities = (await ReadAllAsync(DataTransformationRegistry.IdentityColumns, [], [], context, cancellationToken))
+            .ToDictionary(
+                identity => (DataTransformationRegistry.TransformationOf(identity), DataTransformationRegistry.RevisionOf(identity)),
+                DataTransformationRegistry.IdentityColumnOf);
         foreach (var row in await ReadAllAsync(DataTransformationRegistry.Transformations, [], [], context, cancellationToken))
         {
-            var id = DataTransformationRegistry.ToSummary(row).Id;
-            readable.Add((DataTransformationInternalDefinition.OutputTableOf(id), columns[id].ToArray()));
+            var summary = DataTransformationRegistry.ToSummary(row);
+            IEnumerable<SqlColumn> key = identities.TryGetValue((summary.Id, summary.Revision), out var identity)
+                ? [IdentityKey(identity)]
+                : [];
+            readable.Add((DataTransformationInternalDefinition.OutputTableOf(summary.Id), [.. key, .. columns[summary.Id]]));
         }
 
         return readable
@@ -325,6 +351,10 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
     /// <param name="offset">How many rows to skip before the first one returned.</param>
     /// <param name="sorts">The order of the rows. When none is given, the order of the merge key.</param>
+    /// <remarks>
+    /// The rows have the transformation's columns, after its identity key when it has one,
+    /// which can be sorted and filtered by like the others.
+    /// </remarks>
     /// <param name="filters">
     /// What a row has to meet to be among the rows, every one of them. With none, all rows
     /// are. The total the answer gives is of the rows that meet them.
@@ -350,8 +380,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
     {
         var transformation = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        var columns = transformation.TableColumns;
         SqlColumn Registered(SqlColumnName name) =>
-            transformation.Columns.FirstOrDefault(column => column.Name == name)
+            columns.FirstOrDefault(column => column.Name == name)
             ?? throw new ArgumentException($"Transformation '{id}' has no column named '{name.Name}'.");
         foreach (var sort in sorts ?? [])
         {
@@ -367,7 +398,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         var query = new GetRowsQuery(DataTransformationInternalDefinition.OutputTableOf(id), limit, offset)
         {
-            Columns = transformation.Columns.Select(column => column.Name).ToArray(),
+            Columns = columns.Select(column => column.Name).ToArray(),
             Filters = filters ?? [],
             Sorts = sorts is { Count: > 0 } ? sorts : transformation.MergeKeyColumns.Select(column => new SqlSort(column)).ToArray(),
         };
@@ -600,8 +631,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
             Name = Given(transformation.Name),
             Description = Given(transformation.Description),
             InputSql = objects.InputView.Definition,
-            Columns = objects.OutputTable.Columns,
+            Columns = objects.Columns,
             MergeKeyColumns = transformation.MergeKeyColumns,
+            IdentityColumn = transformation.IdentityColumn,
             LoadStrategy = transformation.LoadStrategy,
             Revision = 1,
         };
@@ -674,7 +706,21 @@ public sealed class DataTransformationController(ISqlDbController sql)
             cancellationToken);
         if (rows.Count > 0)
         {
-            return rows.Select(DataTransformationRegistry.ToChange).ToArray();
+            // An entry that added an index or dropped one says which, also once the index is gone.
+            var indexes = await ReadIndexesAsync(id, context, cancellationToken);
+            var added = indexes.ToDictionary(index => index.AddedSequence, index => index.Index);
+            var dropped = indexes
+                .Where(index => index.DroppedSequence is not null)
+                .ToDictionary(index => index.DroppedSequence!.Value, index => index.Index);
+            return rows
+                .Select(DataTransformationRegistry.ToChange)
+                .Select(change => change.Kind switch
+                {
+                    DataTransformationChangeKind.IndexAdded => change with { Index = added.GetValueOrDefault(change.Sequence) },
+                    DataTransformationChangeKind.IndexDropped => change with { Index = dropped.GetValueOrDefault(change.Sequence) },
+                    _ => change,
+                })
+                .ToArray();
         }
 
         return await ReadUnrecordedAsync(id, context, cancellationToken) is { } existing ? [existing] : [];
@@ -738,26 +784,252 @@ public sealed class DataTransformationController(ISqlDbController sql)
             return [];
         }
 
+        var (commands, _) = await RecordEntryAsync(changed, DataTransformationChangeKind.Changed, at, context, cancellationToken);
+        return commands;
+    }
+
+    /// <summary>
+    /// The commands that add an entry to the record of a transformation's changes, as its
+    /// next, and which entry that is.
+    /// </summary>
+    /// <param name="transformation">The transformation as it is from then on.</param>
+    /// <param name="kind">What was done.</param>
+    /// <param name="at">When it is done.</param>
+    /// <param name="context">Who does it and why.</param>
+    /// <param name="cancellationToken">Cancels the read of the entries there are.</param>
+    /// <remarks>
+    /// A transformation that was registered before changes were kept has no entries yet. It
+    /// is given one first that says what it was until now.
+    /// </remarks>
+    private async Task<(IReadOnlyList<ISqlCommand> Commands, int Sequence)> RecordEntryAsync(
+        DataTransformation transformation,
+        DataTransformationChangeKind kind,
+        DateTimeOffset at,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
         var recorded = await RegistryRow.ReadAllAsync(
             sql,
             DataTransformationRegistry.Changes,
             DataTransformationRegistry.SequenceColumns,
-            DataTransformationRegistry.OfTransformation(current.Id),
+            DataTransformationRegistry.OfTransformation(transformation.Id),
             [],
             context,
             cancellationToken);
 
         var commands = new List<ISqlCommand>();
         var last = recorded.Count == 0 ? 0 : recorded.Max(DataTransformationRegistry.SequenceOf);
-        if (last == 0 && await ReadUnrecordedAsync(current.Id, context, cancellationToken) is { } existing)
+        if (last == 0 && await ReadUnrecordedAsync(transformation.Id, context, cancellationToken) is { } existing)
         {
             commands.Add(DataTransformationRegistry.Record(existing));
             last = existing.Sequence;
         }
 
-        commands.Add(DataTransformationRegistry.Record(DataTransformationChange.Of(
-            changed, last + 1, DataTransformationChangeKind.Changed, at, context)));
-        return commands;
+        commands.Add(DataTransformationRegistry.Record(DataTransformationChange.Of(transformation, last + 1, kind, at, context)));
+        return (commands, last + 1);
+    }
+
+    // Indexes
+
+    /// <summary>
+    /// The indexes the table of a registered transformation has, in the order they were
+    /// added. Empty when it has none, or there is no such transformation.
+    /// </summary>
+    /// <remarks>
+    /// They are the ones that were added here, as they were recorded. Whether the table still
+    /// has each of them is what <see cref="GetProblemsAsync"/> tells. The index that keeps the
+    /// table's key, and the one that keeps its merge key unique beside an identity key, are
+    /// not among them: those come with the table.
+    /// </remarks>
+    public async Task<IReadOnlyList<DataTransformationIndex>> GetIndexesAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataTransformation.CheckId(id);
+        await RequireRegistryAsync(context, cancellationToken);
+        return (await ReadIndexesAsync(id, context, cancellationToken))
+            .Where(index => index.DroppedSequence is null)
+            .Select(index => index.Index)
+            .ToArray();
+    }
+
+    /// <summary>Every index the table of a transformation has or had, with the entries that added and dropped each.</summary>
+    private async Task<IReadOnlyList<DataTransformationRegistry.RecordedIndex>> ReadIndexesAsync(
+        string id, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var indexes = await ReadAllAsync(
+            DataTransformationRegistry.Indexes, DataTransformationRegistry.OfTransformation(id), [], context, cancellationToken);
+        if (indexes.Count == 0)
+        {
+            return [];
+        }
+
+        var columns = await ReadAllAsync(
+            DataTransformationRegistry.IndexColumns, DataTransformationRegistry.OfTransformation(id), [], context, cancellationToken);
+        return DataTransformationRegistry.ToIndexes(indexes, columns);
+    }
+
+    /// <summary>
+    /// Gives the table of a transformation an index: an ordered copy of some of its columns,
+    /// which makes finding and sorting its rows by them faster. The rows are left as they are.
+    /// </summary>
+    /// <param name="id">The transformation.</param>
+    /// <param name="columns">
+    /// The columns the index is ordered by, most significant first, each from the smallest
+    /// value to the largest or the other way round. At least one is needed. They are columns
+    /// of the table: those the SQL returns, and its identity key when it has one.
+    /// </param>
+    /// <param name="context">Who is adding it and why, which the entry of the change records, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <remarks>
+    /// <para>
+    /// The index is not given a name by the caller. It gets one that no other index has, as
+    /// <see cref="DataTransformationIndex.Name"/> describes, which <see cref="GetIndexesAsync"/>
+    /// then reports with it.
+    /// </para>
+    /// <para>
+    /// An index is no part of what produces the rows, so it makes no revision. It is added to
+    /// the record of the transformation's changes, as an entry of the kind
+    /// <see cref="DataTransformationChangeKind.IndexAdded"/>. The index is not unique.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The transformation is not registered, or its table already has an index ordered by the
+    /// same columns in the same way.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// No column is given, or more than <see cref="SqlIndexRules.MaxColumns"/>, one is given
+    /// twice or is not a column of the table, or one holds JSON, binary values, text of any
+    /// length, or text of more than <see cref="SqlColumnRules.MaxIndexedLength"/> characters.
+    /// </exception>
+    /// <exception cref="SqlBatchException">The database refused, or a refresh is running.</exception>
+    public async Task AddIndexAsync(
+        string id, IReadOnlyList<SqlSort> columns, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanAddIndexAsync(id, columns, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that give the table of the transformation, as it is now, the index.</summary>
+    public async Task<BatchCommand> PlanAddIndexAsync(
+        string id, IReadOnlyList<SqlSort> columns, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(columns);
+        var transformation = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+
+        // Checked here, in the words of the transformation: the index has a name that nobody
+        // who asked for it has seen, so the table's own refusals, which name it, would say little.
+        if (columns.Count == 0)
+        {
+            throw new ArgumentException($"An index of transformation '{id}' needs at least one column to be ordered by.");
+        }
+
+        if (columns.Count > SqlIndexRules.MaxColumns)
+        {
+            throw new ArgumentException(
+                $"An index of transformation '{id}' can be ordered by at most {SqlIndexRules.MaxColumns} columns, " +
+                $"not {columns.Count}.");
+        }
+
+        var known = transformation.TableColumns.ToDictionary(column => column.Name);
+        var given = new HashSet<SqlColumnName>();
+        foreach (var sort in columns)
+        {
+            if (!known.TryGetValue(sort.Column, out var column))
+            {
+                throw new ArgumentException(
+                    $"The table of transformation '{id}' has no column named '{sort.Column.Name}' to order an index by.");
+            }
+
+            if (!given.Add(sort.Column))
+            {
+                throw new ArgumentException(
+                    $"An index of transformation '{id}' cannot be ordered by column '{sort.Column.Name}' more than once.");
+            }
+
+            if (WhyNotIndexed(column) is { } reason)
+            {
+                throw new ArgumentException(
+                    $"An index of transformation '{id}' cannot be ordered by column '{sort.Column.Name}': {reason}");
+            }
+        }
+
+        var index = new DataTransformationIndex(DataTransformationIndex.NewName(), columns.ToArray(), []);
+
+        // A second index in the same order would serve nothing the first does not.
+        if ((await GetIndexesAsync(id, context, cancellationToken)).Any(existing => existing.KeyColumns.SequenceEqual(columns)))
+        {
+            throw new InvalidOperationException(
+                $"The table of transformation '{id}' already has an index ordered by {index.OrderedBy}.");
+        }
+
+        // Nothing is changed while a refresh runs.
+        var (entries, sequence) = await RecordEntryAsync(
+            transformation, DataTransformationChangeKind.IndexAdded, DateTimeOffset.UtcNow, context, cancellationToken);
+        return new BatchCommand(
+        [
+            DataRefreshRegistry.ShareLock(),
+            .. entries,
+            .. DataTransformationRegistry.InsertIndex(id, index, sequence),
+            new CreateIndexCommand(DataTransformationInternalDefinition.OutputTableOf(id), index.ToIndex()),
+        ]);
+    }
+
+    /// <summary>
+    /// Why a column of a transformation's table cannot be one that an index is ordered by, in
+    /// a sentence, or null when it can.
+    /// </summary>
+    /// <remarks>
+    /// Not every engine can order by a value of any size, and the one that cannot would cut
+    /// the column down to what it can. A column of a transformation keeps the size it was
+    /// registered with, so one that is to be indexed is given its size then.
+    /// </remarks>
+    public static string? WhyNotIndexed(SqlColumn column) => column switch
+    {
+        { DataKind: SqlDataKind.JSON } => "it holds JSON values, which have no order.",
+        { DataKind: SqlDataKind.Binary } => "it holds binary values, which can be of any length.",
+        { DataKind: SqlDataKind.String, MaxLength: null } =>
+            "it holds text of any length. A column that an index is ordered by holds at most " +
+            $"{SqlColumnRules.MaxIndexedLength} characters, and a column of a transformation keeps the size it was " +
+            "registered with.",
+        { DataKind: SqlDataKind.String, MaxLength: > SqlColumnRules.MaxIndexedLength } =>
+            $"it holds up to {column.MaxLength} characters, and a column an index is ordered by can hold at " +
+            $"most {SqlColumnRules.MaxIndexedLength}.",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Takes an index away from the table of a transformation. The rows and the columns are
+    /// left as they are, and so is the key. It is added to the record of the transformation's
+    /// changes, as an entry of the kind <see cref="DataTransformationChangeKind.IndexDropped"/>.
+    /// </summary>
+    /// <param name="id">The transformation.</param>
+    /// <param name="index">The name of the index, as <see cref="GetIndexesAsync"/> reports it.</param>
+    /// <param name="context">Who is dropping it and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="InvalidOperationException">The transformation is not registered, or its table has no index of that name.</exception>
+    /// <exception cref="SqlBatchException">The database refused, or a refresh is running.</exception>
+    public async Task DropIndexAsync(
+        string id, string index, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanDropIndexAsync(id, index, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that take the index away from the table of the transformation as it is now.</summary>
+    public async Task<BatchCommand> PlanDropIndexAsync(
+        string id, string index, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var transformation = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        if ((await GetIndexesAsync(id, context, cancellationToken)).All(existing => existing.Name != index))
+        {
+            throw new InvalidOperationException($"The table of transformation '{id}' has no index named '{index}'.");
+        }
+
+        var (entries, sequence) = await RecordEntryAsync(
+            transformation, DataTransformationChangeKind.IndexDropped, DateTimeOffset.UtcNow, context, cancellationToken);
+        return new BatchCommand(
+        [
+            DataRefreshRegistry.ShareLock(),
+            .. entries,
+            DataTransformationRegistry.DropIndex(id, index, sequence),
+            new DropIndexCommand(DataTransformationInternalDefinition.OutputTableOf(id), index),
+        ]);
     }
 
     /// <summary>
@@ -804,7 +1076,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// from their SQL, so that one that selects every column of the table returns the new
     /// ones too. What checking them found still holds, since the rows are as they were. To
     /// change a column or take one away, or to change the merge key, the transformation is
-    /// removed and registered again.
+    /// removed and registered again. It can be given an identity key when it has none, as
+    /// <see cref="DataTransformation.IdentityColumn"/> describes: its table keeps its rows,
+    /// each of which is given a number, and the key then stays.
     /// </para>
     /// </remarks>
     public async Task ChangeAsync(
@@ -823,7 +1097,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         var current = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
         var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
-        var columns = objects.OutputTable.Columns;
+        var columns = objects.Columns;
         const string otherwise = "To change it in another way, remove the transformation and register it again.";
 
         if (transformation.LoadStrategy != current.LoadStrategy
@@ -832,6 +1106,16 @@ public sealed class DataTransformationController(ISqlDbController sql)
             throw new InvalidOperationException(
                 $"The merge key of transformation '{id}', and how its table is loaded, cannot be changed. {otherwise}");
         }
+
+        // An identity key is given once. Its numbers are what other tables keep, so it stays, under its name.
+        if (current.IdentityColumn is { } key && transformation.IdentityColumn != key)
+        {
+            throw new InvalidOperationException(
+                $"The identity key of transformation '{id}', '{key.Name}', cannot be taken away or given another " +
+                $"name. {otherwise}");
+        }
+
+        var keyed = current.IdentityColumn is null && objects.IdentityColumn is not null;
 
         for (var i = 0; i < current.Columns.Count; i++)
         {
@@ -852,7 +1136,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         }
 
         var added = columns.Skip(current.Columns.Count).ToArray();
-        var isNewRevision = added.Length > 0 || objects.InputView.Definition != current.InputSql;
+        var isNewRevision = added.Length > 0 || keyed || objects.InputView.Definition != current.InputSql;
 
         // The rows that are in the table have nothing to put in a new column, and nothing is made up for them.
         if (added.FirstOrDefault(column => !column.IsNullable) is { } required
@@ -874,6 +1158,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             InputSql = objects.InputView.Definition,
             Columns = columns,
             MergeKeyColumns = current.MergeKeyColumns,
+            IdentityColumn = transformation.IdentityColumn,
             LoadStrategy = current.LoadStrategy,
             Revision = current.Revision + (isNewRevision ? 1 : 0),
         };
@@ -904,7 +1189,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         // A view keeps the columns its table had when it was made, on every engine. So the
         // views of the validations are made again once the table has its new columns.
-        var validationViews = added.Length == 0
+        var validationViews = added.Length == 0 && !keyed
             ? []
             : (await ReadValidationsAsync(id, context, cancellationToken)).Select(DataValidationView.Of).ToArray();
 
@@ -914,6 +1199,11 @@ public sealed class DataTransformationController(ISqlDbController sql)
             DataRefreshRegistry.ShareLock(),
             new CreateOrReplaceViewCommand(objects.InputView),
             .. AddColumns(objects.OutputTable.Name, added),
+
+            // The table keeps its rows, each of which is given a number, and its merge key stays unique.
+            .. keyed
+                ? [new AddIdentityKeyCommand(objects.OutputTable.Name, objects.IdentityColumn!, objects.MergeKeyColumns)]
+                : Array.Empty<ISqlCommand>(),
             .. validationViews.Select(view => new CreateOrReplaceViewCommand(view)),
             .. DataTransformationRegistry.Change(changed, inspection.Dependencies, isNewRevision, now, context),
             .. entries,
@@ -1008,8 +1298,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// What is looked at: that the input view is there, can be read, returns the registered
     /// columns, reads what was recorded, and is the view the registered SQL defines; that
     /// each thing it reads is still a dataset, a reference, or the table of a transformation;
-    /// that the table is there with the registered columns and key; and that the three
-    /// procedures are there and are the ones AbcDw generates. A procedure that is not is made
+    /// that the table is there with the registered columns and key, and with the indexes it
+    /// was given; and that the three procedures are there and are the ones AbcDw generates. A procedure that is not is made
     /// again when the database is set up, as <see cref="AbcDwDatabase.PlanSetUpAsync"/> describes.
     /// </para>
     /// <para>
@@ -1029,7 +1319,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         var problems = new List<string>();
         await AddViewProblemsAsync(transformation, objects.InputView, problems, context, cancellationToken);
-        await AddTableProblemsAsync(objects.OutputTable, problems, context, cancellationToken);
+        await AddTableProblemsAsync(
+            objects, await GetIndexesAsync(id, context, cancellationToken), problems, context, cancellationToken);
 
         (SqlProcedure Procedure, string Does)[] procedures =
         [
@@ -1151,8 +1442,14 @@ public sealed class DataTransformationController(ISqlDbController sql)
     }
 
     private async Task AddTableProblemsAsync(
-        SqlTable table, List<string> problems, SqlContext? context, CancellationToken cancellationToken)
+        DataTransformationInternalDefinition objects,
+        IReadOnlyList<DataTransformationIndex> indexes,
+        List<string> problems,
+        SqlContext? context,
+        CancellationToken cancellationToken)
     {
+        var table = objects.OutputTable;
+        var identity = objects.IdentityColumn;
         var name = Label(table.Name);
         SqlTable? actual;
         try
@@ -1171,18 +1468,37 @@ public sealed class DataTransformationController(ISqlDbController sql)
             return;
         }
 
-        if (!actual.Columns.Select(column => column.Name).SequenceEqual(table.Columns.Select(column => column.Name)))
+        // The identity key is where it was added: before the other columns in a table that
+        // was created with it, and after the ones the table had in one that was given it later.
+        var others = identity is null
+            ? actual.Columns
+            : actual.Columns.Where(column => column.Name != identity.Name).ToArray();
+        if (!others.Select(column => column.Name).SequenceEqual(objects.Columns.Select(column => column.Name)))
         {
             problems.Add($"Its table, {name}, no longer has the registered columns. It has {Names(actual.Columns)}.");
         }
         else
         {
-            problems.AddRange(actual.Columns
-                .Zip(table.Columns)
+            problems.AddRange(others
+                .Zip(objects.Columns)
                 .Where(pair => KindSizeAndNull(pair.First) != KindSizeAndNull(pair.Second))
                 .Select(pair =>
                     $"Column '{pair.First.Name.Name}' of its table is {KindSizeAndNull(pair.First)}. " +
                     $"It was registered as {KindSizeAndNull(pair.Second)}."));
+        }
+
+        if (identity is not null)
+        {
+            var has = actual.Columns.FirstOrDefault(column => column.Name == identity.Name);
+            if (has is null)
+            {
+                problems.Add($"Its table, {name}, has no column '{identity.Name.Name}', which is its registered identity key.");
+            }
+            else if (!has.IsIdentity || has.DataKind != identity.DataKind)
+            {
+                problems.Add(
+                    $"Column '{identity.Name.Name}' of its table, {name}, is not the identity column it was registered as.");
+            }
         }
 
         if (!actual.KeyColumns.SequenceEqual(table.KeyColumns))
@@ -1190,11 +1506,48 @@ public sealed class DataTransformationController(ISqlDbController sql)
             problems.Add(
                 $"The key of its table, {name}, is " +
                 (actual.KeyColumns.Count == 0 ? "missing" : string.Join(", ", actual.KeyColumns.Select(key => key.Name))) +
-                $". Its registered merge key columns are {string.Join(", ", table.KeyColumns.Select(key => key.Name))}.");
+                (identity is null
+                    ? $". Its registered merge key columns are {string.Join(", ", table.KeyColumns.Select(key => key.Name))}."
+                    : $". Its registered identity key is {identity.Name.Name}."));
+        }
+
+        // An index is told by what it is ordered by: nobody who reads this has seen its name.
+        foreach (var index in indexes)
+        {
+            var has = actual.Indexes.FirstOrDefault(each => each.Name == index.Name);
+            if (has is null)
+            {
+                problems.Add($"Its table, {name}, no longer has its index ordered by {index.OrderedBy}.");
+            }
+            else if (has.IsUnique || !has.KeyColumns.SequenceEqual(index.KeyColumns)
+                || !has.IncludedColumns.SequenceEqual(index.IncludedColumns))
+            {
+                problems.Add($"The index of its table, {name}, that was ordered by {index.OrderedBy} is no longer as it was added.");
+            }
+        }
+
+        // With an identity key the merge key is no longer the table's key, and a load still
+        // matches rows on it: it is to be unique by a constraint of its own.
+        if (identity is not null)
+        {
+            var mergeKey = objects.MergeKeyColumns.Select(column => column.Name).ToArray();
+            var constraints = await sql.QueryAsync(new GetRelationConstraintsQuery(table.Name), context, cancellationToken) ?? [];
+            if (!constraints.Any(constraint =>
+                    constraint.Kind is SqlRelationConstraintKind.Unique or SqlRelationConstraintKind.PrimaryKey
+                    && constraint.Columns.SequenceEqual(mergeKey)))
+            {
+                problems.Add(
+                    $"Its table, {name}, no longer keeps its merge key, {string.Join(", ", mergeKey)}, unique: it has no " +
+                    "unique constraint on it.");
+            }
         }
     }
 
     // Helpers
+
+    /// <summary>The identity key of a transformation as a column of its table: a whole number the database gives each row.</summary>
+    private static SqlColumn IdentityKey(SqlColumnName name) =>
+        new() { Name = name, DataKind = SqlDataKind.Int64, IsNullable = false, IsIdentity = true };
 
     /// <summary>
     /// What the database makes of a SELECT statement as a view: the view's definition as the

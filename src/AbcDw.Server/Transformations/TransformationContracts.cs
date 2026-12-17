@@ -113,7 +113,8 @@ public sealed record TransformationGraphEdgeDto(RelationNameDto Read, RelationNa
 
 /// <summary>
 /// One revision of a transformation. <c>Columns</c> is null for a revision that was recorded
-/// before the columns of each revision were kept.
+/// before the columns of each revision were kept. <c>IdentityColumn</c> is the name of the
+/// identity key the table had from the revision on, or null when it had none.
 /// </summary>
 public sealed record TransformationRevisionDto(
     int Revision,
@@ -122,7 +123,8 @@ public sealed record TransformationRevisionDto(
     string? CreatedBy,
     string? Comment,
     IReadOnlyList<ColumnDto>? Columns,
-    IReadOnlyList<string> MergeKeyColumns)
+    IReadOnlyList<string> MergeKeyColumns,
+    string? IdentityColumn)
 {
     public static TransformationRevisionDto From(DataTransformationRevision revision) => new(
         revision.Revision,
@@ -131,7 +133,8 @@ public sealed record TransformationRevisionDto(
         revision.CreatedBy,
         revision.Comment,
         revision.Columns?.Select(ColumnDto.From).ToArray(),
-        revision.MergeKeyColumns.Select(column => column.Name).ToArray());
+        revision.MergeKeyColumns.Select(column => column.Name).ToArray(),
+        revision.IdentityColumn?.Name);
 }
 
 /// <summary>
@@ -141,7 +144,8 @@ public sealed record TransformationRevisionDto(
 /// </summary>
 /// <param name="Sequence">Which entry of the transformation it is: 1 for its first.</param>
 /// <param name="Kind">
-/// Registered or Changed. Existing for the first entry of a transformation that was there
+/// Registered or Changed, or IndexAdded or IndexDropped for an index of its table, which
+/// <paramref name="Index"/> then tells. Existing for the first entry of a transformation that was there
 /// before changes were kept: it says what the transformation was then, and nothing was done.
 /// </param>
 /// <param name="Name">What the transformation was called from then on. Null when it had no name but its ID.</param>
@@ -154,6 +158,10 @@ public sealed record TransformationRevisionDto(
 /// <param name="ChangedAt">When it was done.</param>
 /// <param name="ChangedBy">Who did it.</param>
 /// <param name="Comment">Why, when whoever did it said so.</param>
+/// <param name="Index">
+/// The index an entry of the kind IndexAdded or IndexDropped is about, also once the index is
+/// gone. Null for an entry of another kind.
+/// </param>
 public sealed record TransformationChangeDto(
     int Sequence,
     DataTransformationChangeKind Kind,
@@ -162,7 +170,8 @@ public sealed record TransformationChangeDto(
     int Revision,
     DateTimeOffset ChangedAt,
     string? ChangedBy,
-    string? Comment)
+    string? Comment,
+    TransformationIndexDto? Index)
 {
     public static TransformationChangeDto From(DataTransformationChange change) => new(
         change.Sequence,
@@ -172,8 +181,32 @@ public sealed record TransformationChangeDto(
         change.Revision,
         change.ChangedAt,
         change.ChangedBy,
-        change.Comment);
+        change.Comment,
+        change.Index is { } index ? TransformationIndexDto.From(index) : null);
 }
+
+/// <summary>An index of a transformation's table.</summary>
+/// <param name="Name">
+/// The name the index has in the database, which AbcDw made up so that no two indexes have the
+/// same one. It says nothing of the index: it is what the index is dropped by.
+/// </param>
+/// <param name="Columns">What the index is ordered by, most significant first.</param>
+public sealed record TransformationIndexDto(string Name, IReadOnlyList<TransformationIndexColumnDto> Columns)
+{
+    public static TransformationIndexDto From(DataTransformationIndex index) => new(
+        index.Name,
+        index.KeyColumns.Select(key => new TransformationIndexColumnDto(key.Column.Name, key.Descending)).ToArray());
+}
+
+/// <summary>One of the columns an index is ordered by.</summary>
+/// <param name="Name">The column.</param>
+/// <param name="IsDescending">Whether the index runs from the largest value to the smallest in this column.</param>
+public sealed record TransformationIndexColumnDto([property: JsonRequired] string Name, bool IsDescending = false);
+
+/// <summary>The request to give the table of a transformation an index. The index gets its name from AbcDw.</summary>
+/// <param name="Columns">The columns the index is to be ordered by, most significant first.</param>
+/// <param name="Comment">Why it is added, which the history of the transformation keeps.</param>
+public sealed record AddTransformationIndexRequest(IReadOnlyList<TransformationIndexColumnDto>? Columns, string? Comment = null);
 
 /// <summary>Something an input may read, with the columns it has: what is offered while SQL is written.</summary>
 public sealed record TransformationReadableDto(
@@ -188,6 +221,18 @@ public sealed record TransformationReadableDto(
 }
 
 /// <summary>A definition to register, or what a registered one is to become. The ID of a change is the one in the path.</summary>
+/// <param name="Id">The ID to register it under.</param>
+/// <param name="Name">What it is called where it is shown to people, when that is not its ID.</param>
+/// <param name="Description">What it is for.</param>
+/// <param name="Sql">One SELECT statement that returns its rows.</param>
+/// <param name="Columns">The columns the SQL returns, as the table is to have them.</param>
+/// <param name="MergeKeyColumns">The columns a refresh matches the rows of the input with the rows of the table on.</param>
+/// <param name="Comment">Why it is registered or changed.</param>
+/// <param name="IdentityColumn">
+/// The name of the identity key the table is to have: a column the database numbers, which is
+/// the table's primary key and which the SQL does not return. Null or empty for none. A
+/// transformation that has one keeps it, so a change gives the name it has.
+/// </param>
 public sealed record TransformationRequest(
     string? Id,
     string? Name,
@@ -195,7 +240,8 @@ public sealed record TransformationRequest(
     string? Sql,
     IReadOnlyList<ColumnDto>? Columns,
     IReadOnlyList<string>? MergeKeyColumns,
-    string? Comment)
+    string? Comment,
+    string? IdentityColumn = null)
 {
     public DataTransformation ToTransformation(string? id = null) => new()
     {
@@ -205,6 +251,7 @@ public sealed record TransformationRequest(
         InputSql = Sql ?? "",
         Columns = (Columns ?? []).Select(column => column.ToColumn()).ToArray(),
         MergeKeyColumns = (MergeKeyColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
+        IdentityColumn = string.IsNullOrEmpty(IdentityColumn) ? null : new SqlColumnName(IdentityColumn),
     };
 }
 
@@ -221,6 +268,10 @@ public sealed record TransformationSummaryDto(
 /// <summary>
 /// A registered transformation: its definition, what it reads and what reads it, how it
 /// stands, how its validations stand, and what no longer agrees with the database.
+/// <c>IdentityColumn</c> is the name of its identity key, the column the database numbers and
+/// that is the table's primary key, or null when it has none. It is not among <c>Columns</c>,
+/// which are the ones the SQL returns, and it is the first column of its rows. <c>Indexes</c> are the
+/// indexes its table was given, in the order they were added.
 /// </summary>
 public sealed record TransformationDto(
     string Id,
@@ -229,6 +280,8 @@ public sealed record TransformationDto(
     string Sql,
     IReadOnlyList<ColumnDto> Columns,
     IReadOnlyList<string> MergeKeyColumns,
+    string? IdentityColumn,
+    IReadOnlyList<TransformationIndexDto> Indexes,
     int Revision,
     RelationNameDto Table,
     IReadOnlyList<TransformationReadDto> Reads,

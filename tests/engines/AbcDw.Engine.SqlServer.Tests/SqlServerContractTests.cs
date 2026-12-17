@@ -103,6 +103,12 @@ public sealed class SqlServerDataTransformationTests(SqlServerFixture sqlServer)
 
 public sealed class SqlServerDataRefreshTests(SqlServerFixture sqlServer) : DataRefreshContractTests(sqlServer);
 
+public sealed class SqlServerDataTransformationIdentityKeyTests(SqlServerFixture sqlServer) : DataTransformationIdentityKeyContractTests(sqlServer);
+
+public sealed class SqlServerIdentityKeyTests(SqlServerFixture sqlServer) : IdentityKeyContractTests(sqlServer);
+
+public sealed class SqlServerDataTransformationIndexTests(SqlServerFixture sqlServer) : DataTransformationIndexContractTests(sqlServer);
+
 public sealed class SqlServerDataRefreshRunTests(SqlServerFixture sqlServer) : DataRefreshRunContractTests(sqlServer);
 
 public sealed class SqlServerDataValidationTests(SqlServerFixture sqlServer) : DataValidationContractTests(sqlServer);

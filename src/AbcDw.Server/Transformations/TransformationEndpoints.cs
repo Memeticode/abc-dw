@@ -15,6 +15,8 @@ namespace AbcDw.Server;
 /// <item><term>GET /transformations/{id}</term><description>Reads a transformation: its definition, what it reads, what reads it, how it stands, how its validations stand, and what no longer agrees with the database.</description></item>
 /// <item><term>PUT /transformations/{id}</term><description>Changes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /transformations/{id}/indexes</term><description>Gives its table an index, ordered by the columns given. AbcDw names it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
+/// <item><term>DELETE /transformations/{id}/indexes/{index}</term><description>Takes an index away, by the name the transformation reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
 /// <item><term>GET /transformations/{id}/graph</term><description>Reads the chains a transformation is part of: everything it is built on, every transformation built on it, and which reads which.</description></item>
 /// <item><term>GET /transformations/{id}/revisions</term><description>Lists its revisions, the newest first: the SQL of each, who made it, when and why, and its columns where they were kept.</description></item>
 /// <item><term>GET /transformations/{id}/changes</term><description>Lists what was done to it, the latest first: that it was registered and each change, also one to the name or the description alone, each with who, when, and why, what it was called from then on, and the revision it was at.</description></item>
@@ -55,6 +57,8 @@ internal static class TransformationEndpoints
         transformations.MapGet("/{id}/revisions", ListRevisionsAsync);
         transformations.MapGet("/{id}/changes", ListChangesAsync);
         transformations.MapGet("/{id}/rows", GetRowsAsync);
+        transformations.MapPost("/{id}/indexes", AddIndexAsync);
+        transformations.MapDelete("/{id}/indexes/{index}", DropIndexAsync);
         transformations.MapGet("/{id}/executions", ListExecutionsAsync);
 
         // Not under /transformations, where the word after it is the ID of one.
@@ -126,7 +130,7 @@ internal static class TransformationEndpoints
         var (limit, offset) = RowRequests.ReadPage(http.Request);
         var filters = RowRequests.ReadFilters(
             filter,
-            name => transformation.Columns.FirstOrDefault(column => column.Name.Name == name)
+            name => transformation.TableColumns.FirstOrDefault(column => column.Name.Name == name)
                 ?? throw new ArgumentException($"Transformation '{id}' has no column named '{name}'."));
         return Results.Ok(RowSetDto.From(await transformations.GetRowsAsync(
             id, limit, offset, RowRequests.ReadSorts(sort), filters, context, cancellationToken)));
@@ -215,6 +219,67 @@ internal static class TransformationEndpoints
         return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
     }
 
+    // Indexes
+
+    private static async Task<IResult> AddIndexAsync(
+        string id,
+        AddTransformationIndexRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchTransformation(id);
+        }
+
+        var columns = (request.Columns ?? [])
+            .Select(column => new SqlSort(new SqlColumnName(column.Name), column.IsDescending))
+            .ToArray();
+        if (preview == true)
+        {
+            var plan = await transformations.PlanAddIndexAsync(id, columns, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await transformations.AddIndexAsync(id, columns, context, cancellationToken);
+        return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
+    }
+
+    private static async Task<IResult> DropIndexAsync(
+        string id,
+        string index,
+        bool? preview,
+        string? comment,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http, comment);
+        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchTransformation(id);
+        }
+
+        if ((await transformations.GetIndexesAsync(id, context, cancellationToken)).All(existing => existing.Name != index))
+        {
+            return ApiErrors.NotFound($"The table of transformation '{id}' has no index named '{index}'.");
+        }
+
+        if (preview == true)
+        {
+            var plan = await transformations.PlanDropIndexAsync(id, index, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await transformations.DropIndexAsync(id, index, context, cancellationToken);
+        return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
+    }
+
     private static async Task<IResult> RemoveAsync(
         string id, bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
@@ -269,6 +334,8 @@ internal static class TransformationEndpoints
             transformation.InputSql,
             transformation.Columns.Select(ColumnDto.From).ToArray(),
             transformation.MergeKeyColumns.Select(column => column.Name).ToArray(),
+            transformation.IdentityColumn?.Name,
+            (await transformations.GetIndexesAsync(id, context, cancellationToken)).Select(TransformationIndexDto.From).ToArray(),
             transformation.Revision,
             RelationNameDto.From(DataTransformationInternalDefinition.OutputTableOf(id)),
             (await transformations.GetDependenciesAsync(id, context, cancellationToken)).Select(TransformationReadDto.From).ToArray(),

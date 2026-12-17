@@ -9,6 +9,7 @@ import {
   type TransformationChange,
   type TransformationChangeKind,
   type TransformationColumn,
+  type TransformationIndex,
   type TransformationRevision,
 } from '../../api/transformations'
 import { ErrorNote, Loading } from '../../components/Feedback'
@@ -16,6 +17,7 @@ import { Section } from '../../components/Section'
 import { diffText } from '../../components/textDiff'
 import { listed } from './changeText'
 import { when } from './runText'
+import { orderedBy } from './indexText'
 import { ValidationHistory } from './ValidationHistory'
 
 /**
@@ -51,6 +53,8 @@ interface Entry {
   at: string
   by: string | null
   comment: string | null
+  /** The index an entry that added or dropped one is about. Null for an entry of another kind. */
+  index: TransformationIndex | null
 }
 
 /**
@@ -79,6 +83,7 @@ function entriesOf(changes: TransformationChange[], revisions: TransformationRev
       at: revision.createdAt,
       by: revision.createdBy,
       comment: revision.comment,
+      index: null,
     }))
 
   for (const change of recorded) {
@@ -94,6 +99,7 @@ function entriesOf(changes: TransformationChange[], revisions: TransformationRev
       at: change.changedAt,
       by: change.changedBy,
       comment: change.comment,
+      index: change.index,
     })
   }
 
@@ -137,8 +143,9 @@ function DefinitionHistory({ transformation }: { transformation: Transformation 
     <>
       <p className="field-hint">
         Each time the transformation is registered or changed is kept, with who did it and why when that was said. A
-        change to the SQL or the columns makes a revision, and every revision is kept. A change to the name or the
-        description is kept as well and makes none.
+        change to the SQL or the columns, and being given an identity key, makes a revision, and every revision is
+        kept. A change to the name or the description is kept as well and makes none, and so is an index that is
+        added to its table or dropped from it.
       </p>
       {entries.map((entry, index) => {
         // The list is the latest first, so the entry before one comes after it.
@@ -163,12 +170,16 @@ const kindLabels: Record<TransformationChangeKind, string> = {
   Existing: 'Already there',
   Registered: 'Registered',
   Changed: 'Changed',
+  IndexAdded: 'Index added',
+  IndexDropped: 'Index dropped',
 }
 
 const kindClasses: Record<TransformationChangeKind, string> = {
   Existing: '',
   Registered: 'event-created',
   Changed: 'event-updated',
+  IndexAdded: 'event-created',
+  IndexDropped: 'event-deleted',
 }
 
 /** Whether two sets of columns are the same columns, in the same order and of the same kinds. */
@@ -204,6 +215,13 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
     revision !== null && revision.columns !== null && columnsBefore !== null && !sameColumns(columnsBefore, revision.columns)
   const added = (name: string) => columnsBefore !== null && !columnsBefore.some((column) => column.name === name)
 
+  // An entry about an index says nothing of what the transformation is called or of its definition.
+  const isOfAnIndex = entry.kind === 'IndexAdded' || entry.kind === 'IndexDropped'
+
+  // An identity key is given by one revision, and every revision after it has it.
+  const identityColumn = revision?.identityColumn ?? null
+  const keyed = identityColumn !== null && revisionBefore !== null && revisionBefore.identityColumn === null
+
   // What it was called is set against the entry before only when both say what it was called.
   const calledBefore = before?.called ?? null
   const fields =
@@ -217,7 +235,7 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
 
   // The first that says what it was called says what it had of a name and a description, and nothing of what it had none of.
   const first = calledBefore === null ? fields.filter((field) => field.is !== null) : []
-  const changed = [...renamed.map((field) => field.said), sqlChanged ? 'the SQL' : '', columnsChanged ? 'the columns' : ''].filter(
+  const changed = [...renamed.map((field) => field.said), sqlChanged ? 'the SQL' : '', columnsChanged ? 'the columns' : '', keyed ? 'the identity key' : ''].filter(
     (each) => each !== '',
   )
 
@@ -227,6 +245,11 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
         <span className="revision-title">
           <span className={`badge ${kindClasses[entry.kind]}`}>{kindLabels[entry.kind]}</span>
           {entry.kind === 'Changed' && changed.length > 0 && <span>{listed(changed)}</span>}
+          {entry.index !== null && (
+            <span>
+              ordered by <span className="mono">{orderedBy(entry.index.columns)}</span>
+            </span>
+          )}
           {revision !== null && <strong>Revision {entry.revisionNumber}</strong>}
           {isCurrent && <span className="badge ok">Current</span>}
           {isPublished && <span className="badge">In the table</span>}
@@ -247,7 +270,13 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
           </p>
         )}
 
-        {calledBefore !== null ? (
+        {isOfAnIndex ? (
+          <p className="muted">
+            {entry.kind === 'IndexAdded'
+              ? 'The table of the transformation was given an index. Its rows and its definition stayed as they were.'
+              : 'An index was taken away from the table of the transformation. Its rows and its definition stayed as they were.'}
+          </p>
+        ) : calledBefore !== null ? (
           renamed.length > 0 && (
             <dl className="values">
               {renamed.map((field) => (
@@ -332,6 +361,18 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
                     </tr>
                   </thead>
                   <tbody>
+                    {identityColumn !== null && (
+                      <tr>
+                        <td>
+                          <span className="mono">{identityColumn}</span>
+                          <span className="badge identity-key">Identity key</span>
+                          {keyed && <span className="badge ok revision-added">Added</span>}
+                        </td>
+                        <td>Int64, numbered by the database</td>
+                        <td>Yes</td>
+                        <td></td>
+                      </tr>
+                    )}
                     {revision.columns.map((column) => (
                       <tr key={column.name}>
                         <td className="mono">

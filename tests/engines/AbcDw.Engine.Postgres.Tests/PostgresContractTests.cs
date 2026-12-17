@@ -103,6 +103,12 @@ public sealed class PostgresDataTransformationTests(PostgresFixture postgres) : 
 
 public sealed class PostgresDataRefreshTests(PostgresFixture postgres) : DataRefreshContractTests(postgres);
 
+public sealed class PostgresDataTransformationIdentityKeyTests(PostgresFixture postgres) : DataTransformationIdentityKeyContractTests(postgres);
+
+public sealed class PostgresIdentityKeyTests(PostgresFixture postgres) : IdentityKeyContractTests(postgres);
+
+public sealed class PostgresDataTransformationIndexTests(PostgresFixture postgres) : DataTransformationIndexContractTests(postgres);
+
 public sealed class PostgresDataRefreshRunTests(PostgresFixture postgres) : DataRefreshRunContractTests(postgres);
 
 public sealed class PostgresDataValidationTests(PostgresFixture postgres) : DataValidationContractTests(postgres);

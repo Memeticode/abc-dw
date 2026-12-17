@@ -138,6 +138,13 @@ function Editor({ existing }: { existing: Transformation | null }) {
   const [reads, setReads] = useState<TransformationRead[]>(existing?.reads ?? [])
   const [confirming, setConfirming] = useState(false)
 
+  // The identity key: whether the table is to have one, and what it is called. A name that
+  // was not typed follows the ID. A key the transformation has stays, under its name.
+  const keyIsFixed = existing !== null && existing.identityColumn !== null
+  const [hasIdentityKey, setHasIdentityKey] = useState(keyIsFixed)
+  const [typedIdentityName, setTypedIdentityName] = useState<string | null>(existing?.identityColumn ?? null)
+  const identityName = (typedIdentityName ?? (id.trim() === '' ? '' : `${id.trim()}_id`)).trim()
+
   const look = useMutation({
     mutationFn: (asked: string) => inspectSql(asked),
     onSuccess: (inspection, asked) => {
@@ -182,8 +189,18 @@ function Editor({ existing }: { existing: Transformation | null }) {
       scale: sizeToSend(column.dataKind, column.size).scale ?? null,
     })),
     mergeKeyColumns: columns.filter((column) => column.isMergeKey).map((column) => column.name),
+    identityColumn: hasIdentityKey ? identityName : null,
   }
-  const ready = current && draft.id !== '' && draft.mergeKeyColumns.length > 0
+
+  // The server decides what a name can be. This keeps the form from sending what it would refuse.
+  const identityFault = !hasIdentityKey
+    ? null
+    : identityName === ''
+      ? 'Give the identity key a name.'
+      : columns.some((column) => column.name.toLowerCase() === identityName.toLowerCase())
+        ? `The SQL returns a column named ${identityName}. Give the identity key another name.`
+        : null
+  const ready = current && draft.id !== '' && draft.mergeKeyColumns.length > 0 && identityFault === null
   const back = existing
     ? `/data-transformation/transformations/${encodeURIComponent(existing.id)}`
     : '/data-transformation'
@@ -204,7 +221,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
           </div>
           <p className="muted">
             {existing
-              ? 'The name, the description, and the SQL can be changed, and columns can be added after the ones it has. Its table keeps its rows until the next refresh, which brings it to what the SQL then returns.'
+              ? 'The name, the description, and the SQL can be changed, columns can be added after the ones it has, and it can be given an identity key. Its table keeps its rows until the next refresh, which brings it to what the SQL then returns.'
               : 'One SELECT statement, in the SQL of the database, whose rows are published in a table of the warehouse. It can read registered datasets, references, and the tables of other transformations.'}
           </p>
         </div>
@@ -354,6 +371,45 @@ function Editor({ existing }: { existing: Transformation | null }) {
               ones that are new, and deletes the ones the SQL no longer returns. The database does not always know how long text can be or whether a column can be
               empty, so those are yours to say.
               {existing && ' The columns it already has cannot be changed, and neither can its merge key.'}
+            </p>
+
+            <h3>Identity key</h3>
+            <label className="check-field">
+              <input
+                type="checkbox"
+                checked={hasIdentityKey}
+                disabled={keyIsFixed}
+                onChange={(event) => setHasIdentityKey(event.target.checked)}
+              />
+              <span>Add identity primary key</span>
+            </label>
+            {hasIdentityKey && (
+              <div className="field identity-key-name">
+                <label htmlFor={`${formId}-identity`}>Column name</label>
+                <input
+                  id={`${formId}-identity`}
+                  type="text"
+                  className="mono"
+                  value={identityName}
+                  disabled={keyIsFixed}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={`${formId}-identity-hint`}
+                  onChange={(event) => setTypedIdentityName(event.target.value)}
+                />
+                {identityFault !== null && (
+                  <p className="field-error" role="alert">
+                    {identityFault}
+                  </p>
+                )}
+              </div>
+            )}
+            <p className="field-hint" id={`${formId}-identity-hint`}>
+              {keyIsFixed
+                ? 'The table has this column as its primary key, numbered by the database. It cannot be taken away or given another name.'
+                : 'A column the database numbers from 1, which is the primary key of the table in place of the merge key. The SQL does not return it and a refresh never writes it: a row keeps its number for as long as the SQL returns its merge key, and the merge key stays unique.'}
+              {!keyIsFixed && existing && hasIdentityKey && ' The rows the table holds are numbered when the change is made, in an order the database chooses, and the column comes after the ones the table has.'}
+              {!keyIsFixed && ' Once it is there it cannot be taken away or given another name.'}
             </p>
 
             <h3>Rows</h3>

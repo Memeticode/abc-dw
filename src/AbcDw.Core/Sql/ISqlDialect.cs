@@ -56,8 +56,10 @@ public interface ISqlDialect
     /// The relation to read. It has a column for each column of the table, under the same name.
     /// </param>
     /// <param name="into">
-    /// The table to load, as it is created: its name, its columns, and its key. It has a key,
-    /// and none of its columns is an identity column.
+    /// The table to load, as a load sees it: its name, the columns the load writes, and the
+    /// columns rows are matched on, as its key. Those are unique in the table and never hold
+    /// null. None of the columns is an identity column: one the table has beside them is left
+    /// to fill itself.
     /// </param>
     /// <remarks>
     /// <para>

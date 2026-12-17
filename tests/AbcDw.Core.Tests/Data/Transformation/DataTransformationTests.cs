@@ -164,6 +164,56 @@ public sealed class DataTransformationTests
             "needs both a precision and a scale", Refusal(SalesOrders(columns: [Column("order_id"), halfSized])));
     }
 
+    // The identity key
+
+    private static DataTransformation Keyed(string key)
+    {
+        var plain = SalesOrders();
+        return new DataTransformation
+        {
+            Id = plain.Id,
+            InputSql = plain.InputSql,
+            Columns = plain.Columns,
+            MergeKeyColumns = plain.MergeKeyColumns,
+            IdentityColumn = new SqlColumnName(key),
+        };
+    }
+
+    [Fact]
+    public void ADefinitionHasNoIdentityKeyUnlessItIsGivenOneWhichIsThenTheFirstColumnOfItsRows()
+    {
+        var plain = SalesOrders();
+        var keyed = Keyed("sales_orders_id");
+        keyed.Check();
+
+        Assert.Null(plain.IdentityColumn);
+        Assert.Same(plain.Columns, plain.TableColumns);
+        Assert.Equal(new SqlColumnName("sales_orders_id"), DataTransformation.DefaultIdentityColumnOf("sales_orders"));
+        Assert.Equal(["sales_orders_id", "order_id", "amount"], keyed.TableColumns.Select(column => column.Name.Name));
+        Assert.True(keyed.TableColumns[0].IsIdentity);
+        Assert.Equal(["order_id", "amount"], keyed.Columns.Select(column => column.Name.Name));
+    }
+
+    [Theory]
+    [InlineData("order_id")]
+    [InlineData("AMOUNT")]
+    public void AnIdentityKeyCannotHaveTheNameOfAColumnWhateverItsCapitals(string key)
+    {
+        Assert.Equal(
+            $"The identity key of transformation 'sales_orders' cannot be named '{key}', because its SQL returns a column " +
+            "of that name. Give the identity key another name.",
+            Refusal(Keyed(key)));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("sales key")]
+    [InlineData("1st")]
+    public void AnIdentityKeyNeedsANameTheModelCanWrite(string key)
+    {
+        Assert.StartsWith($"Transformation 'sales_orders' cannot have an identity key named '{key}'.", Refusal(Keyed(key)));
+    }
+
     // The merge key columns
 
     [Fact]

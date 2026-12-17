@@ -99,3 +99,104 @@ test('the Change form keeps the lines of a description, and a change to them is 
 
   await expect(fact(page, 'Description')).toHaveText('Activities with their accounts.\nOne row each.\nClosed accounts too.')
 })
+
+test('a transformation is given an identity key on the Change form, which it then keeps', async ({ page, request }) => {
+  await registerTransformation(request, 'sales', null, null)
+  await page.goto('/data-transformation/transformations/sales/change')
+
+  // The key is asked for under the columns, and is named after the transformation unless another name is typed.
+  const add = page.getByRole('checkbox', { name: 'Add identity primary key' })
+  await expect(add).not.toBeChecked()
+  await add.check()
+  const name = page.getByLabel('Column name')
+  await expect(name).toHaveValue('sales_id')
+
+  // It cannot have the name of a column the SQL returns.
+  await name.fill('id')
+  await expect(page.getByRole('alert').filter({ hasText: 'The SQL returns a column named id' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Change…' })).toBeDisabled()
+  await name.fill('sales_key')
+
+  await page.getByRole('button', { name: 'Change…' }).click()
+  const confirming = page.getByRole('dialog', { name: 'Change transformation sales' })
+  await expect(confirming).toContainText(
+    'Add identity column sales_key to table warehouse.sales and make it the key in place of id, which stays unique',
+  )
+  await confirming.getByRole('button', { name: 'Change', exact: true }).click()
+
+  // The Definition tab shows it first among the columns, as what it is.
+  const first = page.locator('.detail-body table.grid tbody tr').first()
+  await expect(first).toContainText('sales_key')
+  await expect(first).toContainText('Identity key')
+  await expect(page.locator('.detail-header')).toContainText('revision 2')
+
+  // The history says that the change gave it the key.
+  await page.getByRole('navigation', { name: 'Views of the transformation' }).getByRole('link', { name: 'History' }).click()
+  await expect(page.locator('.revision').first()).toContainText('the identity key')
+
+  // Once it has the key, the form shows it and lets neither it nor its name be changed.
+  await page.goto('/data-transformation/transformations/sales/change')
+  await expect(page.getByRole('checkbox', { name: 'Add identity primary key' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Add identity primary key' })).toBeDisabled()
+  await expect(page.getByLabel('Column name')).toHaveValue('sales_key')
+  await expect(page.getByLabel('Column name')).toBeDisabled()
+
+  const read = await (await request.get('/api/transformations/sales')).json()
+  expect(read.identityColumn).toBe('sales_key')
+  expect(read.problems).toEqual([])
+})
+
+test('an index is added to a transformation and dropped on its Definition tab, and both are in its history', async ({ page, request }) => {
+  const registered = await request.post('/api/transformations', {
+    data: {
+      id: 'sales',
+      sql: "SELECT CAST(1 AS bigint) AS id, CAST('acme' AS varchar(20)) AS customer",
+      columns: [
+        { name: 'id', dataKind: 'Int64', isNullable: false },
+        { name: 'customer', dataKind: 'String', isNullable: true, maxLength: 20 },
+      ],
+      mergeKeyColumns: ['id'],
+    },
+  })
+  expect(registered.status(), await registered.text()).toBe(201)
+  await page.goto('/data-transformation/transformations/sales')
+  const indexes = page.locator('.transformation-indexes')
+  await expect(indexes).toContainText('Its table has no index beyond the one that keeps its key.')
+
+  // The form asks what the index is ordered by, and not whether it is unique: it is not.
+  await indexes.getByRole('button', { name: 'Add an index' }).click()
+  const form = page.getByRole('dialog', { name: 'Add an index' })
+  await expect(form.getByText('Unique')).toHaveCount(0)
+  await form.getByLabel('Column 1 of the index').selectOption('customer')
+  await form.getByRole('button', { name: 'Another column' }).click()
+  await form.getByLabel('Column 2 of the index').selectOption('id')
+  await form.getByLabel('Order of column 2').selectOption('descending')
+  await form.getByRole('button', { name: 'Review change' }).click()
+
+  // It is told by what it is ordered by, in what the change is shown to do too.
+  const confirming = page.getByRole('dialog', { name: 'Add an index on customer, id descending' })
+  await expect(confirming).toContainText('Create an index on table warehouse.sales, ordered by customer, id descending')
+  await confirming.getByRole('button', { name: 'Add index' }).click()
+  await expect(indexes.locator('tbody tr')).toHaveText(/customer, id descending/)
+  await expect(page.locator('.detail-header')).toContainText('revision 1')
+
+  // The name AbcDw made up for it is nowhere on the page.
+  const read = await (await request.get('/api/transformations/sales')).json()
+  expect(read.indexes).toHaveLength(1)
+  await expect(page.locator('body')).not.toContainText(read.indexes[0].name)
+
+  await indexes.getByRole('button', { name: 'Drop the index on customer, id descending' }).click()
+  await page
+    .getByRole('dialog', { name: 'Drop the index on customer, id descending' })
+    .getByRole('button', { name: 'Drop index' })
+    .click()
+  await expect(indexes).toContainText('Its table has no index beyond the one that keeps its key.')
+
+  // The history has an entry for each, which says what the index was ordered by.
+  await page.getByRole('navigation', { name: 'Views of the transformation' }).getByRole('link', { name: 'History' }).click()
+  const entries = page.locator('.revision')
+  await expect(entries.nth(0)).toContainText('Index dropped')
+  await expect(entries.nth(0)).toContainText('ordered by customer, id descending')
+  await expect(entries.nth(1)).toContainText('Index added')
+  await expect(entries.nth(2)).toContainText('Registered')
+})

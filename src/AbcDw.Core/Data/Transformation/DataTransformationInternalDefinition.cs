@@ -3,7 +3,7 @@ namespace AbcDw;
 /// <summary>
 /// The five SQL objects a transformation is in the database, worked out from its definition:
 /// the view that is its input, the procedures that create, load, and delete its table, and
-/// the table itself.
+/// the table itself, with its identity key when it has one.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -55,12 +55,24 @@ public sealed class DataTransformationInternalDefinition
                 .ToArray(),
             KeyColumns = transformation.MergeKeyColumns,
         };
-        OutputTable = new SqlTable
+
+        // The table as a load sees it: the columns the input returns, matched on the merge key.
+        var loaded = new SqlTable
         {
             Name = asGiven.Name,
             Columns = SqlColumnRules.Sized(asGiven, _ => null),
             KeyColumns = asGiven.KeyColumns,
         };
+        Columns = loaded.Columns;
+        MergeKeyColumns = loaded.KeyColumns;
+        IdentityColumn = transformation.IdentityColumn is { } identity
+            ? new SqlColumn { Name = identity, DataKind = SqlDataKind.Int64, IsNullable = false, IsIdentity = true }
+            : null;
+
+        // With an identity key the table has that column before the others, and it is the key.
+        OutputTable = IdentityColumn is null
+            ? loaded
+            : new SqlTable { Name = loaded.Name, Columns = [IdentityColumn, .. loaded.Columns], KeyColumns = [IdentityColumn.Name] };
 
         // The input was written by a user. Its view belongs to the engineer's role, so it reads
         // what that role may read, and the table is loaded from it as that role, so whatever
@@ -74,12 +86,12 @@ public sealed class DataTransformationInternalDefinition
         CreateProcedure = new SqlProcedure
         {
             Name = CreateProcedureOf(id),
-            Definition = CreateTableSql(OutputTable, dialect),
+            Definition = CreateTableSql(loaded, IdentityColumn, dialect),
         };
         LoadProcedure = new SqlProcedure
         {
             Name = LoadProcedureOf(id),
-            Definition = dialect.LoadSql(InputView.Name, OutputTable),
+            Definition = dialect.LoadSql(InputView.Name, loaded),
             RunsAs = AbcDwRoles.Engineer,
         };
         DeleteProcedure = new SqlProcedure
@@ -105,10 +117,28 @@ public sealed class DataTransformationInternalDefinition
     public SqlProcedure DeleteProcedure { get; }
 
     /// <summary>
-    /// The table that holds the transformation's rows, as it is created: the columns of the
-    /// definition, with the merge key columns as its key.
+    /// The table that holds the transformation's rows, as it is created. Without an identity
+    /// key it has the columns of the definition, with the merge key as its key. With one it
+    /// has the identity column before them, which is its key, and the merge key is kept unique.
     /// </summary>
+    /// <remarks>
+    /// A table that was given its identity key after it was created has that column where it
+    /// was added, after the columns the table had then, and not before them.
+    /// </remarks>
     public SqlTable OutputTable { get; }
+
+    /// <summary>
+    /// The columns the input returns, as the table has them: a column of the merge key always
+    /// has a value, and a text column of it has the size a key can have. They are what is
+    /// recorded of the transformation, and what a load writes.
+    /// </summary>
+    public IReadOnlyList<SqlColumn> Columns { get; }
+
+    /// <summary>The merge key, which a load matches rows on. It is the table's key unless there is an identity key.</summary>
+    public IReadOnlyList<SqlColumnName> MergeKeyColumns { get; }
+
+    /// <summary>The identity key as a column of the table, or null for a transformation without one.</summary>
+    public SqlColumn? IdentityColumn { get; }
 
     /// <summary>The input view of the transformation with the given ID.</summary>
     public static SqlObjectName InputViewOf(string id) => new(InputSchema, InputViewPrefix + id);
@@ -138,13 +168,22 @@ public sealed class DataTransformationInternalDefinition
     /// The statement that creates a table with its columns and its key. Apart from how a
     /// column is written, every engine understands it as it is.
     /// </summary>
-    private static string CreateTableSql(SqlTable table, ISqlDialect dialect)
+    /// <param name="table">The columns the input returns, with the merge key as their key.</param>
+    /// <param name="identity">
+    /// The identity key, or null for none. With one, it comes first and is the primary key,
+    /// and the merge key is unique by a constraint the database names.
+    /// </param>
+    /// <param name="dialect">The pieces of SQL text of the database engine.</param>
+    private static string CreateTableSql(SqlTable table, SqlColumn? identity, ISqlDialect dialect)
     {
         var indexed = SqlColumnRules.IndexedColumns(table);
         var columns = table.Columns.Select(column => dialect.ColumnSql(
             column, table.KeyColumns.Contains(column.Name), indexed.Contains(column.Name)));
-        return
-            $"CREATE TABLE {dialect.Quote(table.Name)} ({string.Join(", ", columns)}, " +
-            $"PRIMARY KEY ({string.Join(", ", table.KeyColumns.Select(dialect.Quote))}));";
+        var mergeKey = string.Join(", ", table.KeyColumns.Select(dialect.Quote));
+        return identity is null
+            ? $"CREATE TABLE {dialect.Quote(table.Name)} ({string.Join(", ", columns)}, PRIMARY KEY ({mergeKey}));"
+            : $"CREATE TABLE {dialect.Quote(table.Name)} (" +
+              $"{dialect.ColumnSql(identity, isKey: true, isIndexed: true)}, {string.Join(", ", columns)}, " +
+              $"PRIMARY KEY ({dialect.Quote(identity.Name)}), UNIQUE ({mergeKey}));";
     }
 }

@@ -2,8 +2,8 @@ namespace AbcDw;
 
 /// <summary>
 /// One entry in the record of what was done to a transformation: that it was registered or
-/// changed, by whom, when, and why, with what it was called and which revision of its
-/// definition it was at from then on.
+/// changed, or that its table was given an index or lost one, by whom, when, and why, with
+/// what it was called and which revision of its definition it was at from then on.
 /// </summary>
 /// <param name="TransformationId">The transformation's ID.</param>
 /// <param name="Sequence">
@@ -45,6 +45,13 @@ public sealed record DataTransformationChange(
     string? ChangedBy,
     string? Comment)
 {
+    /// <summary>
+    /// The index an entry of the kind <see cref="DataTransformationChangeKind.IndexAdded"/> or
+    /// <see cref="DataTransformationChangeKind.IndexDropped"/> is about. Null for an entry of
+    /// another kind.
+    /// </summary>
+    public DataTransformationIndex? Index { get; init; }
+
     /// <summary>The entry that says a transformation was registered or changed, and is from then on as given.</summary>
     /// <param name="transformation">The transformation as it is from then on, with the revision it is then at.</param>
     /// <param name="sequence">Which entry of the transformation it is.</param>
@@ -121,4 +128,10 @@ public enum DataTransformationChangeKind
 
     /// <summary>Its name, its description, its SQL, or its columns were changed.</summary>
     Changed,
+
+    /// <summary>Its table was given an index. The transformation is otherwise as it was.</summary>
+    IndexAdded,
+
+    /// <summary>An index was taken away from its table. The transformation is otherwise as it was.</summary>
+    IndexDropped,
 }

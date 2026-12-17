@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react'
-import type { Column, IndexColumn, NewIndex, Reference } from '../../api/references'
+import type { Column, IndexColumn, NewIndex } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { PlusIcon, TrashIcon } from '../../components/icons'
 
@@ -10,7 +10,7 @@ const maxIndexedLength = 450
  * Why an index cannot be ordered by a column, in a few words, or null when it can. The
  * server decides: this only keeps a column that it would refuse from being picked.
  */
-function whyNotIndexed(column: Column): string | null {
+function whyNotIndexed(column: IndexableColumn): string | null {
   if (column.dataKind === 'JSON') {
     return 'JSON has no order'
   }
@@ -28,11 +28,19 @@ function whyNotIndexed(column: Column): string | null {
     : null
 }
 
+/** What the form needs to know of a column to tell whether an index can be ordered by it. */
+type IndexableColumn = Pick<Column, 'name' | 'dataKind'> & { maxLength?: number | null }
+
 const noColumn: IndexColumn = { name: '', isDescending: false }
 
 interface AddIndexDialogProps {
-  /** The reference the index is for, of which the form reads the columns. It need not exist yet. */
-  reference: Reference
+  /**
+   * What the index is for, of which the form reads the columns: a reference, which need not
+   * exist yet, or the table of a transformation.
+   */
+  reference: { columns: IndexableColumn[] }
+  /** Whether the form asks if the index is unique. Left out, it does. Without it the index is not unique. */
+  offersUnique?: boolean
   onClose: () => void
   /** Called with the index the user asks for, which is then shown and confirmed. */
   onReview: (index: NewIndex) => void
@@ -45,7 +53,13 @@ interface AddIndexDialogProps {
  * order, and whether it is unique. Nothing is changed here: the index is handed on, to be
  * looked over first, or to be kept with a reference that is still being put together.
  */
-export function AddIndexDialog({ reference, onClose, onReview, submitLabel = 'Review change' }: AddIndexDialogProps) {
+export function AddIndexDialog({
+  reference,
+  offersUnique = true,
+  onClose,
+  onReview,
+  submitLabel = 'Review change',
+}: AddIndexDialogProps) {
   const formId = useId()
 
   // The columns picked so far, in order, and whether the index is unique.
@@ -122,16 +136,18 @@ export function AddIndexDialog({ reference, onClose, onReview, submitLabel = 'Re
             Another column
           </button>
 
-          <label className="check-field" htmlFor={`${formId}-unique`}>
-            <input
-              id={`${formId}-unique`}
-              type="checkbox"
-              checked={isUnique}
-              onChange={(event) => setIsUnique(event.target.checked)}
-            />
-            <span>Unique</span>
-            <span className="field-kind">No two rows may hold the same values in these columns. Null counts as a value.</span>
-          </label>
+          {offersUnique && (
+            <label className="check-field" htmlFor={`${formId}-unique`}>
+              <input
+                id={`${formId}-unique`}
+                type="checkbox"
+                checked={isUnique}
+                onChange={(event) => setIsUnique(event.target.checked)}
+              />
+              <span>Unique</span>
+              <span className="field-kind">No two rows may hold the same values in these columns. Null counts as a value.</span>
+            </label>
+          )}
 
           <p className="field-hint">
             An index makes finding and sorting rows by its columns faster. The first column counts most.

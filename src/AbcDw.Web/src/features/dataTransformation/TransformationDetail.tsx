@@ -28,6 +28,7 @@ import { StatusBadge } from './StatusBadge'
 import { when } from './runText'
 import { TransformationDependencies } from './TransformationDependencies'
 import { TransformationHistory } from './TransformationHistory'
+import { TransformationIndexes } from './TransformationIndexes'
 import { TransformationValidations } from './TransformationValidations'
 import { ValidationStatusBadge } from './ValidationBadges'
 import { summaryText } from './validationText'
@@ -208,6 +209,19 @@ function Loaded({ transformation }: { transformation: Transformation }) {
                 </tr>
               </thead>
               <tbody>
+                {transformation.identityColumn !== null && (
+                  <tr>
+                    <td>
+                      <span className="mono">{transformation.identityColumn}</span>
+                      <span className="badge identity-key" title="The primary key of the table. The SQL does not return it.">
+                        Identity key
+                      </span>
+                    </td>
+                    <td>Int64, numbered by the database</td>
+                    <td>Yes</td>
+                    <td></td>
+                  </tr>
+                )}
                 {transformation.columns.map((column) => (
                   <tr key={column.name}>
                     <td className="mono">{column.name}</td>
@@ -219,6 +233,8 @@ function Loaded({ transformation }: { transformation: Transformation }) {
               </tbody>
             </table>
           </div>
+
+          <TransformationIndexes transformation={transformation} />
 
           <div>
             <h3>Reads</h3>

@@ -48,6 +48,7 @@ public abstract partial class SqlDbController : ISqlDbController
         DropSchemaCommand c => DropSchemaAsync(c.Schema, cancellationToken),
         CreateTableCommand c => CreateTableAsync(c.Table, cancellationToken),
         AlterTableCommand c => AlterTableAsync(c, cancellationToken),
+        AddIdentityKeyCommand c => AddIdentityKeyAsync(c, cancellationToken),
         SetTableCommentCommand c => SetTableCommentAsync(c, cancellationToken),
         InsertRowsCommand c => InsertRowsAsync(c, cancellationToken),
         UpsertRowsCommand c => UpsertRowsAsync(c, cancellationToken),

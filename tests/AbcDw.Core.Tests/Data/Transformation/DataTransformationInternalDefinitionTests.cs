@@ -174,6 +174,65 @@ public sealed class DataTransformationInternalDefinitionTests
             procedure.Definition);
     }
 
+    // The identity key
+
+    private static DataTransformation KeyedSalesOrders()
+    {
+        var plain = SalesOrders();
+        return new DataTransformation
+        {
+            Id = plain.Id,
+            InputSql = plain.InputSql,
+            Columns = plain.Columns,
+            MergeKeyColumns = plain.MergeKeyColumns,
+            IdentityColumn = new SqlColumnName("sales_order_key"),
+        };
+    }
+
+    [Fact]
+    public void WithAnIdentityKeyTheTableHasItFirstAsItsKeyAndTheColumnsOfTheDefinitionAreAsTheyWere()
+    {
+        var objects = ObjectsOf(KeyedSalesOrders());
+        var plain = ObjectsOf(SalesOrders());
+
+        Assert.Equal(["sales_order_key", "order_id", "region", "amount", "note"], objects.OutputTable.Columns.Select(column => column.Name.Name));
+        Assert.Equal(["sales_order_key"], objects.OutputTable.KeyColumns.Select(key => key.Name));
+        var key = objects.IdentityColumn!;
+        Assert.Equal((SqlDataKind.Int64, true, false), (key.DataKind, key.IsIdentity, key.IsNullable));
+        SqlColumnRules.Check(objects.OutputTable);
+
+        // What is recorded, and what a load writes, are the columns the SQL returns, matched on the merge key.
+        Assert.Equal(["order_id", "region", "amount", "note"], objects.Columns.Select(column => column.Name.Name));
+        Assert.Equal([false, false, false, true], objects.Columns.Select(column => column.IsNullable));
+        Assert.Equal(["order_id", "region"], objects.MergeKeyColumns.Select(column => column.Name));
+        Assert.Equal(plain.Columns.Select(column => column.MaxLength), objects.Columns.Select(column => column.MaxLength));
+        Assert.Null(plain.IdentityColumn);
+        Assert.Same(plain.Columns, plain.OutputTable.Columns);
+    }
+
+    [Fact]
+    public void WithAnIdentityKeyTheCreateProcedureMakesItThePrimaryKeyAndKeepsTheMergeKeyUnique()
+    {
+        var procedure = ObjectsOf(KeyedSalesOrders()).CreateProcedure;
+
+        Assert.Equal(
+            "CREATE TABLE \"warehouse\".\"sales_orders\" (" +
+            "\"sales_order_key\" Int64 NOT NULL KEY INDEXED, " +
+            "\"order_id\" Int64 NOT NULL KEY INDEXED, " +
+            "\"region\" String(450) NOT NULL KEY INDEXED, " +
+            "\"amount\" Decimal(12, 2) NOT NULL, " +
+            "\"note\" String, " +
+            "PRIMARY KEY (\"sales_order_key\"), UNIQUE (\"order_id\", \"region\"));",
+            procedure.Definition);
+    }
+
+    [Fact]
+    public void TheLoadProcedureIsTheSameWithAnIdentityKeyWhichItNeverWrites()
+    {
+        Assert.Equal(ObjectsOf(SalesOrders()).LoadProcedure.Definition, ObjectsOf(KeyedSalesOrders()).LoadProcedure.Definition);
+        Assert.DoesNotContain("sales_order_key", ObjectsOf(KeyedSalesOrders()).LoadProcedure.Definition);
+    }
+
     [Fact]
     public void TheDeleteProcedureDropsTheTable()
     {

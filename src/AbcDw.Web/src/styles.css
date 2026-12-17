@@ -3286,6 +3286,25 @@ a.er-box:focus-visible .er-frame,
   border-left: 3px solid var(--border);
 }
 
+/* A heading with the button that adds to what is under it, at the heading's far end. */
+.heading-with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* That a column is the identity key of a transformation's table, said beside its name. */
+.badge.identity-key {
+  margin-left: 8px;
+  font-weight: 500;
+}
+
+/* The name of an identity key, under the box that asks for one. */
+.identity-key-name {
+  max-width: 360px;
+}
+
 .revision-added {
   margin-left: 8px;
 }

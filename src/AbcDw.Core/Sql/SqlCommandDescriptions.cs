@@ -11,6 +11,10 @@ public static class SqlCommandDescriptions
         CreateTableCommand c =>
             $"Create table {Name(c.Table.Name)} with columns {Columns(c.Table.Columns)}{Extras(c.Table)}",
         AlterTableCommand c => $"Alter table {Name(c.Table)}: {Changes(c)}",
+        AddIdentityKeyCommand c =>
+            $"Add identity column {c.Column.Name.Name} to table {Name(c.Table)} and make it the key in place of " +
+            $"{string.Join(", ", c.UniqueColumns.Select(column => column.Name))}, which " +
+            $"{(c.UniqueColumns.Count == 1 ? "stays" : "stay")} unique",
         SetTableCommentCommand { Comment: { } comment } c =>
             $"Give table {Name(c.Table)} the comment \"{Shortened(comment)}\"",
         SetTableCommentCommand c => $"Take the comment of table {Name(c.Table)} away",
