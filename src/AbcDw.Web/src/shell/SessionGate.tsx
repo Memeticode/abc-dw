@@ -13,6 +13,8 @@ import {
   setUp,
   signIn,
   signInMethodAddress,
+  signInProblemOf,
+  signInWithMethod,
   signOut,
   type OfferedSignInMethod,
   type Session,
@@ -114,6 +116,10 @@ function sayOf({ code, method, name }: SignInProblem): string {
       return `You signed in at ${at}${as}, and there is a user of that name here already who signs in another way. An administrator can have that user sign in with ${at}, or add you under another name.`
     case 'name-unusable':
       return `You signed in at ${at}${as}, which cannot be the name of a user here. An administrator can add you under another name.`
+    case 'password-must-change':
+      return `Your password at ${at} has run out, or has to be changed before it is used. Change it where you sign in to Windows, then sign in here with the new one.`
+    case 'not-allowed-at-provider':
+      return `${at} does not let your account sign in: it is disabled there, has run out, or may not sign in now. Whoever looks after ${at} can say which.`
     case 'provider-refused':
       return `${at} did not confirm who you are, so you are not signed in. Try again. If it happens again, the host's log tells whoever runs this deployment why.`
     case 'provider-unreachable':
@@ -141,6 +147,9 @@ function SignIn({ methods, forAdministrators }: SignInProps) {
   const [password, setPassword] = useState('')
   const signingIn = useMutation({ mutationFn: () => signIn(name, password), onSuccess: signedIn })
 
+  // The method someone picked whose directory checks a name and a password, which are then typed here.
+  const [directory, setDirectory] = useState<OfferedSignInMethod | null>(null)
+
   // Why signing in with a method did not work just now, which the host left to be said once.
   const [problem] = useState(readSignInProblem)
   useEffect(forgetSignInProblem, [])
@@ -156,6 +165,10 @@ function SignIn({ methods, forAdministrators }: SignInProps) {
     }
   }
 
+  if (directory !== null) {
+    return <DirectorySignIn method={directory} onBack={() => setDirectory(null)} />
+  }
+
   return (
     <Before title="Sign in">
       {problem && (
@@ -165,13 +178,26 @@ function SignIn({ methods, forAdministrators }: SignInProps) {
       )}
       {offersMethods && (
         <div className="gate-methods">
-          {/* Each is an address the browser goes to, not a request of the page: the provider's own page comes next. */}
-          {methods.map((method) => (
-            <a key={method.id} className="button primary" href={signInMethodAddress(method.id, returnTo)}>
-              Sign in with {method.name}
-            </a>
-          ))}
-          <p className="gate-or">{forAdministrators ? 'or, for administrators, with a password' : 'or with a password'}</p>
+          {/*
+            A method whose directory checks a name and a password has them typed here. Any other is an
+            address the browser goes to, not a request of the page: the provider's own page comes next.
+          */}
+          {methods.map((method) =>
+            method.takesPassword ? (
+              <button key={method.id} type="button" className="button primary" onClick={() => setDirectory(method)}>
+                Sign in with {method.name}
+              </button>
+            ) : (
+              <a key={method.id} className="button primary" href={signInMethodAddress(method.id, returnTo)}>
+                Sign in with {method.name}
+              </a>
+            ),
+          )}
+          <p className="gate-or">
+            {forAdministrators ? 'or, for administrators, with a password' : 'or with a password'}
+            {/* A method that takes a password too: the one asked for here is the one this deployment keeps. */}
+            {methods.some((method) => method.takesPassword) && ` that ${applicationName} keeps`}
+          </p>
         </div>
       )}
       {forAdministrators && !offersMethods && (
@@ -212,6 +238,87 @@ function SignIn({ methods, forAdministrators }: SignInProps) {
           Sign in
         </button>
         <p className="field-hint">An administrator of this deployment adds users, and gives a new password to one who forgot theirs.</p>
+      </form>
+    </Before>
+  )
+}
+
+/** The longest name and the longest password a directory is shown. */
+const maxDirectoryNameLength = 256
+const maxDirectoryPasswordLength = 256
+
+/**
+ * Signing in with a method whose directory checks a name and a password: the ones someone has
+ * at the directory, which are typed here, shown to the directory, and kept nowhere. Why it did
+ * not work is said as it is for any method, but for a name and a password that were not taken,
+ * of which no more is said than that.
+ */
+function DirectorySignIn({ method, onBack }: { method: OfferedSignInMethod; onBack: () => void }) {
+  const formId = useId()
+  const signedIn = useSignedIn()
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const signingIn = useMutation({ mutationFn: () => signInWithMethod(method.id, name, password), onSuccess: signedIn })
+
+  const refused = signingIn.error instanceof ApiError ? signInProblemOf(signingIn.error.problem, signingIn.error.code) : null
+  const said = refused !== null && refused.code !== 'not-taken' ? sayOf(refused) : null
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (name.trim() !== '' && password !== '' && !signingIn.isPending) {
+      signingIn.mutate()
+    }
+  }
+
+  return (
+    <Before title={`Sign in with ${method.name}`}>
+      <form className="gate-form" onSubmit={submit} noValidate>
+        <div className="field">
+          <label htmlFor={`${formId}-name`}>Name</label>
+          <input
+            id={`${formId}-name`}
+            type="text"
+            value={name}
+            maxLength={maxDirectoryNameLength}
+            autoFocus
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-describedby={`${formId}-name-hint`}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <p className="field-hint" id={`${formId}-name-hint`}>
+            The name you sign in to Windows with at {method.name}, such as <span className="mono">ana</span>.
+          </p>
+        </div>
+        <div className="field">
+          <label htmlFor={`${formId}-password`}>Password</label>
+          <input
+            id={`${formId}-password`}
+            type="password"
+            value={password}
+            maxLength={maxDirectoryPasswordLength}
+            autoComplete="current-password"
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </div>
+        {signingIn.isError &&
+          (said !== null ? (
+            <div className="note warning" role="alert">
+              <p>{said}</p>
+            </div>
+          ) : (
+            <ErrorNote error={signingIn.error} />
+          ))}
+        <div className="gate-actions">
+          <button type="submit" className="button primary" disabled={name.trim() === '' || password === '' || signingIn.isPending}>
+            Sign in
+          </button>
+          <button type="button" className="button" onClick={onBack}>
+            Sign in another way
+          </button>
+        </div>
+        <p className="field-hint">Your password is shown to {method.name} to check it, and is not kept here.</p>
       </form>
     </Before>
   )

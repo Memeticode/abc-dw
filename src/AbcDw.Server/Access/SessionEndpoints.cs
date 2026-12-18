@@ -78,7 +78,7 @@ internal static class SessionEndpoints
         return Results.Ok(new SessionDto(
             null,
             NeedsSetup: !hasAdministrator,
-            offered.Select(method => new OfferedSignInMethodDto(method.Id, method.Name)).ToArray(),
+            offered.Select(method => new OfferedSignInMethodDto(method.Id, method.Name, method.Kind == SignInMethodKind.ActiveDirectory)).ToArray(),
             passwordsAreForAdministrators));
     }
 

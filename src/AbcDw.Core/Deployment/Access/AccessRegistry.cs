@@ -439,6 +439,11 @@ internal static class AccessRegistry
             throw new InvalidOperationException($"Sign-in method '{id}' says nothing of its provider.");
         }
 
+        if (kind == SignInMethodKind.ActiveDirectory && document.Server is null)
+        {
+            throw new InvalidOperationException($"Sign-in method '{id}' says nothing of its directory.");
+        }
+
         return new SignInMethod
         {
             Id = id,
@@ -453,6 +458,15 @@ internal static class AccessRegistry
                     NameClaim = document.NameClaim ?? OpenIdConnectSettings.DefaultNameClaim,
                     GroupClaim = document.GroupClaim,
                     Scopes = document.Scopes,
+                }
+                : null,
+            ActiveDirectory = kind == SignInMethodKind.ActiveDirectory
+                ? new ActiveDirectorySettings
+                {
+                    Server = document.Server!,
+                    Port = document.Port,
+                    Encryption = document.Encryption ?? DirectoryEncryption.Ldaps,
+                    TrustedCertificates = document.TrustedCertificates,
                 }
                 : null,
             WhoGetsIn = document.WhoGetsIn,
@@ -482,6 +496,10 @@ internal static class AccessRegistry
             NameClaim = method.OpenIdConnect?.NameClaim,
             GroupClaim = method.OpenIdConnect?.GroupClaim,
             Scopes = method.OpenIdConnect?.Scopes,
+            Server = method.ActiveDirectory?.Server,
+            Port = method.ActiveDirectory?.Port,
+            Encryption = method.ActiveDirectory?.Encryption,
+            TrustedCertificates = method.ActiveDirectory?.TrustedCertificates,
             WhoGetsIn = method.WhoGetsIn,
             GroupRoles = method.GroupRoles.Count == 0 ? null : method.GroupRoles,
             SessionHours = method.SessionHours,
@@ -505,6 +523,14 @@ internal static class AccessRegistry
         public string? GroupClaim { get; init; }
 
         public string? Scopes { get; init; }
+
+        public string? Server { get; init; }
+
+        public int? Port { get; init; }
+
+        public DirectoryEncryption? Encryption { get; init; }
+
+        public string? TrustedCertificates { get; init; }
 
         public WhoGetsIn WhoGetsIn { get; init; }
 

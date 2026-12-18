@@ -69,6 +69,8 @@ public static class AbcDwApi
         // the secret it is shown goes nowhere but where the provider said.
         services.AddSingleton<SignInAttempts>();
         services.AddSingleton<OpenIdConnectProvider>();
+        services.AddSingleton<ActiveDirectoryProvider>();
+        services.AddSingleton<DirectoryHoldBack>();
         services
             .AddHttpClient(OpenIdConnectProvider.ClientName, client => client.Timeout = OpenIdConnectProvider.Timeout)
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });

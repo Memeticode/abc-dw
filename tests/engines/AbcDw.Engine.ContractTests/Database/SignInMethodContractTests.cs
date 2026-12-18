@@ -169,6 +169,55 @@ public abstract class SignInMethodContractTests(SqlEngineFixture engine)
         await Assert.ThrowsAsync<InvalidOperationException>(() => methods.RemoveAsync("No Such Method"));
     });
 
+    [Fact]
+    public Task AMethodForADirectoryIsKeptWithWhereItsDirectoryIsAndWhatVouchesForIt() => WithDatabaseAsync(async database =>
+    {
+        var methods = new SignInMethodController(database);
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        using var made = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+                "CN=Contoso Root Authority", key, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+        var certificate = made.ExportCertificatePem();
+
+        await methods.AddAsync(
+            new SignInMethod
+            {
+                Id = "contoso",
+                Name = "Contoso",
+                Kind = SignInMethodKind.ActiveDirectory,
+                Secret = "a_secret_it_has_no_use_for",
+                ActiveDirectory = new ActiveDirectorySettings { Server = " dc1.contoso.local ", Port = 636, TrustedCertificates = $"\n{certificate}\n" },
+                WhoGetsIn = WhoGetsIn.ThoseWithARole,
+                GroupRoles = [new("AbcDw Engineers", UserRole.Engineer)],
+                SessionHours = 9,
+            },
+            Ada);
+
+        // Kept with where its directory is and what vouches for it, and with no secret: a directory is asked with what someone types.
+        var kept = await methods.GetAsync("contoso");
+        Assert.Equal((SignInMethodKind.ActiveDirectory, null, null), (kept.Kind, kept.Secret, kept.OpenIdConnect));
+        Assert.Equal(new ActiveDirectorySettings { Server = "dc1.contoso.local", TrustedCertificates = certificate }, kept.ActiveDirectory);
+        Assert.Equal(636, kept.ActiveDirectory!.PortToUse);
+        Assert.Equal((WhoGetsIn.ThoseWithARole, 9), (kept.WhoGetsIn, kept.SessionHours));
+        Assert.Equal([new GroupRole("AbcDw Engineers", UserRole.Engineer)], kept.GroupRoles);
+        Assert.Equal(kept, Assert.Single(await methods.ListOfferedAsync()));
+
+        // Where it is, and how it is asked, change. What it is already is no change.
+        var elsewhere = new ActiveDirectorySettings { Server = "contoso.local", Encryption = DirectoryEncryption.StartTls, Port = 3268 };
+        await methods.ChangeAsync(kept with { ActiveDirectory = elsewhere });
+        var changed = await methods.GetAsync("contoso");
+        Assert.Equal(elsewhere, changed.ActiveDirectory);
+        Assert.Empty((await methods.PlanChangeAsync(changed)).Commands);
+        await Assert.ThrowsAsync<ArgumentException>(() => methods.ChangeAsync(changed with { ActiveDirectory = null }));
+
+        // Its kind stays, and a method of each kind is kept beside the other.
+        var another = await Assert.ThrowsAsync<InvalidOperationException>(() => methods.ChangeAsync(Method("contoso")));
+        Assert.Contains("is of the kind ActiveDirectory, which it keeps", another.Message);
+        await methods.AddAsync(Method("fabrikam"));
+        Assert.Equal(
+            [SignInMethodKind.ActiveDirectory, SignInMethodKind.OpenIdConnect], (await methods.ListAsync()).Select(method => method.Kind));
+    });
+
     // Who a user is to a provider
 
     [Fact]

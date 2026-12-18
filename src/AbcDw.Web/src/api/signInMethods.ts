@@ -33,25 +33,63 @@ export interface GroupRole {
   role: UserRole
 }
 
+/**
+ * What kind of provider a method asks: one that speaks OpenID Connect, which a browser signs in
+ * at, or an Active Directory domain, which checks a name and a password that are typed here.
+ */
+export type SignInMethodKind = 'OpenIdConnect' | 'ActiveDirectory'
+
+/** How the connection to a directory is encrypted: from its first byte, or right after it is opened. Never not at all. */
+export type DirectoryEncryption = 'Ldaps' | 'StartTls'
+
+/** A certificate a method trusts. */
+export interface TrustedCertificate {
+  /** Whose certificate it is. */
+  subject: string
+  /** Until when it is good. */
+  expiresAt: string
+  /** Its SHA-256 fingerprint. */
+  sha256: string
+}
+
+/** What a sign-in method says of an Active Directory domain. */
+export interface ActiveDirectorySettings {
+  /** The name or the address of a domain controller, or the name of the domain. */
+  server: string
+  /** The port the controller is asked on. */
+  port: number
+  encryption: DirectoryEncryption
+  /** The certificates that vouch for the controller, as PEM text, or null when the host's own authorities do. */
+  trustedCertificates: string | null
+  /** Whose those certificates are. */
+  trusted: TrustedCertificate[]
+}
+
 /** A way of signing in to the deployment besides the password AbcDw keeps. */
 export interface SignInMethod {
   /** The method's ID, which is part of the address the provider sends people back to. */
   id: string
   /** What the method is called where people pick it, as in "Sign in with Contoso". */
   name: string
-  kind: 'OpenIdConnect'
+  kind: SignInMethodKind
   /** False for a method that is kept and not offered. */
   isEnabled: boolean
   /** The name of the secret the method is let into its provider with, or null when it names none. */
   secret: string | null
+  /** What a method of the kind OpenIdConnect says of its provider. Null for one of another kind. */
   openIdConnect: OpenIdConnectSettings | null
+  /** What a method of the kind ActiveDirectory says of its directory. Null for one of another kind. */
+  activeDirectory: ActiveDirectorySettings | null
   whoGetsIn: WhoGetsIn
   /** Which role each of the provider's groups gives, for a method that lets in those with a role. */
   groupRoles: GroupRole[]
   /** For how many hours someone who came in through the method stays signed in. */
   sessionHours: number
-  /** The address the provider sends people back to, which the provider is given when the deployment is registered with it. */
-  callbackUrl: string
+  /**
+   * The address the provider sends people back to, which the provider is given when the
+   * deployment is registered with it. Null for a method no browser is sent away for.
+   */
+  callbackUrl: string | null
   /** How many users sign in with the method. */
   userCount: number
   createdAt: string
@@ -67,13 +105,15 @@ export interface SignInMethods {
   methods: SignInMethod[]
 }
 
-/** A method as it is asked for: everything as it is to be from now on. */
+/** A method as it is asked for: everything as it is to be from now on, with what its kind needs and nothing of another kind. */
 export interface SignInMethodDraft {
   id: string
   name: string
+  kind: SignInMethodKind
   isEnabled: boolean
   secret: string | null
-  openIdConnect: OpenIdConnectSettings
+  openIdConnect: OpenIdConnectSettings | null
+  activeDirectory: { server: string; port: number | null; encryption: DirectoryEncryption; trustedCertificates: string | null } | null
   whoGetsIn: WhoGetsIn
   groupRoles: GroupRole[]
   sessionHours: number
@@ -81,12 +121,37 @@ export interface SignInMethodDraft {
 
 /** What the provider of a method said of itself when it was asked just now. */
 export interface SignInMethodTrial {
-  issuer: string
-  authorizationEndpoint: string
-  tokenEndpoint: string
+  /** Who a provider that speaks OpenID Connect says it is, and where it is asked. Null for a method of another kind. */
+  issuer: string | null
+  authorizationEndpoint: string | null
+  tokenEndpoint: string | null
   /** True when the method names a secret the deployment does not have. */
   secretIsMissing: boolean
+  /** What an Active Directory said of itself. Null for a method of another kind. */
+  directory: DirectoryTrial | null
 }
+
+/** What an Active Directory said of itself when it was asked just now, and the certificate it presented. */
+export interface DirectoryTrial {
+  /** The domain it keeps, such as contoso.local. */
+  domain: string
+  /** What the controller that answered calls itself, when it says. */
+  domainController: string | null
+  /** Whether something vouches for the certificate it presented. Nobody signs in with the method until something does. */
+  isTrusted: boolean
+  /** Why nothing vouches for it, when nothing does. */
+  whyNotTrusted: string | null
+  certificateSubject: string
+  certificateIssuer: string
+  certificateExpiresAt: string
+  /** The certificate's SHA-256 fingerprint, to compare with what whoever runs the directory says it is. */
+  certificateSha256: string
+  /** The certificate as PEM text, which the method can be told to trust. */
+  certificatePem: string
+}
+
+/** The ports a directory is asked on unless a method says another: encrypted from the first byte, and encrypted once opened. */
+export const directoryPorts: Record<DirectoryEncryption, number> = { Ldaps: 636, StartTls: 389 }
 
 /** The claim a method takes for what its provider calls someone when it names no other. */
 export const defaultNameClaim = 'preferred_username'

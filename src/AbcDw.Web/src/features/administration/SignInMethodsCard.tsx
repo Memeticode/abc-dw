@@ -10,6 +10,7 @@ import {
   defaultGroupClaim,
   defaultNameClaim,
   defaultSessionHours,
+  directoryPorts,
   getPasswordSignIn,
   getSignInMethods,
   maxSessionHours,
@@ -21,35 +22,58 @@ import {
   setPasswordSignIn,
   signInMethodKeys,
   trySignInMethod,
+  type DirectoryEncryption,
+  type DirectoryTrial,
   type GroupRole,
   type PasswordSignIn,
   type SignInMethod,
   type SignInMethodDraft,
+  type SignInMethodKind,
   type WhoGetsIn,
 } from '../../api/signInMethods'
 import { userKeys } from '../../api/users'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
+import { formatMoment } from '../referenceData/values'
 
-/** Who a method lets in, in the words of the form: what each choice is called, and what it does. */
-const whoGetsInSays: { value: WhoGetsIn; title: string; says: string }[] = [
-  {
-    value: 'ThoseAdded',
-    title: 'Only people added under Users',
-    says: 'An administrator adds each of them and gives them a role. Anyone else the provider signs in is told that nobody has added them.',
-  },
-  {
-    value: 'Everyone',
-    title: 'Everyone the provider signs in',
-    says: 'Someone who comes for the first time is made a user then, as a consumer, and an administrator gives them another role afterwards. The provider is to sign in nobody but people of the organisation for this client.',
-  },
-  {
-    value: 'ThoseWithARole',
-    title: 'Whoever the provider gives a role',
-    says: 'The groups someone is in at the provider say what they may do. They are made a user the first time they come, have the role their groups give each time they sign in, and are not let in once their groups give none.',
-  },
-]
+/** Who a method lets in, in the words of the form: what each choice is called, and what it does, for a method of each kind. */
+const whoGetsInSays: Record<SignInMethodKind, { value: WhoGetsIn; title: string; says: string }[]> = {
+  OpenIdConnect: [
+    {
+      value: 'ThoseAdded',
+      title: 'Only people added under Users',
+      says: 'An administrator adds each of them and gives them a role. Anyone else the provider signs in is told that nobody has added them.',
+    },
+    {
+      value: 'Everyone',
+      title: 'Everyone the provider signs in',
+      says: 'Someone who comes for the first time is made a user then, as a consumer, and an administrator gives them another role afterwards. The provider is to sign in nobody but people of the organisation for this client.',
+    },
+    {
+      value: 'ThoseWithARole',
+      title: 'Whoever the provider gives a role',
+      says: 'The groups someone is in at the provider say what they may do. They are made a user the first time they come, have the role their groups give each time they sign in, and are not let in once their groups give none.',
+    },
+  ],
+  ActiveDirectory: [
+    {
+      value: 'ThoseAdded',
+      title: 'Only people added under Users',
+      says: 'An administrator adds each of them and gives them a role. Anyone else whose name and password the directory takes is told that nobody has added them.',
+    },
+    {
+      value: 'Everyone',
+      title: 'Everyone in the directory',
+      says: 'Anyone whose name and password the directory takes is let in. Someone who comes for the first time is made a user then, as a consumer, and an administrator gives them another role afterwards.',
+    },
+    {
+      value: 'ThoseWithARole',
+      title: 'Whoever is in a group that gives a role',
+      says: 'The groups someone is in at the directory say what they may do, and a group inside a group counts. They are made a user the first time they come, have the role their groups give each time they sign in, and are not let in once their groups give none.',
+    },
+  ],
+}
 
 /** Who a method lets in, in a few words, for the list. */
 const whoGetsInShort: Record<WhoGetsIn, string> = {
@@ -183,19 +207,38 @@ export function SignInMethodsCard() {
                   <div className="mono muted">{method.id}</div>
                 </td>
                 <td className="wrap">
-                  <span className="mono">{method.openIdConnect?.authority}</span>
-                  <div className="muted">
-                    OpenID Connect, as client <span className="mono">{method.openIdConnect?.clientId}</span>
-                    {method.secret === null ? ', with no secret' : ''}
-                  </div>
-                  {method.secret !== null && (
-                    <div className="muted">
-                      Secret <span className="mono">{method.secret}</span>
-                    </div>
+                  {method.activeDirectory ? (
+                    <>
+                      <span className="mono">
+                        {method.activeDirectory.server}:{method.activeDirectory.port}
+                      </span>
+                      <div className="muted">
+                        Active Directory, encrypted{' '}
+                        {method.activeDirectory.encryption === 'Ldaps' ? 'from the first byte (LDAPS)' : 'once the connection is open (StartTLS)'}
+                      </div>
+                      <div className="muted">
+                        {method.activeDirectory.trusted.length === 0
+                          ? 'Its certificate is to be one the host trusts'
+                          : `Trusts ${method.activeDirectory.trusted.map((each) => each.subject).join(' and ')}`}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="mono">{method.openIdConnect?.authority}</span>
+                      <div className="muted">
+                        OpenID Connect, as client <span className="mono">{method.openIdConnect?.clientId}</span>
+                        {method.secret === null ? ', with no secret' : ''}
+                      </div>
+                      {method.secret !== null && (
+                        <div className="muted">
+                          Secret <span className="mono">{method.secret}</span>
+                        </div>
+                      )}
+                      <div className="muted">
+                        Sends people back to <span className="mono">{method.callbackUrl}</span>
+                      </div>
+                    </>
                   )}
-                  <div className="muted">
-                    Sends people back to <span className="mono">{method.callbackUrl}</span>
-                  </div>
                 </td>
                 <td className="wrap">
                   {whoGetsInShort[method.whoGetsIn]}
@@ -256,7 +299,8 @@ export function SignInMethodsCard() {
       {all.length === 0 && (
         <p className="muted">
           There is no sign-in method yet, so everyone signs in with a password. A method is an identity provider that
-          speaks OpenID Connect, such as Microsoft Entra ID, Okta, Google, Keycloak, or AD FS.
+          speaks OpenID Connect, such as Microsoft Entra ID, Okta, Google, Keycloak, or AD FS, or an Active Directory
+          domain on your own network.
         </p>
       )}
 
@@ -328,16 +372,27 @@ interface MethodDialogProps {
 }
 
 /**
- * The form for a sign-in method: what it is called, where its provider is, who the deployment
- * is to the provider, who it lets in, and for how long. The secret the provider gave is kept
- * under Secrets and named here, so no secret is typed into this form. The address to give the
- * provider follows the ID as it is typed, since a provider asks for it before it gives the
- * client ID.
+ * The form for a sign-in method: what it is called, what kind it is, where its provider or its
+ * directory is, who it lets in, and for how long. For a provider, the secret it gave is kept
+ * under Secrets and named here, so no secret is typed into this form, and the address to give
+ * the provider follows the ID as it is typed, since a provider asks for it before it gives the
+ * client ID. A directory is asked with what someone types where they sign in, so its form
+ * holds no secret at all: only where it is, and which certificates vouch for it.
  */
 function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDialogProps) {
   const formId = useId()
   const [id, setId] = useState(method?.id ?? '')
   const [name, setName] = useState(method?.name ?? '')
+  const [kind, setKind] = useState<SignInMethodKind>(method?.kind ?? 'OpenIdConnect')
+  const isDirectory = kind === 'ActiveDirectory'
+  const [server, setServer] = useState(method?.activeDirectory?.server ?? '')
+  const [encryption, setEncryption] = useState<DirectoryEncryption>(method?.activeDirectory?.encryption ?? 'Ldaps')
+  const [port, setPort] = useState(
+    method?.activeDirectory && method.activeDirectory.port !== directoryPorts[method.activeDirectory.encryption]
+      ? String(method.activeDirectory.port)
+      : '',
+  )
+  const [trusted, setTrusted] = useState(method?.activeDirectory?.trustedCertificates ?? '')
   const [authority, setAuthority] = useState(method?.openIdConnect?.authority ?? '')
   const [clientId, setClientId] = useState(method?.openIdConnect?.clientId ?? '')
   const [secret, setSecret] = useState(method?.secret ?? '')
@@ -363,18 +418,32 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
   const hours = /^\d+$/.test(sessionHours.trim()) ? Number(sessionHours) : Number.NaN
   const hoursAreRight = Number.isInteger(hours) && hours >= minSessionHours && hours <= maxSessionHours
 
+  // The port is the one the encryption goes by unless another is typed. A key is nothing to paste here.
+  const portIsRight = port.trim() === '' || (/^\d+$/.test(port.trim()) && Number(port) >= 1 && Number(port) <= 65535)
+  const holdsAKey = /PRIVATE KEY/i.test(trusted)
+  const openIdConnect = {
+    authority: authority.trim(),
+    clientId: clientId.trim(),
+    nameClaim: nameClaim.trim() || defaultNameClaim,
+    groupClaim: goesByRoles ? groupClaim.trim() || defaultGroupClaim : null,
+    scopes: scopes.trim() === '' ? null : scopes.trim(),
+  }
+
   const draft: SignInMethodDraft = {
     id: id.trim(),
     name: name.trim(),
+    kind,
     isEnabled,
-    secret: secret === '' ? null : secret,
-    openIdConnect: {
-      authority: authority.trim(),
-      clientId: clientId.trim(),
-      nameClaim: nameClaim.trim() || defaultNameClaim,
-      groupClaim: goesByRoles ? groupClaim.trim() || defaultGroupClaim : null,
-      scopes: scopes.trim() === '' ? null : scopes.trim(),
-    },
+    secret: isDirectory || secret === '' ? null : secret,
+    openIdConnect: isDirectory ? null : openIdConnect,
+    activeDirectory: isDirectory
+      ? {
+          server: server.trim(),
+          port: port.trim() === '' || !portIsRight ? null : Number(port),
+          encryption,
+          trustedCertificates: trusted.trim() === '' ? null : trusted.trim(),
+        }
+      : null,
     whoGetsIn,
     groupRoles: goesByRoles ? given : [],
     sessionHours: hours,
@@ -390,8 +459,7 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
     idIsOne &&
     !isTaken &&
     draft.name !== '' &&
-    draft.openIdConnect.authority !== '' &&
-    draft.openIdConnect.clientId !== '' &&
+    (isDirectory ? server.trim() !== '' && portIsRight && !holdsAKey : openIdConnect.authority !== '' && openIdConnect.clientId !== '') &&
     hoursAreRight &&
     (!goesByRoles || (given.length > 0 && !givenTwice))
 
@@ -403,7 +471,7 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
     (whoGetsIn !== method.whoGetsIn ||
       (goesByRoles &&
         (JSON.stringify(given) !== JSON.stringify(method.groupRoles) ||
-          draft.openIdConnect.groupClaim !== method.openIdConnect?.groupClaim)))
+          (!isDirectory && openIdConnect.groupClaim !== method.openIdConnect?.groupClaim))))
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -416,6 +484,33 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
     <Dialog title={method ? `Change sign-in method ${method.name}` : 'New sign-in method'} onClose={onClose}>
       <form className="dialog-form" onSubmit={submit} noValidate>
         <div className="dialog-body">
+          {method === undefined && (
+            <fieldset className="import-modes">
+              <legend>Kind</legend>
+              <label className="import-mode">
+                <input type="radio" name={`${formId}-kind`} checked={!isDirectory} onChange={() => setKind('OpenIdConnect')} />
+                <span>
+                  <strong>An identity provider</strong>
+                  <span className="field-hint">
+                    One that speaks OpenID Connect, such as Microsoft Entra ID, Okta, Google, Keycloak, or AD FS. People sign
+                    in on the provider's own page, and AbcDw never sees their password.
+                  </span>
+                </span>
+              </label>
+              <label className="import-mode">
+                <input type="radio" name={`${formId}-kind`} checked={isDirectory} onChange={() => setKind('ActiveDirectory')} />
+                <span>
+                  <strong>An Active Directory domain</strong>
+                  <span className="field-hint">
+                    A Windows domain on your own network. People type the name and the password they sign in to Windows
+                    with here, and AbcDw asks a domain controller whether they are right. The password passes through
+                    AbcDw, and is never kept.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          )}
+
           {method === undefined && (
             <div className="field">
               <label htmlFor={`${formId}-id`}>ID</label>
@@ -434,7 +529,7 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
               />
               <p className="field-hint" id={`${formId}-id-hint`}>
                 Lower-case letters, digits, and underscores, after a letter, such as <span className="mono">contoso</span>.
-                It is part of the address the provider sends people back to, so it cannot be changed later.
+                It is part of the address people sign in at, so it cannot be changed later.
               </p>
               {draft.id !== '' && !idIsOne && <p className="field-error">That cannot be an ID.</p>}
               {isTaken && <p className="field-error">There is a sign-in method of that ID already.</p>}
@@ -458,101 +553,187 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
             </p>
           </div>
 
-          <div className="field">
-            <label htmlFor={`${formId}-authority`}>Provider address</label>
-            <input
-              id={`${formId}-authority`}
-              type="text"
-              inputMode="url"
-              className="mono"
-              value={authority}
-              placeholder="https://sso.example.com/realms/main"
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby={`${formId}-authority-hint`}
-              onChange={(event) => setAuthority(event.target.value)}
-            />
-            <p className="field-hint" id={`${formId}-authority-hint`}>
-              The https address the provider is known by, which it calls its issuer. For Microsoft Entra ID that is{' '}
-              <span className="mono">https://login.microsoftonline.com/</span>, the ID of the tenant, and{' '}
-              <span className="mono">/v2.0</span>.
-            </p>
-          </div>
+          {!isDirectory && (
+            <>
+              <div className="field">
+                <label htmlFor={`${formId}-authority`}>Provider address</label>
+                <input
+                  id={`${formId}-authority`}
+                  type="text"
+                  inputMode="url"
+                  className="mono"
+                  value={authority}
+                  placeholder="https://sso.example.com/realms/main"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={`${formId}-authority-hint`}
+                  onChange={(event) => setAuthority(event.target.value)}
+                />
+                <p className="field-hint" id={`${formId}-authority-hint`}>
+                  The https address the provider is known by, which it calls its issuer. For Microsoft Entra ID that is{' '}
+                  <span className="mono">https://login.microsoftonline.com/</span>, the ID of the tenant, and{' '}
+                  <span className="mono">/v2.0</span>.
+                </p>
+              </div>
 
-          <div className="field">
-            <label htmlFor={`${formId}-callback`}>Address to give the provider</label>
-            <CopyableValue id={`${formId}-callback`} value={callbackUrl.replace('{id}', idIsOne ? draft.id : '{id}')} />
-            <p className="field-hint">
-              Where the provider sends people back to once they have signed in. A provider asks for it when this
-              deployment is registered there, as its redirect URI, and gives the client ID in return.
-            </p>
-          </div>
+              <div className="field">
+                <label htmlFor={`${formId}-callback`}>Address to give the provider</label>
+                <CopyableValue id={`${formId}-callback`} value={callbackUrl.replace('{id}', idIsOne ? draft.id : '{id}')} />
+                <p className="field-hint">
+                  Where the provider sends people back to once they have signed in. A provider asks for it when this
+                  deployment is registered there, as its redirect URI, and gives the client ID in return.
+                </p>
+              </div>
 
-          <div className="field">
-            <label htmlFor={`${formId}-client`}>Client ID</label>
-            <input
-              id={`${formId}-client`}
-              type="text"
-              className="mono"
-              value={clientId}
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby={`${formId}-client-hint`}
-              onChange={(event) => setClientId(event.target.value)}
-            />
-            <p className="field-hint" id={`${formId}-client-hint`}>
-              The ID the provider gave this deployment when it was registered there.
-            </p>
-          </div>
+              <div className="field">
+                <label htmlFor={`${formId}-client`}>Client ID</label>
+                <input
+                  id={`${formId}-client`}
+                  type="text"
+                  className="mono"
+                  value={clientId}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={`${formId}-client-hint`}
+                  onChange={(event) => setClientId(event.target.value)}
+                />
+                <p className="field-hint" id={`${formId}-client-hint`}>
+                  The ID the provider gave this deployment when it was registered there.
+                </p>
+              </div>
 
-          <div className="field">
-            <label htmlFor={`${formId}-secret`}>
-              <span>Client secret</span>
-              <span className="field-kind">Optional</span>
-            </label>
-            <select
-              id={`${formId}-secret`}
-              value={secret}
-              aria-describedby={`${formId}-secret-hint`}
-              onChange={(event) => setSecret(event.target.value)}
-            >
-              <option value="">None</option>
-              {namesAMissingSecret && <option value={secret}>{secret} (not there)</option>}
-              {secretNames.map((each) => (
-                <option key={each} value={each}>
-                  {each}
-                </option>
-              ))}
-            </select>
-            <p className="field-hint" id={`${formId}-secret-hint`}>
-              The secret the provider gave with the client ID is kept under{' '}
-              <Link to="/administration/secrets">Secrets</Link> and named here, so it is never typed into this form.
-              Most providers give one.
-            </p>
-          </div>
+              <div className="field">
+                <label htmlFor={`${formId}-secret`}>
+                  <span>Client secret</span>
+                  <span className="field-kind">Optional</span>
+                </label>
+                <select
+                  id={`${formId}-secret`}
+                  value={secret}
+                  aria-describedby={`${formId}-secret-hint`}
+                  onChange={(event) => setSecret(event.target.value)}
+                >
+                  <option value="">None</option>
+                  {namesAMissingSecret && <option value={secret}>{secret} (not there)</option>}
+                  {secretNames.map((each) => (
+                    <option key={each} value={each}>
+                      {each}
+                    </option>
+                  ))}
+                </select>
+                <p className="field-hint" id={`${formId}-secret-hint`}>
+                  The secret the provider gave with the client ID is kept under{' '}
+                  <Link to="/administration/secrets">Secrets</Link> and named here, so it is never typed into this form.
+                  Most providers give one.
+                </p>
+              </div>
 
-          <div className="field">
-            <label htmlFor={`${formId}-claim`}>Claim that names someone</label>
-            <input
-              id={`${formId}-claim`}
-              type="text"
-              className="mono"
-              value={nameClaim}
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby={`${formId}-claim-hint`}
-              onChange={(event) => setNameClaim(event.target.value)}
-            />
-            <p className="field-hint" id={`${formId}-claim-hint`}>
-              Where the provider's proof says what it calls whoever signed in, by which a user is told the first time
-              they come. Most providers say it in <span className="mono">{defaultNameClaim}</span>, and Google in{' '}
-              <span className="mono">email</span>.
-            </p>
-          </div>
+              <div className="field">
+                <label htmlFor={`${formId}-claim`}>Claim that names someone</label>
+                <input
+                  id={`${formId}-claim`}
+                  type="text"
+                  className="mono"
+                  value={nameClaim}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={`${formId}-claim-hint`}
+                  onChange={(event) => setNameClaim(event.target.value)}
+                />
+                <p className="field-hint" id={`${formId}-claim-hint`}>
+                  Where the provider's proof says what it calls whoever signed in, by which a user is told the first time
+                  they come. Most providers say it in <span className="mono">{defaultNameClaim}</span>, and Google in{' '}
+                  <span className="mono">email</span>.
+                </p>
+              </div>
+            </>
+          )}
+
+          {isDirectory && (
+            <>
+              <div className="field">
+                <label htmlFor={`${formId}-server`}>Domain controller</label>
+                <input
+                  id={`${formId}-server`}
+                  type="text"
+                  className="mono"
+                  value={server}
+                  placeholder="dc1.contoso.local"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={`${formId}-server-hint`}
+                  onChange={(event) => setServer(event.target.value)}
+                />
+                <p className="field-hint" id={`${formId}-server-hint`}>
+                  The name of a domain controller, or of the domain when that leads to its controllers. It is the name
+                  the controller's certificate has to be good for.
+                </p>
+              </div>
+
+              <div className="field-row even">
+                <div className="field">
+                  <label htmlFor={`${formId}-encryption`}>Encrypted</label>
+                  <select
+                    id={`${formId}-encryption`}
+                    value={encryption}
+                    onChange={(event) => setEncryption(event.target.value as DirectoryEncryption)}
+                  >
+                    <option value="Ldaps">From the first byte (LDAPS)</option>
+                    <option value="StartTls">Once the connection is open (StartTLS)</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor={`${formId}-port`}>
+                    <span>Port</span>
+                    <span className="field-kind">Optional</span>
+                  </label>
+                  <input
+                    id={`${formId}-port`}
+                    type="text"
+                    inputMode="numeric"
+                    className="mono"
+                    value={port}
+                    placeholder={String(directoryPorts[encryption])}
+                    maxLength={5}
+                    autoComplete="off"
+                    onChange={(event) => setPort(event.target.value)}
+                  />
+                </div>
+              </div>
+              <p className="field-hint after-row">
+                A password goes over the connection, so it is always encrypted: a directory is never asked in the clear.
+              </p>
+              {!portIsRight && <p className="field-error">A port is a number from 1 to 65535.</p>}
+
+              <div className="field">
+                <label htmlFor={`${formId}-trusted`}>
+                  <span>Certificates to trust</span>
+                  <span className="field-kind">Optional</span>
+                </label>
+                <textarea
+                  id={`${formId}-trusted`}
+                  className="mono"
+                  rows={5}
+                  value={trusted}
+                  placeholder="-----BEGIN CERTIFICATE-----"
+                  spellCheck={false}
+                  aria-describedby={`${formId}-trusted-hint`}
+                  onChange={(event) => setTrusted(event.target.value)}
+                />
+                <p className="field-hint" id={`${formId}-trusted-hint`}>
+                  What vouches for the controller's certificate, as PEM text: the certificate of the authority that issued
+                  it, or the controller's own certificate, which is then taken whatever name it is good for. Left empty,
+                  the host's own list of authorities does. Try shows the certificate a controller presents. A certificate
+                  is no secret, and a private key is never to be pasted here.
+                </p>
+                {holdsAKey && <p className="field-error">That holds a private key. Give the certificates alone.</p>}
+              </div>
+            </>
+          )}
 
           <fieldset className="import-modes who-gets-in">
             <legend>Who gets in</legend>
-            {whoGetsInSays.map((each) => (
+            {whoGetsInSays[kind].map((each) => (
               <label key={each.value} className="import-mode">
                 <input
                   type="radio"
@@ -569,17 +750,20 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
             {letsInOthers && (
               <p className="field-hint">
                 {usersThere === 1 ? 'The user who signs in with it is' : `The ${usersThere} users who sign in with it are`}{' '}
-                signed out by this change, and come through the provider again. If you sign in with it yourself, you
-                stay signed in.
+                signed out by this change, and sign in again. If you sign in with it yourself, you stay signed in.
               </p>
             )}
           </fieldset>
 
           {goesByRoles && (
             <>
-              <GroupRolesField id={`${formId}-groups`} value={groupRoles} onChange={setGroupRoles} />
+              <GroupRolesField id={`${formId}-groups`} kind={kind} value={groupRoles} onChange={setGroupRoles} />
               {givenTwice && <p className="field-error">A group is named more than once. A group gives one role.</p>}
+            </>
+          )}
 
+          {goesByRoles && !isDirectory && (
+            <>
               <div className="field">
                 <label htmlFor={`${formId}-group-claim`}>Claim that names the groups</label>
                 <input
@@ -601,27 +785,29 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
             </>
           )}
 
-          <div className="field">
-            <label htmlFor={`${formId}-scopes`}>
-              <span>Other scopes to ask for</span>
-              <span className="field-kind">Optional</span>
-            </label>
-            <input
-              id={`${formId}-scopes`}
-              type="text"
-              className="mono"
-              value={scopes}
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby={`${formId}-scopes-hint`}
-              onChange={(event) => setScopes(event.target.value)}
-            />
-            <p className="field-hint" id={`${formId}-scopes-hint`}>
-              The provider is always asked for <span className="mono">openid profile email</span>. Some say which groups
-              someone is in only when they are also asked for a scope such as <span className="mono">groups</span>. With a
-              blank between them.
-            </p>
-          </div>
+          {!isDirectory && (
+            <div className="field">
+              <label htmlFor={`${formId}-scopes`}>
+                <span>Other scopes to ask for</span>
+                <span className="field-kind">Optional</span>
+              </label>
+              <input
+                id={`${formId}-scopes`}
+                type="text"
+                className="mono"
+                value={scopes}
+                autoComplete="off"
+                spellCheck={false}
+                aria-describedby={`${formId}-scopes-hint`}
+                onChange={(event) => setScopes(event.target.value)}
+              />
+              <p className="field-hint" id={`${formId}-scopes-hint`}>
+                The provider is always asked for <span className="mono">openid profile email</span>. Some say which groups
+                someone is in only when they are also asked for a scope such as <span className="mono">groups</span>. With a
+                blank between them.
+              </p>
+            </div>
+          )}
 
           <div className="field">
             <label htmlFor={`${formId}-hours`}>Hours someone stays signed in</label>
@@ -637,8 +823,8 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
               onChange={(event) => setSessionHours(event.target.value)}
             />
             <p className="field-hint" id={`${formId}-hours-hint`}>
-              After that they are sent to the provider again, which is when this deployment hears that the provider no
-              longer vouches for them, or gives them another role. From {minSessionHours} to {maxSessionHours}.
+              After that they sign in again, which is when this deployment hears that they are no longer vouched for,
+              or are given another role. From {minSessionHours} to {maxSessionHours}.
             </p>
             {!hoursAreRight && (
               <p className="field-error">
@@ -682,14 +868,25 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
  * The groups of a provider that give a role, each on a line with the role it gives. A line that
  * is left empty is no group.
  */
-function GroupRolesField({ id, value, onChange }: { id: string; value: GroupRole[]; onChange: (value: GroupRole[]) => void }) {
+function GroupRolesField({
+  id,
+  kind,
+  value,
+  onChange,
+}: {
+  id: string
+  kind: SignInMethodKind
+  value: GroupRole[]
+  onChange: (value: GroupRole[]) => void
+}) {
+  const isDirectory = kind === 'ActiveDirectory'
   const change = (index: number, part: Partial<GroupRole>) =>
     onChange(value.map((each, at) => (at === index ? { ...each, ...part } : each)))
 
   return (
     <div className="field" role="group" aria-labelledby={`${id}-label`}>
       <span className="field-label" id={`${id}-label`}>
-        Groups at the provider, and the role each gives
+        {isDirectory ? 'Groups in the directory, and the role each gives' : 'Groups at the provider, and the role each gives'}
       </span>
       {value.map((each, index) => (
         <div key={index} className="group-role">
@@ -697,7 +894,7 @@ function GroupRolesField({ id, value, onChange }: { id: string; value: GroupRole
             type="text"
             className="mono"
             value={each.group}
-            placeholder="abcdw-engineers"
+            placeholder={isDirectory ? 'AbcDw Engineers' : 'abcdw-engineers'}
             aria-label={`Group ${index + 1}`}
             autoComplete="off"
             spellCheck={false}
@@ -731,7 +928,9 @@ function GroupRolesField({ id, value, onChange }: { id: string; value: GroupRole
         Another group
       </button>
       <p className="field-hint">
-        Each group as the provider names it where it says which groups someone is in: a name, a path, or an ID.
+        {isDirectory
+          ? 'Each group by its name in the directory, such as AbcDw Engineers, or by where it is there, as a distinguished name. '
+          : 'Each group as the provider names it where it says which groups someone is in: a name, a path, or an ID. '}
         Someone in several of them has the highest of their roles, and someone in none is not let in. Capitals do not
         matter.
       </p>
@@ -776,9 +975,12 @@ function TryDialog({ method, onClose }: { method: SignInMethod; onClose: () => v
   return (
     <Dialog title={`Try sign-in method ${method.name}`} onClose={onClose}>
       <div className="dialog-body">
-        {trial.isPending && <Loading label={`Asking ${method.openIdConnect?.authority ?? 'the provider'}…`} />}
+        {trial.isPending && (
+          <Loading label={`Asking ${method.openIdConnect?.authority ?? method.activeDirectory?.server ?? 'the provider'}…`} />
+        )}
         {trial.isError && <ErrorNote error={trial.error} onRetry={() => trial.refetch()} />}
-        {trial.data && (
+        {trial.data?.directory && <DirectoryAnswer directory={trial.data.directory} />}
+        {trial.data && !trial.data.directory && (
           <>
             <div className="note ok" role="status">
               <p>The provider answered.</p>
@@ -814,6 +1016,78 @@ function TryDialog({ method, onClose }: { method: SignInMethod; onClose: () => v
         </button>
       </footer>
     </Dialog>
+  )
+}
+
+/**
+ * What a directory said of itself, and the certificate it presented: whether something vouches
+ * for it, and when nothing does, the certificate itself, for whoever sets the method up to
+ * compare and to give the method.
+ */
+function DirectoryAnswer({ directory }: { directory: DirectoryTrial }) {
+  const id = useId()
+  const [copied, setCopied] = useState(false)
+
+  const copy = () => {
+    void navigator.clipboard?.writeText(directory.certificatePem).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    })
+  }
+
+  return (
+    <>
+      <div className="note ok" role="status">
+        <p>The directory answered.</p>
+      </div>
+      <dl className="values">
+        <dt>It keeps the domain</dt>
+        <dd className="mono">{directory.domain}</dd>
+        {directory.domainController !== null && (
+          <>
+            <dt>The controller that answered</dt>
+            <dd className="mono">{directory.domainController}</dd>
+          </>
+        )}
+        <dt>Its certificate is of</dt>
+        <dd className="mono">{directory.certificateSubject}</dd>
+        <dt>Issued by</dt>
+        <dd className="mono">{directory.certificateIssuer}</dd>
+        <dt>Good until</dt>
+        <dd>{formatMoment(directory.certificateExpiresAt)}</dd>
+        <dt>Fingerprint (SHA-256)</dt>
+        <dd className="mono fingerprint">{directory.certificateSha256}</dd>
+      </dl>
+      {directory.isTrusted ? (
+        <p className="muted">
+          Something vouches for that certificate, so the directory can be shown a name and a password. Nobody was
+          signed in, and the directory was shown nothing but the question. Whether the groups are named as the
+          directory names them shows when someone signs in: the host's log says which of them the directory does not
+          have.
+        </p>
+      ) : (
+        <>
+          <div className="note warning" role="alert">
+            <p>
+              Nobody can sign in with the method yet. Nothing vouches for the certificate the directory presented:{' '}
+              {directory.whyNotTrusted}.
+            </p>
+          </div>
+          <p className="muted">
+            Give the method the certificate of the authority that issued it, under Certificates to trust. Or give it
+            this certificate itself, once its fingerprint is the one whoever runs the directory says the controller
+            has: until then it could be anyone's.
+          </p>
+          <div className="field">
+            <label htmlFor={`${id}-pem`}>The certificate it presented</label>
+            <textarea id={`${id}-pem`} className="mono" rows={6} value={directory.certificatePem} readOnly />
+            <button type="button" className="button small" onClick={copy}>
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        </>
+      )}
+    </>
   )
 }
 

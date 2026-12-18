@@ -383,7 +383,8 @@ function NameAtProviderField({
         onChange={(event) => onChange(event.target.value)}
       />
       <p className="field-hint" id={`${id}-hint`}>
-        What {method.name} calls them, by which they are told the first time they come: often their address there.
+        What {method.name} calls them, by which they are told the first time they come:{' '}
+        {method.kind === 'ActiveDirectory' ? 'the name they sign in to Windows with, such as ana' : 'often their address there'}.
         Left empty, it is their name here. Capitals do not matter.
       </p>
     </div>

@@ -245,6 +245,125 @@ public sealed class SignInMethodTests
         Assert.Contains("The other scopes to ask the provider for", Assert.Throws<ArgumentException>(() => With(new string('s', 201))).Message);
     }
 
+    // A directory
+
+    private static SignInMethod Directory(string server = "dc1.contoso.local", int? port = null, DirectoryEncryption encryption = DirectoryEncryption.Ldaps, string? trusted = null) => new()
+    {
+        Id = "contoso",
+        Name = "Contoso",
+        Kind = SignInMethodKind.ActiveDirectory,
+        ActiveDirectory = new ActiveDirectorySettings { Server = server, Port = port, Encryption = encryption, TrustedCertificates = trusted },
+    };
+
+    /// <summary>A certificate that vouches for itself, as PEM text, and its key likewise.</summary>
+    private static (string Certificate, string Key) MakeCertificate(string name)
+    {
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+            $"CN={name}", key, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+        return (certificate.ExportCertificatePem(), key.ExportPkcs8PrivateKeyPem());
+    }
+
+    [Fact]
+    public void AMethodForADirectorySaysWhereItIsAndIsAskedEncrypted()
+    {
+        var kept = Directory(server: "  dc1.contoso.local ").Checked();
+        Assert.Equal(SignInMethodKind.ActiveDirectory, kept.Kind);
+        Assert.Null(kept.OpenIdConnect);
+        var directory = kept.ActiveDirectory!;
+        Assert.Equal(("dc1.contoso.local", null, DirectoryEncryption.Ldaps, 636), (directory.Server, directory.Port, directory.Encryption, directory.PortToUse));
+        Assert.Null(directory.TrustedCertificates);
+
+        // The port is the one the encryption goes by unless another is said, and that one is not kept.
+        Assert.Equal(389, Directory(encryption: DirectoryEncryption.StartTls).Checked().ActiveDirectory!.PortToUse);
+        Assert.Null(Directory(port: 636).Checked().ActiveDirectory!.Port);
+        Assert.Null(Directory(port: 389, encryption: DirectoryEncryption.StartTls).Checked().ActiveDirectory!.Port);
+        Assert.Equal(3269, Directory(port: 3269).Checked().ActiveDirectory!.PortToUse);
+
+        // A directory is asked with what someone types, so a method of the kind names no secret, and nothing of another kind.
+        var mixed = (Directory() with
+        {
+            Secret = "a_secret",
+            OpenIdConnect = new OpenIdConnectSettings { Authority = "not an address", ClientId = "" },
+        }).Checked();
+        Assert.Null(mixed.Secret);
+        Assert.Null(mixed.OpenIdConnect);
+
+        // Who gets in, and the groups that give a role, are said as for any method. Nothing is said of a claim.
+        var byRole = (Directory() with
+        {
+            WhoGetsIn = WhoGetsIn.ThoseWithARole,
+            GroupRoles = [new(" AbcDw Engineers ", UserRole.Engineer), new("CN=Admins,OU=Groups,DC=contoso,DC=local", UserRole.Administrator)],
+        }).Checked();
+        Assert.Equal(["AbcDw Engineers", "CN=Admins,OU=Groups,DC=contoso,DC=local"], byRole.GroupRoles.Select(each => each.Group));
+
+        // And a method of the other kind keeps nothing of a directory.
+        Assert.Null((Method() with { ActiveDirectory = new ActiveDirectorySettings { Server = "not a server at all!" } }).Checked().ActiveDirectory);
+    }
+
+    [Theory]
+    [InlineData("dc1.contoso.local")]
+    [InlineData("contoso.local")]
+    [InlineData("dc1")]
+    [InlineData("10.0.0.7")]
+    [InlineData("fd00::7")]
+    public void AServerIsANameOrAnAddress(string server) => Assert.Equal(server, Directory(server: server).Checked().ActiveDirectory!.Server);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("dc1.contoso.local:636")]
+    [InlineData("ldaps://dc1.contoso.local")]
+    [InlineData("dc1.contoso.local/path")]
+    [InlineData("dc1 contoso")]
+    public void WhatIsNoServerIsRefused(string server)
+    {
+        var refused = Assert.Throws<ArgumentException>(() => Directory(server: server).Checked());
+        Assert.Contains($"The server of the directory is '{server}'.", refused.Message);
+    }
+
+    [Fact]
+    public void TheRestOfWhatADirectoryNeedsIsHeldToItsRulesToo()
+    {
+        Assert.Contains("is not a port", Assert.Throws<ArgumentException>(() => Directory(port: 0).Checked()).Message);
+        Assert.Contains("is not a port", Assert.Throws<ArgumentException>(() => Directory(port: 65536).Checked()).Message);
+        Assert.Contains(
+            "among the ways a connection to a directory is encrypted: Ldaps, StartTls.",
+            Assert.Throws<ArgumentException>(() => Directory(encryption: (DirectoryEncryption)7).Checked()).Message);
+        Assert.Contains(
+            "says where its directory is",
+            Assert.Throws<ArgumentException>(() => new SignInMethod { Id = "contoso", Name = "Contoso", Kind = SignInMethodKind.ActiveDirectory }.Checked()).Message);
+    }
+
+    [Fact]
+    public void WhatVouchesForADirectoryIsCertificatesAndNeverAKey()
+    {
+        var (authority, authorityKey) = MakeCertificate("Contoso Root Authority");
+        var (controller, _) = MakeCertificate("dc1.contoso.local");
+
+        // Kept as the certificates alone, whatever stood around them.
+        var kept = Directory(trusted: $"The authority of the domain:\n{authority}\n\n{controller}\n").Checked().ActiveDirectory!;
+        Assert.Equal($"{authority}\n{controller}", kept.TrustedCertificates);
+        Assert.Equal(["CN=Contoso Root Authority", "CN=dc1.contoso.local"], kept.ReadTrustedCertificates().Select(certificate => certificate.Subject));
+        Assert.Null(Directory(trusted: "  \n ").Checked().ActiveDirectory!.TrustedCertificates);
+        Assert.Empty(Directory().Checked().ActiveDirectory!.ReadTrustedCertificates());
+
+        // A key is not kept, and is not in what says so.
+        var withKey = Assert.Throws<ArgumentException>(() => Directory(trusted: $"{authority}\n{authorityKey}").Checked());
+        Assert.Contains("hold a private key", withKey.Message);
+        Assert.DoesNotContain(authorityKey[40..90], withKey.Message);
+
+        // What is no certificate, and more of them than a method trusts.
+        Assert.Contains("1 to 10 certificates as PEM text", Assert.Throws<ArgumentException>(() => Directory(trusted: "not a certificate").Checked()).Message);
+        Assert.Contains(
+            "1 to 10 certificates as PEM text",
+            Assert.Throws<ArgumentException>(() => Directory(trusted: string.Join('\n', Enumerable.Repeat(controller, 11))).Checked()).Message);
+        Assert.Contains(
+            "at most 100000 characters",
+            Assert.Throws<ArgumentException>(() => Directory(trusted: new string('c', 100_001)).Checked()).Message);
+    }
+
     [Fact]
     public void TwoMethodsAreTheSameWhenEachGroupGivesTheSameRole()
     {

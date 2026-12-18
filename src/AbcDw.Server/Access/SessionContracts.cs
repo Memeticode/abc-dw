@@ -24,9 +24,14 @@ public sealed record SessionDto(
     bool PasswordsAreForAdministrators = false);
 
 /// <summary>A sign-in method that is offered to someone who is about to sign in.</summary>
-/// <param name="Id">Its ID. A browser signs in with it at <c>/api/session/methods/{id}/start</c>.</param>
+/// <param name="Id">Its ID.</param>
 /// <param name="Name">What it is called, as in "Sign in with Contoso".</param>
-public sealed record OfferedSignInMethodDto(string Id, string Name);
+/// <param name="TakesPassword">
+/// True for a method whose directory checks a name and a password that are typed here, which
+/// are sent to <c>/api/session/methods/{id}</c>. False for one that a browser signs in with at
+/// its provider, by going to <c>/api/session/methods/{id}/start</c>.
+/// </param>
+public sealed record OfferedSignInMethodDto(string Id, string Name, bool TakesPassword = false);
 
 /// <summary>The user who is signed in.</summary>
 /// <param name="Name">The name that changes made by this user are recorded under.</param>

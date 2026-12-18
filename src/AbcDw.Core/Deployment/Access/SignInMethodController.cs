@@ -112,6 +112,7 @@ public sealed class SignInMethodController(ISqlDbController sql)
             IsEnabled = asked.IsEnabled,
             Secret = asked.Secret,
             OpenIdConnect = asked.OpenIdConnect,
+            ActiveDirectory = asked.ActiveDirectory,
             WhoGetsIn = asked.WhoGetsIn,
             GroupRoles = asked.GroupRoles,
             SessionHours = asked.SessionHours,

@@ -1,5 +1,6 @@
 # The AbcDw database for development on this machine only, a second PostgreSQL server that
-# stands for another system to connect to, and an identity provider to sign in with.
+# stands for another system to connect to, and an identity provider and an Active Directory
+# domain to sign in with.
 #
 #   docker compose -f .dev/docker-compose.yml up -d      start them
 #   docker compose -f .dev/docker-compose.yml down -v    stop them and throw their data away
@@ -40,6 +41,26 @@
 # ben is told that he is in none of them. The provider's own console is at http://localhost:15480,
 # as admin, password admin_dev_only. What it holds is in seed/keycloak, and is read again each
 # time its container is made, so after a change there the container is removed and started again.
+#
+# To sign in against the Active Directory domain, add a sign-in method of the kind Active
+# Directory there too:
+#
+#   domain controller  localhost
+#   port               15636 when encrypted from the first byte, 15389 when encrypted once open
+#   certificates       None at first: Try then shows the certificate the controller presents, which
+#                      the method can be given. Or the certificate of its authority, which is had with
+#                        docker compose -f .dev/docker-compose.yml exec directory cat /var/lib/samba/private/tls/ca.pem
+#   people             ana, password ana_dev_only        in AbcDw Engineers
+#                      ben, password ben_dev_only        in none of the groups
+#                      carla, password carla_dev_only    in AbcDw Administrators and AbcDw Consumers
+#                      dee, password dee_dev_only        in Data Team, which is itself in AbcDw Engineers
+#                      eve, password eve_dev_only        disabled
+#                      finn, password finn_dev_only      has to change the password first
+#   groups             AbcDw Administrators, AbcDw Engineers, AbcDw Consumers, Data Team
+#
+# The domain is ABCDW (abcdw.test), so ana is also ABCDW\ana and ana@abcdw.test. It is built from
+# seed/directory the first time, which takes the network once, and is made anew, with another
+# certificate, each time its container is.
 name: abcdw-dev
 
 services:
@@ -129,6 +150,17 @@ services:
       - "127.0.0.1:15480:8080"
     volumes:
       - ./seed/keycloak:/opt/keycloak/data/import:ro
+
+  # An Active Directory domain, for a sign-in method of that kind to ask: Samba as a domain
+  # controller, which answers as a Windows one does. It answers encrypted connections alone, with
+  # a certificate from an authority of its own that is good for localhost. It keeps nothing
+  # between one container and the next: seed/directory/start.sh says who is in it.
+  directory:
+    build: ./seed/directory
+    hostname: dc
+    ports:
+      - "127.0.0.1:15636:636"
+      - "127.0.0.1:15389:389"
 
 volumes:
   warehouse-data:

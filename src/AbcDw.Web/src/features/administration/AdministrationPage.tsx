@@ -95,7 +95,7 @@ export function UsersSection() {
     <Section
       id="users"
       title="Users"
-      intro="Who may sign in to this deployment, what each may do, and how they sign in. A consumer sees what the warehouse holds, an engineer also changes it, and an administrator also changes what is under Administration. What someone changes is recorded under their name. A user signs in with a password, or with one of the sign-in methods: identity providers the organisation already has, which say who someone is."
+      intro="Who may sign in to this deployment, what each may do, and how they sign in. A consumer sees what the warehouse holds, an engineer also changes it, and an administrator also changes what is under Administration. What someone changes is recorded under their name. A user signs in with a password, or with one of the sign-in methods: an identity provider or an Active Directory domain the organisation already has, which says who someone is."
     >
       <UsersCard />
       <SignInMethodsCard />
@@ -104,9 +104,9 @@ export function UsersSection() {
         <PlannedParts
           parts={[
             {
-              title: 'Active Directory',
+              title: 'Windows sign-in',
               description:
-                'Signing in with the Windows account of an on-premises domain, with roles from its groups. Until then such a domain is reached through AD FS, or through a provider in front of it.',
+                'Signing in to an Active Directory domain without typing anything, from a work PC that is signed in to the domain. Until then people type the name and the password they have there.',
             },
           ]}
         />

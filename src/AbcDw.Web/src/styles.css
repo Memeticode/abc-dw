@@ -2184,6 +2184,17 @@ textarea:disabled {
   width: 7em;
 }
 
+/* A certificate's fingerprint is one long word, which breaks where the line ends. */
+.values .fingerprint {
+  overflow-wrap: anywhere;
+}
+
+/* What copies a certificate stands under it, at the start of the line. */
+.field > textarea + .button {
+  justify-self: start;
+  margin-top: 6px;
+}
+
 /* A hint about a row of fields, under the row. */
 .field-hint.after-row {
   margin-bottom: 14px;

@@ -21,9 +21,11 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
         ("PUT", "/api/session/password"),
         ("POST", "/api/setup"),
 
-        // Where a browser is sent to sign in with a sign-in method, and where its provider sends it back to.
+        // Where a browser is sent to sign in with a sign-in method, where its provider sends it back to, and
+        // where a name and a password are sent for a method whose directory checks them.
         ("GET", "/api/session/methods/nothing_of_this_name/start"),
         ("GET", "/api/session/methods/nothing_of_this_name/callback"),
+        ("POST", "/api/session/methods/nothing_of_this_name"),
     ];
 
     /// <summary>The parts of the API that say how the deployment is set up, which a consumer does not read.</summary>

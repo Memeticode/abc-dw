@@ -9,19 +9,26 @@ using Microsoft.Extensions.Logging;
 
 namespace AbcDw.Server;
 
-/// <summary>The endpoints a browser goes through to sign in with a <see cref="SignInMethod"/>.</summary>
+/// <summary>The endpoints someone signs in through with a <see cref="SignInMethod"/>.</summary>
 /// <remarks>
 /// <list type="table">
+/// <item><term>POST /session/methods/{id}</term><description>Signs in with a name and a password that the method's directory checks, for a method of the kind Active Directory, and gives the browser the session's cookie.</description></item>
 /// <item><term>GET /session/methods/{id}/start</term><description>Sends the browser to the method's provider to sign in there. <c>?returnTo=</c> names the page of the application to end up on.</description></item>
 /// <item><term>GET /session/methods/{id}/callback</term><description>Where the provider sends the browser back to. Has the provider's proof of who signed in, lets them in when the method lets them in, as a user who was added or one who is made then, and sends the browser on to the page it was going to.</description></item>
 /// </list>
 /// <para>
-/// Both are addresses a browser is sent to, not ones a page asks, so both always answer by
-/// sending the browser on: to the provider, to the page it was going to, or back to the page
-/// that signs in, with why it did not work in a cookie that lasts two minutes and that the
-/// page reads and takes away. What is said there is what whoever tried may know: that they
-/// are not a user here, never why the provider and the host did not agree, which the host's
-/// log says.
+/// The last two are addresses a browser is sent to, not ones a page asks, so both always
+/// answer by sending the browser on: to the provider, to the page it was going to, or back to
+/// the page that signs in, with why it did not work in a cookie that lasts two minutes and
+/// that the page reads and takes away. What is said there is what whoever tried may know: that
+/// they are not a user here, never why the provider and the host did not agree, which the
+/// host's log says.
+/// </para>
+/// <para>
+/// The first is asked by the page that signs in, and answers it: with who is signed in, or
+/// with why not, under the same words. A name and a password a directory did not take are
+/// answered as a password AbcDw keeps is: without saying which of the two is wrong, or that
+/// the name is held back.
 /// </para>
 /// </remarks>
 internal static class ProviderSignInEndpoints
@@ -34,9 +41,141 @@ internal static class ProviderSignInEndpoints
 
     public static void MapProviderSignInEndpoints(this RouteGroupBuilder session)
     {
+        session.MapPost("/methods/{id}", SignInWithPasswordAsync);
         session.MapGet("/methods/{id}/start", StartAsync);
         session.MapGet("/methods/{id}/callback", CompleteAsync);
     }
+
+    /// <summary>
+    /// Signs someone in who typed a name and a password for a method whose directory checks
+    /// them. The password is shown to the directory and to nothing else.
+    /// </summary>
+    private static async Task<IResult> SignInWithPasswordAsync(
+        string id,
+        SignInRequest request,
+        HttpContext http,
+        ISqlDbController sql,
+        ActiveDirectoryProvider directory,
+        DirectoryHoldBack holdBack,
+        TimeProvider clock,
+        ILogger<ActiveDirectoryProvider> logger,
+        CancellationToken cancellationToken)
+    {
+        var method = await new SignInMethodController(sql).FindAsync(id, cancellationToken: cancellationToken);
+        if (method is not { IsEnabled: true, Kind: SignInMethodKind.ActiveDirectory })
+        {
+            return NotSignedIn(StatusCodes.Status404NotFound, "method-unavailable", null, null, "That way of signing in is not offered here.");
+        }
+
+        // A name no directory is asked about is answered at once, and keeps nobody else from being asked about.
+        if (!DirectoryName.IsAskedAbout(request.Name))
+        {
+            return NotTaken(method);
+        }
+
+        // Held back after too many wrong passwords here, or asked about at this moment already: not said apart from a wrong one.
+        using var attempt = holdBack.Begin(method.Id, request.Name);
+        if (attempt is null)
+        {
+            return NotTaken(method);
+        }
+
+        DirectoryAnswer answer;
+        try
+        {
+            answer = await directory.CheckAsync(method, request.Name, new SqlSecret(request.Password ?? ""), cancellationToken);
+        }
+        catch (ProviderException failed)
+        {
+            logger.LogError(failed, "Signing in with the method '{Method}' did not work: {Reason}", method.Id, failed.Message);
+            return NotSignedIn(
+                StatusCodes.Status503ServiceUnavailable,
+                failed.Problem == ProviderProblem.Unreachable ? "provider-unreachable" : "provider-refused",
+                method,
+                null,
+                $"{method.Name} did not answer, so nobody can sign in with it right now. The host's log says why.");
+        }
+
+        if (answer.Identity is not { } proven)
+        {
+            if (answer.Refusal == DirectoryRefusal.WrongNameOrPassword)
+            {
+                // What the directory was never shown counts for nothing: it was not a guess at a password.
+                if (answer.WasAsked)
+                {
+                    attempt.WasWrong();
+                }
+
+                return NotTaken(method);
+            }
+
+            // The password was right, and the directory does not let it be used: that is theirs to know.
+            attempt.WasRight();
+            return answer.Refusal == DirectoryRefusal.PasswordMustChange
+                ? NotSignedIn(
+                    StatusCodes.Status403Forbidden,
+                    "password-must-change",
+                    method,
+                    null,
+                    $"Your password at {method.Name} has run out, or has to be changed before it is used. Change it where you sign in to Windows, and sign in here with the new one.")
+                : NotSignedIn(
+                    StatusCodes.Status403Forbidden,
+                    "not-allowed-at-provider",
+                    method,
+                    null,
+                    $"{method.Name} does not let your account sign in: it is disabled there, has run out, or may not sign in now.");
+        }
+
+        attempt.WasRight();
+        var check = await new ProviderSignIn(sql, clock)
+            .CheckAsync(method, proven.Subject, proven.Name, proven.Groups, cancellationToken);
+        if (check.User is null)
+        {
+            var why = CodeOf(check.Refusal);
+            logger.LogInformation(
+                "Someone signed in with the method '{Method}' as '{Name}' and was not let in: {Why}.",
+                method.Id,
+                Shown(check.NameAtProvider),
+                check.Refusal == ProviderRefusal.NoRole ? "the directory has them in none of the groups the method gives a role for" : why);
+            return NotSignedIn(
+                StatusCodes.Status403Forbidden, why, method, check.NameAtProvider, $"You signed in at {method.Name}, and are not let in here.");
+        }
+
+        await SessionEndpoints.BeginSessionAsync(http, sql, clock, check.User, mustChangePassword: false, cancellationToken);
+        return Results.Ok(new SessionDto(
+            new SessionUserDto(check.User.Name, check.User.Role, MustChangePassword: false, method.Name), NeedsSetup: false, []));
+    }
+
+    /// <summary>The answer to a name and a password that were not taken, for whichever reason.</summary>
+    private static IResult NotTaken(SignInMethod method) => NotSignedIn(
+        StatusCodes.Status401Unauthorized,
+        "not-taken",
+        method,
+        null,
+        $"The name or the password is not right, or the account is held back for a while after too many wrong passwords, at {method.Name} or here.");
+
+    /// <summary>
+    /// The answer to the page that signs in when nobody was signed in: why, as one of the
+    /// words the page knows, with the method and the name the directory gave, for the page to
+    /// say it as it says what a provider's answer came to.
+    /// </summary>
+    private static IResult NotSignedIn(int status, string code, SignInMethod? method, string? nameAtProvider, string detail) =>
+        Results.Problem(
+            statusCode: status,
+            title: "Not signed in",
+            detail: detail,
+            extensions: new Dictionary<string, object?> { ["code"] = code, ["method"] = method?.Name, ["name"] = nameAtProvider });
+
+    /// <summary>Why someone a provider vouched for is not let in, as one of the words the page that signs in knows.</summary>
+    private static string CodeOf(ProviderRefusal? refusal) => refusal switch
+    {
+        ProviderRefusal.MayNotSignIn => "may-not-sign-in",
+        ProviderRefusal.AnotherPerson => "another-person",
+        ProviderRefusal.NoRole => "no-role",
+        ProviderRefusal.NameTaken => "name-taken",
+        ProviderRefusal.NameUnusable => "name-unusable",
+        _ => "not-added",
+    };
 
     /// <summary>
     /// The address the provider of a method sends browsers back to, which the provider is
@@ -152,15 +291,7 @@ internal static class ProviderSignInEndpoints
             .CheckAsync(method, proven.Subject, proven.Name, proven.Groups, cancellationToken);
         if (check.User is null)
         {
-            var why = check.Refusal switch
-            {
-                ProviderRefusal.MayNotSignIn => "may-not-sign-in",
-                ProviderRefusal.AnotherPerson => "another-person",
-                ProviderRefusal.NoRole => "no-role",
-                ProviderRefusal.NameTaken => "name-taken",
-                ProviderRefusal.NameUnusable => "name-unusable",
-                _ => "not-added",
-            };
+            var why = CodeOf(check.Refusal);
             if (check.Refusal == ProviderRefusal.NoRole)
             {
                 // Whoever set the groups up is told what the provider said, to see which of them it did not name.
@@ -245,7 +376,9 @@ internal static class ProviderSignInEndpoints
 /// <param name="Code">
 /// Why: <c>not-added</c>, <c>may-not-sign-in</c>, <c>another-person</c>, <c>no-role</c>,
 /// <c>name-taken</c>, <c>name-unusable</c>, <c>provider-refused</c>, <c>provider-unreachable</c>,
-/// <c>attempt-over</c>, or <c>method-unavailable</c>.
+/// <c>attempt-over</c>, or <c>method-unavailable</c>. The answer to a name and a password that a
+/// directory checked says the same under <c>code</c>, and also <c>not-taken</c>,
+/// <c>password-must-change</c>, and <c>not-allowed-at-provider</c>.
 /// </param>
 /// <param name="Method">What the method is called, when it was through one that is there.</param>
 /// <param name="Name">What the provider calls whoever signed in there, when the provider said so.</param>

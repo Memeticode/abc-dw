@@ -35,6 +35,11 @@ export interface OfferedSignInMethod {
   id: string
   /** What it is called, as in "Sign in with Contoso". */
   name: string
+  /**
+   * True for a method whose directory checks a name and a password that are typed here. False
+   * for one a browser signs in with at its provider.
+   */
+  takesPassword: boolean
 }
 
 /** Who is signed in, and for someone who is not, whether there is anyone to sign in as and how one signs in. */
@@ -73,6 +78,14 @@ export const changePassword = (current: string, replacement: string) =>
   api.put<Session>('/session/password', { current, replacement })
 
 /**
+ * Signs in with a name and a password that the directory of a sign-in method checks. When
+ * nobody is signed in, the error says why under its code, with the method and the name the
+ * directory gave in its problem, as {@link signInProblemOf} reads them.
+ */
+export const signInWithMethod = (id: string, name: string, password: string) =>
+  api.post<Session>(`/session/methods/${encodeURIComponent(id)}`, { name, password })
+
+/**
  * The address a browser goes to, to sign in with a sign-in method: it is sent to the method's
  * provider, and ends up on a page of the application once it is back.
  */
@@ -105,6 +118,19 @@ export function readSignInProblem(): SignInProblem | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Why signing in with a name and a password that a directory checks did not work, as the answer
+ * says it, or null for an error that says nothing of the kind.
+ */
+export function signInProblemOf(problem: Record<string, unknown> | null, code: string | null): SignInProblem | null {
+  if (code === null) {
+    return null
+  }
+
+  const text = (value: unknown) => (typeof value === 'string' ? value : null)
+  return { code, method: text(problem?.method), name: text(problem?.name) }
 }
 
 /** Takes away what the host left of why, so that it is said once. */

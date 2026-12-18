@@ -128,6 +128,7 @@ internal static class SignInMethodEndpoints
         HttpContext http,
         ISqlDbController sql,
         OpenIdConnectProvider provider,
+        ActiveDirectoryProvider directory,
         SecretStoreSettings secrets,
         CancellationToken cancellationToken)
     {
@@ -135,6 +136,33 @@ internal static class SignInMethodEndpoints
         if (await new SignInMethodController(sql).FindAsync(id, context, cancellationToken) is not { } method)
         {
             return NoSuchMethod(id);
+        }
+
+        if (method.ActiveDirectory is { } where)
+        {
+            try
+            {
+                var answered = await directory.AskAsync(where, cancellationToken);
+                return Results.Ok(new SignInMethodTrialDto(
+                    null,
+                    null,
+                    null,
+                    SecretIsMissing: false,
+                    new DirectoryTrialDto(
+                        answered.Domain,
+                        answered.DomainController,
+                        answered.WhyNotTrusted is null,
+                        answered.WhyNotTrusted,
+                        answered.Certificate.Subject,
+                        answered.Certificate.Issuer,
+                        answered.Certificate.ExpiresAt,
+                        answered.Certificate.Sha256,
+                        answered.Certificate.Pem)));
+            }
+            catch (ProviderException unanswered)
+            {
+                throw new InvalidOperationException($"The directory at {where.Server} did not answer as one. {unanswered.Message}");
+            }
         }
 
         if (method.OpenIdConnect is not { } settings)

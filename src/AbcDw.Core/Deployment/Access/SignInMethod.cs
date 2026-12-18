@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 
 namespace AbcDw;
@@ -16,9 +18,10 @@ namespace AbcDw;
 /// when a provider does not answer.
 /// </para>
 /// <para>
-/// What a method needs to ask its provider depends on its <see cref="Kind"/>. There is one
-/// kind so far, and the rest of a method is the same whatever its kind, so that another kind
-/// is no other thing.
+/// What a method needs to ask its provider depends on its <see cref="Kind"/>: a provider that
+/// speaks OpenID Connect is asked through the browser, and an Active Directory is asked by the
+/// deployment itself, with the name and the password someone types. The rest of a method is
+/// the same whatever its kind, so that another kind is no other thing.
 /// </para>
 /// </remarks>
 public sealed partial record SignInMethod
@@ -60,6 +63,9 @@ public sealed partial record SignInMethod
     /// <summary>What a method of the kind <see cref="SignInMethodKind.OpenIdConnect"/> needs. Null for one of another kind.</summary>
     public OpenIdConnectSettings? OpenIdConnect { get; init; }
 
+    /// <summary>What a method of the kind <see cref="SignInMethodKind.ActiveDirectory"/> needs. Null for one of another kind.</summary>
+    public ActiveDirectorySettings? ActiveDirectory { get; init; }
+
     /// <summary>Who is let in through the method, of those its provider says signed in there.</summary>
     public WhoGetsIn WhoGetsIn { get; init; } = WhoGetsIn.ThoseAdded;
 
@@ -94,7 +100,8 @@ public sealed partial record SignInMethod
     /// The name of the secret the method is let into its provider with, by which the
     /// deployment's secrets have it, or null for a provider that asks for none. Only the name
     /// is kept: for a provider that speaks OpenID Connect it names the client secret the
-    /// provider gave the deployment.
+    /// provider gave the deployment. An Active Directory is asked with what someone types, so
+    /// a method of that kind names none.
     /// </summary>
     public string? Secret { get; init; }
 
@@ -124,6 +131,7 @@ public sealed partial record SignInMethod
         && Kind == other.Kind
         && IsEnabled == other.IsEnabled
         && OpenIdConnect == other.OpenIdConnect
+        && ActiveDirectory == other.ActiveDirectory
         && WhoGetsIn == other.WhoGetsIn
         && GroupRoles.SequenceEqual(other.GroupRoles)
         && SessionHours == other.SessionHours
@@ -177,6 +185,11 @@ public sealed partial record SignInMethod
             throw new ArgumentException("A sign-in method of the kind OpenIdConnect says where its provider is, and who it is to the provider.");
         }
 
+        if (Kind == SignInMethodKind.ActiveDirectory && ActiveDirectory is null)
+        {
+            throw new ArgumentException("A sign-in method of the kind ActiveDirectory says where its directory is.");
+        }
+
         if (!Enum.IsDefined(WhoGetsIn))
         {
             throw new ArgumentException(
@@ -201,8 +214,11 @@ public sealed partial record SignInMethod
         return this with
         {
             Name = name,
-            Secret = secret,
+
+            // A directory is asked with what someone types, and with no secret of the deployment's.
+            Secret = Kind == SignInMethodKind.ActiveDirectory ? null : secret,
             GroupRoles = byRole ? CheckedGroupRoles() : [],
+            ActiveDirectory = Kind == SignInMethodKind.ActiveDirectory ? ActiveDirectory!.Checked() : null,
 
             // Where the provider names someone's groups matters only to a method that gives roles for them.
             OpenIdConnect = openIdConnect is null
@@ -260,6 +276,14 @@ public enum SignInMethodKind
     /// signed in there.
     /// </summary>
     OpenIdConnect,
+
+    /// <summary>
+    /// An Active Directory domain on the organisation's own network. Someone types the name
+    /// and the password they sign in to Windows with, and the deployment asks a domain
+    /// controller whether they are right, over an encrypted connection, and which groups they
+    /// are in. The password passes through the deployment and is never kept.
+    /// </summary>
+    ActiveDirectory,
 }
 
 /// <summary>Who is let in through a <see cref="SignInMethod"/>, of those its provider says signed in there.</summary>
@@ -435,4 +459,163 @@ public sealed partial record OpenIdConnectSettings
     // What a scope can be made of, as OAuth 2.0 says: visible ASCII but for the quotation mark and the backslash.
     [GeneratedRegex(@"^[\x21\x23-\x5B\x5D-\x7E]+\z")]
     private static partial Regex ScopePattern();
+}
+
+/// <summary>What a <see cref="SignInMethod"/> needs to ask an Active Directory domain.</summary>
+/// <remarks>
+/// <para>
+/// A domain controller is asked over LDAP, and never in the clear: a password is sent to it,
+/// so the connection is encrypted before anything is said, and the controller's certificate
+/// is checked before the password is sent. What the domain is called, and where its people
+/// are kept, the controller says of itself.
+/// </para>
+/// <para>
+/// The certificate of a domain controller is mostly issued by an authority of the
+/// organisation's own, which the host knows nothing of. <see cref="TrustedCertificates"/>
+/// says what vouches for the controller: that authority's certificate, or the controller's
+/// own. They are certificates, which anyone may read, and never a private key.
+/// </para>
+/// </remarks>
+public sealed record ActiveDirectorySettings
+{
+    /// <summary>The longest name of a server.</summary>
+    public const int MaxServerLength = 255;
+
+    /// <summary>The most certificates a method can trust.</summary>
+    public const int MaxTrustedCertificates = 10;
+
+    /// <summary>The longest text that holds the trusted certificates.</summary>
+    public const int MaxTrustedCertificatesLength = 100_000;
+
+    /// <summary>The port a domain controller answers encrypted connections on.</summary>
+    public const int LdapsPort = 636;
+
+    /// <summary>The port a domain controller answers on before a connection is encrypted.</summary>
+    public const int StartTlsPort = 389;
+
+    /// <summary>
+    /// The name or the address of a domain controller, or the name of the domain when that
+    /// leads to its controllers, such as <c>dc1.contoso.local</c> or <c>contoso.local</c>. It
+    /// is the name the controller's certificate is to be good for.
+    /// </summary>
+    public required string Server { get; init; }
+
+    /// <summary>The port the controller is asked on, or null for the one its <see cref="Encryption"/> goes by.</summary>
+    public int? Port { get; init; }
+
+    /// <summary>How the connection is encrypted.</summary>
+    public DirectoryEncryption Encryption { get; init; } = DirectoryEncryption.Ldaps;
+
+    /// <summary>
+    /// The certificates that vouch for the controller, as PEM text, or null when the host's own
+    /// list of authorities does: the certificate of the authority that issued the controller's
+    /// certificate, or the controller's certificate itself, which is then taken whatever name
+    /// it is good for.
+    /// </summary>
+    public string? TrustedCertificates { get; init; }
+
+    /// <summary>The port the controller is asked on.</summary>
+    public int PortToUse => Port ?? (Encryption == DirectoryEncryption.Ldaps ? LdapsPort : StartTlsPort);
+
+    /// <summary>The certificates that vouch for the controller. None when the host's own list of authorities does.</summary>
+    /// <exception cref="ArgumentException">The text holds something that is no certificate.</exception>
+    public X509Certificate2Collection ReadTrustedCertificates()
+    {
+        var certificates = new X509Certificate2Collection();
+        if (!string.IsNullOrWhiteSpace(TrustedCertificates))
+        {
+            try
+            {
+                certificates.ImportFromPem(TrustedCertificates);
+            }
+            catch (CryptographicException unreadable)
+            {
+                throw new ArgumentException($"The certificates to trust cannot be read as PEM text. {unreadable.Message}");
+            }
+        }
+
+        return certificates;
+    }
+
+    /// <summary>The settings as they are kept: without the blanks around the server, and the certificates as PEM text and nothing else.</summary>
+    /// <exception cref="ArgumentException">One of them breaks a rule.</exception>
+    public ActiveDirectorySettings Checked()
+    {
+        var server = (Server ?? "").Trim();
+        if (server.Length is 0 or > MaxServerLength || Uri.CheckHostName(server) == UriHostNameType.Unknown)
+        {
+            throw new ArgumentException(
+                $"The server of the directory is '{Server}'. It is the name or the address of a domain controller, or " +
+                "the name of the domain, such as dc1.contoso.local, with no port and nothing else.");
+        }
+
+        if (!Enum.IsDefined(Encryption))
+        {
+            throw new ArgumentException(
+                $"There is no '{Encryption}' among the ways a connection to a directory is encrypted: " +
+                $"{string.Join(", ", Enum.GetNames<DirectoryEncryption>())}.");
+        }
+
+        if (Port is < 1 or > 65535)
+        {
+            throw new ArgumentException($"The port of the directory is 1 to 65535. {Port} is not a port.");
+        }
+
+        return new ActiveDirectorySettings
+        {
+            Server = server,
+            Port = Port == (Encryption == DirectoryEncryption.Ldaps ? LdapsPort : StartTlsPort) ? null : Port,
+            Encryption = Encryption,
+            TrustedCertificates = CheckedCertificates(),
+        };
+    }
+
+    private string? CheckedCertificates()
+    {
+        var text = (TrustedCertificates ?? "").Trim();
+        if (text.Length == 0)
+        {
+            return null;
+        }
+
+        // A key is what a certificate is the public half of. It is nobody's to paste here, and is not kept.
+        if (text.Length > MaxTrustedCertificatesLength || text.Contains("PRIVATE KEY", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                text.Length > MaxTrustedCertificatesLength
+                    ? $"The certificates to trust are at most {MaxTrustedCertificatesLength} characters of PEM text."
+                    : "The certificates to trust hold a private key. Give the certificates alone: a key is not to leave " +
+                      "where it is kept, and is not kept here.");
+        }
+
+        var read = (this with { TrustedCertificates = text }).ReadTrustedCertificates();
+        try
+        {
+            if (read.Count is 0 or > MaxTrustedCertificates)
+            {
+                throw new ArgumentException(
+                    $"The certificates to trust are 1 to {MaxTrustedCertificates} certificates as PEM text, each between " +
+                    "-----BEGIN CERTIFICATE----- and -----END CERTIFICATE-----.");
+            }
+
+            return string.Join('\n', read.Select(certificate => certificate.ExportCertificatePem()));
+        }
+        finally
+        {
+            foreach (var certificate in read)
+            {
+                certificate.Dispose();
+            }
+        }
+    }
+}
+
+/// <summary>How the connection to a directory is encrypted. It is never left in the clear.</summary>
+public enum DirectoryEncryption
+{
+    /// <summary>Encrypted from the first byte, on the port a directory has for that: LDAPS, port 636.</summary>
+    Ldaps,
+
+    /// <summary>Begun in the clear on the directory's usual port, 389, and encrypted before anything else is said: StartTLS.</summary>
+    StartTls,
 }
