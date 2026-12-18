@@ -9,6 +9,12 @@
 #            eve     eve_dev_only     disabled
 #            finn    finn_dev_only    has to change the password before signing in anywhere
 #   groups   AbcDw Administrators, AbcDw Engineers, AbcDw Consumers, Data Team
+#   services svc-abcdw   svc-abcdw_dev_only   the account that reads the tickets browsers send: registered
+#                                             for HTTP/abcdw.abcdw.test and HTTP/localhost, with tickets in AES
+#            svc-old     svc-old_dev_only     registered for HTTP/old.abcdw.test and left as a domain makes
+#                                             an account, which gets its tickets the older way (RC4)
+#
+# "ticket ana" in the container prints the ticket a browser on a PC of the domain would send for ana.
 #
 # The domain's own administrator is Administrator, password Admin_dev_only1.
 set -e
@@ -58,6 +64,22 @@ if [ ! -f /var/lib/samba/private/sam.ldb ]; then
   samba-tool group addmembers 'AbcDw Engineers' 'Data Team' > /dev/null
   samba-tool user disable eve > /dev/null
   samba-tool user setpassword finn --newpassword=finn_dev_only --must-change-at-next-login > /dev/null
+
+  # The account whose key reads the tickets browsers send. The domain is told which addresses are
+  # a service of the account, and that the account takes tickets encrypted with AES (the two
+  # boxes for AES in Active Directory Users and Computers). The other account is told nothing of
+  # how its tickets are encrypted.
+  samba-tool user create svc-abcdw svc-abcdw_dev_only > /dev/null
+  samba-tool spn add HTTP/abcdw.abcdw.test svc-abcdw > /dev/null
+  samba-tool spn add HTTP/localhost svc-abcdw > /dev/null
+  samba-tool user create svc-old svc-old_dev_only > /dev/null
+  samba-tool spn add HTTP/old.abcdw.test svc-old > /dev/null
+  ldbmodify -H /var/lib/samba/private/sam.ldb > /dev/null <<EOF
+dn: CN=svc-abcdw,CN=Users,DC=abcdw,DC=test
+changetype: modify
+replace: msDS-SupportedEncryptionTypes
+msDS-SupportedEncryptionTypes: 24
+EOF
   echo "The domain abcdw.test is made."
 fi
 

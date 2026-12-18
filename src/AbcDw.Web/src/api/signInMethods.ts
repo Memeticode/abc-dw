@@ -35,7 +35,8 @@ export interface GroupRole {
 
 /**
  * What kind of provider a method asks: one that speaks OpenID Connect, which a browser signs in
- * at, or an Active Directory domain, which checks a name and a password that are typed here.
+ * at, or an Active Directory domain, which checks a name and a password that are typed here, or
+ * reads the ticket a browser has for whoever is signed in to Windows.
  */
 export type SignInMethodKind = 'OpenIdConnect' | 'ActiveDirectory'
 
@@ -63,6 +64,14 @@ export interface ActiveDirectorySettings {
   trustedCertificates: string | null
   /** Whose those certificates are. */
   trusted: TrustedCertificate[]
+  /** Whether the method takes a name and a password that are typed. */
+  takesPassword: boolean
+  /**
+   * The account of the domain that reads the tickets browsers send, for a method that signs in
+   * whoever is signed in to Windows on a PC of the domain. Null for one that does not. Its
+   * password is the secret the method names.
+   */
+  serviceAccount: string | null
 }
 
 /** A way of signing in to the deployment besides the password AbcDw keeps. */
@@ -74,7 +83,10 @@ export interface SignInMethod {
   kind: SignInMethodKind
   /** False for a method that is kept and not offered. */
   isEnabled: boolean
-  /** The name of the secret the method is let into its provider with, or null when it names none. */
+  /**
+   * The name of the secret the method is let into its provider with, or null when it names none.
+   * For an Active Directory that reads tickets, it holds the password of the account that reads them.
+   */
   secret: string | null
   /** What a method of the kind OpenIdConnect says of its provider. Null for one of another kind. */
   openIdConnect: OpenIdConnectSettings | null
@@ -102,6 +114,11 @@ export interface SignInMethod {
 export interface SignInMethods {
   /** The address the provider of a method sends people back to, with `{id}` where the method's ID stands. */
   callbackUrl: string
+  /**
+   * The name an Active Directory domain is to have the deployment registered under, as a service
+   * of the account that reads tickets: `HTTP/` and the name people reach the deployment by.
+   */
+  serviceName: string
   methods: SignInMethod[]
 }
 
@@ -113,7 +130,14 @@ export interface SignInMethodDraft {
   isEnabled: boolean
   secret: string | null
   openIdConnect: OpenIdConnectSettings | null
-  activeDirectory: { server: string; port: number | null; encryption: DirectoryEncryption; trustedCertificates: string | null } | null
+  activeDirectory: {
+    server: string
+    port: number | null
+    encryption: DirectoryEncryption
+    trustedCertificates: string | null
+    takesPassword: boolean
+    serviceAccount: string | null
+  } | null
   whoGetsIn: WhoGetsIn
   groupRoles: GroupRole[]
   sessionHours: number
@@ -148,6 +172,29 @@ export interface DirectoryTrial {
   certificateSha256: string
   /** The certificate as PEM text, which the method can be told to trust. */
   certificatePem: string
+  /**
+   * What the directory has of the account that reads tickets, for a method that has one. Null
+   * when the method has none, when the deployment does not have the secret the method names, or
+   * when nothing vouches for the certificate: a password is shown to no directory that nothing
+   * vouches for.
+   */
+  serviceAccount: ServiceAccountTrial | null
+}
+
+/** What a directory has of the account that reads the tickets browsers send. */
+export interface ServiceAccountTrial {
+  /** The account, as the directory writes its name. */
+  account: string
+  /** Whether the directory takes the account with the password the method's secret holds. */
+  isTaken: boolean
+  /** The services the directory has the account registered for. */
+  services: string[]
+  /** The service a browser asks the domain for a ticket for, at the address this page is at. */
+  serviceName: string
+  /** Whether that service is among those the account is registered for. Until it is, a browser gets no ticket. */
+  isRegistered: boolean
+  /** Whether the account says that it takes tickets encrypted with AES, which are the ones that are read. */
+  takesAes: boolean
 }
 
 /** The ports a directory is asked on unless a method says another: encrypted from the first byte, and encrypted once opened. */

@@ -365,6 +365,56 @@ public sealed class SignInMethodTests
     }
 
     [Fact]
+    public void ADirectoryTakesWhatIsTypedOrTheWindowsSignInOfAPcOrBoth()
+    {
+        static SignInMethod With(bool takesPassword = true, string? serviceAccount = null, string? secret = null) => Directory() with
+        {
+            Secret = secret,
+            ActiveDirectory = new ActiveDirectorySettings { Server = "dc1.contoso.local", TakesPassword = takesPassword, ServiceAccount = serviceAccount },
+        };
+
+        // As a method was before there was another way: it takes what is typed, and says nothing of an account.
+        var typed = Directory().Checked().ActiveDirectory!;
+        Assert.Equal((true, null, false), (typed.TakesPassword, typed.ServiceAccount, typed.TakesWindowsSignIn));
+
+        // The Windows sign-in of a PC takes an account that reads tickets, and the secret that holds its password.
+        var both = With(serviceAccount: " svc-abcdw ", secret: " directory_service ").Checked();
+        Assert.Equal(
+            ("directory_service", "svc-abcdw", true, true),
+            (both.Secret, both.ActiveDirectory!.ServiceAccount, both.ActiveDirectory.TakesWindowsSignIn, both.ActiveDirectory.TakesPassword));
+        foreach (var account in new[] { @"CONTOSO\svc-abcdw", "svc-abcdw@contoso.local", "svc abcdw$" })
+        {
+            Assert.Equal(account, With(serviceAccount: account, secret: "directory_service").Checked().ActiveDirectory!.ServiceAccount);
+        }
+
+        // It alone, with nothing typed.
+        var only = With(takesPassword: false, serviceAccount: "svc-abcdw", secret: "directory_service").Checked().ActiveDirectory!;
+        Assert.Equal((false, true), (only.TakesPassword, only.TakesWindowsSignIn));
+
+        // Without the secret there is no key to read a ticket with, and what is no account name is no account.
+        Assert.Contains(
+            "names the secret that holds the password of that account",
+            Assert.Throws<ArgumentException>(() => With(serviceAccount: "svc-abcdw").Checked()).Message);
+        Assert.Contains(
+            "names the secret that holds the password of that account",
+            Assert.Throws<ArgumentException>(() => With(serviceAccount: "svc-abcdw", secret: "  ").Checked()).Message);
+        foreach (var account in new[] { "CN=svc-abcdw,CN=Users,DC=contoso,DC=local", "HTTP/abcdw.contoso.local", @"a\b\c", new string('s', 257) })
+        {
+            Assert.Contains(
+                "The account that reads tickets is",
+                Assert.Throws<ArgumentException>(() => With(serviceAccount: account, secret: "directory_service").Checked()).Message);
+        }
+
+        // A method that takes neither way is one nobody could sign in with.
+        Assert.Contains("This one takes neither", Assert.Throws<ArgumentException>(() => With(takesPassword: false).Checked()).Message);
+        Assert.Contains("This one takes neither", Assert.Throws<ArgumentException>(() => With(takesPassword: false, serviceAccount: "  ", secret: "directory_service").Checked()).Message);
+
+        // An account of blanks is none, and a method without one names no secret.
+        var none = With(serviceAccount: "   ", secret: "directory_service").Checked();
+        Assert.Equal((null, null), (none.Secret, none.ActiveDirectory!.ServiceAccount));
+    }
+
+    [Fact]
     public void TwoMethodsAreTheSameWhenEachGroupGivesTheSameRole()
     {
         var one = Method() with { WhoGetsIn = WhoGetsIn.ThoseWithARole, GroupRoles = ThreeGroups.ToArray() };

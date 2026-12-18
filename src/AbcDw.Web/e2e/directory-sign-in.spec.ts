@@ -5,7 +5,9 @@ import { containerLabel, docker, repoRoot } from './support/environment.ts'
 
 // Signing in with a sign-in method of the kind Active Directory, against a directory that is
 // one: the domain the development environment has, in a container that lasts as long as these
-// tests. Someone types the name and the password they have there on the page that signs in.
+// tests. Someone types the name and the password they have there on the page that signs in. Or
+// they type nothing, and the ticket their browser has for being signed in to Windows is read:
+// there is no PC of the domain here, so the container makes the ticket a browser on one sends.
 
 // One domain for these tests, so they run one after another in one worker.
 test.describe.configure({ mode: 'serial' })
@@ -19,6 +21,9 @@ const ana = { name: 'ana', password: 'ana_dev_only' }
 const ben = { name: 'ben', password: 'ben_dev_only' }
 const carla = { name: 'carla', password: 'carla_dev_only' }
 const finn = { name: 'finn', password: 'finn_dev_only' }
+
+/** The account of the domain that reads the tickets browsers send, and the secret its password is kept as. */
+const service = { account: 'svc-abcdw', password: 'svc-abcdw_dev_only', secret: 'directory_service' }
 
 /** The port the domain controller answers encrypted connections on, on this machine, and the certificate of its authority. */
 let port = 0
@@ -57,14 +62,28 @@ const methodsCard = (page: Page) =>
   usersSection(page).locator('.connections-part').filter({ has: page.getByRole('heading', { level: 3, name: 'Sign-in methods' }) })
 const userRow = (page: Page, name: string) => usersCard(page).locator('tbody tr').filter({ hasText: name })
 
-/** Adds the method that asks the domain, with the groups that give a role, through the API. */
-async function addMethod(request: APIRequestContext) {
+/**
+ * Adds the method that asks the domain, with the groups that give a role, through the API. With
+ * the Windows sign-in of a PC, it also keeps the secret that holds the password of the account
+ * that reads tickets.
+ */
+async function addMethod(request: APIRequestContext, withWindowsSignIn = false) {
+  if (withWindowsSignIn) {
+    expect((await request.put(`/api/administration/secrets/${service.secret}`, { data: { value: service.password } })).ok()).toBe(true)
+  }
+
   const added = await request.post('/api/administration/sign-in-methods', {
     data: {
       id: 'contoso',
       name: 'Contoso',
       kind: 'ActiveDirectory',
-      activeDirectory: { server: '127.0.0.1', port, trustedCertificates: authority },
+      secret: withWindowsSignIn ? service.secret : null,
+      activeDirectory: {
+        server: '127.0.0.1',
+        port,
+        trustedCertificates: authority,
+        serviceAccount: withWindowsSignIn ? service.account : null,
+      },
       whoGetsIn: 'ThoseWithARole',
       groupRoles: [
         { group: 'AbcDw Administrators', role: 'Administrator' },
@@ -79,6 +98,23 @@ async function addMethod(request: APIRequestContext) {
 async function newVisitor(browser: Browser, baseURL: string) {
   const context = await browser.newContext({ baseURL, storageState: signedOut })
   return { context, page: await context.newPage() }
+}
+
+/**
+ * Answers for whoever sits at a browser that is asked for its Windows ticket and has none. Such a
+ * browser asks for a name and a password in a window of its own, over an empty page, and waits.
+ * Here that window is cancelled, as someone does who has nothing to type into it, which is when
+ * the browser shows what the host answered.
+ */
+async function cancelWhatTheBrowserAsks(page: Page) {
+  const browser = await page.context().newCDPSession(page)
+  browser.on('Fetch.requestPaused', (paused) => void browser.send('Fetch.continueRequest', { requestId: paused.requestId }))
+  browser.on(
+    'Fetch.authRequired',
+    (asked) =>
+      void browser.send('Fetch.continueWithAuth', { requestId: asked.requestId, authChallengeResponse: { response: 'CancelAuth' } }),
+  )
+  await browser.send('Fetch.enable', { handleAuthRequests: true, patterns: [{ urlPattern: '*/windows*' }] })
 }
 
 /** Types a name and a password for the method on the page that signs in. */
@@ -206,4 +242,147 @@ test('someone in none of the groups, a wrong password, and a password that has t
   await expect(features(page).getByText(ana.name, { exact: true })).toBeVisible()
   await expect(features(page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation'])
   await visitor.context.close()
+})
+
+test('an administrator has the method take the Windows sign-in of a PC, and trying it says what the domain has of the account', async ({
+  page,
+  request,
+}) => {
+  await addMethod(request)
+  expect((await request.put(`/api/administration/secrets/${service.secret}`, { data: { value: service.password } })).ok()).toBe(true)
+
+  await page.goto('/administration/users')
+  const method = methodsCard(page).getByRole('row').filter({ hasText: 'contoso' })
+  await expect(method).toContainText('Takes a name and a password that are typed')
+  await method.getByRole('button', { name: 'Change sign-in method Contoso' }).click()
+  const changing = page.getByRole('dialog', { name: 'Change sign-in method Contoso' })
+  const typed = changing.getByRole('checkbox', { name: /With a name and a password they type here/ })
+  const windows = changing.getByRole('checkbox', { name: /With the Windows sign-in of their PC/ })
+  const change = changing.getByRole('button', { name: 'Change method' })
+
+  // The way that takes nothing typed asks for an account of the domain, and for the secret that holds its password.
+  await expect(typed).toBeChecked()
+  await expect(windows).not.toBeChecked()
+  await expect(changing.getByLabel('Account that reads tickets')).toHaveCount(0)
+  await windows.check()
+  await expect(change).toBeDisabled()
+  await changing.getByLabel('Account that reads tickets').fill(service.account)
+  await expect(change).toBeDisabled()
+  await changing.getByLabel('Password of that account').selectOption(service.secret)
+  await expect(change).toBeEnabled()
+
+  // The form says what whoever runs the domain registers for the account: the address people reach this host by.
+  await expect(changing.getByLabel('Service to register for the account')).toHaveValue('HTTP/127.0.0.1')
+  await expect(changing).toContainText(`setspn -S HTTP/127.0.0.1 ${service.account}`)
+
+  // A method takes at least one of the two ways.
+  await typed.uncheck()
+  await windows.uncheck()
+  await expect(changing).toContainText('A method takes at least one of the two.')
+  await expect(change).toBeDisabled()
+  await typed.check()
+  await windows.check()
+  await expect(changing.getByLabel('Account that reads tickets')).toHaveValue(service.account)
+  await change.click()
+  await expect(changing).toBeHidden()
+  await expect(method).toContainText(/Windows sign-in of a PC, read as\s*svc-abcdw\s*with the secret\s*directory_service/)
+
+  // Trying it: the directory takes the account, and does not have this address registered as a service of it yet.
+  await method.getByRole('button', { name: 'Try sign-in method Contoso' }).click()
+  const trying = page.getByRole('dialog', { name: 'Try sign-in method Contoso' })
+  await expect(trying.getByRole('heading', { name: 'The Windows sign-in of a PC' })).toBeVisible()
+  await expect(trying).toContainText('Yes, with the password the secret holds')
+  await expect(trying).toContainText('HTTP/abcdw.abcdw.test, HTTP/localhost')
+  await expect(trying.getByRole('alert')).toContainText('The domain does not have HTTP/127.0.0.1 registered as a service of the account')
+  await expect(trying.getByRole('alert')).toContainText(`setspn -S HTTP/127.0.0.1 ${service.account}`)
+  await trying.locator('footer').getByRole('button', { name: 'Close' }).click()
+
+  // Whoever runs the domain registers it, and trying again says the domain has what it takes.
+  docker('exec', container, 'samba-tool', 'spn', 'add', 'HTTP/127.0.0.1', service.account)
+  await method.getByRole('button', { name: 'Try sign-in method Contoso' }).click()
+  await expect(trying).toContainText('The domain has what it takes')
+  await expect(trying.getByRole('alert')).toHaveCount(0)
+  await trying.locator('footer').getByRole('button', { name: 'Close' }).click()
+
+  // A secret that holds another password than the account has is said for what it is.
+  expect((await request.put(`/api/administration/secrets/${service.secret}`, { data: { value: 'not its password' } })).ok()).toBe(true)
+  await method.getByRole('button', { name: 'Try sign-in method Contoso' }).click()
+  await expect(trying.getByRole('alert')).toContainText('The directory does not take svc-abcdw with the password the secret directory_service holds')
+})
+
+test('someone signed in to Windows comes in with nothing typed, and a browser that has no ticket is told so and can type', async ({
+  browser,
+  request,
+  app,
+}) => {
+  await addMethod(request, true)
+  const visitor = await newVisitor(browser, app.url)
+  const page = visitor.page
+  await page.goto('/reference-data')
+
+  // The method offers the Windows sign-in of the PC first, and the name and the password under it.
+  await page.getByRole('button', { name: 'Sign in with Contoso' }).click()
+  const windows = page.getByRole('link', { name: 'Use the Windows sign-in of this PC' })
+  await expect(windows).toBeVisible()
+  await expect(page.getByText('or type your name and your password')).toBeVisible()
+
+  // This browser is on no PC of the domain and has no ticket to show. It asks for a name and a password in a
+  // window of its own, which is cancelled. Then it is sent back to where it was going, is told why, and is
+  // shown the method again, where a name and a password can be typed.
+  await cancelWhatTheBrowserAsks(page)
+  await windows.click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in with Contoso' })).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('Your browser did not sign you in with Windows.')
+  await expect(page.getByRole('alert')).toContainText('You can type your name and your password below.')
+  await expect(page).toHaveURL(/\/reference-data$/)
+  await page.getByLabel('Name').fill(ana.name)
+  await page.getByLabel('Password').fill(ana.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Reference Data' })).toBeVisible()
+  await expect(features(page).getByText(ana.name, { exact: true })).toBeVisible()
+  await visitor.context.close()
+
+  // Someone who types a name and a password into the browser's own window has the browser answer the older way
+  // Windows has of saying who someone is, since it can get no ticket here. That is not taken, and is said as
+  // having no ticket.
+  const typing = await browser.newContext({
+    baseURL: app.url,
+    storageState: signedOut,
+    httpCredentials: { username: 'someone', password: 'typed into the window of the browser' },
+  })
+  const typed = await typing.newPage()
+  await typed.goto('/api/session/methods/contoso/windows?returnTo=/reference-data')
+  await expect(typed.getByRole('heading', { level: 1, name: 'Sign in with Contoso' })).toBeVisible()
+  await expect(typed.getByRole('alert')).toContainText('Your browser did not sign you in with Windows.')
+  await typing.close()
+
+  // A browser on a PC of the domain answers the host with the ticket the domain gave it. The container stands
+  // in for that PC: it makes the ticket such a browser sends for Dee, who is in a group that is in the engineers'.
+  const pc = await newVisitor(browser, app.url)
+  const ticket = docker('exec', container, 'ticket', 'dee')
+  const answer = await pc.context.request.get('/api/session/methods/contoso/windows?returnTo=/reference-data', {
+    headers: { Authorization: `Negotiate ${ticket}` },
+    maxRedirects: 0,
+  })
+  expect(answer.status(), await answer.text()).toBe(302)
+  expect(answer.headers().location).toBe('/reference-data')
+  expect(answer.headers()['www-authenticate']).toMatch(/^Negotiate \S+/)
+
+  // The session that came of it is hers in the browser: the application opens as Dee, an engineer, with nothing typed.
+  await pc.page.goto('/reference-data')
+  await expect(pc.page.getByRole('heading', { level: 1, name: 'Reference Data' })).toBeVisible()
+  await expect(features(pc.page).getByText('dee', { exact: true })).toBeVisible()
+  await expect(features(pc.page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation'])
+
+  // The same ticket shown again lets nobody in: a ticket is taken once.
+  const again = await newVisitor(browser, app.url)
+  const refused = await again.context.request.get('/api/session/methods/contoso/windows', {
+    headers: { Authorization: `Negotiate ${ticket}` },
+    maxRedirects: 0,
+  })
+  expect(refused.status()).toBe(302)
+  await again.page.goto('/')
+  await expect(again.page.getByRole('alert')).toContainText('Contoso did not confirm who you are')
+  await again.context.close()
+  await pc.context.close()
 })

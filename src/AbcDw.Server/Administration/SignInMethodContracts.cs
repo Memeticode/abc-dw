@@ -8,18 +8,28 @@ namespace AbcDw.Server;
 /// The address the provider of a method sends people back to, with <c>{id}</c> where the ID of
 /// the method stands: so that a provider can be given it before the method is added here.
 /// </param>
+/// <param name="ServiceName">
+/// The name an Active Directory domain is to have the deployment registered under, as a
+/// service of the account that reads tickets: <c>HTTP/</c> and the name people reach the
+/// deployment by. It is what a browser asks the domain for a ticket for.
+/// </param>
 /// <param name="Methods">The methods, by ID.</param>
-public sealed record SignInMethodsDto(string CallbackUrl, IReadOnlyList<SignInMethodDto> Methods);
+public sealed record SignInMethodsDto(string CallbackUrl, string ServiceName, IReadOnlyList<SignInMethodDto> Methods);
 
 /// <summary>A way of signing in to the deployment besides the password AbcDw keeps.</summary>
 /// <param name="Id">The method's ID, which is part of <paramref name="CallbackUrl"/> and cannot be changed.</param>
 /// <param name="Name">What the method is called where people pick it, as in "Sign in with Contoso".</param>
 /// <param name="Kind">
 /// What kind of provider it asks: <c>OpenIdConnect</c>, which a browser signs in at, or
-/// <c>ActiveDirectory</c>, which checks a name and a password that are typed here.
+/// <c>ActiveDirectory</c>, which checks a name and a password that are typed here, or reads
+/// the ticket a browser has for whoever is signed in to Windows.
 /// </param>
 /// <param name="IsEnabled">False for a method that is kept and not offered.</param>
-/// <param name="Secret">The name of the secret the method is let into its provider with, or null when it names none.</param>
+/// <param name="Secret">
+/// The name of the secret the method is let into its provider with, or null when it names
+/// none. For an Active Directory that reads tickets, it holds the password of the account that
+/// reads them.
+/// </param>
 /// <param name="OpenIdConnect">What a method of the kind <c>OpenIdConnect</c> says of its provider. Null for one of another kind.</param>
 /// <param name="ActiveDirectory">What a method of the kind <c>ActiveDirectory</c> says of its directory. Null for one of another kind.</param>
 /// <param name="WhoGetsIn">
@@ -113,12 +123,22 @@ public sealed record OpenIdConnectDto(
 /// list of authorities does. Never a private key.
 /// </param>
 /// <param name="Trusted">Whose those certificates are, for an answer to show. A request says nothing here.</param>
+/// <param name="TakesPassword">
+/// Whether the method takes a name and a password that are typed. Left out, it does.
+/// </param>
+/// <param name="ServiceAccount">
+/// The account of the domain that reads the tickets browsers send, such as <c>svc-abcdw</c>,
+/// for a method that signs in whoever is signed in to Windows on a PC of the domain. Null for
+/// one that does not. Its password is the secret the method names.
+/// </param>
 public sealed record ActiveDirectoryDto(
     string? Server,
     int? Port = null,
     DirectoryEncryption? Encryption = null,
     string? TrustedCertificates = null,
-    IReadOnlyList<TrustedCertificateDto>? Trusted = null)
+    IReadOnlyList<TrustedCertificateDto>? Trusted = null,
+    bool? TakesPassword = null,
+    string? ServiceAccount = null)
 {
     public static ActiveDirectoryDto From(ActiveDirectorySettings settings)
     {
@@ -135,7 +155,9 @@ public sealed record ActiveDirectoryDto(
                         certificate.Subject,
                         new DateTimeOffset(certificate.NotAfter.ToUniversalTime(), TimeSpan.Zero),
                         certificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256)))
-                    .ToArray());
+                    .ToArray(),
+                settings.TakesPassword,
+                settings.ServiceAccount);
         }
         finally
         {
@@ -162,7 +184,11 @@ public sealed record GroupRoleDto(string? Group, UserRole? Role);
 /// <param name="Id">The ID the method is to have, when it is added. A change takes the ID from its address.</param>
 /// <param name="Name">What the method is to be called.</param>
 /// <param name="IsEnabled">Whether the method is offered. Left out, it is.</param>
-/// <param name="Secret">The name of the secret the method is let into its provider with, or null when the provider gave none.</param>
+/// <param name="Secret">
+/// The name of the secret the method is let into its provider with, or null when the provider
+/// gave none. For an Active Directory that reads tickets, the secret that holds the password
+/// of the account that reads them.
+/// </param>
 /// <param name="OpenIdConnect">What a method of the kind <c>OpenIdConnect</c> says of its provider.</param>
 /// <param name="WhoGetsIn">Who the method lets in. Left out, only users an administrator added.</param>
 /// <param name="GroupRoles">Which role each of the provider's groups gives, for a method that lets in <c>ThoseWithARole</c>.</param>
@@ -198,6 +224,8 @@ public sealed record SignInMethodRequest(
                 Port = ActiveDirectory.Port,
                 Encryption = ActiveDirectory.Encryption ?? DirectoryEncryption.Ldaps,
                 TrustedCertificates = ActiveDirectory.TrustedCertificates,
+                TakesPassword = ActiveDirectory.TakesPassword ?? true,
+                ServiceAccount = ActiveDirectory.ServiceAccount,
             },
         OpenIdConnect = OpenIdConnect is null
             ? null
@@ -244,6 +272,12 @@ public sealed record SignInMethodTrialDto(
 /// <param name="CertificateExpiresAt">Until when it is good.</param>
 /// <param name="CertificateSha256">Its SHA-256 fingerprint, to compare with what whoever runs the directory says it is.</param>
 /// <param name="CertificatePem">The certificate as PEM text, which the method can be told to trust.</param>
+/// <param name="ServiceAccount">
+/// What the directory has of the account that reads tickets, for a method that has one. Null
+/// when the method has none, when the deployment does not have the secret the method names, or
+/// when nothing vouches for the certificate: a password is shown to no directory that nothing
+/// vouches for.
+/// </param>
 public sealed record DirectoryTrialDto(
     string Domain,
     string? DomainController,
@@ -253,7 +287,31 @@ public sealed record DirectoryTrialDto(
     string CertificateIssuer,
     DateTimeOffset CertificateExpiresAt,
     string CertificateSha256,
-    string CertificatePem);
+    string CertificatePem,
+    ServiceAccountTrialDto? ServiceAccount = null);
+
+/// <summary>What a directory has of the account that reads the tickets browsers send.</summary>
+/// <param name="Account">The account, as the directory writes its name.</param>
+/// <param name="IsTaken">
+/// Whether the directory takes the account with the password the method's secret holds. When
+/// it does not, the secret holds another password than the account has, or the account is
+/// disabled or held back.
+/// </param>
+/// <param name="Services">The services the directory has the account registered for.</param>
+/// <param name="ServiceName">
+/// The service a browser asks the domain for a ticket for when it is at the address this
+/// request was sent to: <c>HTTP/</c> and the name of the address.
+/// </param>
+/// <param name="IsRegistered">
+/// Whether that service is among those the account is registered for. Until it is, a browser
+/// gets no ticket for the address.
+/// </param>
+/// <param name="TakesAes">
+/// Whether the account says that it takes tickets encrypted with AES, which are the ones that
+/// are read. An account that does not say so gets them as the domain is set to give them.
+/// </param>
+public sealed record ServiceAccountTrialDto(
+    string Account, bool IsTaken, IReadOnlyList<string> Services, string ServiceName, bool IsRegistered, bool TakesAes);
 
 /// <summary>Whom the password AbcDw keeps is taken from.</summary>
 /// <param name="AdministratorsOnly">

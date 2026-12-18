@@ -618,6 +618,9 @@ internal abstract record LdapFilter
     /// <summary>An entry that has an attribute with a value.</summary>
     public static LdapFilter Equal(string attribute, string value) => new EqualTo(attribute, Encoding.UTF8.GetBytes(value));
 
+    /// <summary>An entry that has an attribute with a value that is no text, as the ID of an account is.</summary>
+    public static LdapFilter Equal(string attribute, byte[] value) => new EqualTo(attribute, value);
+
     /// <summary>An entry that has an attribute at all.</summary>
     public static LdapFilter Present(string attribute) => new Has(attribute);
 

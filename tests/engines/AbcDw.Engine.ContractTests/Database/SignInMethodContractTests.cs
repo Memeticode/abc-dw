@@ -170,6 +170,37 @@ public abstract class SignInMethodContractTests(SqlEngineFixture engine)
     });
 
     [Fact]
+    public Task AMethodForADirectoryIsKeptWithTheWaysItTakesAndTheAccountThatReadsTickets() => WithDatabaseAsync(async database =>
+    {
+        var methods = new SignInMethodController(database);
+        var both = new ActiveDirectorySettings { Server = "dc1.contoso.local", ServiceAccount = "svc-abcdw" };
+        await methods.AddAsync(
+            new SignInMethod { Id = "contoso", Name = "Contoso", Kind = SignInMethodKind.ActiveDirectory, Secret = "directory_service", ActiveDirectory = both },
+            Ada);
+
+        // Kept with both ways, the account, and the name of the secret that holds the account's password.
+        var kept = await methods.GetAsync("contoso");
+        Assert.Equal((both, "directory_service"), (kept.ActiveDirectory, kept.Secret));
+        Assert.True(kept.ActiveDirectory!.TakesPassword && kept.ActiveDirectory.TakesWindowsSignIn);
+        Assert.Empty((await methods.PlanChangeAsync(kept)).Commands);
+
+        // The Windows sign-in alone, and then what is typed alone, which forgets the account and the secret.
+        await methods.ChangeAsync(kept with { ActiveDirectory = both with { TakesPassword = false } });
+        var only = await methods.GetAsync("contoso");
+        Assert.Equal((false, true, "directory_service"), (only.ActiveDirectory!.TakesPassword, only.ActiveDirectory.TakesWindowsSignIn, only.Secret));
+        await methods.ChangeAsync(only with { ActiveDirectory = new ActiveDirectorySettings { Server = "dc1.contoso.local" } });
+        var typed = await methods.GetAsync("contoso");
+        Assert.Equal((true, null, null), (typed.ActiveDirectory!.TakesPassword, typed.ActiveDirectory.ServiceAccount, typed.Secret));
+
+        // Neither way, and an account with no secret, are refused, and nothing changes.
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => methods.ChangeAsync(typed with { ActiveDirectory = typed.ActiveDirectory with { TakesPassword = false } }));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => methods.ChangeAsync(typed with { ActiveDirectory = typed.ActiveDirectory with { ServiceAccount = "svc-abcdw" } }));
+        Assert.Equal(typed, await methods.GetAsync("contoso"));
+    });
+
+    [Fact]
     public Task AMethodForADirectoryIsKeptWithWhereItsDirectoryIsAndWhatVouchesForIt() => WithDatabaseAsync(async database =>
     {
         var methods = new SignInMethodController(database);

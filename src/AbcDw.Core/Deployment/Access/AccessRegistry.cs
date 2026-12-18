@@ -467,6 +467,10 @@ internal static class AccessRegistry
                     Port = document.Port,
                     Encryption = document.Encryption ?? DirectoryEncryption.Ldaps,
                     TrustedCertificates = document.TrustedCertificates,
+
+                    // A method that was kept before there was another way takes what is typed.
+                    TakesPassword = document.TakesPassword ?? true,
+                    ServiceAccount = document.ServiceAccount,
                 }
                 : null,
             WhoGetsIn = document.WhoGetsIn,
@@ -500,6 +504,8 @@ internal static class AccessRegistry
             Port = method.ActiveDirectory?.Port,
             Encryption = method.ActiveDirectory?.Encryption,
             TrustedCertificates = method.ActiveDirectory?.TrustedCertificates,
+            TakesPassword = method.ActiveDirectory?.TakesPassword,
+            ServiceAccount = method.ActiveDirectory?.ServiceAccount,
             WhoGetsIn = method.WhoGetsIn,
             GroupRoles = method.GroupRoles.Count == 0 ? null : method.GroupRoles,
             SessionHours = method.SessionHours,
@@ -531,6 +537,10 @@ internal static class AccessRegistry
         public DirectoryEncryption? Encryption { get; init; }
 
         public string? TrustedCertificates { get; init; }
+
+        public bool? TakesPassword { get; init; }
+
+        public string? ServiceAccount { get; init; }
 
         public WhoGetsIn WhoGetsIn { get; init; }
 

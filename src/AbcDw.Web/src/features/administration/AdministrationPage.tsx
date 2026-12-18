@@ -5,7 +5,6 @@ import { administrationKeys, getDatabase } from '../../api/administration'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { Split } from '../../components/Split'
 import { FeatureHeader } from '../../shell/FeatureHeader'
-import { PlannedParts } from '../../shell/PlannedFeature'
 import { useAllowed } from '../../shell/session'
 import { AdministrationList } from './AdministrationList'
 import { ConnectionKindsCard } from './ConnectionKindsCard'
@@ -99,18 +98,6 @@ export function UsersSection() {
     >
       <UsersCard />
       <SignInMethodsCard />
-      <section className="admin-planned" aria-labelledby="planned">
-        <h3 id="planned">Not built yet</h3>
-        <PlannedParts
-          parts={[
-            {
-              title: 'Windows sign-in',
-              description:
-                'Signing in to an Active Directory domain without typing anything, from a work PC that is signed in to the domain. Until then people type the name and the password they have there.',
-            },
-          ]}
-        />
-      </section>
     </Section>
   )
 }

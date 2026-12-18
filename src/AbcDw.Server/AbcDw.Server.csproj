@@ -19,6 +19,12 @@
     <!-- Reads what an OpenID Connect provider says of itself, and checks the tokens it signs. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.0-rc.3.26522.148" />
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.19.2" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0-rc.3.26522.148" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Reads the tickets a browser sends for someone who is signed in to Windows at an Active Directory domain. -->
+    <PackageReference Include="Kerberos.NET" Version="4.6.168" />
   </ItemGroup>
 
 </Project>

@@ -35,11 +35,13 @@ export interface OfferedSignInMethod {
   id: string
   /** What it is called, as in "Sign in with Contoso". */
   name: string
-  /**
-   * True for a method whose directory checks a name and a password that are typed here. False
-   * for one a browser signs in with at its provider.
-   */
+  /** True for a method whose directory checks a name and a password that are typed here. */
   takesPassword: boolean
+  /**
+   * True for a method that signs in whoever is signed in to Windows on the PC, with nothing typed.
+   * A method that takes neither this nor a password is one a browser signs in with at its provider.
+   */
+  takesWindowsSignIn: boolean
 }
 
 /** Who is signed in, and for someone who is not, whether there is anyone to sign in as and how one signs in. */
@@ -91,6 +93,14 @@ export const signInWithMethod = (id: string, name: string, password: string) =>
  */
 export const signInMethodAddress = (id: string, returnTo: string) =>
   `/api/session/methods/${encodeURIComponent(id)}/start?returnTo=${encodeURIComponent(returnTo)}`
+
+/**
+ * The address a browser goes to, to sign in as whoever is signed in to Windows on the PC: the
+ * host asks the browser for the ticket it has from the domain, and the browser ends up on a
+ * page of the application, or back where people sign in when it had no ticket to show.
+ */
+export const windowsSignInAddress = (id: string, returnTo: string) =>
+  `/api/session/methods/${encodeURIComponent(id)}/windows?returnTo=${encodeURIComponent(returnTo)}`
 
 /** Why signing in with a sign-in method did not work, as the host left it for the page that signs in. */
 export interface SignInProblem {

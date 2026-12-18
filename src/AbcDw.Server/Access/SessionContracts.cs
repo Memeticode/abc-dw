@@ -28,10 +28,15 @@ public sealed record SessionDto(
 /// <param name="Name">What it is called, as in "Sign in with Contoso".</param>
 /// <param name="TakesPassword">
 /// True for a method whose directory checks a name and a password that are typed here, which
-/// are sent to <c>/api/session/methods/{id}</c>. False for one that a browser signs in with at
-/// its provider, by going to <c>/api/session/methods/{id}/start</c>.
+/// are sent to <c>/api/session/methods/{id}</c>.
 /// </param>
-public sealed record OfferedSignInMethodDto(string Id, string Name, bool TakesPassword = false);
+/// <param name="TakesWindowsSignIn">
+/// True for a method that signs in whoever is signed in to Windows on the PC, when the browser
+/// goes to <c>/api/session/methods/{id}/windows</c>. A method that takes neither this nor a
+/// password is one a browser signs in with at its provider, by going to
+/// <c>/api/session/methods/{id}/start</c>.
+/// </param>
+public sealed record OfferedSignInMethodDto(string Id, string Name, bool TakesPassword = false, bool TakesWindowsSignIn = false);
 
 /// <summary>The user who is signed in.</summary>
 /// <param name="Name">The name that changes made by this user are recorded under.</param>

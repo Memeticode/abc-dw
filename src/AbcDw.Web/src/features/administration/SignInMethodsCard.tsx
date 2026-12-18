@@ -24,6 +24,7 @@ import {
   trySignInMethod,
   type DirectoryEncryption,
   type DirectoryTrial,
+  type ServiceAccountTrial,
   type GroupRole,
   type PasswordSignIn,
   type SignInMethod,
@@ -129,7 +130,7 @@ export function SignInMethodsCard() {
     )
   }
 
-  const { callbackUrl, methods: all } = methods.data
+  const { callbackUrl, serviceName, methods: all } = methods.data
   const forAdministrators = passwords.data?.administratorsOnly ?? false
   const keptOut = passwords.data?.usersKeptOut ?? []
 
@@ -221,6 +222,16 @@ export function SignInMethodsCard() {
                           ? 'Its certificate is to be one the host trusts'
                           : `Trusts ${method.activeDirectory.trusted.map((each) => each.subject).join(' and ')}`}
                       </div>
+                      <div className="muted">
+                        {method.activeDirectory.takesPassword && 'Takes a name and a password that are typed'}
+                        {method.activeDirectory.serviceAccount !== null && (
+                          <>
+                            {method.activeDirectory.takesPassword ? ', and the' : 'Takes the'} Windows sign-in of a PC, read as{' '}
+                            <span className="mono">{method.activeDirectory.serviceAccount}</span> with the secret{' '}
+                            <span className="mono">{method.secret}</span>
+                          </>
+                        )}
+                      </div>
                     </>
                   ) : (
                     <>
@@ -307,6 +318,7 @@ export function SignInMethodsCard() {
       {creating && (
         <MethodDialog
           callbackUrl={callbackUrl}
+          serviceName={serviceName}
           taken={all.map((method) => method.id)}
           onClose={() => setCreating(false)}
           onDone={() => {
@@ -320,6 +332,7 @@ export function SignInMethodsCard() {
         <MethodDialog
           method={changing}
           callbackUrl={callbackUrl}
+          serviceName={serviceName}
           taken={[]}
           onClose={() => setChanging(null)}
           onDone={() => {
@@ -365,6 +378,8 @@ interface MethodDialogProps {
   method?: SignInMethod
   /** The address a provider sends people back to, with `{id}` where the method's ID stands. */
   callbackUrl: string
+  /** The service a domain is to have the deployment registered as, for an account that reads tickets. */
+  serviceName: string
   /** The IDs that are taken, which a new method cannot have. */
   taken: string[]
   onClose: () => void
@@ -376,10 +391,12 @@ interface MethodDialogProps {
  * directory is, who it lets in, and for how long. For a provider, the secret it gave is kept
  * under Secrets and named here, so no secret is typed into this form, and the address to give
  * the provider follows the ID as it is typed, since a provider asks for it before it gives the
- * client ID. A directory is asked with what someone types where they sign in, so its form
- * holds no secret at all: only where it is, and which certificates vouch for it.
+ * client ID. A directory is asked with what someone types where they sign in, which takes no
+ * secret: only where it is, and which certificates vouch for it. One that also signs in whoever
+ * is signed in to Windows reads their ticket with the password of an account of the domain,
+ * which is kept under Secrets and named here like a provider's secret.
  */
-function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDialogProps) {
+function MethodDialog({ method, callbackUrl, serviceName, taken, onClose, onDone }: MethodDialogProps) {
   const formId = useId()
   const [id, setId] = useState(method?.id ?? '')
   const [name, setName] = useState(method?.name ?? '')
@@ -393,6 +410,9 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
       : '',
   )
   const [trusted, setTrusted] = useState(method?.activeDirectory?.trustedCertificates ?? '')
+  const [takesPassword, setTakesPassword] = useState(method?.activeDirectory?.takesPassword ?? true)
+  const [takesWindows, setTakesWindows] = useState((method?.activeDirectory?.serviceAccount ?? null) !== null)
+  const [serviceAccount, setServiceAccount] = useState(method?.activeDirectory?.serviceAccount ?? '')
   const [authority, setAuthority] = useState(method?.openIdConnect?.authority ?? '')
   const [clientId, setClientId] = useState(method?.openIdConnect?.clientId ?? '')
   const [secret, setSecret] = useState(method?.secret ?? '')
@@ -434,7 +454,8 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
     name: name.trim(),
     kind,
     isEnabled,
-    secret: isDirectory || secret === '' ? null : secret,
+    // A directory names a secret only for the account that reads tickets.
+    secret: secret === '' || (isDirectory && !takesWindows) ? null : secret,
     openIdConnect: isDirectory ? null : openIdConnect,
     activeDirectory: isDirectory
       ? {
@@ -442,6 +463,8 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
           port: port.trim() === '' || !portIsRight ? null : Number(port),
           encryption,
           trustedCertificates: trusted.trim() === '' ? null : trusted.trim(),
+          takesPassword,
+          serviceAccount: takesWindows ? serviceAccount.trim() : null,
         }
       : null,
     whoGetsIn,
@@ -459,7 +482,13 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
     idIsOne &&
     !isTaken &&
     draft.name !== '' &&
-    (isDirectory ? server.trim() !== '' && portIsRight && !holdsAKey : openIdConnect.authority !== '' && openIdConnect.clientId !== '') &&
+    (isDirectory
+      ? server.trim() !== '' &&
+        portIsRight &&
+        !holdsAKey &&
+        (takesPassword || takesWindows) &&
+        (!takesWindows || (serviceAccount.trim() !== '' && secret !== ''))
+      : openIdConnect.authority !== '' && openIdConnect.clientId !== '') &&
     hoursAreRight &&
     (!goesByRoles || (given.length > 0 && !givenTwice))
 
@@ -503,8 +532,8 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
                   <strong>An Active Directory domain</strong>
                   <span className="field-hint">
                     A Windows domain on your own network. People type the name and the password they sign in to Windows
-                    with here, and AbcDw asks a domain controller whether they are right. The password passes through
-                    AbcDw, and is never kept.
+                    with here, and AbcDw asks a domain controller whether they are right: the password passes through
+                    AbcDw, and is never kept. Or they type nothing, on a PC that is signed in to the domain.
                   </span>
                 </span>
               </label>
@@ -728,6 +757,95 @@ function MethodDialog({ method, callbackUrl, taken, onClose, onDone }: MethodDia
                 </p>
                 {holdsAKey && <p className="field-error">That holds a private key. Give the certificates alone.</p>}
               </div>
+
+              <fieldset className="import-modes">
+                <legend>How people sign in</legend>
+                <label className="import-mode">
+                  <input type="checkbox" checked={takesPassword} onChange={(event) => setTakesPassword(event.target.checked)} />
+                  <span>
+                    <strong>With a name and a password they type here</strong>
+                    <span className="field-hint">
+                      The ones they sign in to Windows with. It works from any device. The password is shown to the domain
+                      controller, and is never kept.
+                    </span>
+                  </span>
+                </label>
+                <label className="import-mode">
+                  <input type="checkbox" checked={takesWindows} onChange={(event) => setTakesWindows(event.target.checked)} />
+                  <span>
+                    <strong>With the Windows sign-in of their PC</strong>
+                    <span className="field-hint">
+                      Nothing is typed: on a PC that is signed in to the domain, the browser shows the domain's word for
+                      who is signed in. No password of theirs comes near AbcDw. It takes an account of the domain, and
+                      browsers that are set to trust this address with their sign-in.
+                    </span>
+                  </span>
+                </label>
+                {!takesPassword && !takesWindows && <p className="field-error">A method takes at least one of the two.</p>}
+              </fieldset>
+
+              {takesWindows && (
+                <>
+                  <div className="field">
+                    <label htmlFor={`${formId}-service-account`}>Account that reads tickets</label>
+                    <input
+                      id={`${formId}-service-account`}
+                      type="text"
+                      className="mono"
+                      value={serviceAccount}
+                      placeholder="svc-abcdw"
+                      maxLength={256}
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      aria-describedby={`${formId}-service-account-hint`}
+                      onChange={(event) => setServiceAccount(event.target.value)}
+                    />
+                    <p className="field-hint" id={`${formId}-service-account-hint`}>
+                      An account of the domain that is for this alone, and needs no rights of its own. The domain gives a
+                      browser a ticket that only this account's password opens, and AbcDw asks the directory as this
+                      account about whoever the ticket is for.
+                    </p>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor={`${formId}-service-secret`}>Password of that account</label>
+                    <select
+                      id={`${formId}-service-secret`}
+                      value={secret}
+                      aria-describedby={`${formId}-service-secret-hint`}
+                      onChange={(event) => setSecret(event.target.value)}
+                    >
+                      <option value="">Choose a secret</option>
+                      {namesAMissingSecret && <option value={secret}>{secret} (not there)</option>}
+                      {secretNames.map((each) => (
+                        <option key={each} value={each}>
+                          {each}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="field-hint" id={`${formId}-service-secret-hint`}>
+                      The account's password is kept under <Link to="/administration/secrets">Secrets</Link> and named
+                      here, so it is never typed into this form. It is to be long and random: whoever knows it could come
+                      in here as anyone. When the account is given another password, the secret is given it too.
+                    </p>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor={`${formId}-service-name`}>Service to register for the account</label>
+                    <CopyableValue id={`${formId}-service-name`} value={serviceName} />
+                    <p className="field-hint">
+                      What a browser asks the domain for a ticket for: <span className="mono">HTTP/</span> and the name
+                      people reach this deployment by. Whoever runs the domain registers it for the account once, with{' '}
+                      <span className="mono">
+                        setspn -S {serviceName} {serviceAccount.trim() === '' ? 'svc-abcdw' : serviceAccount.trim()}
+                      </span>
+                      , sets the account to take tickets encrypted with AES, and then sets its password again. Try says
+                      whether the domain has all of that.
+                    </p>
+                  </div>
+                </>
+              )}
             </>
           )}
 
@@ -979,7 +1097,9 @@ function TryDialog({ method, onClose }: { method: SignInMethod; onClose: () => v
           <Loading label={`Asking ${method.openIdConnect?.authority ?? method.activeDirectory?.server ?? 'the provider'}…`} />
         )}
         {trial.isError && <ErrorNote error={trial.error} onRetry={() => trial.refetch()} />}
-        {trial.data?.directory && <DirectoryAnswer directory={trial.data.directory} />}
+        {trial.data?.directory && (
+          <DirectoryAnswer directory={trial.data.directory} method={method} secretIsMissing={trial.data.secretIsMissing} />
+        )}
         {trial.data && !trial.data.directory && (
           <>
             <div className="note ok" role="status">
@@ -1024,7 +1144,15 @@ function TryDialog({ method, onClose }: { method: SignInMethod; onClose: () => v
  * for it, and when nothing does, the certificate itself, for whoever sets the method up to
  * compare and to give the method.
  */
-function DirectoryAnswer({ directory }: { directory: DirectoryTrial }) {
+function DirectoryAnswer({
+  directory,
+  method,
+  secretIsMissing,
+}: {
+  directory: DirectoryTrial
+  method: SignInMethod
+  secretIsMissing: boolean
+}) {
   const id = useId()
   const [copied, setCopied] = useState(false)
 
@@ -1086,6 +1214,120 @@ function DirectoryAnswer({ directory }: { directory: DirectoryTrial }) {
             </button>
           </div>
         </>
+      )}
+      {method.activeDirectory?.serviceAccount != null && (
+        <ServiceAccountAnswer
+          account={directory.serviceAccount}
+          named={method.activeDirectory.serviceAccount}
+          secret={method.secret}
+          secretIsMissing={secretIsMissing}
+          isTrusted={directory.isTrusted}
+        />
+      )}
+    </>
+  )
+}
+
+interface ServiceAccountAnswerProps {
+  /** What the directory has of the account, or null when it was not asked. */
+  account: ServiceAccountTrial | null
+  /** The account as the method names it. */
+  named: string
+  /** The secret the method names for the account's password. */
+  secret: string | null
+  /** Whether the deployment lacks that secret. */
+  secretIsMissing: boolean
+  /** Whether something vouches for the directory's certificate, without which no password is shown to it. */
+  isTrusted: boolean
+}
+
+/**
+ * What the directory has of the account that reads tickets, for a method that takes the Windows
+ * sign-in of a PC: whether it takes the account with its password, whether it has this address
+ * registered as a service of it, and whether the account takes tickets in AES. Each is something
+ * whoever runs the domain puts right, so each is said with what to do.
+ */
+function ServiceAccountAnswer({ account, named, secret, secretIsMissing, isTrusted }: ServiceAccountAnswerProps) {
+  if (account === null) {
+    return (
+      <div className="note warning" role="alert">
+        <p>
+          The Windows sign-in of a PC was not tried.{' '}
+          {secretIsMissing ? (
+            <>
+              The method names the secret <span className="mono">{secret}</span> for the password of{' '}
+              <span className="mono">{named}</span>, which this deployment does not have. Keep it under{' '}
+              <Link to="/administration/secrets">Secrets</Link>.
+            </>
+          ) : isTrusted ? (
+            <>The directory was not asked about the account that reads tickets.</>
+          ) : (
+            <>
+              The password of <span className="mono">{named}</span> is shown to no directory whose certificate nothing
+              vouches for.
+            </>
+          )}
+        </p>
+      </div>
+    )
+  }
+
+  const allIsThere = account.isTaken && account.isRegistered && account.takesAes
+  return (
+    <>
+      <h3>The Windows sign-in of a PC</h3>
+      <dl className="values">
+        <dt>Account that reads tickets</dt>
+        <dd className="mono">{account.account}</dd>
+        <dt>The directory takes it</dt>
+        <dd>{account.isTaken ? 'Yes, with the password the secret holds' : 'No'}</dd>
+        {account.isTaken && (
+          <>
+            <dt>Registered for the services</dt>
+            <dd className="mono">{account.services.length === 0 ? 'none' : account.services.join(', ')}</dd>
+            <dt>Takes tickets in AES</dt>
+            <dd>{account.takesAes ? 'Yes' : 'Not said on the account'}</dd>
+          </>
+        )}
+      </dl>
+      {!account.isTaken && (
+        <div className="note warning" role="alert">
+          <p>
+            Nobody can come in with the Windows sign-in of a PC yet. The directory does not take{' '}
+            <span className="mono">{named}</span> with the password the secret <span className="mono">{secret}</span>{' '}
+            holds: the secret holds another password than the account has now, or the account is disabled or held
+            back there.
+          </p>
+        </div>
+      )}
+      {account.isTaken && !account.isRegistered && (
+        <div className="note warning" role="alert">
+          <p>
+            Nobody can come in with the Windows sign-in of a PC from this address yet. The domain does not have{' '}
+            <span className="mono">{account.serviceName}</span> registered as a service of the account, so a browser gets
+            no ticket for it. Whoever runs the domain registers it with{' '}
+            <span className="mono">
+              setspn -S {account.serviceName} {account.account}
+            </span>
+            .
+          </p>
+        </div>
+      )}
+      {account.isTaken && !account.takesAes && (
+        <div className="note warning" role="alert">
+          <p>
+            The account does not say that it takes tickets encrypted with AES, which are the ones AbcDw reads. Unless
+            the domain gives every account those, whoever runs it ticks “This account supports Kerberos AES 256 bit
+            encryption” on the account, and then sets its password again.
+          </p>
+        </div>
+      )}
+      {allIsThere && (
+        <p className="muted">
+          The domain has what it takes: a browser on a PC of the domain gets a ticket for this address, encrypted for
+          the account. Whether a browser sends it shows when someone signs in, since a browser sends its ticket only
+          to an address it is set to trust with that. The host's log says why when a ticket is not taken.
+        </p>
       )}
     </>
   )

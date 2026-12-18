@@ -7,8 +7,9 @@ namespace AbcDw.Server;
 
 /// <summary>
 /// Asks an Active Directory domain who someone is: whether a name and a password that were
-/// typed are theirs, which ID the directory knows them by for good, what it calls them, and,
-/// for a method that gives roles for groups, which of those groups they are in.
+/// typed are theirs, or who the ticket is for that their browser sent, which ID the directory
+/// knows them by for good, what it calls them, and, for a method that gives roles for groups,
+/// which of those groups they are in.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -33,8 +34,19 @@ namespace AbcDw.Server;
 /// shown to it: <see cref="DirectoryName"/> says which names are, so that wrong passwords
 /// can be counted by name.
 /// </para>
+/// <para>
+/// Someone who is signed in to Windows types nothing: their browser sends a ticket, which
+/// <see cref="WindowsTickets"/> reads with the password of the method's service account. The
+/// ticket says who it is for by an ID of the domain's and names their groups. The directory is
+/// then asked, as the service account, for the entry of that ID: the same ID for good that
+/// someone who types has, so that they are one user whichever way they came, and whether the
+/// account is still allowed to sign in, which a ticket made out earlier does not say.
+/// </para>
 /// </remarks>
-internal sealed partial class ActiveDirectoryProvider(ILogger<ActiveDirectoryProvider> logger)
+/// <param name="tickets">What reads the tickets browsers send.</param>
+/// <param name="timeProvider">What tells the time.</param>
+/// <param name="logger">Where what goes wrong is written.</param>
+internal sealed partial class ActiveDirectoryProvider(WindowsTickets tickets, TimeProvider timeProvider, ILogger<ActiveDirectoryProvider> logger)
 {
     /// <summary>How long a directory is given to answer everything one sign-in asks of it.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
@@ -45,18 +57,31 @@ internal sealed partial class ActiveDirectoryProvider(ILogger<ActiveDirectoryPro
     /// <summary>
     /// What a directory says of itself now, and what certificate it presents: for whoever sets
     /// a method up, to see that the server is a domain controller and whether its certificate
-    /// is trusted. Nothing is shown to the directory but the question.
+    /// is trusted. Nothing is shown to the directory but the question, unless the method has
+    /// an account that reads tickets: over a connection whose certificate is trusted, the
+    /// directory is then also asked as that account what it has of it.
     /// </summary>
+    /// <param name="settings">Where the directory is.</param>
+    /// <param name="servicePassword">The password of the account that reads tickets, when the method has one and the deployment has its secret.</param>
+    /// <param name="cancellationToken">Cancels the asking.</param>
     /// <exception cref="ProviderException">The directory did not answer, or what answered is no directory.</exception>
-    public async Task<DirectoryTrial> AskAsync(ActiveDirectorySettings settings, CancellationToken cancellationToken)
+    public async Task<DirectoryTrial> AskAsync(ActiveDirectorySettings settings, SqlSecret? servicePassword, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(Timeout);
         try
         {
-            await using var directory = await LdapConnection.OpenAsync(settings, mustBeTrusted: false, timeout.Token);
-            var (domain, _, controller) = await DescribeAsync(directory, timeout.Token);
-            return new DirectoryTrial(domain, controller, CertificateOf(directory.Certificate), directory.WhyNotTrusted);
+            DirectoryTrial trial;
+            await using (var directory = await LdapConnection.OpenAsync(settings, mustBeTrusted: false, timeout.Token))
+            {
+                var (domain, _, controller) = await DescribeAsync(directory, timeout.Token);
+                trial = new DirectoryTrial(domain, controller, CertificateOf(directory.Certificate), directory.WhyNotTrusted);
+            }
+
+            // A password is shown only to a directory that something vouches for.
+            return settings.ServiceAccount is { } account && servicePassword is not null && trial.WhyNotTrusted is null
+                ? trial with { Service = await AskAboutServiceAsync(settings, account, servicePassword, timeout.Token) }
+                : trial;
         }
         catch (LdapException unanswered)
         {
@@ -145,9 +170,16 @@ internal sealed partial class ActiveDirectoryProvider(ILogger<ActiveDirectoryPro
                     $"The directory took the name and the password, and has {found.Count} entries of a person with the account name '{account}' where it is to have one.");
             }
 
-            var groups = method.WhoGetsIn == WhoGetsIn.ThoseWithARole
-                ? await GroupsOfAsync(directory, method, people, entry.Name, timeout.Token)
-                : null;
+            IReadOnlyList<string>? groups = null;
+            if (method.WhoGetsIn == WhoGetsIn.ThoseWithARole)
+            {
+                // Every group the directory counts among theirs, by the ID a group is known by for good.
+                var own = await directory.SearchAsync(
+                    entry.Name, wholeSubtree: false, LdapFilter.Present("objectClass"), ["tokenGroups"], timeout.Token);
+                var theirs = own.SelectMany(each => each.Values("tokenGroups")).Select(Convert.ToHexString).ToHashSet();
+                groups = await GroupsOfAsync(directory, method, people, theirs, timeout.Token);
+            }
+
             return new DirectoryAnswer(new ProvenIdentity(new Guid(id).ToString("D"), called, groups), null);
         }
         catch (LdapException unanswered)
@@ -165,16 +197,207 @@ internal sealed partial class ActiveDirectoryProvider(ILogger<ActiveDirectoryPro
     }
 
     /// <summary>
+    /// Says who the ticket is for that a browser sent for someone who is signed in to Windows.
+    /// </summary>
+    /// <param name="method">The method, which says where its directory is, which account reads tickets, and which groups give a role.</param>
+    /// <param name="servicePassword">The password of that account.</param>
+    /// <param name="token">What the browser sent.</param>
+    /// <param name="cancellationToken">Cancels the asking.</param>
+    /// <returns>Who they are, or why the directory does not vouch for them, and what the browser is to be sent back.</returns>
+    /// <exception cref="WindowsTicketException">What the browser sent is no ticket, or is not taken.</exception>
+    /// <exception cref="ProviderException">
+    /// The directory did not answer, its certificate is not trusted, or it does not take the
+    /// account that reads tickets.
+    /// </exception>
+    public async Task<TicketAnswer> CheckTicketAsync(
+        SignInMethod method, SqlSecret servicePassword, ReadOnlyMemory<byte> token, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(method);
+        ArgumentNullException.ThrowIfNull(servicePassword);
+        var settings = method.ActiveDirectory
+            ?? throw new InvalidOperationException($"Sign-in method '{method.Id}' is of the kind {method.Kind}, which has no directory to ask.");
+        var serviceAccount = settings.ServiceAccount
+            ?? throw new InvalidOperationException($"Sign-in method '{method.Id}' has no account that reads tickets.");
+
+        // What is no ticket of a domain is told before a directory is asked anything.
+        var cover = WindowsTickets.CoverOf(token);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(Timeout);
+        try
+        {
+            await using var directory = await LdapConnection.OpenAsync(settings, mustBeTrusted: true, timeout.Token);
+            var (domain, people, _) = await DescribeAsync(directory, timeout.Token);
+
+            // The directory is asked as the account that reads tickets, and says how it writes the account's names,
+            // which the key that opens a ticket is made of.
+            var service = await SignInAsServiceAsync(directory, serviceAccount, domain, people, servicePassword, timeout.Token)
+                ?? throw new ProviderException(
+                    ProviderProblem.Refused,
+                    $"The directory does not take the account '{serviceAccount}' that reads tickets with the password the secret " +
+                    $"'{method.Secret}' holds: the secret does not hold the password the account has now, or the account is disabled " +
+                    "or held back there.");
+            var ticket = await tickets.ReadAsync(token, cover, service.Name, service.KeyName, domain.ToUpperInvariant(), servicePassword);
+
+            // Whose ID that is. A computer has one too, and is no person.
+            var found = await directory.SearchAsync(
+                people,
+                wholeSubtree: true,
+                LdapFilter.All(
+                    LdapFilter.Equal("objectCategory", "person"),
+                    LdapFilter.Equal("objectClass", "user"),
+                    LdapFilter.Equal("objectSid", SidBytes(ticket.UserSid))),
+                ["objectGUID", "sAMAccountName", "userAccountControl", "accountExpires"],
+                timeout.Token);
+            if (found.Count == 0)
+            {
+                logger.LogInformation(
+                    "The ticket of '{Account}' was read for the method '{Method}', and the directory has no person of the ID {Sid}.",
+                    ticket.Account,
+                    method.Id,
+                    ticket.UserSid);
+                return new TicketAnswer(null, DirectoryRefusal.NotInTheDirectory, ticket.Answer);
+            }
+
+            if (found is not [var entry] || entry.Values("objectGUID") is not [{ Length: 16 } id] || entry.Text("sAMAccountName") is not { Length: > 0 } called)
+            {
+                throw new ProviderException(
+                    ProviderProblem.Refused,
+                    $"The directory has {found.Count} entries of a person with the ID {ticket.UserSid} where it is to have one.");
+            }
+
+            // A ticket is good for hours after it was made out. Whether the account may still sign in, the directory
+            // says now: one that was disabled since, or has run out, is not let in on a ticket from before.
+            if ((int.TryParse(entry.Text("userAccountControl"), out var flags) && (flags & AccountIsDisabled) != 0)
+                || HasRunOut(entry.Text("accountExpires"), timeProvider.GetUtcNow()))
+            {
+                return new TicketAnswer(null, DirectoryRefusal.NotAllowedToSignIn, ticket.Answer);
+            }
+
+            var groups = method.WhoGetsIn == WhoGetsIn.ThoseWithARole
+                ? await GroupsOfAsync(
+                    directory, method, people, ticket.GroupSids.Select(each => Convert.ToHexString(SidBytes(each))).ToHashSet(), timeout.Token)
+                : null;
+            return new TicketAnswer(new ProvenIdentity(new Guid(id).ToString("D"), called, groups), null, ticket.Answer);
+        }
+        catch (LdapException unanswered)
+        {
+            unanswered.UntrustedCertificate?.Dispose();
+            throw new ProviderException(
+                unanswered.ResultCode is null ? ProviderProblem.Unreachable : ProviderProblem.Refused, unanswered.Message, unanswered);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new ProviderException(
+                ProviderProblem.Unreachable, $"The directory at {settings.Server}:{settings.PortToUse} did not answer within {Timeout.TotalSeconds:0} seconds.");
+        }
+    }
+
+    /// <summary>
+    /// What a directory has of the account that reads tickets: whether it takes the account
+    /// with its password, which services it has the account registered for, and whether the
+    /// account says that it takes tickets encrypted the newer way.
+    /// </summary>
+    private static async Task<ServiceAccountTrial> AskAboutServiceAsync(
+        ActiveDirectorySettings settings, string serviceAccount, SqlSecret password, CancellationToken cancellationToken)
+    {
+        await using var directory = await LdapConnection.OpenAsync(settings, mustBeTrusted: true, cancellationToken);
+        var (domain, people, _) = await DescribeAsync(directory, cancellationToken);
+        var service = await SignInAsServiceAsync(directory, serviceAccount, domain, people, password, cancellationToken);
+        return service is null
+            ? new ServiceAccountTrial(serviceAccount, IsTaken: false, [], TakesAes: false)
+            : new ServiceAccountTrial(service.Name, IsTaken: true, service.Services, service.TakesAes);
+    }
+
+    /// <summary>
+    /// Asks a directory as the account that reads tickets, and answers with what the directory
+    /// has of the account, or null when the directory does not take the account with the
+    /// password.
+    /// </summary>
+    /// <exception cref="ProviderException">The directory did not say whether it takes the account, or what it has of it.</exception>
+    private static async Task<ServiceAccount?> SignInAsServiceAsync(
+        LdapConnection directory, string serviceAccount, string domain, string people, SqlSecret password, CancellationToken cancellationToken)
+    {
+        // A directory takes a name with no password for nobody in particular, and would say yes.
+        if (password.Reveal().Length == 0)
+        {
+            return null;
+        }
+
+        var shownAs = serviceAccount.Contains('@') || serviceAccount.Contains('\\') ? serviceAccount : $"{serviceAccount}@{domain}";
+        var taken = await directory.BindAsync(shownAs, password, cancellationToken);
+        if (taken.Code == LdapConnection.InvalidCredentials)
+        {
+            return null;
+        }
+
+        if (taken.Code != 0)
+        {
+            throw new ProviderException(
+                ProviderProblem.Refused,
+                $"The directory did not say whether it takes the account '{serviceAccount}' that reads tickets (result {taken.Code}). {taken.Message}".TrimEnd());
+        }
+
+        var account = AccountOf(await directory.WhoAmIAsync(cancellationToken));
+        if (account.Length == 0)
+        {
+            return null;
+        }
+
+        var found = await directory.SearchAsync(
+            people,
+            wholeSubtree: true,
+            LdapFilter.All(LdapFilter.Equal("objectClass", "user"), LdapFilter.Equal("sAMAccountName", account)),
+            ["sAMAccountName", "userPrincipalName", "servicePrincipalName", "msDS-SupportedEncryptionTypes"],
+            cancellationToken);
+        if (found is not [var entry])
+        {
+            throw new ProviderException(
+                ProviderProblem.Refused,
+                $"The directory took the account '{serviceAccount}' that reads tickets, and has {found.Count} entries of the account name '{account}' where it is to have one.");
+        }
+
+        // A domain makes the key of an account's tickets of its password and of a name: what stands before the @ of
+        // the name the account signs in with, when it has such a name, with no stroke in it, and its account name
+        // otherwise. The two are mostly the same, and are not for an account that was given a name like a service's.
+        var name = entry.Text("sAMAccountName") ?? account;
+        var signsInAs = entry.Text("userPrincipalName");
+        var keyName = signsInAs is not null && signsInAs.LastIndexOf('@') is > 0 and var at ? signsInAs[..at].Replace("/", "") : name;
+        return new ServiceAccount(
+            name,
+            keyName,
+            entry.Values("servicePrincipalName").Select(System.Text.Encoding.UTF8.GetString).Order(StringComparer.OrdinalIgnoreCase).ToArray(),
+            int.TryParse(entry.Text("msDS-SupportedEncryptionTypes"), out var encryption) && (encryption & AesEncryption) != 0);
+    }
+
+    /// <summary>The account that reads tickets, as a directory has it.</summary>
+    /// <param name="Name">Its account name.</param>
+    /// <param name="KeyName">The name the key of its tickets is made of, besides its password.</param>
+    /// <param name="Services">The services the directory has it registered for.</param>
+    /// <param name="TakesAes">Whether it says that it takes tickets encrypted with AES.</param>
+    private sealed record ServiceAccount(string Name, string KeyName, IReadOnlyList<string> Services, bool TakesAes);
+
+    /// <summary>
+    /// Whether an account has run out, as a directory says when one does: in a count of ten
+    /// millionths of a second since 1601, where nothing and the largest number stand for never.
+    /// </summary>
+    private static bool HasRunOut(string? accountExpires, DateTimeOffset now) =>
+        long.TryParse(accountExpires, out var at)
+        && at is > 0 and < long.MaxValue
+        && at <= now.ToFileTime();
+
+    /// <summary>
     /// The groups the method gives a role for that someone is in, each as the method names it.
     /// A group counts when the directory counts it among theirs, however they came to be in it.
     /// </summary>
+    /// <param name="directory">The directory, asked as someone it has taken.</param>
+    /// <param name="method">The method, which names the groups.</param>
+    /// <param name="people">The name the directory's people and groups are found under.</param>
+    /// <param name="theirs">The IDs of every group that is counted among theirs, each as the bytes a directory keeps one in, written in hexadecimal.</param>
+    /// <param name="cancellationToken">Cancels the asking.</param>
     private async Task<IReadOnlyList<string>> GroupsOfAsync(
-        LdapConnection directory, SignInMethod method, string people, string entryName, CancellationToken cancellationToken)
+        LdapConnection directory, SignInMethod method, string people, IReadOnlySet<string> theirs, CancellationToken cancellationToken)
     {
-        // Every group the directory counts among theirs, by the ID a group is known by for good.
-        var own = await directory.SearchAsync(entryName, wholeSubtree: false, LdapFilter.Present("objectClass"), ["tokenGroups"], cancellationToken);
-        var theirs = own.SelectMany(entry => entry.Values("tokenGroups")).Select(Convert.ToHexString).ToHashSet();
-
         // The groups the method names, looked up by name. One that is named by where it is in the directory is read there.
         var named = method.GroupRoles.Select(each => each.Group).ToArray();
         var byWhere = named.Where(each => each.Contains('=')).ToArray();
@@ -286,6 +509,46 @@ internal sealed partial class ActiveDirectoryProvider(ILogger<ActiveDirectoryPro
             }
             : DirectoryRefusal.WrongNameOrPassword;
 
+    /// <summary>
+    /// An ID of a domain as the bytes a directory keeps it in, of the text it is written as,
+    /// such as S-1-5-21-1-2-3-1104.
+    /// </summary>
+    /// <exception cref="FormatException">The text is no such ID.</exception>
+    internal static byte[] SidBytes(string sid)
+    {
+        var parts = sid.Split('-');
+        if (parts.Length is < 3 or > 18 || parts[0] != "S" || !byte.TryParse(parts[1], out var revision) || !ulong.TryParse(parts[2], out var authority))
+        {
+            throw new FormatException($"'{sid}' is no ID of a domain.");
+        }
+
+        var bytes = new byte[8 + (4 * (parts.Length - 3))];
+        bytes[0] = revision;
+        bytes[1] = (byte)(parts.Length - 3);
+        for (var at = 0; at < 6; at++)
+        {
+            bytes[2 + at] = (byte)(authority >> (8 * (5 - at)));
+        }
+
+        for (var at = 3; at < parts.Length; at++)
+        {
+            if (!uint.TryParse(parts[at], out var part))
+            {
+                throw new FormatException($"'{sid}' is no ID of a domain.");
+            }
+
+            BitConverter.TryWriteBytes(bytes.AsSpan(8 + (4 * (at - 3))), part);
+        }
+
+        return bytes;
+    }
+
+    /// <summary>The flag of an account that the directory does not let sign in.</summary>
+    private const int AccountIsDisabled = 0x2;
+
+    /// <summary>The flags of an account that takes tickets encrypted with AES, with keys of 128 or 256 bits.</summary>
+    private const int AesEncryption = 0x18;
+
     private static DirectoryCertificate CertificateOf(X509Certificate2 certificate) => new(
         certificate.Subject,
         certificate.Issuer,
@@ -306,7 +569,13 @@ internal sealed partial class ActiveDirectoryProvider(ILogger<ActiveDirectoryPro
 /// </param>
 internal sealed record DirectoryAnswer(ProvenIdentity? Identity, DirectoryRefusal? Refusal, bool WasAsked = true);
 
-/// <summary>Why a directory does not vouch for whoever typed a name and a password.</summary>
+/// <summary>What came of the ticket a browser sent for someone who is signed in to Windows.</summary>
+/// <param name="Identity">Who the ticket is for, or null when the directory does not vouch for them.</param>
+/// <param name="Refusal">Why it does not, or null when it does.</param>
+/// <param name="ToBrowser">What a browser that asked the host to prove it read the ticket is sent back, or null for one that did not ask.</param>
+internal sealed record TicketAnswer(ProvenIdentity? Identity, DirectoryRefusal? Refusal, byte[]? ToBrowser);
+
+/// <summary>Why a directory does not vouch for whoever typed a name and a password, or whoever a ticket is for.</summary>
 internal enum DirectoryRefusal
 {
     /// <summary>The name or the password is not right, or the account is held back after too many wrong ones. Which, is not said.</summary>
@@ -317,6 +586,9 @@ internal enum DirectoryRefusal
 
     /// <summary>The password is right, and the directory does not let the account sign in: it is disabled, has run out, or may not sign in now or from here.</summary>
     NotAllowedToSignIn,
+
+    /// <summary>A ticket is for someone the directory has no person for: someone of another domain, or a computer.</summary>
+    NotInTheDirectory,
 }
 
 /// <summary>What a directory said of itself when it was asked just now.</summary>
@@ -324,7 +596,23 @@ internal enum DirectoryRefusal
 /// <param name="DomainController">What the controller that answered calls itself, when it says.</param>
 /// <param name="Certificate">The certificate it presented.</param>
 /// <param name="WhyNotTrusted">Why nothing vouches for that certificate, or null when something does.</param>
-internal sealed record DirectoryTrial(string Domain, string? DomainController, DirectoryCertificate Certificate, string? WhyNotTrusted);
+/// <param name="Service">
+/// What it has of the account that reads tickets, for a method that has one. Null when the
+/// method has none, the deployment does not have the account's secret, or nothing vouches for
+/// the certificate, so that no password was shown.
+/// </param>
+internal sealed record DirectoryTrial(
+    string Domain, string? DomainController, DirectoryCertificate Certificate, string? WhyNotTrusted, ServiceAccountTrial? Service = null);
+
+/// <summary>What a directory has of the account that reads the tickets browsers send.</summary>
+/// <param name="Account">The account, as the directory writes its name when it takes it, and as the method names it otherwise.</param>
+/// <param name="IsTaken">Whether the directory takes the account with the password the method's secret holds.</param>
+/// <param name="Services">The services the directory has the account registered for, such as <c>HTTP/abcdw.contoso.local</c>.</param>
+/// <param name="TakesAes">
+/// Whether the account says that it takes tickets encrypted with AES. One that does not say so
+/// gets them as the domain is set to give them, which can be the older way that is not taken.
+/// </param>
+internal sealed record ServiceAccountTrial(string Account, bool IsTaken, IReadOnlyList<string> Services, bool TakesAes);
 
 /// <summary>A certificate a directory presented, as much of it as whoever sets a method up has to see.</summary>
 /// <param name="Subject">Whose certificate it is.</param>

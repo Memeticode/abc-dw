@@ -14,7 +14,7 @@ namespace AbcDw.Server;
 /// <item><term>POST /administration/sign-in-methods</term><description>Adds a method.</description></item>
 /// <item><term>PUT /administration/sign-in-methods/{id}</term><description>Changes a method: its name, whether it is offered, its secret, what it says of its provider, who it lets in, and for how long. One that stops being offered, or lets in others than before, signs out the users who sign in with it.</description></item>
 /// <item><term>DELETE /administration/sign-in-methods/{id}</term><description>Takes a method away, which no user may still sign in with.</description></item>
-/// <item><term>POST /administration/sign-in-methods/{id}/try</term><description>Asks the method's provider what it says of itself, to see that the address is one and that the provider answers. Nobody is signed in.</description></item>
+/// <item><term>POST /administration/sign-in-methods/{id}/try</term><description>Asks the method's provider what it says of itself, to see that the address is one and that the provider answers. A directory whose method reads tickets is also asked, as the account that reads them, whether it takes the account and what it has the account registered for. Nobody is signed in.</description></item>
 /// <item><term>GET /administration/password-sign-in</term><description>Says whether a password is taken from administrators alone, and which users have a password that is no administrator's.</description></item>
 /// <item><term>PUT /administration/password-sign-in</term><description>Says whom a password is taken from: administrators alone, or every user who has one. Kept for administrators alone, everyone else who signed in with a password is signed out.</description></item>
 /// </list>
@@ -77,6 +77,7 @@ internal static class SignInMethodEndpoints
             .ToDictionary(group => group.Key, group => group.Count());
         return Results.Ok(new SignInMethodsDto(
             ProviderSignInEndpoints.CallbackUrlOf(http, "{id}"),
+            ProviderSignInEndpoints.ServiceNameOf(http),
             methods
                 .Select(method => SignInMethodDto.From(
                     method, ProviderSignInEndpoints.CallbackUrlOf(http, method.Id), users.GetValueOrDefault(method.Id)))
@@ -142,12 +143,20 @@ internal static class SignInMethodEndpoints
         {
             try
             {
-                var answered = await directory.AskAsync(where, cancellationToken);
+                // The password of the account that reads tickets, when the method has one and the deployment has its secret.
+                var store = new SecretStore(sql, secrets);
+                var passwordIsMissing = method.Secret is not null
+                    && (await store.ListAsync(context, cancellationToken)).All(secret => secret.Name != method.Secret);
+                var servicePassword = method.Secret is null || passwordIsMissing
+                    ? null
+                    : await store.GetAsync(method.Secret, cancellationToken: cancellationToken);
+                var answered = await directory.AskAsync(where, servicePassword, cancellationToken);
+                var serviceName = ProviderSignInEndpoints.ServiceNameOf(http);
                 return Results.Ok(new SignInMethodTrialDto(
                     null,
                     null,
                     null,
-                    SecretIsMissing: false,
+                    passwordIsMissing,
                     new DirectoryTrialDto(
                         answered.Domain,
                         answered.DomainController,
@@ -157,7 +166,16 @@ internal static class SignInMethodEndpoints
                         answered.Certificate.Issuer,
                         answered.Certificate.ExpiresAt,
                         answered.Certificate.Sha256,
-                        answered.Certificate.Pem)));
+                        answered.Certificate.Pem,
+                        answered.Service is { } service
+                            ? new ServiceAccountTrialDto(
+                                service.Account,
+                                service.IsTaken,
+                                service.Services,
+                                serviceName,
+                                service.Services.Contains(serviceName, StringComparer.OrdinalIgnoreCase),
+                                service.TakesAes)
+                            : null)));
             }
             catch (ProviderException unanswered)
             {

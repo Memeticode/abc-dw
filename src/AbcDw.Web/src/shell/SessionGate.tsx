@@ -13,6 +13,7 @@ import {
   setUp,
   signIn,
   signInMethodAddress,
+  windowsSignInAddress,
   signInProblemOf,
   signInWithMethod,
   signOut,
@@ -120,6 +121,10 @@ function sayOf({ code, method, name }: SignInProblem): string {
       return `Your password at ${at} has run out, or has to be changed before it is used. Change it where you sign in to Windows, then sign in here with the new one.`
     case 'not-allowed-at-provider':
       return `${at} does not let your account sign in: it is disabled there, has run out, or may not sign in now. Whoever looks after ${at} can say which.`
+    case 'windows-not-signed-in':
+      return `Your browser did not sign you in with Windows. It does on a PC that is signed in to ${at}, in a browser that is set to trust this address with that.`
+    case 'not-in-directory':
+      return `You are signed in to Windows as someone ${at} does not have: an account of another domain, or of this PC alone. Sign in to Windows with your account at ${at}, or sign in here another way.`
     case 'provider-refused':
       return `${at} did not confirm who you are, so you are not signed in. Try again. If it happens again, the host's log tells whoever runs this deployment why.`
     case 'provider-unreachable':
@@ -147,12 +152,18 @@ function SignIn({ methods, forAdministrators }: SignInProps) {
   const [password, setPassword] = useState('')
   const signingIn = useMutation({ mutationFn: () => signIn(name, password), onSuccess: signedIn })
 
-  // The method someone picked whose directory checks a name and a password, which are then typed here.
-  const [directory, setDirectory] = useState<OfferedSignInMethod | null>(null)
-
   // Why signing in with a method did not work just now, which the host left to be said once.
   const [problem] = useState(readSignInProblem)
   useEffect(forgetSignInProblem, [])
+
+  // The method someone picked whose directory checks a name and a password, which are then typed here. Someone
+  // whose browser did not sign them in with Windows is shown that method again, where they can type instead.
+  const [directory, setDirectory] = useState<OfferedSignInMethod | null>(() =>
+    problem?.code === 'windows-not-signed-in'
+      ? (methods.find((method) => method.name === problem.method && method.takesPassword) ?? null)
+      : null,
+  )
+  const [saidOnce, setSaidOnce] = useState(problem)
 
   // The page the browser was going to, which it ends up on once it is back from a provider.
   const returnTo = `${window.location.pathname}${window.location.search}`
@@ -166,29 +177,55 @@ function SignIn({ methods, forAdministrators }: SignInProps) {
   }
 
   if (directory !== null) {
-    return <DirectorySignIn method={directory} onBack={() => setDirectory(null)} />
+    return (
+      <DirectorySignIn
+        method={directory}
+        returnTo={returnTo}
+        said={saidOnce === null ? null : sayOf(saidOnce)}
+        onBack={() => {
+          setSaidOnce(null)
+          setDirectory(null)
+        }}
+      />
+    )
   }
 
   return (
     <Before title="Sign in">
-      {problem && (
+      {saidOnce && (
         <div className="note warning" role="alert">
-          <p>{sayOf(problem)}</p>
+          <p>{sayOf(saidOnce)}</p>
         </div>
       )}
       {offersMethods && (
         <div className="gate-methods">
           {/*
-            A method whose directory checks a name and a password has them typed here. Any other is an
-            address the browser goes to, not a request of the page: the provider's own page comes next.
+            A method whose directory checks a name and a password has them typed here, on a page of its own
+            that also offers the Windows sign-in of the PC when the method takes that. Any other is an address
+            the browser goes to, not a request of the page: the provider's own page comes next, or the browser
+            is asked for the ticket it has from the domain.
           */}
           {methods.map((method) =>
             method.takesPassword ? (
-              <button key={method.id} type="button" className="button primary" onClick={() => setDirectory(method)}>
+              <button
+                key={method.id}
+                type="button"
+                className="button primary"
+                onClick={() => {
+                  setSaidOnce(null)
+                  setDirectory(method)
+                }}
+              >
                 Sign in with {method.name}
               </button>
             ) : (
-              <a key={method.id} className="button primary" href={signInMethodAddress(method.id, returnTo)}>
+              <a
+                key={method.id}
+                className="button primary"
+                href={
+                  method.takesWindowsSignIn ? windowsSignInAddress(method.id, returnTo) : signInMethodAddress(method.id, returnTo)
+                }
+              >
                 Sign in with {method.name}
               </a>
             ),
@@ -247,13 +284,23 @@ function SignIn({ methods, forAdministrators }: SignInProps) {
 const maxDirectoryNameLength = 256
 const maxDirectoryPasswordLength = 256
 
+interface DirectorySignInProps {
+  method: OfferedSignInMethod
+  /** The page the browser was going to, which it ends up on when it signs in with Windows. */
+  returnTo: string
+  /** What is to be said first: why the browser was not signed in with Windows just now. */
+  said: string | null
+  onBack: () => void
+}
+
 /**
  * Signing in with a method whose directory checks a name and a password: the ones someone has
  * at the directory, which are typed here, shown to the directory, and kept nowhere. Why it did
  * not work is said as it is for any method, but for a name and a password that were not taken,
- * of which no more is said than that.
+ * of which no more is said than that. A method that also takes the Windows sign-in of the PC
+ * offers that first, since it takes nothing typed.
  */
-function DirectorySignIn({ method, onBack }: { method: OfferedSignInMethod; onBack: () => void }) {
+function DirectorySignIn({ method, returnTo, said: saidFirst, onBack }: DirectorySignInProps) {
   const formId = useId()
   const signedIn = useSignedIn()
   const [name, setName] = useState('')
@@ -272,6 +319,24 @@ function DirectorySignIn({ method, onBack }: { method: OfferedSignInMethod; onBa
 
   return (
     <Before title={`Sign in with ${method.name}`}>
+      {saidFirst !== null && !signingIn.isError && (
+        <div className="note warning" role="alert">
+          <p>{saidFirst}</p>
+          <p>You can type your name and your password below.</p>
+        </div>
+      )}
+      {method.takesWindowsSignIn && (
+        <div className="gate-methods">
+          <a className="button primary" href={windowsSignInAddress(method.id, returnTo)}>
+            Use the Windows sign-in of this PC
+          </a>
+          <p className="field-hint">
+            For a PC that is signed in to {method.name}. If the browser asks for a name and a password in a window of
+            its own, it is not set up for this: cancel that, and type them below.
+          </p>
+          <p className="gate-or">or type your name and your password</p>
+        </div>
+      )}
       <form className="gate-form" onSubmit={submit} noValidate>
         <div className="field">
           <label htmlFor={`${formId}-name`}>Name</label>

@@ -11,7 +11,8 @@ namespace AbcDw.Server.Tests;
 /// the name and the password they have there, and is let in when the directory takes them and
 /// the method lets them in.
 /// </summary>
-public sealed class DirectorySignInTests(ApiFixture api, DirectoryFixture directory) : ApiTests(api), IClassFixture<DirectoryFixture>
+[Collection(DirectoryTests.Name)]
+public sealed class DirectorySignInTests(ApiFixture api, DirectoryFixture directory) : ApiTests(api)
 {
     private const string Methods = "/api/administration/sign-in-methods";
     private const string Users = "/api/administration/users";

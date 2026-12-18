@@ -18,6 +18,15 @@ namespace AbcDw.Server.Tests;
 /// </remarks>
 public sealed class DirectoryFixture : IAsyncLifetime
 {
+    /// <summary>The account of the domain that reads the tickets browsers send, and its password.</summary>
+    public const string ServiceAccount = "svc-abcdw";
+    public const string ServicePassword = "svc-abcdw_dev_only";
+
+    /// <summary>An account that is registered for another service, and gets its tickets encrypted the older way.</summary>
+    public const string OldServiceAccount = "svc-old";
+    public const string OldServicePassword = "svc-old_dev_only";
+    public const string OldService = "HTTP@old.abcdw.test";
+
     /// <summary>The domain the controller keeps.</summary>
     public const string Domain = "abcdw.test";
 
@@ -73,6 +82,23 @@ public sealed class DirectoryFixture : IAsyncLifetime
         Assert.True(done.ExitCode == 0, $"'{string.Join(' ', command)}' ended with {done.ExitCode}: {done.Stdout} {done.Stderr}");
     }
 
+    /// <summary>
+    /// The ticket a browser on a PC of the domain sends for someone who is signed in to Windows
+    /// there: what follows <c>Authorization: Negotiate </c>. There is no such PC, so the
+    /// container stands in for one, with a Kerberos client that is none of .NET's: it signs in
+    /// to the domain as the person, asks it for a ticket for the service, and wraps the ticket
+    /// as browsers do. Each call makes a ticket of its own.
+    /// </summary>
+    /// <param name="person">Who is signed in.</param>
+    /// <param name="password">Their password. Left out, the one the domain was made with.</param>
+    /// <param name="service">The service the ticket is for. Left out, the one the account that reads tickets is registered for.</param>
+    public async Task<string> TicketAsync(string person, string? password = null, string? service = null)
+    {
+        var done = await Container.ExecAsync(["ticket", person, password ?? $"{person}_dev_only", service ?? "HTTP@abcdw.abcdw.test"]);
+        Assert.True(done.ExitCode == 0, $"No ticket was made for {person}: {done.Stdout} {done.Stderr}");
+        return done.Stdout.Trim();
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_container is not null)
@@ -85,4 +111,14 @@ public sealed class DirectoryFixture : IAsyncLifetime
             await _image.DisposeAsync();
         }
     }
+}
+
+/// <summary>
+/// The tests that sign in against the domain: they share the one container, and run one class
+/// after another, since some of them change who the domain lets sign in.
+/// </summary>
+[CollectionDefinition(Name)]
+public sealed class DirectoryTests : ICollectionFixture<DirectoryFixture>
+{
+    public const string Name = "The directory";
 }

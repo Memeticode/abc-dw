@@ -71,6 +71,7 @@ public static class AbcDwApi
         services.AddSingleton<OpenIdConnectProvider>();
         services.AddSingleton<ActiveDirectoryProvider>();
         services.AddSingleton<DirectoryHoldBack>();
+        services.AddSingleton<WindowsTickets>();
         services
             .AddHttpClient(OpenIdConnectProvider.ClientName, client => client.Timeout = OpenIdConnectProvider.Timeout)
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });

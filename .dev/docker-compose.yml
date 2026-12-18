@@ -57,10 +57,23 @@
 #                      eve, password eve_dev_only        disabled
 #                      finn, password finn_dev_only      has to change the password first
 #   groups             AbcDw Administrators, AbcDw Engineers, AbcDw Consumers, Data Team
+#   service account    svc-abcdw, password svc-abcdw_dev_only: the account that reads the tickets
+#                      browsers send, for a method that takes the Windows sign-in of a PC. Its
+#                      password goes into a secret, which the method names. The domain has it
+#                      registered for HTTP/localhost and HTTP/abcdw.abcdw.test.
 #
 # The domain is ABCDW (abcdw.test), so ana is also ABCDW\ana and ana@abcdw.test. It is built from
 # seed/directory the first time, which takes the network once, and is made anew, with another
 # certificate, each time its container is.
+#
+# There is no PC of the domain to sign in from without typing. In its place the container makes
+# the ticket a browser on one would send, which can be shown to the host by hand, with the port
+# the host listens on and the ID of the method:
+#
+#   docker compose -f .dev/docker-compose.yml exec directory ticket carla
+#   curl -i -H "Authorization: Negotiate <what that printed>" http://localhost:<port>/api/session/methods/<id>/windows
+#
+# The answer sends on to the first page and sets the cookie of a session as carla.
 name: abcdw-dev
 
 services:
@@ -161,6 +174,8 @@ services:
     ports:
       - "127.0.0.1:15636:636"
       - "127.0.0.1:15389:389"
+      # Where the domain gives out tickets, for a Kerberos client on this machine that is to ask it.
+      - "127.0.0.1:15088:88"
 
 volumes:
   warehouse-data:

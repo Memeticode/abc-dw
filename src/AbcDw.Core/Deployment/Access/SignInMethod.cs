@@ -20,8 +20,9 @@ namespace AbcDw;
 /// <para>
 /// What a method needs to ask its provider depends on its <see cref="Kind"/>: a provider that
 /// speaks OpenID Connect is asked through the browser, and an Active Directory is asked by the
-/// deployment itself, with the name and the password someone types. The rest of a method is
-/// the same whatever its kind, so that another kind is no other thing.
+/// deployment itself, with the name and the password someone types or with the ticket their
+/// browser has for being signed in to Windows. The rest of a method is the same whatever its
+/// kind, so that another kind is no other thing.
 /// </para>
 /// </remarks>
 public sealed partial record SignInMethod
@@ -100,8 +101,9 @@ public sealed partial record SignInMethod
     /// The name of the secret the method is let into its provider with, by which the
     /// deployment's secrets have it, or null for a provider that asks for none. Only the name
     /// is kept: for a provider that speaks OpenID Connect it names the client secret the
-    /// provider gave the deployment. An Active Directory is asked with what someone types, so
-    /// a method of that kind names none.
+    /// provider gave the deployment. For an Active Directory that signs in whoever is signed
+    /// in to Windows, it names the password of the <see cref="ActiveDirectorySettings.ServiceAccount"/>.
+    /// One that only takes what someone types names none.
     /// </summary>
     public string? Secret { get; init; }
 
@@ -211,14 +213,22 @@ public sealed partial record SignInMethod
 
         var byRole = WhoGetsIn == WhoGetsIn.ThoseWithARole;
         var openIdConnect = Kind == SignInMethodKind.OpenIdConnect ? OpenIdConnect!.Checked() : null;
+        var activeDirectory = Kind == SignInMethodKind.ActiveDirectory ? ActiveDirectory!.Checked() : null;
+        if (activeDirectory is { TakesWindowsSignIn: true } && secret is null)
+        {
+            throw new ArgumentException(
+                $"A sign-in method that takes the Windows sign-in of a PC reads tickets with the key of the account " +
+                $"'{activeDirectory.ServiceAccount}', so it names the secret that holds the password of that account.");
+        }
+
         return this with
         {
             Name = name,
 
-            // A directory is asked with what someone types, and with no secret of the deployment's.
-            Secret = Kind == SignInMethodKind.ActiveDirectory ? null : secret,
+            // A directory is asked with what someone types, and with no secret of the deployment's, unless it reads tickets.
+            Secret = activeDirectory is { TakesWindowsSignIn: false } ? null : secret,
             GroupRoles = byRole ? CheckedGroupRoles() : [],
-            ActiveDirectory = Kind == SignInMethodKind.ActiveDirectory ? ActiveDirectory!.Checked() : null,
+            ActiveDirectory = activeDirectory,
 
             // Where the provider names someone's groups matters only to a method that gives roles for them.
             OpenIdConnect = openIdConnect is null
@@ -281,7 +291,9 @@ public enum SignInMethodKind
     /// An Active Directory domain on the organisation's own network. Someone types the name
     /// and the password they sign in to Windows with, and the deployment asks a domain
     /// controller whether they are right, over an encrypted connection, and which groups they
-    /// are in. The password passes through the deployment and is never kept.
+    /// are in. The password passes through the deployment and is never kept. Or nothing is
+    /// typed: the browser of a PC that is signed in to the domain sends a ticket that says who
+    /// is signed in there, which the deployment reads with the key of an account of its own.
     /// </summary>
     ActiveDirectory,
 }
@@ -475,6 +487,15 @@ public sealed partial record OpenIdConnectSettings
 /// says what vouches for the controller: that authority's certificate, or the controller's
 /// own. They are certificates, which anyone may read, and never a private key.
 /// </para>
+/// <para>
+/// There are two ways to sign in at a domain, and a method takes one or both. With
+/// <see cref="TakesPassword"/> someone types the name and the password they have there. With
+/// a <see cref="ServiceAccount"/> nobody types: a browser on a PC that is signed in to the
+/// domain asks the domain for a ticket for the deployment and sends it, and the deployment
+/// reads the ticket with the key of that account, which nothing but the domain and the
+/// account's password give. The password of the account is a secret of the deployment's,
+/// which the method names.
+/// </para>
 /// </remarks>
 public sealed record ActiveDirectorySettings
 {
@@ -513,6 +534,25 @@ public sealed record ActiveDirectorySettings
     /// it is good for.
     /// </summary>
     public string? TrustedCertificates { get; init; }
+
+    /// <summary>
+    /// True for a method that takes the name and the password someone types. False for one
+    /// that only signs in whoever is signed in to Windows.
+    /// </summary>
+    public bool TakesPassword { get; init; } = true;
+
+    /// <summary>
+    /// The account of the domain whose key reads the tickets browsers send, such as
+    /// <c>svc-abcdw</c>, for a method that signs in whoever is signed in to Windows on a PC of
+    /// the domain. Null for a method that does not. The domain is told that the deployment's
+    /// address is a service of this account, and encrypts tickets for the address with the
+    /// account's key. The account needs no rights of its own: it is also who the deployment
+    /// asks the directory as, about the person a ticket is for.
+    /// </summary>
+    public string? ServiceAccount { get; init; }
+
+    /// <summary>Whether the method signs in whoever is signed in to Windows on a PC of the domain, with nothing typed.</summary>
+    public bool TakesWindowsSignIn => ServiceAccount is not null;
 
     /// <summary>The port the controller is asked on.</summary>
     public int PortToUse => Port ?? (Encryption == DirectoryEncryption.Ldaps ? LdapsPort : StartTlsPort);
@@ -561,12 +601,29 @@ public sealed record ActiveDirectorySettings
             throw new ArgumentException($"The port of the directory is 1 to 65535. {Port} is not a port.");
         }
 
+        var serviceAccount = string.IsNullOrWhiteSpace(ServiceAccount) ? null : ServiceAccount.Trim();
+        if (serviceAccount is not null && !DirectoryName.IsAskedAbout(serviceAccount))
+        {
+            throw new ArgumentException(
+                $"The account that reads tickets is '{ServiceAccount}'. It is the name of an account of the domain, " +
+                @"such as svc-abcdw, with its domain or without, as in svc-abcdw@contoso.local or CONTOSO\svc-abcdw.");
+        }
+
+        if (!TakesPassword && serviceAccount is null)
+        {
+            throw new ArgumentException(
+                "A sign-in method of the kind ActiveDirectory takes a name and a password that are typed, the Windows " +
+                "sign-in of a PC, or both. This one takes neither, so nobody could sign in with it.");
+        }
+
         return new ActiveDirectorySettings
         {
             Server = server,
             Port = Port == (Encryption == DirectoryEncryption.Ldaps ? LdapsPort : StartTlsPort) ? null : Port,
             Encryption = Encryption,
             TrustedCertificates = CheckedCertificates(),
+            TakesPassword = TakesPassword,
+            ServiceAccount = serviceAccount,
         };
     }
 

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -13,16 +14,18 @@ namespace AbcDw.Server;
 /// <remarks>
 /// <list type="table">
 /// <item><term>POST /session/methods/{id}</term><description>Signs in with a name and a password that the method's directory checks, for a method of the kind Active Directory, and gives the browser the session's cookie.</description></item>
+/// <item><term>GET /session/methods/{id}/windows</term><description>Signs in whoever is signed in to Windows on a PC of the domain, for a method of the kind Active Directory that takes that: asks the browser for the ticket it has for this address, reads it, and sends the browser on. <c>?returnTo=</c> names the page of the application to end up on.</description></item>
 /// <item><term>GET /session/methods/{id}/start</term><description>Sends the browser to the method's provider to sign in there. <c>?returnTo=</c> names the page of the application to end up on.</description></item>
 /// <item><term>GET /session/methods/{id}/callback</term><description>Where the provider sends the browser back to. Has the provider's proof of who signed in, lets them in when the method lets them in, as a user who was added or one who is made then, and sends the browser on to the page it was going to.</description></item>
 /// </list>
 /// <para>
-/// The last two are addresses a browser is sent to, not ones a page asks, so both always
-/// answer by sending the browser on: to the provider, to the page it was going to, or back to
-/// the page that signs in, with why it did not work in a cookie that lasts two minutes and
-/// that the page reads and takes away. What is said there is what whoever tried may know: that
-/// they are not a user here, never why the provider and the host did not agree, which the
-/// host's log says.
+/// The last three are addresses a browser is sent to, not ones a page asks, so they answer by
+/// sending the browser on: to the provider, to the page it was going to, or back to the page
+/// that signs in, with why it did not work in a cookie that lasts two minutes and that the
+/// page reads and takes away. What is said there is what whoever tried may know: that they
+/// are not a user here, never why the provider and the host did not agree, which the host's
+/// log says. A browser is asked for its ticket by being refused once, with a page that leads
+/// back to where people sign in for a browser that has no ticket to show.
 /// </para>
 /// <para>
 /// The first is asked by the page that signs in, and answers it: with who is signed in, or
@@ -42,6 +45,7 @@ internal static class ProviderSignInEndpoints
     public static void MapProviderSignInEndpoints(this RouteGroupBuilder session)
     {
         session.MapPost("/methods/{id}", SignInWithPasswordAsync);
+        session.MapGet("/methods/{id}/windows", SignInWithWindowsAsync);
         session.MapGet("/methods/{id}/start", StartAsync);
         session.MapGet("/methods/{id}/callback", CompleteAsync);
     }
@@ -62,7 +66,7 @@ internal static class ProviderSignInEndpoints
         CancellationToken cancellationToken)
     {
         var method = await new SignInMethodController(sql).FindAsync(id, cancellationToken: cancellationToken);
-        if (method is not { IsEnabled: true, Kind: SignInMethodKind.ActiveDirectory })
+        if (method is not { IsEnabled: true, ActiveDirectory.TakesPassword: true })
         {
             return NotSignedIn(StatusCodes.Status404NotFound, "method-unavailable", null, null, "That way of signing in is not offered here.");
         }
@@ -146,6 +150,139 @@ internal static class ProviderSignInEndpoints
             new SessionUserDto(check.User.Name, check.User.Role, MustChangePassword: false, method.Name), NeedsSetup: false, []));
     }
 
+    /// <summary>
+    /// Signs in whoever is signed in to Windows on the PC a browser runs on, with the ticket
+    /// the browser has from the domain for this address. Nothing is typed, and no password
+    /// comes near the host.
+    /// </summary>
+    private static async Task<IResult> SignInWithWindowsAsync(
+        string id,
+        string? returnTo,
+        HttpContext http,
+        ISqlDbController sql,
+        ActiveDirectoryProvider directory,
+        SecretStoreSettings secrets,
+        TimeProvider clock,
+        ILogger<ActiveDirectoryProvider> logger,
+        CancellationToken cancellationToken)
+    {
+        var returnPath = LocalPathOf(returnTo);
+        var method = await new SignInMethodController(sql).FindAsync(id, cancellationToken: cancellationToken);
+        if (method is not { IsEnabled: true, ActiveDirectory.TakesWindowsSignIn: true })
+        {
+            return NotLetIn(http, "method-unavailable", null, null, returnPath);
+        }
+
+        // A browser is asked for its ticket by being refused once, and one that has a ticket asks again with it.
+        var sent = http.Request.Headers.Authorization.ToString();
+        if (!sent.StartsWith(Negotiate, StringComparison.OrdinalIgnoreCase) || (sent.Length > Negotiate.Length && sent[Negotiate.Length] != ' '))
+        {
+            return AskForTicket(http, method, returnPath);
+        }
+
+        // From here on the browser has answered, and is not asked again whatever it answered: asked again, it would
+        // ask whoever sits at it for a name and a password, over and over.
+        TicketAnswer answer;
+        try
+        {
+            var token = Convert.FromBase64String(sent[Negotiate.Length..].Trim());
+            var password = await new SecretStore(sql, secrets).GetAsync(method.Secret!, cancellationToken: cancellationToken);
+            answer = await directory.CheckTicketAsync(method, password, token, cancellationToken);
+        }
+        catch (FormatException)
+        {
+            logger.LogWarning("Signing in with the method '{Method}' did not work: what the browser sent as its ticket is no text of a kind a ticket is sent as.", method.Id);
+            return NotLetIn(http, "provider-refused", method, null, returnPath);
+        }
+        catch (WindowsTicketException untaken) when (untaken.Problem == WindowsTicketProblem.NotKerberos)
+        {
+            // Not a fault of the host's: the browser had no ticket, which is said to whoever sits at it.
+            logger.LogWarning("Nobody was signed in with the method '{Method}': {Reason}", method.Id, untaken.Message);
+            return NotLetIn(http, "windows-not-signed-in", method, null, returnPath);
+        }
+        catch (WindowsTicketException untaken)
+        {
+            logger.LogError(untaken, "Signing in with the method '{Method}' did not work: {Reason}", method.Id, untaken.Message);
+            return NotLetIn(http, "provider-refused", method, null, returnPath);
+        }
+        catch (ProviderException failed)
+        {
+            logger.LogError(failed, "Signing in with the method '{Method}' did not work: {Reason}", method.Id, failed.Message);
+            return NotLetIn(
+                http, failed.Problem == ProviderProblem.Unreachable ? "provider-unreachable" : "provider-refused", method, null, returnPath);
+        }
+        catch (InvalidOperationException noSecret)
+        {
+            // The secret the method names is not there, or cannot be opened.
+            logger.LogError(noSecret, "Signing in with the method '{Method}' did not work: {Reason}", method.Id, noSecret.Message);
+            return NotLetIn(http, "provider-refused", method, null, returnPath);
+        }
+
+        // A browser that asked the host to prove it could read the ticket is given the proof, whatever comes next.
+        if (answer.ToBrowser is { } proof)
+        {
+            http.Response.Headers.WWWAuthenticate = $"{Negotiate} {Convert.ToBase64String(proof)}";
+        }
+
+        if (answer.Identity is not { } proven)
+        {
+            return NotLetIn(
+                http, answer.Refusal == DirectoryRefusal.NotAllowedToSignIn ? "not-allowed-at-provider" : "not-in-directory", method, null, returnPath);
+        }
+
+        var check = await new ProviderSignIn(sql, clock)
+            .CheckAsync(method, proven.Subject, proven.Name, proven.Groups, cancellationToken);
+        if (check.User is null)
+        {
+            var why = CodeOf(check.Refusal);
+            logger.LogInformation(
+                "Someone signed in with the method '{Method}' as '{Name}' and was not let in: {Why}.",
+                method.Id,
+                Shown(check.NameAtProvider),
+                check.Refusal == ProviderRefusal.NoRole ? "the domain has them in none of the groups the method gives a role for" : why);
+            return NotLetIn(http, why, method, check.NameAtProvider, returnPath);
+        }
+
+        await SessionEndpoints.BeginSessionAsync(http, sql, clock, check.User, mustChangePassword: false, cancellationToken);
+
+        // What the browser was told when it was asked for its ticket no longer holds.
+        http.Response.Cookies.Delete(ProblemCookieName, new CookieOptions { Path = "/" });
+        return Results.Redirect(returnPath);
+    }
+
+    /// <summary>
+    /// Asks a browser for the ticket it has for this address, by refusing it in the way that
+    /// says so. A browser on a PC of the domain, which is set to trust the address with that,
+    /// asks again with the ticket and never shows what it was answered. Any other browser shows
+    /// it, so it is a page that leads back to where people sign in, where why is said.
+    /// </summary>
+    private static IResult AskForTicket(HttpContext http, SignInMethod method, string returnPath)
+    {
+        SayWhy(http, "windows-not-signed-in", method, null);
+        http.Response.Headers.WWWAuthenticate = Negotiate;
+        http.Response.Headers.CacheControl = "no-store";
+        var back = HtmlEncoder.Default.Encode(returnPath);
+        return Results.Content(
+            $"""
+            <!doctype html>
+            <html lang="en">
+            <head>
+            <meta charset="utf-8">
+            <meta http-equiv="refresh" content="0;url={back}">
+            <title>Sign in</title>
+            </head>
+            <body>
+            <p>Your browser did not sign you in with Windows. <a href="{back}">Back to signing in</a></p>
+            </body>
+            </html>
+            """,
+            "text/html; charset=utf-8",
+            statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    /// <summary>The word a browser is asked for its ticket with, and sends before its ticket.</summary>
+    private const string Negotiate = "Negotiate";
+
     /// <summary>The answer to a name and a password that were not taken, for whichever reason.</summary>
     private static IResult NotTaken(SignInMethod method) => NotSignedIn(
         StatusCodes.Status401Unauthorized,
@@ -176,6 +313,15 @@ internal static class ProviderSignInEndpoints
         ProviderRefusal.NameUnusable => "name-unusable",
         _ => "not-added",
     };
+
+    /// <summary>
+    /// The name a domain has the deployment registered under as a service of the account that
+    /// reads tickets: <c>HTTP/</c> and the name people reach the deployment by, which is what a
+    /// browser asks the domain for a ticket for. It is of the deployment's public address when
+    /// the host was told one, and otherwise of the address this request was sent to.
+    /// </summary>
+    public static string ServiceNameOf(HttpContext http) =>
+        $"HTTP/{(http.RequestServices.GetService<HttpsSettings>()?.PublicUrl is { } publicUrl ? publicUrl.Host : http.Request.Host.Host)}";
 
     /// <summary>
     /// The address the provider of a method sends browsers back to, which the provider is
@@ -333,6 +479,13 @@ internal static class ProviderSignInEndpoints
     private static IResult NotLetIn(
         HttpContext http, string code, SignInMethod? method, string? nameAtProvider, string returnPath)
     {
+        SayWhy(http, code, method, nameAtProvider);
+        return Results.Redirect(returnPath);
+    }
+
+    /// <summary>Leaves why nobody was let in where the page that signs in reads it.</summary>
+    private static void SayWhy(HttpContext http, string code, SignInMethod? method, string? nameAtProvider)
+    {
         // Read by the page, so not one that scripts cannot read. It says nothing that is not for whoever tried.
         http.Response.Cookies.Append(
             ProblemCookieName,
@@ -346,7 +499,6 @@ internal static class ProviderSignInEndpoints
                 MaxAge = ProblemLasts,
                 IsEssential = true,
             });
-        return Results.Redirect(returnPath);
     }
 
     /// <summary>
@@ -378,7 +530,10 @@ internal static class ProviderSignInEndpoints
 /// <c>name-taken</c>, <c>name-unusable</c>, <c>provider-refused</c>, <c>provider-unreachable</c>,
 /// <c>attempt-over</c>, or <c>method-unavailable</c>. The answer to a name and a password that a
 /// directory checked says the same under <c>code</c>, and also <c>not-taken</c>,
-/// <c>password-must-change</c>, and <c>not-allowed-at-provider</c>.
+/// <c>password-must-change</c>, and <c>not-allowed-at-provider</c>. For someone who came with
+/// the Windows sign-in of their PC it can also be <c>windows-not-signed-in</c>, when the
+/// browser had no ticket to show, <c>not-in-directory</c>, when the ticket is for someone the
+/// method's domain has no person for, and <c>not-allowed-at-provider</c>.
 /// </param>
 /// <param name="Method">What the method is called, when it was through one that is there.</param>
 /// <param name="Name">What the provider calls whoever signed in there, when the provider said so.</param>
