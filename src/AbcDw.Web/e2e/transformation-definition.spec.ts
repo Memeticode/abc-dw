@@ -362,6 +362,7 @@ test('a foreign key to another transformation is added on the Definition tab, an
   page,
   request,
 }) => {
+  test.slow()
   sql(
     readEnvironment(),
     `CREATE SCHEMA landed;

@@ -69,11 +69,6 @@ export function DataSourcesHome() {
       <PlannedParts
         parts={[
           {
-            title: 'More of a SQL Server',
-            description:
-              'The constraints and indexes of its tables on the Definition tab, and the keys its diagram draws.',
-          },
-          {
             title: 'Files',
             description: 'A folder, a share, or a bucket of files, whose rows are loaded into tables the warehouse keeps.',
           },

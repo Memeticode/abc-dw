@@ -18,26 +18,58 @@ let address = ''
 const sqlcmd = (...args: string[]) =>
   docker('exec', container, '/opt/mssql-tools18/bin/sqlcmd', '-C', '-S', 'localhost', '-U', 'sa', '-P', sa, '-b', ...args)
 
-test.beforeAll(async () => {
-  // SQL Server takes twenty seconds or so to start.
-  test.setTimeout(300_000)
-  docker(
-    'run', '-d', '--rm',
-    '--name', container,
-    '--label', containerLabel,
-    '-e', 'ACCEPT_EULA=Y',
-    '-e', `MSSQL_SA_PASSWORD=${sa}`,
-    'mcr.microsoft.com/mssql/server:2025-latest',
-  )
-  for (let attempt = 0; ; attempt++) {
+/** Whether the SQL Server's container is there: one that stopped has removed itself. */
+const running = () => {
+  try {
+    return docker('inspect', '-f', '{{.State.Running}}', container).trim() === 'true'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Starts the SQL Server and waits until it answers. Now and then SQL Server gives up as it
+ * first starts on a machine that is busy, as this one is while every test runs, so it is
+ * started again when its container has gone, up to three times.
+ */
+async function startSqlServer() {
+  for (let start = 1; ; start++) {
     try {
-      sqlcmd('-Q', 'SELECT 1')
-      break
+      // What is left of one that stopped a moment ago still has the name.
+      docker('rm', '-f', container)
     } catch {
-      if (attempt === 120) throw new Error(`The SQL Server did not answer.\n${docker('logs', '--tail', '40', container)}`)
-      await new Promise((resolve) => setTimeout(resolve, 1000))
+      // There was none.
+    }
+
+    docker(
+      'run', '-d', '--rm',
+      '--name', container,
+      '--label', containerLabel,
+      '-e', 'ACCEPT_EULA=Y',
+      '-e', `MSSQL_SA_PASSWORD=${sa}`,
+      'mcr.microsoft.com/mssql/server:2025-latest',
+    )
+    for (let attempt = 0; attempt < 120 && running(); attempt++) {
+      try {
+        sqlcmd('-Q', 'SELECT 1')
+        return
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+    }
+
+    const stillThere = running()
+    if (stillThere || start === 3) {
+      const said = stillThere ? docker('logs', '--tail', '40', container) : 'Its container stopped each time it was started.'
+      throw new Error(`The SQL Server did not answer.\n${said}`)
     }
   }
+}
+
+test.beforeAll(async () => {
+  // SQL Server takes twenty seconds or so to start.
+  test.setTimeout(600_000)
+  await startSqlServer()
 
   sqlcmd('-Q', `CREATE LOGIN ${reader.login} WITH PASSWORD = '${reader.password}', CHECK_POLICY = OFF; CREATE DATABASE sales;`)
   sqlcmd(

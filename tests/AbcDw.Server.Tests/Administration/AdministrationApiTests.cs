@@ -407,11 +407,14 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Empty(again["steps"]![0]!["statements"]!.AsArray());
         await PostAsync(own.Client, "/api/administration/database/connection-kinds/Postgres/enable");
 
-        // A SQL Server is reached through an extension of its own, encrypted as FreeTDS is set up.
+        // A SQL Server is reached through an extension of its own, encrypted as FreeTDS is set up. The
+        // constraints and indexes of its tables are read through the same extension, and need nothing more.
         var sqlServer = before[1]!;
         Assert.Equal("CanBeEnabled", sqlServer["availability"]!.GetValue<string>());
         Assert.Equal("The extension tds_fdw is not installed in this database.", sqlServer["reason"]!.GetValue<string>());
-        Assert.Equal("NotAvailable", sqlServer["definitions"]!.GetValue<string>());
+        Assert.Equal("CanBeEnabled", sqlServer["definitions"]!.GetValue<string>());
+        Assert.Equal(
+            "The extension tds_fdw is not installed in this database.", sqlServer["definitionsReason"]!.GetValue<string>());
         Assert.Equal("""["Require"]""", sqlServer["encryptions"]!.ToJsonString());
         Assert.NotNull(sqlServer["encryptionNote"]);
         var sqlServerPreview = await PostAsync(
