@@ -5,8 +5,11 @@ import type { ValidationStatus } from '../../api/validations'
 // refresh went, and what its validations come to. Each way has a word, and the way a refresh
 // went also has a tone, which the dot before the transformation's ID is drawn in.
 
-/** How the last refresh of a transformation went, or Never for one that has not been refreshed. */
-export type RefreshStanding = RefreshStatus | 'Never'
+/**
+ * How the last refresh of a transformation went, Never for one that has not been refreshed, or
+ * Cleared for one whose table a change cleared since.
+ */
+export type RefreshStanding = RefreshStatus | 'Cleared' | 'Never'
 
 /**
  * What the validations of a transformation come to: Healthy, Warnings, or Invalid, or
@@ -30,6 +33,7 @@ export const refreshStandings: RefreshStanding[] = [
   'Skipped',
   'Running',
   'Pending',
+  'Cleared',
   'Never',
 ]
 
@@ -37,7 +41,7 @@ export const refreshStandings: RefreshStanding[] = [
 export const validationStandings: ValidationStanding[] = ['Healthy', 'Warnings', 'Invalid', 'NotAllChecked', 'None']
 
 export const refreshStandingOf = (transformation: TransformationSummary): RefreshStanding =>
-  transformation.latestExecution?.status ?? 'Never'
+  transformation.cleared !== null ? 'Cleared' : (transformation.latestExecution?.status ?? 'Never')
 
 export const validationStandingOf = (transformation: TransformationSummary): ValidationStanding =>
   transformation.validations.total === 0 ? 'None' : (transformation.validations.status ?? 'NotAllChecked')
@@ -57,11 +61,16 @@ export const refreshTone: Record<RefreshStanding, DotTone> = {
   Skipped: 'warn',
   Running: 'running',
   Pending: 'pending',
+  Cleared: 'unknown',
   Never: 'unknown',
 }
 
 /** What the dot of a transformation's last refresh says when it is pointed at. */
 export function refreshDotLabel(transformation: TransformationSummary): string {
   const standing = refreshStandingOf(transformation)
-  return standing === 'Never' ? 'Never refreshed' : `Last refresh: ${standing}`
+  return standing === 'Never'
+    ? 'Never refreshed'
+    : standing === 'Cleared'
+      ? 'Cleared by a change, not refreshed since'
+      : `Last refresh: ${standing}`
 }

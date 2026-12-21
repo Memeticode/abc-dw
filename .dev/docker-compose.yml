@@ -1,6 +1,6 @@
-# The AbcDw database for development on this machine only, a second PostgreSQL server that
-# stands for another system to connect to, and an identity provider and an Active Directory
-# domain to sign in with.
+# The AbcDw database for development on this machine only, a second PostgreSQL server and a SQL
+# Server that stand for other systems to connect to, and an identity provider and an Active
+# Directory domain to sign in with.
 #
 #   docker compose -f .dev/docker-compose.yml up -d      start them
 #   docker compose -f .dev/docker-compose.yml down -v    stop them and throw their data away
@@ -22,6 +22,19 @@
 #
 # What it holds is in seed/source-server. The AbcDw database also gets a schema named landed,
 # with tables to register as datasets, from seed/warehouse/landed.sql.
+#
+# To make a connection to the SQL Server, choose the kind SQL Server:
+#
+#   server    source-sqlserver
+#   port      1433
+#   database  master (sales and hr are the databases to add as sources)
+#   login     sales_reader, password Sales_reader_dev_only1         reads sales and hr
+#
+# What it holds is in seed/source-sqlserver. The AbcDw database's server is built from postgres/,
+# which adds what reading a SQL Server needs, so the first start builds it. A volume made before
+# that has no tds_fdw in the AbcDw database yet. Its superuser installs it once, with
+#
+#   docker compose -f .dev/docker-compose.yml exec postgres psql -U postgres -d abcdw -c "CREATE EXTENSION tds_fdw" -c "GRANT USAGE ON FOREIGN DATA WRAPPER tds_fdw TO abcdw"
 #
 # To sign in with the identity provider, keep its client secret under Secrets on the
 # Administration page, then add a sign-in method under Users, below the users:
@@ -78,7 +91,9 @@ name: abcdw-dev
 
 services:
   postgres:
-    image: postgres:17
+    # postgres:17 with tds_fdw and FreeTDS, for connections to a SQL Server.
+    build: ./postgres
+    image: abcdw-dev-postgres:17
     # The server's superuser is postgres. AbcDw does not sign in as it: the seed makes the AbcDw
     # database and a login for AbcDw that is no superuser, abcdw, when the volume is created.
     environment:
@@ -149,6 +164,45 @@ services:
       timeout: 3s
       retries: 20
 
+  # Another system's server, a SQL Server. The AbcDw database reaches it as source-sqlserver, port
+  # 1433, over the network, encrypted, with the certificate the server makes for itself. The
+  # service after it fills it once.
+  source-sqlserver:
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: Source_sa_dev_only1
+    ports:
+      # For looking at it with a tool on this machine. AbcDw does not use this port.
+      - "127.0.0.1:15434:1433"
+    volumes:
+      - source-sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Source_sa_dev_only1 -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  # Fills the SQL Server from seed/source-sqlserver when it has no database named sales, then exits.
+  source-sqlserver-seed:
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    depends_on:
+      source-sqlserver:
+        condition: service_healthy
+    volumes:
+      - ./seed/source-sqlserver:/seed:ro
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        tool=/opt/mssql-tools18/bin/sqlcmd;
+        found=$$($$tool -C -S source-sqlserver -U sa -P Source_sa_dev_only1 -b -h -1
+        -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name = N'sales'" | tr -cd 0-9);
+        if [ "$$found" = "0" ]; then
+        exec $$tool -C -S source-sqlserver -U sa -P Source_sa_dev_only1 -b -i /seed/01-source-sqlserver.sql;
+        fi
+    restart: "no"
+
   # An identity provider that speaks OpenID Connect, for a sign-in method to ask: Keycloak, in
   # the mode it has for development, over plain HTTP, which AbcDw takes from a provider on its
   # own machine alone. The realm in seed/keycloak has AbcDw as a client and two people. It keeps
@@ -180,3 +234,4 @@ services:
 volumes:
   warehouse-data:
   source-data:
+  source-sqlserver-data:

@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Diagnostics;
 using AbcDw.Engine.ContractTests;
 using Xunit;
 
@@ -527,7 +528,9 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
         Assert.Equal(longText[..^4] + "there", Assert.Single(page.Rows)[7]);
     }
 
-    [Fact]
+    // A read that is stopped and goes on all the same ends by itself, as the slow view below
+    // does, and is then reported. The limit is for whatever else could keep the test waiting.
+    [Fact(Timeout = 180_000)]
     public async Task AfterAReadAsTheEngineerThatWasRefusedOrStoppedEveryConnectionIsTheLoginsAgain()
     {
         var login = (await Controller.QueryAsync(new GetLoginQuery())).Name;
@@ -541,8 +544,12 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
         {
             Name = new("transform", SqlEngineFixture.Unique("v_slow")),
             // What is asked of the three together keeps SQL Server from counting each on its own.
+            // It takes some fifteen seconds on a server with nothing else to do, far longer than
+            // the reads below are given, and ends by itself, so a read that is not stopped when
+            // it is told to be keeps the test waiting for a while and not for ever.
             Definition =
-                "SELECT a.object_id AS id FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c " +
+                "SELECT a.object_id AS id FROM sys.all_objects a CROSS JOIN sys.all_objects b " +
+                "CROSS JOIN (SELECT TOP (10) object_id FROM sys.all_objects) c " +
                 "WHERE CAST(a.object_id AS bigint) + b.object_id + c.object_id <> 0",
             Owner = AbcDwRoles.Engineer,
         };
@@ -561,17 +568,28 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
                     RunAs = AbcDwRoles.UserSql,
                 }));
 
-            // Stopped, by the time a batch gives a statement and by whoever asked.
+            // Stopped, by the time a batch gives a statement and by whoever asked, soon after
+            // it is told to be: a read that went on until the view ended is reported as such.
+            var timing = Stopwatch.StartNew();
             await using (var batch = await Controller.BeginBatchAsync(statementTimeout: TimeSpan.FromSeconds(1)))
             {
                 await Assert.ThrowsAsync<TimeoutException>(
                     () => batch.QueryAsync(new GetRowsQuery(slowView.Name, 1) { RunAs = AbcDwRoles.UserSql }));
             }
 
+            Assert.True(
+                timing.Elapsed < TimeSpan.FromSeconds(10),
+                $"A read that was given one second was stopped only after {timing.Elapsed.TotalSeconds:0} seconds.");
+
+            timing.Restart();
             using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
             await Assert.ThrowsAnyAsync<Exception>(
                 () => Controller.QueryAsync(
                     new GetRowsQuery(slowView.Name, 1) { RunAs = AbcDwRoles.UserSql }, cancellationToken: stop.Token));
+            Assert.True(
+                timing.Elapsed < TimeSpan.FromSeconds(10),
+                $"A read that was cancelled after half a second was stopped only after {timing.Elapsed.TotalSeconds:0} " +
+                "seconds: the cancellation did not reach SQL Server, and it read on until the view ended.");
 
             // Whatever connection is taken next, alone or several at once, is the login's.
             var names = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Controller.QueryAsync(new GetLoginQuery())));

@@ -82,4 +82,7 @@ public enum SqlLinkKind
 {
     /// <summary>A PostgreSQL server.</summary>
     Postgres,
+
+    /// <summary>A Microsoft SQL Server, signed in to with a login of its own and a password.</summary>
+    SqlServer,
 }

@@ -373,6 +373,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         [
             DataValidationRegistry.ShareRefreshLock(),
             .. DataValidationRegistry.Insert(registered, DateTimeOffset.UtcNow, context),
+            .. await RemakeProceduresAsync(subject, validations => [.. validations, registered], context, cancellationToken),
             new CreateOrReplaceViewCommand(view),
         ]));
     }
@@ -456,6 +457,11 @@ public sealed class DataValidationController(ISqlDbController sql)
 
         // The view is made again either way, so that one that was lost is there again once
         // its validation is saved.
+        commands.AddRange(await RemakeProceduresAsync(
+            subject,
+            validations => validations.Select(each => each.Number == changed.Number ? changed : each).ToArray(),
+            context,
+            cancellationToken));
         commands.Add(new CreateOrReplaceViewCommand(DataValidationView.Of(changed)));
         if (isNewRevision)
         {
@@ -493,7 +499,30 @@ public sealed class DataValidationController(ISqlDbController sql)
             DataValidationRegistry.Remove(subject, number, now, context),
             .. await RecordAsync(state, current, DataValidationChangeKind.Removed, now, context, cancellationToken),
             DataValidationRegistry.DeleteResult(subject, number),
+            .. await RemakeProceduresAsync(
+                subject, validations => validations.Where(each => each.Number != number).ToArray(), context, cancellationToken),
         ]);
+    }
+
+    /// <summary>
+    /// The commands that make the procedures that create and delete the table of the subject
+    /// again, so that they create and drop the views of its validations as they are to be.
+    /// </summary>
+    /// <param name="subject">The transformation whose validations change.</param>
+    /// <param name="after">Its validations as they are to be, from the ones it has, in order of their numbers.</param>
+    /// <param name="context">Who is making the change and why.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    private async Task<IReadOnlyList<ISqlCommand>> RemakeProceduresAsync(
+        DataValidationSubject subject,
+        Func<IReadOnlyList<DataValidation>, IReadOnlyList<DataValidation>> after,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var transformation = await Transformations.GetAsync(subject.Id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{subject.Id}' is not registered.");
+        var validations = after(await Transformations.ReadValidationsAsync(subject.Id, context, cancellationToken));
+        return await Transformations.RemakeTableProceduresAsync(
+            transformation, null, null, validations.OrderBy(each => each.Number).ToArray(), context, cancellationToken);
     }
 
     /// <summary>

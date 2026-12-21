@@ -28,6 +28,9 @@ const leftBehindAfterMs = 3 * 60 * 60 * 1000
  * working tree, a PostgreSQL container, and in it a database that is set up, has an
  * administrator who is signed in, and holds nothing else, which each test gets a copy of.
  */
+/** The image of the server the tests' databases are on, built from .dev/postgres. */
+const postgresImage = 'abcdw-e2e-postgres:17'
+
 export default async function globalSetup() {
   mkdirSync(runDir, { recursive: true })
 
@@ -42,6 +45,10 @@ export default async function globalSetup() {
   }
 
   removeContainersLeftBehind()
+
+  // The PostgreSQL the development database runs on, which has what reading a SQL Server needs.
+  // It is built the first time, which takes the network once, and is kept by Docker from then on.
+  docker('build', '-q', '-t', postgresImage, path.join(repoRoot, '.dev', 'postgres'))
 
   const password = 'e2e_only'
   const container = `abcdw-e2e-${process.pid}`
@@ -94,7 +101,7 @@ function startContainer(container: string, password: string) {
         '--label', containerLabel,
         '-e', `POSTGRES_PASSWORD=${password}`,
         '-p', '127.0.0.1::5432',
-        'postgres:17',
+        postgresImage,
       )
       return
     } catch (error) {

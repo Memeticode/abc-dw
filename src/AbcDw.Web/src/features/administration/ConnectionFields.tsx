@@ -2,8 +2,11 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useId } from 'react'
 import { administrationKeys, getSecrets } from '../../api/administration'
 import {
+  connectionKeys,
+  defaultDatabases,
   encryptionLabels,
   encryptions,
+  getConnectionKinds,
   kindLabels,
   productNames,
   testConnection,
@@ -37,6 +40,11 @@ export function ConnectionFields({ kind, draft, onChange, keepsPassword = false 
   // The secrets a connection can sign in with, by name. A value is never read here.
   const secrets = useQuery({ queryKey: administrationKeys.secrets, queryFn: getSecrets })
   const names = (secrets.data?.secrets ?? []).map((secret) => secret.name)
+
+  // How this database can encrypt a connection of the kind: every way, unless it says otherwise.
+  const kinds = useQuery({ queryKey: connectionKeys.kinds, queryFn: getConnectionKinds })
+  const state = kinds.data?.find((each) => each.kind === kind)
+  const ways = state?.encryptions ?? encryptions
 
   const change = (part: Partial<ConnectionDraft>) => {
     test.reset()
@@ -93,8 +101,8 @@ export function ConnectionFields({ kind, draft, onChange, keepsPassword = false 
         />
         <p className="field-hint" id={`${fieldId}-database-hint`}>
           A connection to a {kindLabels[kind]} always goes to one of its databases.{' '}
-          <span className="mono">postgres</span> is there on most servers. The login must be allowed to
-          connect to it.
+          <span className="mono">{defaultDatabases[kind]}</span> is there on most servers. The login must be
+          allowed to connect to it.
         </p>
       </div>
 
@@ -112,19 +120,31 @@ export function ConnectionFields({ kind, draft, onChange, keepsPassword = false 
               {encryptionLabels.Other}
             </option>
           )}
-          {encryptions.map((each) => (
+          {/* A way this database cannot make is shown while the connection has it, to be changed. */}
+          {draft.encryption !== 'Other' && !ways.includes(draft.encryption) && (
+            <option value={draft.encryption} disabled>
+              {encryptionLabels[draft.encryption]}
+            </option>
+          )}
+          {ways.map((each) => (
             <option key={each} value={each}>
               {encryptionLabels[each]}
             </option>
           ))}
         </select>
-        <p className="field-hint" id={`${fieldId}-encryption-hint`}>
-          Whether what passes between the database and this server, the password included, is encrypted on its
-          way. A server that offers no encryption is only reached with “{encryptionLabels.Prefer}”, and what
-          passes is then not encrypted. Checking the certificate also
-          proves who answers: the certificate has to be issued for the server's name by an authority the
-          database server's system trusts.
-        </p>
+        {state?.encryptionNote ? (
+          <p className="field-hint" id={`${fieldId}-encryption-hint`}>
+            {state.encryptionNote}
+          </p>
+        ) : (
+          <p className="field-hint" id={`${fieldId}-encryption-hint`}>
+            Whether what passes between the database and this server, the password included, is encrypted on its
+            way. A server that offers no encryption is only reached with “{encryptionLabels.Prefer}”, and what
+            passes is then not encrypted. Checking the certificate also
+            proves who answers: the certificate has to be issued for the server's name by an authority the
+            database server's system trusts.
+          </p>
+        )}
       </div>
 
       <div className="field-row even">

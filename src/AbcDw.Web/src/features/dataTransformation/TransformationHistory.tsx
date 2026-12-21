@@ -58,6 +58,10 @@ interface Entry {
   index: TransformationIndex | null
   /** The constraint an entry that added or dropped one is about. Null for an entry of another kind. */
   constraint: TransformationConstraint | null
+  /** The transformations whose tables a change cleared, its own first. Empty for one that cleared none. */
+  clearedTables: string[]
+  /** Whether an index or a constraint was dropped by a change that cleared the table, which had no room for it. */
+  wentWithClearing: boolean
 }
 
 /**
@@ -88,6 +92,8 @@ function entriesOf(changes: TransformationChange[], revisions: TransformationRev
       comment: revision.comment,
       index: null,
       constraint: null,
+      clearedTables: [],
+      wentWithClearing: false,
     }))
 
   for (const change of recorded) {
@@ -105,6 +111,10 @@ function entriesOf(changes: TransformationChange[], revisions: TransformationRev
       comment: change.comment,
       index: change.index,
       constraint: change.constraint,
+      clearedTables: change.clearedTables,
+      wentWithClearing:
+        (change.kind === 'IndexDropped' || change.kind === 'ConstraintDropped') &&
+        changes.some((other) => other.clearedTables.length > 0 && other.changedAt === change.changedAt),
     })
   }
 
@@ -263,6 +273,7 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
             </span>
           )}
           {entry.constraint !== null && <span>{entry.constraint.description}</span>}
+          {entry.clearedTables.length > 0 && <span className="badge warn">Table cleared</span>}
           {revision !== null && <strong>Revision {entry.revisionNumber}</strong>}
           {isCurrent && <span className="badge ok">Current</span>}
           {isPublished && <span className="badge">In the table</span>}
@@ -283,17 +294,30 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
           </p>
         )}
 
+        {entry.clearedTables.length > 0 && (
+          <p className="muted">
+            The table could not take this change with its rows in it, so it was cleared and made again
+            {entry.clearedTables.length > 1 &&
+              `, and so were the tables of ${listed(entry.clearedTables.slice(1))}, whose rows referred to its rows`}
+            . {entry.clearedTables.length > 1 ? 'They stayed' : 'It stayed'} empty until refreshed.
+          </p>
+        )}
+
         {isOfAnIndex ? (
           <p className="muted">
             {entry.kind === 'IndexAdded'
               ? 'The table of the transformation was given an index. Its rows and its definition stayed as they were.'
-              : 'An index was taken away from the table of the transformation. Its rows and its definition stayed as they were.'}
+              : entry.wentWithClearing
+                ? 'The index went with the change that cleared the table, whose columns left no room for it.'
+                : 'An index was taken away from the table of the transformation. Its rows and its definition stayed as they were.'}
           </p>
         ) : isOfAConstraint ? (
           <p className="muted">
             {entry.kind === 'ConstraintAdded'
               ? 'The table of the transformation was given a constraint: from then on a refresh whose rows would break it fails. Its rows and its definition stayed as they were.'
-              : 'A constraint was taken away from the table of the transformation. Its rows and its definition stayed as they were.'}
+              : entry.wentWithClearing
+                ? 'The constraint went with the change that cleared the table, whose columns left no room for it.'
+                : 'A constraint was taken away from the table of the transformation. Its rows and its definition stayed as they were.'}
           </p>
         ) : calledBefore !== null ? (
           renamed.length > 0 && (

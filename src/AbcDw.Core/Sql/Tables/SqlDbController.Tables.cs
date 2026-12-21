@@ -17,6 +17,11 @@ public abstract partial class SqlDbController
     /// What the column holds, when it is a table's column that was given a comment. The columns
     /// of a relation at the other end of a link report it whatever kind of relation it is.
     /// </param>
+    /// <param name="ShownTypeName">
+    /// The type as it is shown, when that is not <paramref name="TypeName"/>: a column at the
+    /// other end of a link to another kind of server is mapped by the name this engine has for
+    /// the type it is read as, and shown with the name the other server has for its own.
+    /// </param>
     /// <remarks>
     /// Everything after <paramref name="IsNullable"/> is reported for the columns of tables
     /// only, and the three sizes for the columns of a query as well. Engines disagree on what
@@ -32,7 +37,8 @@ public abstract partial class SqlDbController
         int? MaxLength = null,
         int? Precision = null,
         int? Scale = null,
-        string? Comment = null);
+        string? Comment = null,
+        string? ShownTypeName = null);
 
     /// <summary>Maps one of the engine's type names, as its system catalog gives it, to a data kind.</summary>
     /// <param name="typeName">The type name, for example <c>int4</c> or <c>nvarchar</c>.</param>

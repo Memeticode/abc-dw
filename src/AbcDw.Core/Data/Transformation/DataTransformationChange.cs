@@ -59,6 +59,12 @@ public sealed record DataTransformationChange(
     /// </summary>
     public DataTransformationConstraint? Constraint { get; init; }
 
+    /// <summary>
+    /// The transformations whose tables the change cleared, its own first, for a change its
+    /// table could not take with its rows in it. Empty for a change that left the rows where they were.
+    /// </summary>
+    public IReadOnlyList<string> ClearedTables { get; init; } = [];
+
     /// <summary>The entry that says a transformation was registered or changed, and is from then on as given.</summary>
     /// <param name="transformation">The transformation as it is from then on, with the revision it is then at.</param>
     /// <param name="sequence">Which entry of the transformation it is.</param>

@@ -19,6 +19,16 @@ public sealed partial class SqlServerSqlDbController
             [create, $"ALTER AUTHORIZATION ON OBJECT::{Quote(view.Name)} TO {Quote(owner)}"], cancellationToken);
     }
 
+    // CREATE VIEW has to be the first statement of a batch, so the procedure runs it as a batch of its own.
+    protected override IReadOnlyList<string> CreateViewInProcedureSql(SqlView view)
+    {
+        var create = $"CREATE VIEW {Quote(view.Name)}{BodyStart}{view.Definition}";
+        var run = $"EXEC (N'{create.Replace("'", "''", StringComparison.Ordinal)}')";
+        return view.Owner is { } owner
+            ? [run, $"ALTER AUTHORIZATION ON OBJECT::{Quote(view.Name)} TO {Quote(owner)}"]
+            : [run];
+    }
+
     protected override async Task<SqlView?> GetViewAsync(SqlObjectName name, CancellationToken cancellationToken)
     {
         var definition = await GetDefinitionAsync(name, ViewTypes, cancellationToken);
@@ -117,6 +127,38 @@ public sealed partial class SqlServerSqlDbController
         }
 
         return readers;
+    }
+
+    protected override async Task<List<SqlViewColumnRead>> GetViewColumnReadsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        var reads = new List<SqlViewColumnRead>();
+        foreach (var view in await GetViewsNamingAsync(relation, cancellationToken))
+        {
+            try
+            {
+                var columns = await ReadAsync(
+                    """
+                    SELECT DISTINCT r.referenced_minor_name
+                    FROM sys.dm_sql_referenced_entities(QUOTENAME(@viewSchema) + N'.' + QUOTENAME(@viewName), N'OBJECT') r
+                    WHERE r.referenced_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
+                      AND r.referenced_minor_name IS NOT NULL
+                    """,
+                    reader => reader.GetString(0),
+                    cancellationToken,
+                    ("viewSchema", view.Schema),
+                    ("viewName", view.Name),
+                    ("schema", relation.Schema),
+                    ("name", relation.Name));
+                reads.AddRange(columns.Select(column => new SqlViewColumnRead(view, new SqlColumnName(column))));
+            }
+            catch (Microsoft.Data.SqlClient.SqlException e) when (e.Class == StatementIsWrongClass)
+            {
+                // The view no longer works, and SQL Server says what is wrong with it instead of what it reads.
+            }
+        }
+
+        return reads;
     }
 
     private async Task<bool> ReadsAsync(SqlObjectName view, SqlObjectName relation, CancellationToken cancellationToken)

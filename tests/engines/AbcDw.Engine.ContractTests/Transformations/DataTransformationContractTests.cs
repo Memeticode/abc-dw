@@ -456,8 +456,8 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         var steps = await DescribeAsync(await Transformations.PlanRegisterAsync(sales));
 
         // The first step keeps a refresh from starting until the transformation is registered,
-        // and fails while one runs. The last three give it its first validation, that its
-        // table has rows, once the table is there for the view of the validation to read.
+        // and fails while one runs. The procedure that creates the table creates the view of its
+        // first validation, that its table has rows, and the last two record that validation.
         Assert.Equal(
             [
                 "Share lock abcdw_refresh until the batch ends",
@@ -474,7 +474,6 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"Run procedure transform.up_create_{sales.Id}",
                 "Insert 1 row into table validation_registry.validation",
                 "Insert 1 row into table validation_registry.validation_change",
-                $"Create or replace view validation.{sales.Id}__a0001",
             ],
             steps);
         Assert.Equal(NoneOfTheFive, await ExistAsync(sales.Id));
@@ -1092,7 +1091,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
     }
 
     [Fact]
-    public async Task AColumnThatNeedsAValueCannotBeAddedToATableThatHoldsRows()
+    public async Task AColumnThatNeedsAValueIsAddedToATableThatHoldsRowsOnlyByClearingIt()
     {
         var (orders, sales) = await RegisterSalesAsync();
         await LoadAsync(sales);
@@ -1104,9 +1103,8 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.ChangeAsync(widened));
 
         Assert.Equal(
-            $"Column 'ordered_on' cannot be added to transformation '{sales.Id}' as a column that must have a value, " +
-            "because the rows its table holds have none for it. Add it as a column that can be empty. To change it in " +
-            "another way, remove the transformation and register it again.",
+            $"Transformation '{sales.Id}' can only be changed this way by clearing its table, because column 'ordered_on' " +
+            "must have a value, and the rows it holds have none for it. Allow its table to be cleared to make the change.",
             refusal.Message);
         Assert.Equal(1, (await Transformations.GetAsync(sales.Id))!.Revision);
         Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));
@@ -1120,10 +1118,11 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
     }
 
     [Fact]
-    public async Task AColumnATransformationHasCannotBeChangedMovedOrLeftOut()
+    public async Task AColumnThatIsChangedMovedOrLeftOutOrAnotherMergeKeyIsRefusedUnlessTheTableMayBeCleared()
     {
         var (_, sales) = await RegisterSalesAsync();
-        var again = "To change it in another way, remove the transformation and register it again.";
+        var cleared = $"Transformation '{sales.Id}' can only be changed this way by clearing its table, because ";
+        const string allow = ". Allow its table to be cleared to make the change.";
         async Task<string> RefusalAsync(DataTransformation changed) =>
             (await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.PlanChangeAsync(changed))).Message;
 
@@ -1139,18 +1138,11 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
             MergeKeyColumns = [new("order_id"), new("customer")],
         });
 
-        Assert.Equal(
-            $"Column 'amount' of transformation '{sales.Id}' must stay where it is, as column 3. Columns can only be " +
-            $"added after the ones it has. {again}",
-            leftOut);
-        Assert.Equal(
-            $"Column 'customer' of transformation '{sales.Id}' must stay where it is, as column 2. Columns can only be " +
-            $"added after the ones it has. {again}",
-            moved);
-        Assert.StartsWith($"Column 'customer' of transformation '{sales.Id}' is ", resized);
-        Assert.EndsWith($" and cannot become String(60), not null. {again}", resized);
-        Assert.Equal(
-            $"The merge key of transformation '{sales.Id}', and how its table is loaded, cannot be changed. {again}", otherId);
+        Assert.Equal($"{cleared}column 'amount' is taken away{allow}", leftOut);
+        Assert.Equal($"{cleared}its columns are put in another order{allow}", moved);
+        Assert.StartsWith($"{cleared}column 'customer' changes from ", resized);
+        Assert.EndsWith($" to String(60), not null{allow}", resized);
+        Assert.Equal($"{cleared}its merge key becomes order_id, customer{allow}", otherId);
         Assert.Equal(1, (await Transformations.GetAsync(sales.Id))!.Revision);
     }
 
@@ -1219,6 +1211,8 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"Drop procedure transform.up_delete_{sales.Id} if it exists",
                 $"Drop view transform.v_input_{sales.Id} if it exists",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_publication",
+                "Delete the rows filtered on transformation_id of table transformation_registry.transformation_change_clearing",
+                "Delete the rows filtered on transformation_id of table transformation_registry.transformation_constraint_target",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_constraint_column",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_constraint",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_index_column",
@@ -1299,7 +1293,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
 
         Assert.Equal(
             $"Transformation '{sales.Id}' cannot be removed because foreign key 'fk_order_notes_order' of " +
-            $"{Label(notes)} refers to its table, {Label(table)}.",
+            $"{Label(notes)} refers to its table, {Label(table)}. Drop that foreign key first.",
             refusal.Message);
         Assert.Equal(AllFive, await ExistAsync(sales.Id));
     }

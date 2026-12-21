@@ -30,7 +30,20 @@ public sealed class DataTransformationInternalDefinition
 
     /// <param name="transformation">The definition. It passes <see cref="DataTransformation.Check"/>.</param>
     /// <param name="dialect">The pieces of SQL text of the database engine the objects are for.</param>
-    public DataTransformationInternalDefinition(DataTransformation transformation, ISqlDialect dialect)
+    /// <param name="afterCreate">
+    /// The statements that the procedure that creates the table runs once the table is there:
+    /// those that give it its constraints and indexes, and create the views of its validations.
+    /// None when left out.
+    /// </param>
+    /// <param name="beforeDelete">
+    /// The statements that the procedure that deletes the table runs first: those that drop the
+    /// views of its validations, which read the table. None when left out.
+    /// </param>
+    public DataTransformationInternalDefinition(
+        DataTransformation transformation,
+        ISqlDialect dialect,
+        IReadOnlyList<string>? afterCreate = null,
+        IReadOnlyList<string>? beforeDelete = null)
     {
         ArgumentNullException.ThrowIfNull(transformation);
         ArgumentNullException.ThrowIfNull(dialect);
@@ -86,7 +99,7 @@ public sealed class DataTransformationInternalDefinition
         CreateProcedure = new SqlProcedure
         {
             Name = CreateProcedureOf(id),
-            Definition = CreateTableSql(loaded, IdentityColumn, dialect),
+            Definition = string.Join("\n", [CreateTableSql(loaded, IdentityColumn, dialect), .. Statements(afterCreate)]),
         };
         LoadProcedure = new SqlProcedure
         {
@@ -97,9 +110,13 @@ public sealed class DataTransformationInternalDefinition
         DeleteProcedure = new SqlProcedure
         {
             Name = DeleteProcedureOf(id),
-            Definition = $"DROP TABLE IF EXISTS {dialect.Quote(OutputTable.Name)};",
+            Definition = string.Join("\n", [.. Statements(beforeDelete), $"DROP TABLE IF EXISTS {dialect.Quote(OutputTable.Name)};"]),
         };
     }
+
+    /// <summary>Statements as a procedure holds them: each on a line of its own, ended by a semicolon.</summary>
+    private static IEnumerable<string> Statements(IReadOnlyList<string>? statements) =>
+        (statements ?? []).Select(statement => statement.TrimEnd().EndsWith(';') ? statement.TrimEnd() : $"{statement.TrimEnd()};");
 
     /// <summary>The view whose SELECT statement is the transformation's input.</summary>
     public SqlView InputView { get; }

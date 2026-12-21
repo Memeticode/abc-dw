@@ -94,10 +94,29 @@ export interface TransformationChange {
   index: TransformationIndex | null
   /** The constraint an entry of the kind ConstraintAdded or ConstraintDropped is about, also once it is gone. Null for another kind. */
   constraint: TransformationConstraint | null
+  /**
+   * The transformations whose tables a change cleared, its own first, for a change its table
+   * could not take with its rows in it. Empty otherwise.
+   */
+  clearedTables: string[]
 }
 
-/** What kind of rule a constraint of a transformation's table is: columns that are unique together, or a check every row meets. */
-export type TransformationConstraintKind = 'Unique' | 'Check'
+/**
+ * What kind of rule a constraint of a transformation's table is: columns that are unique
+ * together, a check every row meets, or a foreign key by which every row refers to a row of a
+ * reference or of another transformation.
+ */
+export type TransformationConstraintKind = 'Unique' | 'Check' | 'ForeignKey'
+
+/** What a foreign key of a transformation's table refers to: the key of a reference, or a key of another transformation. */
+export interface ForeignKeyTarget {
+  kind: 'Reference' | 'Transformation'
+  id: string
+  /** The columns of the key, paired in order with the columns of the foreign key. */
+  columns: string[]
+  /** The table of the reference or of the transformation. */
+  table: RelationName
+}
 
 /**
  * A constraint of a transformation's table, beyond its key and its merge key: a rule its rows
@@ -110,18 +129,24 @@ export interface TransformationConstraint {
    */
   name: string
   kind: TransformationConstraintKind
-  /** The columns that are unique together, or the ones a check reads. */
+  /** The columns that are unique together, the ones a check reads, or the ones that refer to another table. */
   columns: string[]
-  /** What it asks, in words, such as `customer is unique` or `amount is at least 0`. */
+  /**
+   * What it asks, in words, such as `customer is unique`, `amount is at least 0` or
+   * `customer_id refers to customer_id of transformation 'customers'`.
+   */
   description: string
-  /** What a check asks of every row. Null for a unique constraint. */
+  /** What a check asks of every row. Null for the other kinds. */
   condition: CheckCondition | null
+  /** What a foreign key refers to. Null for the other kinds. */
+  target: ForeignKeyTarget | null
 }
 
 /** A constraint to give the table of a transformation, which AbcDw names. */
 export type NewTransformationConstraint =
   | { kind: 'Unique'; columns: string[] }
   | { kind: 'Check'; condition: CheckCondition }
+  | { kind: 'ForeignKey'; columns: string[]; target: Pick<ForeignKeyTarget, 'kind' | 'id' | 'columns'> }
 
 /** An index of a transformation's table, beyond the ones that keep its key and its merge key. */
 export interface TransformationIndex {
@@ -232,6 +257,19 @@ export interface TransformationSummary {
   latestExecution: RefreshExecution | null
   /** How its validations stand now. */
   validations: ValidationSummary
+  /**
+   * That a change cleared its table and it has not been refreshed since, whatever its latest
+   * execution says. Null otherwise.
+   */
+  cleared: TableCleared | null
+}
+
+/** That a change cleared the table of a transformation, which has not been refreshed since. */
+export interface TableCleared {
+  /** The transformation that was changed: this one, or one whose rows its rows referred to. */
+  byTransformationId: string
+  at: string
+  by: string | null
 }
 
 export interface Transformation extends TransformationSummary {
@@ -320,8 +358,13 @@ export const registerTransformation = (draft: TransformationDraft, reason = '') 
   api.post<Transformation>('/transformations', { ...draft, comment: why(reason) })
 export const previewRegisterTransformation = (draft: TransformationDraft) =>
   api.post<Preview>('/transformations?preview=true', draft)
-export const changeTransformation = (draft: TransformationDraft, reason = '') =>
-  api.put<Transformation>(path(draft.id), { ...draft, comment: why(reason) })
+/**
+ * Changes a transformation, and answers with it as it is afterwards. A change its table cannot
+ * take with its rows in it is refused unless `clearTable` allows the table to be cleared, as the
+ * warnings of its preview say.
+ */
+export const changeTransformation = (draft: TransformationDraft, reason = '', clearTable = false) =>
+  api.put<Transformation>(path(draft.id), { ...draft, comment: why(reason), clearTable })
 export const previewChangeTransformation = (draft: TransformationDraft) =>
   api.put<Preview>(`${path(draft.id)}?preview=true`, draft)
 const indexPath = (id: string, index: TransformationIndex) => `${path(id)}/indexes/${encodeURIComponent(index.name)}`

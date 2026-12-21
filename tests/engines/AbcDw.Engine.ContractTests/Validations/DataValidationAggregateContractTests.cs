@@ -79,15 +79,14 @@ public abstract class DataValidationAggregateContractTests(SqlEngineFixture engi
         var steps = await DescribeAsync(await Transformations.PlanRegisterAsync(sales));
         await Transformations.RegisterAsync(sales, new SqlContext { User = "ada" });
 
-        // It is added last, once the table its view reads is there.
+        // Its view is created by the procedure that creates the table, once the table is there for it to read.
         Assert.Equal(
             [
                 $"Run procedure transform.up_create_{sales.Id}",
                 "Insert 1 row into table validation_registry.validation",
                 "Insert 1 row into table validation_registry.validation_change",
-                $"Create or replace view validation.{sales.Id}__a0001",
             ],
-            steps.TakeLast(4));
+            steps.TakeLast(3));
 
         var given = Assert.Single(await Validations.ListAsync(subject));
         Assert.Equal(

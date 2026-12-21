@@ -1,7 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { relationText } from '../../api/dataSources'
-import { getTransformationGraph, transformationKeys, type Transformation } from '../../api/transformations'
+import {
+  getTransformationGraph,
+  transformationKeys,
+  type Transformation,
+  type TransformationRead,
+} from '../../api/transformations'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { useGraphLayout } from '../../components/useGraphLayout'
 import { DependencyGraph } from './DependencyGraph'
@@ -18,11 +23,17 @@ export function TransformationDependencies({ transformation }: { transformation:
   const graph = useQuery({ queryKey: transformationKeys.graph(id), queryFn: () => getTransformationGraph(id) })
   const [layout, chooseLayout] = useGraphLayout('transformation-graph')
 
+  // What its foreign keys refer to, it depends on as on what it reads.
+  const referredTo: TransformationRead[] = transformation.constraints
+    .flatMap((constraint) => (constraint.target === null ? [] : [constraint.target]))
+    .filter((target) => !transformation.reads.some((read) => read.kind === target.kind && read.id === target.id))
+    .map((target) => ({ kind: target.kind, id: target.id, sourceId: null, relation: target.table }))
+    .filter((read, at, all) => all.findIndex((other) => other.kind === read.kind && other.id === read.id) === at)
+
   // Transformations first, as they are the ones with dependencies of their own to go on to.
-  const reads = [
-    ...transformation.reads.filter((read) => read.kind === 'Transformation'),
-    ...transformation.reads.filter((read) => read.kind !== 'Transformation'),
-  ]
+  const all = [...transformation.reads, ...referredTo]
+  const reads = [...all.filter((read) => read.kind === 'Transformation'), ...all.filter((read) => read.kind !== 'Transformation')]
+  const isReferredTo = (read: TransformationRead) => referredTo.includes(read)
 
   return (
     <div className="detail-body">
@@ -40,7 +51,8 @@ export function TransformationDependencies({ transformation }: { transformation:
           <>
             <div className="graph-bar">
               <p className="field-hint">
-                An arrow points from what is read to what reads it. A box leads to what it stands for.
+                An arrow points from what is read, or referred to by a foreign key, to what reads it or refers to it. A
+                box leads to what it stands for.
               </p>
               <GraphLayoutChoice layout={layout} onChoose={chooseLayout} />
             </div>
@@ -67,6 +79,7 @@ export function TransformationDependencies({ transformation }: { transformation:
                   <Link className="mono" to={readPath(read)}>
                     {read.kind === 'Transformation' ? read.id : relationText(read.relation)}
                   </Link>
+                  {isReferredTo(read) && <span className="muted"> (referred to by a foreign key)</span>}
                 </li>
               ))}
             </ul>

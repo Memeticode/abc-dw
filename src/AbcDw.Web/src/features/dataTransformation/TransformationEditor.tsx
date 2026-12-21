@@ -39,11 +39,9 @@ interface ColumnDraft {
   size: SizeDraft
   required: boolean
   isMergeKey: boolean
-  /** True for a column the transformation already has, which cannot be changed. */
-  fixed: boolean
 }
 
-const draftOf = (column: TransformationColumn, isMergeKey: boolean, fixed: boolean): ColumnDraft => ({
+const draftOf = (column: TransformationColumn, isMergeKey: boolean): ColumnDraft => ({
   name: column.name,
   dataKind: column.dataKind,
   size: {
@@ -53,18 +51,10 @@ const draftOf = (column: TransformationColumn, isMergeKey: boolean, fixed: boole
   },
   required: !column.isNullable,
   isMergeKey,
-  fixed,
 })
 
 /** How many rows of the SQL are shown when it has been previewed. */
 const previewRows = 25
-
-/** The size of a column that cannot be changed, as text. */
-function sizeText(column: ColumnDraft): string {
-  if (column.dataKind === 'String') return column.size.maxLength === '' ? 'Any length' : column.size.maxLength
-  if (column.dataKind === 'Decimal' && column.size.precision !== '') return `${column.size.precision}, ${column.size.scale}`
-  return '–'
-}
 
 /** What something an input may read is, in the few words shown beside its name while SQL is written. */
 function readableText(readable: TransformationReadable) {
@@ -133,15 +123,15 @@ function Editor({ existing }: { existing: Transformation | null }) {
   // The SQL that was last previewed, which the columns below belong to. Other SQL has to be previewed before it can be registered.
   const [lookedAt, setLookedAt] = useState<string | null>(existing?.sql ?? null)
   const [columns, setColumns] = useState<ColumnDraft[]>(
-    existing?.columns.map((column) => draftOf(column, existing.mergeKeyColumns.includes(column.name), true)) ?? [],
+    existing?.columns.map((column) => draftOf(column, existing.mergeKeyColumns.includes(column.name))) ?? [],
   )
   const [reads, setReads] = useState<TransformationRead[]>(existing?.reads ?? [])
   const [confirming, setConfirming] = useState(false)
 
   // The identity key: whether the table is to have one, and what it is called. A name that
-  // was not typed follows the ID. A key the transformation has stays, under its name.
-  const keyIsFixed = existing !== null && existing.identityColumn !== null
-  const [hasIdentityKey, setHasIdentityKey] = useState(keyIsFixed)
+  // was not typed follows the ID.
+  const hasKey = existing !== null && existing.identityColumn !== null
+  const [hasIdentityKey, setHasIdentityKey] = useState(hasKey)
   const [typedIdentityName, setTypedIdentityName] = useState<string | null>(existing?.identityColumn ?? null)
   const identityName = (typedIdentityName ?? (id.trim() === '' ? '' : `${id.trim()}_id`)).trim()
 
@@ -153,7 +143,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
         inspection.columns.map(
           (column) =>
             before.find((each) => each.name === column.name && each.dataKind === column.dataKind) ??
-            draftOf(column, false, false),
+            draftOf(column, false),
         ),
       )
       setReads(inspection.reads)
@@ -332,23 +322,19 @@ function Editor({ existing }: { existing: Transformation | null }) {
                       <td className="mono">{column.name}</td>
                       <td>{column.dataKind}</td>
                       <td>
-                        {column.fixed ? (
-                          <span className="muted">{sizeText(column)}</span>
-                        ) : (
-                          <ColumnSizeFields
-                            dataKind={column.dataKind}
-                            size={column.size}
-                            describes={`of column ${column.name}`}
-                            onChange={(size) => update(index, { size })}
-                          />
-                        )}
+                        <ColumnSizeFields
+                          dataKind={column.dataKind}
+                          size={column.size}
+                          describes={`of column ${column.name}`}
+                          onChange={(size) => update(index, { size })}
+                        />
                       </td>
                       <td>
                         <input
                           type="checkbox"
                           aria-label={`Column ${column.name} must have a value`}
                           checked={column.required || column.isMergeKey}
-                          disabled={column.fixed || column.isMergeKey}
+                          disabled={column.isMergeKey}
                           onChange={(event) => update(index, { required: event.target.checked })}
                         />
                       </td>
@@ -357,7 +343,6 @@ function Editor({ existing }: { existing: Transformation | null }) {
                           type="checkbox"
                           aria-label={`Column ${column.name} is part of the merge key`}
                           checked={column.isMergeKey}
-                          disabled={existing !== null}
                           onChange={(event) => update(index, { isMergeKey: event.target.checked })}
                         />
                       </td>
@@ -370,7 +355,8 @@ function Editor({ existing }: { existing: Transformation | null }) {
               The merge key tells one row from another: a refresh changes the row that has the same merge key, adds the
               ones that are new, and deletes the ones the SQL no longer returns. The database does not always know how long text can be or whether a column can be
               empty, so those are yours to say.
-              {existing && ' The columns it already has cannot be changed, and neither can its merge key.'}
+              {existing &&
+                ' Its table keeps its rows when columns are only added after the ones it has. Any other change to its columns or its merge key clears the table, which the change says before it is made.'}
             </p>
 
             <h3>Identity key</h3>
@@ -378,7 +364,6 @@ function Editor({ existing }: { existing: Transformation | null }) {
               <input
                 type="checkbox"
                 checked={hasIdentityKey}
-                disabled={keyIsFixed}
                 onChange={(event) => setHasIdentityKey(event.target.checked)}
               />
               <span>Add identity primary key</span>
@@ -391,7 +376,6 @@ function Editor({ existing }: { existing: Transformation | null }) {
                   type="text"
                   className="mono"
                   value={identityName}
-                  disabled={keyIsFixed}
                   autoComplete="off"
                   spellCheck={false}
                   aria-describedby={`${formId}-identity-hint`}
@@ -405,11 +389,11 @@ function Editor({ existing }: { existing: Transformation | null }) {
               </div>
             )}
             <p className="field-hint" id={`${formId}-identity-hint`}>
-              {keyIsFixed
-                ? 'The table has this column as its primary key, numbered by the database. It cannot be taken away or given another name.'
-                : 'A column the database numbers from 1, which is the primary key of the table in place of the merge key. The SQL does not return it and a refresh never writes it: a row keeps its number for as long as the SQL returns its merge key, and the merge key stays unique.'}
-              {!keyIsFixed && existing && hasIdentityKey && ' The rows the table holds are numbered when the change is made, in an order the database chooses, and the column comes after the ones the table has.'}
-              {!keyIsFixed && ' Once it is there it cannot be taken away or given another name.'}
+              A column the database numbers from 1, which is the primary key of the table in place of the merge key. The
+              SQL does not return it and a refresh never writes it: a row keeps its number for as long as the SQL returns
+              its merge key, and the merge key stays unique.
+              {!hasKey && existing && hasIdentityKey && ' The rows the table holds are numbered when the change is made, in an order the database chooses, and the column comes after the ones the table has.'}
+              {hasKey && ' Taking it away or giving it another name clears the table, and every row gets a new number when it is next refreshed.'}
             </p>
 
             <h3>Rows</h3>
@@ -488,9 +472,14 @@ function Editor({ existing }: { existing: Transformation | null }) {
         <ConfirmChangeDialog
           title={existing ? `Change transformation ${draft.id}` : `Register transformation ${draft.id}`}
           confirmLabel={existing ? 'Change' : 'Register'}
+          confirmWithWarningsLabel="Change and clear"
+          warningsTitle="This change clears tables."
+          warningsNote="The rows are deleted now. The tables stay empty until they are refreshed."
           whyIsKeptIn="the history of the transformation"
           preview={() => (existing ? previewChangeTransformation(draft) : previewRegisterTransformation(draft))}
-          apply={(_, why) => (existing ? changeTransformation(draft, why) : registerTransformation(draft, why))}
+          apply={(plan, why) =>
+            existing ? changeTransformation(draft, why, plan.warnings.length > 0) : registerTransformation(draft, why)
+          }
           onClose={() => setConfirming(false)}
           onDone={() => {
             void queryClient.invalidateQueries({ queryKey: transformationKeys.all })
@@ -499,7 +488,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
         >
           <p>
             {existing
-              ? 'The table keeps the rows it holds. If the SQL or the columns changed, the next refresh empties the table and loads it from the new definition.'
+              ? 'The table keeps the rows it holds when the change allows it, and the next refresh brings them to what the new definition returns. A change it cannot take with its rows in it clears it, which is said here before anything is done.'
               : 'Registering creates the view, the table, and the procedures of the transformation, and gives it its first validation, Has rows. It copies no rows: the table is empty until the transformation is refreshed.'}
           </p>
         </ConfirmChangeDialog>

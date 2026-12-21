@@ -13,7 +13,7 @@ import {
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { PlusIcon, TrashIcon } from '../../components/icons'
 import { AddTransformationConstraintDialog } from './AddTransformationConstraintDialog'
-import { describeNewConstraint } from './constraintText'
+import { constraintKindLabels, describeNewConstraint } from './constraintText'
 
 /**
  * The constraints on the rows of a transformation's table, under their heading: its key and
@@ -39,7 +39,9 @@ export function TransformationConstraints({ transformation }: { transformation: 
 
   // A constraint can be about any column of the table, its identity key among them.
   const columns = [
-    ...(identityColumn === null ? [] : [{ name: identityColumn, dataKind: 'Int64' as const, maxLength: null }]),
+    ...(identityColumn === null
+      ? []
+      : [{ name: identityColumn, dataKind: 'Int64' as const, maxLength: null, precision: null, scale: null }]),
     ...transformation.columns,
   ]
   const addingWords = adding === null ? '' : describeNewConstraint(adding, columns)
@@ -89,7 +91,7 @@ export function TransformationConstraints({ transformation }: { transformation: 
             )}
             {transformation.constraints.map((constraint) => (
               <tr key={constraint.name}>
-                <td>{constraint.kind}</td>
+                <td>{constraintKindLabels[constraint.kind]}</td>
                 <td className="mono wrap">{constraint.columns.join(', ')}</td>
                 <td className="wrap">{constraint.kind === 'Unique' ? 'No two rows hold the same' : constraint.description}</td>
                 <td className="actions">
@@ -110,7 +112,12 @@ export function TransformationConstraints({ transformation }: { transformation: 
       </div>
 
       {choosing && (
-        <AddTransformationConstraintDialog columns={columns} onClose={() => setChoosing(false)} onReview={setAdding} />
+        <AddTransformationConstraintDialog
+          transformationId={id}
+          columns={columns}
+          onClose={() => setChoosing(false)}
+          onReview={setAdding}
+        />
       )}
 
       {adding && (
@@ -132,6 +139,15 @@ export function TransformationConstraints({ transformation }: { transformation: 
             it. From then on a refresh whose rows would break it fails, and the table stays as it was. The definition
             stays as it is, so this makes no revision. It cannot be added while a refresh runs.
           </p>
+          {adding.kind === 'ForeignKey' && (
+            <p>
+              The rows it refers to cannot be removed while rows here refer to them: a refresh of
+              {adding.target.kind === 'Reference' ? ' the reference' : ` ${adding.target.id}`} that would leave one out
+              fails until this transformation no longer refers to it.
+              {adding.target.kind === 'Transformation' &&
+                ` This transformation then depends on ${adding.target.id}, and is refreshed after it.`}
+            </p>
+          )}
         </ConfirmChangeDialog>
       )}
 

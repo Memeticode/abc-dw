@@ -180,6 +180,8 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
                 "Share lock abcdw_refresh until the batch ends",
                 "Insert 1 row into table validation_registry.validation",
                 "Insert 1 row into table validation_registry.validation_change",
+                "Create or replace procedure transform.up_create_sales",
+                "Create or replace procedure transform.up_delete_sales",
                 "Create or replace view validation.sales__r0002",
             ],
             preview["steps"]!.AsArray().Select(step => Text(step!["description"])));

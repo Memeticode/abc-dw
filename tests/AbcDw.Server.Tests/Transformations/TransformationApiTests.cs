@@ -169,11 +169,11 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("2", Assert.Single(one["rows"]!.AsArray())![0]!.ToString());
         Assert.Equal(key, revisions[0]!["identityColumn"]!.GetValue<string>());
 
-        // It stays, under its name, and cannot be the name of a column.
+        // It is taken away only by clearing the table, and cannot be the name of a column.
         await AssertProblemAsync(
             await Client.PutAsJsonAsync(path, KeyedSales(id, dataset, null)),
             HttpStatusCode.Conflict,
-            $"The identity key of transformation '{id}', '{key}', cannot be taken away or given another name.");
+            $"Transformation '{id}' can only be changed this way by clearing its table, because its identity key, {key}, is taken away.");
         await AssertProblemAsync(
             await Client.PostAsJsonAsync("/api/transformations", KeyedSales(Unique("sales"), dataset, "customer")),
             HttpStatusCode.BadRequest,
@@ -385,6 +385,157 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
             ended["executions"]![0]!["reason"]!.GetValue<string>());
         Assert.Equal(3, Column(rows, "amount").Length);
         Assert.Equal(Column(before, "amount"), Column(rows, "amount"));
+    }
+
+    [Fact]
+    public async Task AForeignKeyToAnotherTransformationIsAddedAndARefreshThatWouldLeaveOutWhatItRefersToFailsInPlainWords()
+    {
+        var (sales, dataset) = await RegisterSalesAsync();
+        var customers = Unique("customers");
+        await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations", new
+            {
+                id = customers,
+                sql = $"SELECT DISTINCT customer FROM {dataset}",
+                columns = new object[] { new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 } },
+                mergeKeyColumns = new[] { "customer" },
+            }),
+            HttpStatusCode.Created);
+        var both = new { transformationIds = new[] { sales, customers } };
+        await ReadOnceEndedAsync(
+            Client, (await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", both), HttpStatusCode.Accepted))["id"]!.GetValue<string>());
+        var path = $"/api/transformations/{sales}";
+        var foreignKey = new
+        {
+            kind = "ForeignKey",
+            columns = new[] { "customer" },
+            target = new { kind = "Transformation", id = customers },
+            comment = "Every sale is of a customer",
+        };
+
+        var preview = await ReadAsync(await Client.PostAsJsonAsync($"{path}/constraints?preview=true", foreignKey), HttpStatusCode.OK);
+        var added = await ReadAsync(await Client.PostAsJsonAsync($"{path}/constraints", foreignKey), HttpStatusCode.OK);
+        var constraint = added["constraints"]!.AsArray().Single()!;
+        var referred = await ReadAsync(await Client.GetAsync($"/api/transformations/{customers}"), HttpStatusCode.OK);
+
+        Assert.Equal(
+            $"Create a foreign key from customer of table warehouse.{sales} to customer of table warehouse.{customers}",
+            preview["steps"]!.AsArray()[^1]!["description"]!.GetValue<string>());
+        Assert.DoesNotContain(
+            preview["steps"]!.AsArray(), step => step!["description"]!.GetValue<string>().Contains("fk_", StringComparison.Ordinal));
+        Assert.Equal(
+            ("ForeignKey", $"customer refers to customer of transformation '{customers}'"),
+            (constraint["kind"]!.GetValue<string>(), constraint["description"]!.GetValue<string>()));
+        Assert.Equal(
+            ("Transformation", customers, "customer", "warehouse", customers),
+            (
+                constraint["target"]!["kind"]!.GetValue<string>(),
+                constraint["target"]!["id"]!.GetValue<string>(),
+                constraint["target"]!["columns"]![0]!.GetValue<string>(),
+                constraint["target"]!["table"]!["schema"]!.GetValue<string>(),
+                constraint["target"]!["table"]!["name"]!.GetValue<string>()));
+        Assert.Null(constraint["condition"]);
+
+        // The customers are depended on by the sales, which still read only the dataset.
+        Assert.Equal([sales], referred["readBy"]!.AsArray().Select(each => each!.GetValue<string>()));
+        Assert.Equal(["SourceDataset"], added["reads"]!.AsArray().Select(read => read!["kind"]!.GetValue<string>()));
+
+        // One that cannot be is refused in words.
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync(
+                $"{path}/constraints", new { kind = "ForeignKey", columns = new[] { "customer" }, target = new { kind = "Transformation", id = sales } }),
+            HttpStatusCode.BadRequest,
+            $"Transformation '{sales}' cannot refer to its own table.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync($"{path}/constraints", new { kind = "ForeignKey", columns = new[] { "customer" } }),
+            HttpStatusCode.BadRequest,
+            "A foreign key needs what it refers to");
+
+        // The customers leave globex out, and cannot let it go while a sale refers to it.
+        await ReadAsync(
+            await Client.PutAsJsonAsync($"/api/transformations/{customers}", new
+            {
+                id = customers,
+                sql = $"SELECT DISTINCT customer FROM {dataset} WHERE customer <> 'globex'",
+                columns = new object[] { new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 } },
+                mergeKeyColumns = new[] { "customer" },
+            }),
+            HttpStatusCode.OK);
+        var refresh = new { transformationIds = new[] { customers } };
+        var ended = await ReadOnceEndedAsync(
+            Client, (await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", refresh), HttpStatusCode.Accepted))["id"]!.GetValue<string>());
+
+        Assert.Equal("Failed", ended["status"]!.GetValue<string>());
+        Assert.Equal(
+            $"Its input was refused. It leaves out rows that rows of transformation '{sales}' still refer to, and that table has " +
+            $"the constraint that customer refers to customer of transformation '{customers}'.",
+            ended["executions"]![0]!["reason"]!.GetValue<string>());
+
+        var changes = (await ReadAsync(await Client.GetAsync($"{path}/changes"), HttpStatusCode.OK)).AsArray();
+        Assert.Equal("ConstraintAdded", changes[0]!["kind"]!.GetValue<string>());
+        Assert.Equal(customers, changes[0]!["constraint"]!["target"]!["id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AChangeTheTableCannotTakeWithItsRowsIsPreviewedWithWhatItClearsAndMadeOnlyWhenClearingIsAllowed()
+    {
+        var (id, dataset) = await RegisterSalesAsync();
+        var path = $"/api/transformations/{id}";
+        var started = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { id } }), HttpStatusCode.Accepted);
+        await ReadOnceEndedAsync(Client, started["id"]!.GetValue<string>());
+
+        // The amount is taken away.
+        var narrowed = new
+        {
+            id,
+            sql = $"SELECT order_id, customer FROM {dataset}",
+            columns = new object[]
+            {
+                new { name = "order_id", dataKind = "Int64" },
+                new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
+            },
+            mergeKeyColumns = new[] { "order_id" },
+            comment = "The amount is in another transformation now",
+        };
+
+        var preview = await ReadAsync(await Client.PutAsJsonAsync($"{path}?preview=true", narrowed), HttpStatusCode.OK);
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(
+            [
+                "Its table is cleared, because column 'amount' is taken away: the 3 rows it holds are deleted. It stays empty " +
+                "until it is refreshed.",
+            ],
+            preview["warnings"]!.AsArray().Select(warning => warning!.GetValue<string>()));
+        Assert.Contains(
+            preview["steps"]!.AsArray(),
+            step => step!["description"]!.GetValue<string>() == $"Run procedure transform.up_delete_{id}");
+
+        // Not without leave to clear the table, and then it is cleared.
+        await AssertProblemAsync(
+            await Client.PutAsJsonAsync(path, narrowed),
+            HttpStatusCode.Conflict,
+            $"Transformation '{id}' can only be changed this way by clearing its table, because column 'amount' is taken away.");
+        var changed = await ReadAsync(
+            await Client.PutAsJsonAsync(path, new { narrowed.id, narrowed.sql, narrowed.columns, narrowed.mergeKeyColumns, narrowed.comment, clearTable = true }),
+            HttpStatusCode.OK);
+        var rows = await ReadAsync(await Client.GetAsync($"{path}/rows"), HttpStatusCode.OK);
+        var changes = (await ReadAsync(await Client.GetAsync($"{path}/changes"), HttpStatusCode.OK)).AsArray();
+
+        Assert.Equal(["order_id", "customer"], changed["columns"]!.AsArray().Select(column => column!["name"]!.GetValue<string>()));
+        Assert.Equal(2, changed["revision"]!.GetValue<int>());
+        Assert.Null(changed["publication"]);
+        Assert.Empty(rows["rows"]!.AsArray());
+        Assert.Equal([id], changes[0]!["clearedTables"]!.AsArray().Select(each => each!.GetValue<string>()));
+        Assert.Empty(changes[1]!["clearedTables"]!.AsArray());
+
+        // It stands as cleared, in the list too, and its validation has yet to be checked again.
+        var listed = (await ReadAsync(await Client.GetAsync("/api/transformations"), HttpStatusCode.OK)).AsArray()
+            .Single(each => each!["id"]!.GetValue<string>() == id)!;
+        Assert.Equal(id, changed["cleared"]!["byTransformationId"]!.GetValue<string>());
+        Assert.Equal(id, listed["cleared"]!["byTransformationId"]!.GetValue<string>());
+        Assert.Equal(1, changed["validations"]!["notChecked"]!.GetValue<int>());
+        Assert.Equal("Succeeded", changed["latestExecution"]!["status"]!.GetValue<string>());
     }
 
     [Fact]

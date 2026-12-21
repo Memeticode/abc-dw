@@ -1,11 +1,13 @@
 using AbcDw.Engine.Postgres;
 using AbcDw.Server.Tests;
+using DotNet.Testcontainers.Builders;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using Testcontainers.MsSql;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -44,9 +46,13 @@ public sealed class ApiFixture : IAsyncLifetime
 
     // Every API a test starts over a database of its own keeps a few connections open, and
     // the classes run side by side, so the server is told to take more than the hundred it
-    // takes when nobody says.
-    private readonly PostgreSqlContainer _container =
-        new PostgreSqlBuilder("postgres:17").WithPassword(Password).WithCommand("-c", "max_connections=300").Build();
+    // takes when nobody says. The server is made from the image AbcDw's database runs on in
+    // development, .dev/postgres, which adds what connections to a SQL Server need. The image
+    // is built the first time, which takes the network once, and is kept by Docker from then on.
+    private PostgreSqlContainer? _server;
+
+    private PostgreSqlContainer Container =>
+        _server ?? throw new InvalidOperationException("The fixture has not been initialized.");
 
     private TestApi? _api;
 
@@ -62,11 +68,20 @@ public sealed class ApiFixture : IAsyncLifetime
     public ISqlDbController Sql => Api.Sql;
 
     /// <summary>The settings the shared API connects with.</summary>
-    public string ConnectionString => _container.GetConnectionString();
+    public string ConnectionString => Container.GetConnectionString();
 
     public async ValueTask InitializeAsync()
     {
-        await _container.StartAsync();
+        const string image = "abcdw-test-postgres:17";
+        await new ImageFromDockerfileBuilder()
+            .WithDockerfileDirectory(CommonDirectoryPath.GetGitDirectory(), Path.Combine(".dev", "postgres"))
+            .WithDockerfile("Dockerfile")
+            .WithName(image)
+            .WithCleanUp(false)
+            .Build()
+            .CreateAsync();
+        _server = new PostgreSqlBuilder(image).WithPassword(Password).WithCommand("-c", "max_connections=300").Build();
+        await Container.StartAsync();
         _api = await StartApiAsync(ConnectionString);
 
         // The shared database is set up the way a deployment is, before any test uses it.
@@ -187,7 +202,45 @@ public sealed class ApiFixture : IAsyncLifetime
     /// there reaches this same server over the network, which asks for a password, as another
     /// server would. A connection to localhost is let in without one.
     /// </summary>
-    public string ServerAddress => _container.IpAddress;
+    public string ServerAddress => Container.IpAddress;
+
+    // A SQL Server, for connections of that kind. It is started when a test first asks for it.
+    private readonly Lazy<Task<MsSqlContainer>> _sqlServer = new(async () =>
+    {
+        var container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
+        await container.StartAsync();
+        return container;
+    });
+
+    /// <summary>
+    /// Creates a database on a SQL Server, with a table <c>dbo.Orders</c> of two rows, and a
+    /// login that may read it, and returns the server's address as the PostgreSQL server reaches
+    /// it, the database, and the login with its password.
+    /// </summary>
+    public async Task<(string Address, string Database, string Login, string Password)> CreateSqlServerToConnectToAsync()
+    {
+        var container = await _sqlServer.Value;
+        var database = $"sales_{Guid.NewGuid():N}";
+        var login = $"reader_{Guid.NewGuid():N}";
+        var password = $"Pw-{Guid.NewGuid():N}";
+        var result = await container.ExecScriptAsync(
+            $"""
+            CREATE LOGIN [{login}] WITH PASSWORD = '{password}', CHECK_POLICY = OFF;
+            CREATE DATABASE [{database}];
+            GO
+            USE [{database}];
+            CREATE TABLE dbo.Orders (OrderId int PRIMARY KEY, Customer nvarchar(40) NOT NULL, Total decimal(10, 2), PlacedAt datetime2);
+            INSERT INTO dbo.Orders VALUES (1, N'Müller', 12.50, '2026-11-02T09:15:00'), (2, N'Acme', 899.00, NULL);
+            CREATE USER [{login}] FOR LOGIN [{login}];
+            ALTER ROLE db_datareader ADD MEMBER [{login}];
+            """);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"The SQL Server refused the script: {result.Stderr}{result.Stdout}");
+        }
+
+        return (container.IpAddress, database, login, password);
+    }
 
     /// <summary>
     /// Creates a login that is not a superuser, with a password of its own, and a database
@@ -213,7 +266,7 @@ public sealed class ApiFixture : IAsyncLifetime
     /// <summary>Everything the server has written to its log since the container started.</summary>
     public async Task<string> ReadServerLogAsync()
     {
-        var (stdout, stderr) = await _container.GetLogsAsync();
+        var (stdout, stderr) = await Container.GetLogsAsync();
         return stdout + stderr;
     }
 
@@ -224,7 +277,15 @@ public sealed class ApiFixture : IAsyncLifetime
             await _api.DisposeAsync();
         }
 
-        await _container.DisposeAsync();
+        if (_sqlServer.IsValueCreated)
+        {
+            await (await _sqlServer.Value).DisposeAsync();
+        }
+
+        if (_server is not null)
+        {
+            await _server.DisposeAsync();
+        }
     }
 }
 

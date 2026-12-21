@@ -200,7 +200,13 @@ public abstract class DataValidationChangeContractTests(SqlEngineFixture engine)
         await Validations.ChangeAsync(same, new SqlContext { User = "grace", Comment = "Nothing, really" });
 
         Assert.Equal(
-            ["Share lock abcdw_refresh until the batch ends", $"Create or replace view {view.Schema}.{view.Name}"], steps);
+            [
+                "Share lock abcdw_refresh until the batch ends",
+                $"Create or replace procedure transform.up_create_{sales.Id}",
+                $"Create or replace procedure transform.up_delete_{sales.Id}",
+                $"Create or replace view {view.Schema}.{view.Name}",
+            ],
+            steps);
         var only = Assert.Single(await ChangesAsync(sales, added.Number));
         Assert.Equal((1, DataValidationChangeKind.Added, 1, "ada", "Finance asked for it"), Done(only));
         var after = (await Validations.GetAsync(subject, added.Number))!;

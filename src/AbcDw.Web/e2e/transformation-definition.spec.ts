@@ -26,6 +26,12 @@ async function registerTransformation(
   expect(answer.status(), await answer.text()).toBe(201)
 }
 
+/**
+ * How long to wait for the page to show what a confirmed change did: the change and the read of
+ * the transformation after it, which take seconds each while the other tests run beside it.
+ */
+const afterChange = { timeout: 15_000 }
+
 /** What the Definition tab says against one label, such as Name. */
 const fact = (page: Page, label: string) =>
   page.locator('.detail-body .facts .values > div').filter({ has: page.locator('dt', { hasText: label }) }).locator('dd')
@@ -98,10 +104,12 @@ test('the Change form keeps the lines of a description, and a change to them is 
     .getByRole('button', { name: 'Change', exact: true })
     .click()
 
-  await expect(fact(page, 'Description')).toHaveText('Activities with their accounts.\nOne row each.\nClosed accounts too.')
+  await expect(fact(page, 'Description')).toHaveText('Activities with their accounts.\nOne row each.\nClosed accounts too.', afterChange)
 })
 
-test('a transformation is given an identity key on the Change form, which it then keeps', async ({ page, request }) => {
+test('a transformation is given an identity key on the Change form, and renaming it later clears its table', async ({ page, request }) => {
+  // It makes two changes and reads the page after each, which takes most of the time a test is given when others run beside it.
+  test.slow()
   await registerTransformation(request, 'sales', null, null)
   await page.goto('/data-transformation/transformations/sales/change')
 
@@ -127,7 +135,7 @@ test('a transformation is given an identity key on the Change form, which it the
 
   // The Definition tab shows it first among the columns, as what it is.
   const first = page.locator('.detail-body table.grid tbody tr').first()
-  await expect(first).toContainText('sales_key')
+  await expect(first).toContainText('sales_key', afterChange)
   await expect(first).toContainText('Identity key')
   await expect(page.locator('.detail-header')).toContainText('revision 2')
 
@@ -135,16 +143,34 @@ test('a transformation is given an identity key on the Change form, which it the
   await page.getByRole('navigation', { name: 'Views of the transformation' }).getByRole('link', { name: 'History' }).click()
   await expect(page.locator('.revision').first()).toContainText('the identity key')
 
-  // Once it has the key, the form shows it and lets neither it nor its name be changed.
+  // Once it has the key, the form shows it. Giving it another name clears the table, which the change says first.
   await page.goto('/data-transformation/transformations/sales/change')
   await expect(page.getByRole('checkbox', { name: 'Add identity primary key' })).toBeChecked()
-  await expect(page.getByRole('checkbox', { name: 'Add identity primary key' })).toBeDisabled()
   await expect(page.getByLabel('Column name')).toHaveValue('sales_key')
-  await expect(page.getByLabel('Column name')).toBeDisabled()
+  await expect(page.getByRole('checkbox', { name: 'Column id is part of the merge key' })).toBeEnabled()
+  await page.getByLabel('Column name').fill('sales_number')
+  await page.getByRole('button', { name: 'Change…' }).click()
+  const clearing = page.getByRole('dialog', { name: 'Change transformation sales' })
+  await expect(clearing).toContainText('This change clears tables.')
+  await expect(clearing).toContainText(
+    'Its table is cleared, because its identity key, sales_key, is renamed sales_number: it holds no rows.',
+  )
+  await clearing.getByRole('button', { name: 'Change and clear' }).click()
+  await expect(page.locator('.detail-header')).toContainText('revision 3', afterChange)
+
+  // It stands as cleared until it is refreshed: in its header, and in the list as what its dot says.
+  await expect(page.locator('.detail-header .badge', { hasText: 'Cleared' })).toBeVisible()
+  await expect(page.locator('.detail-header')).toContainText('cleared by a change, so its table is empty')
+  await expect(page.locator('.toolbar')).toContainText('by a change to it. It has not been refreshed since.')
+  await expect(page.getByRole('img', { name: 'Cleared by a change, not refreshed since' })).toBeVisible()
 
   const read = await (await request.get('/api/transformations/sales')).json()
-  expect(read.identityColumn).toBe('sales_key')
+  expect(read.identityColumn).toBe('sales_number')
   expect(read.problems).toEqual([])
+
+  await page.getByRole('navigation', { name: 'Views of the transformation' }).getByRole('link', { name: 'History' }).click()
+  await expect(page.locator('.revision').first()).toContainText('Table cleared')
+  await expect(page.locator('.revision').first()).toContainText('so it was cleared and made again')
 })
 
 test('an index is added to a transformation and dropped on its Definition tab, and both are in its history', async ({ page, request }) => {
@@ -178,7 +204,7 @@ test('an index is added to a transformation and dropped on its Definition tab, a
   const confirming = page.getByRole('dialog', { name: 'Add an index on customer, id descending' })
   await expect(confirming).toContainText('Create an index on table warehouse.sales, ordered by customer, id descending')
   await confirming.getByRole('button', { name: 'Add index' }).click()
-  await expect(indexes.locator('tbody tr')).toHaveText(/customer, id descending/)
+  await expect(indexes.locator('tbody tr')).toHaveText(/customer, id descending/, afterChange)
   await expect(page.locator('.detail-header')).toContainText('revision 1')
 
   // The name AbcDw made up for it is nowhere on the page.
@@ -191,7 +217,7 @@ test('an index is added to a transformation and dropped on its Definition tab, a
     .getByRole('dialog', { name: 'Drop the index on customer, id descending' })
     .getByRole('button', { name: 'Drop index' })
     .click()
-  await expect(indexes).toContainText('Its table has no index beyond the one that keeps its key.')
+  await expect(indexes).toContainText('Its table has no index beyond the one that keeps its key.', afterChange)
 
   // The history has an entry for each, which says what the index was ordered by.
   await page.getByRole('navigation', { name: 'Views of the transformation' }).getByRole('link', { name: 'History' }).click()
@@ -259,7 +285,7 @@ test('constraints are added to a transformation and dropped on its Definition ta
   const confirming = page.getByRole('dialog', { name: 'Add the constraint that customer is unique' })
   await expect(confirming).toContainText('Keep customer unique in table warehouse.sales')
   await confirming.getByRole('button', { name: 'Add constraint' }).click()
-  await expect(constraints.locator('tbody tr')).toHaveCount(2)
+  await expect(constraints.locator('tbody tr')).toHaveCount(2, afterChange)
   await expect(constraints.locator('tbody tr').nth(1)).toContainText('Unique')
   await expect(constraints.locator('tbody tr').nth(1)).toContainText('No two rows hold the same')
 
@@ -276,7 +302,7 @@ test('constraints are added to a transformation and dropped on its Definition ta
     .getByRole('dialog', { name: 'Add the constraint that amount is at least 0' })
     .getByRole('button', { name: 'Add constraint' })
     .click()
-  await expect(constraints.locator('tbody tr')).toHaveCount(3)
+  await expect(constraints.locator('tbody tr')).toHaveCount(3, afterChange)
   await expect(constraints.locator('tbody tr').nth(2)).toContainText('amount is at least 0')
   await expect(page.locator('.detail-header')).toContainText('revision 1')
 
@@ -317,7 +343,7 @@ test('constraints are added to a transformation and dropped on its Definition ta
     .getByRole('dialog', { name: 'Drop the constraint that customer is unique' })
     .getByRole('button', { name: 'Drop constraint' })
     .click()
-  await expect(constraints.locator('tbody tr')).toHaveCount(2)
+  await expect(constraints.locator('tbody tr')).toHaveCount(2, afterChange)
 
   // The history has an entry for each, which says what the constraint asked.
   await page.getByRole('navigation', { name: 'Views of the transformation' }).getByRole('link', { name: 'History' }).click()
@@ -329,4 +355,78 @@ test('constraints are added to a transformation and dropped on its Definition ta
   await expect(entries.nth(2)).toContainText('Constraint added')
   await expect(entries.nth(2)).toContainText('customer is unique')
   await expect(entries.nth(3)).toContainText('Registered')
+})
+
+test('a foreign key to another transformation is added on the Definition tab, and the two then depend on each other on their Dependencies tabs', async ({
+  app,
+  page,
+  request,
+}) => {
+  sql(
+    readEnvironment(),
+    `CREATE SCHEMA landed;
+     CREATE TABLE landed.orders (order_id bigint PRIMARY KEY, customer varchar(20) NOT NULL, amount numeric(12, 2));
+     INSERT INTO landed.orders VALUES (1, 'acme', 10), (2, 'globex', 20);`,
+    app.database,
+  )
+  expect((await request.post('/api/data-sources', { data: { id: 'erp' } })).status()).toBe(201)
+  const dataset = await request.post('/api/data-sources/erp/datasets', {
+    data: { id: 'orders', backingRelation: { schema: 'landed', name: 'orders' }, columns: ['order_id', 'customer', 'amount'] },
+  })
+  expect(dataset.status(), await dataset.text()).toBe(201)
+  for (const data of [
+    {
+      id: 'sales',
+      sql: 'SELECT order_id, customer, amount FROM source_erp.orders',
+      columns: [
+        { name: 'order_id', dataKind: 'Int64', isNullable: false },
+        { name: 'customer', dataKind: 'String', isNullable: false, maxLength: 20 },
+        { name: 'amount', dataKind: 'Decimal', isNullable: true, precision: 12, scale: 2 },
+      ],
+      mergeKeyColumns: ['order_id'],
+    },
+    {
+      id: 'customers',
+      sql: 'SELECT DISTINCT customer FROM source_erp.orders',
+      columns: [{ name: 'customer', dataKind: 'String', isNullable: false, maxLength: 20 }],
+      mergeKeyColumns: ['customer'],
+    },
+  ]) {
+    const registered = await request.post('/api/transformations', { data })
+    expect(registered.status(), await registered.text()).toBe(201)
+  }
+
+  await page.goto('/data-transformation/transformations/sales')
+  const constraints = page.locator('.transformation-constraints')
+  await constraints.getByRole('button', { name: 'Add a constraint' }).click()
+  const form = page.getByRole('dialog', { name: 'Add a constraint' })
+  await form.getByRole('button', { name: 'Foreign key', exact: true }).click()
+
+  // Another transformation is picked, and for its key a column of the same kind and size. One of another kind cannot be.
+  await form.getByLabel('Refers to', { exact: true }).selectOption({ label: 'customers' })
+  const column = form.getByLabel('The column that refers to customer of customers', { exact: true })
+  await expect(column.locator('option', { hasText: 'amount' })).toBeDisabled()
+  await column.selectOption('customer')
+  await form.getByRole('button', { name: 'Review change' }).click()
+
+  const confirming = page.getByRole('dialog', {
+    name: "Add the constraint that customer refers to customer of transformation 'customers'",
+  })
+  await expect(confirming).toContainText('Create a foreign key from customer of table warehouse.sales to customer of table warehouse.customers')
+  await expect(confirming).toContainText('This transformation then depends on customers, and is refreshed after it.')
+  await confirming.getByRole('button', { name: 'Add constraint' }).click()
+
+  await expect(constraints.locator('tbody tr')).toHaveCount(2, afterChange)
+  await expect(constraints.locator('tbody tr').nth(1)).toContainText('Foreign key')
+  await expect(constraints.locator('tbody tr').nth(1)).toContainText("customer refers to customer of transformation 'customers'")
+  const read = await (await request.get('/api/transformations/sales')).json()
+  await expect(page.locator('body')).not.toContainText(read.constraints[0].name)
+
+  // The sales now depend on the customers, which they do not read.
+  await page.getByRole('navigation', { name: 'Views of the transformation' }).getByRole('link', { name: 'Dependencies' }).click()
+  const dependsOn = page.locator('.two-lists > div').first()
+  await expect(dependsOn.getByRole('link', { name: 'customers', exact: true })).toBeVisible()
+  await expect(dependsOn).toContainText('(referred to by a foreign key)')
+  await page.goto('/data-transformation/transformations/customers?tab=dependencies')
+  await expect(page.locator('.two-lists > div').nth(1).getByRole('link', { name: 'sales', exact: true })).toBeVisible()
 })

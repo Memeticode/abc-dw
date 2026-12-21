@@ -22,6 +22,22 @@ public interface ISqlDbController
     /// <summary>The pieces of SQL text that are particular to this controller's database engine.</summary>
     ISqlDialect Dialect { get; }
 
+    /// <summary>
+    /// The statements that make what a command makes, written to be held by a procedure and
+    /// run each time it is called, without asking the database anything first.
+    /// </summary>
+    /// <param name="command">
+    /// What is to be made: an index, a unique constraint, a check, a foreign key, a view, which
+    /// does not exist yet when the statements run, or the dropping of a view if it exists.
+    /// </param>
+    /// <param name="table">The table the command is about, as it is when the statements run, whose columns a check is written for.</param>
+    /// <remarks>
+    /// The statements do none of the checks that running the command makes, and a view is
+    /// created and not replaced.
+    /// </remarks>
+    /// <exception cref="System.NotSupportedException">The command is of another kind.</exception>
+    IReadOnlyList<string> ScriptForProcedure(ISqlCommand command, SqlTable table);
+
     /// <summary>Applies a change to the database.</summary>
     /// <param name="command">The change to apply.</param>
     /// <param name="context">Who is making the change and why, or null when that is not known.</param>

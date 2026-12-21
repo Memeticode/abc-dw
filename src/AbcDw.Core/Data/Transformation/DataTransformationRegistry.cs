@@ -33,6 +33,8 @@ internal static class DataTransformationRegistry
     public static readonly SqlObjectName IndexColumns = new(Schema, "transformation_index_column");
     public static readonly SqlObjectName Constraints = new(Schema, "transformation_constraint");
     public static readonly SqlObjectName ConstraintColumns = new(Schema, "transformation_constraint_column");
+    public static readonly SqlObjectName ConstraintTargets = new(Schema, "transformation_constraint_target");
+    public static readonly SqlObjectName Clearings = new(Schema, "transformation_change_clearing");
 
     private static readonly SqlColumnName Id = new("id");
     private static readonly SqlColumnName Name = new("name");
@@ -69,6 +71,7 @@ internal static class DataTransformationRegistry
     private static readonly SqlColumnName CheckValues = new("check_values");
     private static readonly SqlColumnName Length = new("length");
     private static readonly SqlColumnName OtherColumn = new("other_column");
+    private static readonly SqlColumnName ClearedTransformationId = new("cleared_transformation_id");
 
     /// <summary>The columns of an entry in the record of a transformation's changes, in order.</summary>
     private static readonly SqlColumnName[] ChangeColumns =
@@ -282,7 +285,8 @@ internal static class DataTransformationRegistry
             ForeignKeys = [ToTransformation("fk_transformation_constraint_transformation")],
         },
 
-        // The columns that each unique constraint keeps unique together, in the order they were given.
+        // The columns that each unique constraint keeps unique together, in the order they were
+        // given, and the columns of a foreign key that refer to another table.
         new SqlTable
         {
             Name = ConstraintColumns,
@@ -302,6 +306,60 @@ internal static class DataTransformationRegistry
                     Columns = [TransformationId, ConstraintName],
                     ReferencedTable = Constraints,
                     ReferencedColumns = [TransformationId, Name],
+                },
+            ],
+        },
+
+        // What each foreign key refers to: the table of a reference or of another
+        // transformation, and the column of its key that each column of the foreign key, at the
+        // same position, refers to. Kept for a dropped foreign key too, as its columns are.
+        new SqlTable
+        {
+            Name = ConstraintTargets,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                Text(ConstraintName, SqlIdentifier.MaxLength),
+                new SqlColumn { Name = Position, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(RelationSchema, SqlIdentifier.MaxLength),
+                Text(RelationName, SqlIdentifier.MaxLength),
+                Text(ColumnName, SqlIdentifier.MaxLength),
+            ],
+            KeyColumns = [TransformationId, ConstraintName, Position],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_transformation_constraint_target_constraint",
+                    Columns = [TransformationId, ConstraintName],
+                    ReferencedTable = Constraints,
+                    ReferencedColumns = [TransformationId, Name],
+                },
+            ],
+        },
+
+        // The tables that an entry of a transformation's changes cleared: its own, which it
+        // could not change with its rows in it, and those of the transformations whose rows
+        // referred to it. A transformation named here may have been removed since.
+        new SqlTable
+        {
+            Name = Clearings,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                new SqlColumn { Name = Sequence, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(ClearedTransformationId, DataTransformation.MaxIdLength),
+                new SqlColumn { Name = Position, DataKind = SqlDataKind.Int32, IsNullable = false },
+            ],
+            KeyColumns = [TransformationId, Sequence, ClearedTransformationId],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_transformation_change_clearing_change",
+                    Columns = [TransformationId, Sequence],
+                    ReferencedTable = Changes,
+                    ReferencedColumns = [TransformationId, Sequence],
                 },
             ],
         },
@@ -545,8 +603,8 @@ internal static class DataTransformationRegistry
 
     /// <summary>
     /// The commands that record a constraint a transformation's table is given: the constraint,
-    /// with the entry of the transformation's changes that adds it and what a check asks, and
-    /// the columns of a unique one.
+    /// with the entry of the transformation's changes that adds it and what a check asks, the
+    /// columns of a unique one or of a foreign key, and what a foreign key refers to.
     /// </summary>
     public static IEnumerable<ISqlCommand> InsertConstraint(string id, DataTransformationConstraint constraint, int addedSequence)
     {
@@ -570,13 +628,24 @@ internal static class DataTransformationRegistry
                 condition?.Length,
                 condition?.OtherColumn?.Name,
             ]]);
-        if (constraint.Kind is DataTransformationConstraintKind.Unique)
+        if (constraint.Kind is DataTransformationConstraintKind.Unique or DataTransformationConstraintKind.ForeignKey)
         {
             yield return new InsertRowsCommand(
                 ConstraintColumns,
                 [TransformationId, ConstraintName, Position, ColumnName],
                 constraint.Columns
                     .Select((column, position) => (IReadOnlyList<object?>)[id, constraint.Name, position, column.Name])
+                    .ToArray());
+        }
+
+        if (constraint.Target is { } target)
+        {
+            yield return new InsertRowsCommand(
+                ConstraintTargets,
+                [TransformationId, ConstraintName, Position, RelationSchema, RelationName, ColumnName],
+                target.Columns
+                    .Select((column, position) => (IReadOnlyList<object?>)
+                        [id, constraint.Name, position, target.Table.Schema, target.Table.Name, column.Name])
                     .ToArray());
         }
     }
@@ -594,19 +663,24 @@ internal static class DataTransformationRegistry
     };
 
     /// <summary>A constraint a transformation's table has or had, with the entries that added and dropped it.</summary>
+    /// <param name="TransformationId">The transformation whose table it is a constraint of.</param>
     /// <param name="Constraint">The constraint.</param>
     /// <param name="AddedSequence">The entry of the transformation's changes that added it.</param>
     /// <param name="DroppedSequence">The entry that dropped it, or null for a constraint the table has.</param>
-    public sealed record RecordedConstraint(DataTransformationConstraint Constraint, int AddedSequence, int? DroppedSequence);
+    public sealed record RecordedConstraint(
+        string TransformationId, DataTransformationConstraint Constraint, int AddedSequence, int? DroppedSequence);
 
     /// <summary>
     /// The constraints that rows of the constraint table record, each with the rows of the
-    /// constraint column table that belong to it, in the order they were added.
+    /// constraint column table and the constraint target table that belong to it, in the order
+    /// they were added. The rows may be of several transformations: a constraint's name is not
+    /// given to another.
     /// </summary>
     public static IReadOnlyList<RecordedConstraint> ToConstraints(
-        IEnumerable<RegistryRow> constraints, IEnumerable<RegistryRow> columns)
+        IEnumerable<RegistryRow> constraints, IEnumerable<RegistryRow> columns, IEnumerable<RegistryRow> targets)
     {
         var columnsOf = columns.ToLookup(column => column.Text(ConstraintName));
+        var targetsOf = targets.ToLookup(target => target.Text(ConstraintName));
         return constraints
             .Select(row =>
             {
@@ -622,18 +696,64 @@ internal static class DataTransformationRegistry
                         OtherColumn = row[OtherColumn] is string other ? new SqlColumnName(other) : null,
                     }
                     : null;
-                IReadOnlyList<SqlColumnName> unique = columnsOf[row.Text(Name)]
+                IReadOnlyList<SqlColumnName> given = columnsOf[row.Text(Name)]
                     .OrderBy(column => (int)column[Position]!)
                     .Select(column => new SqlColumnName(column.Text(ColumnName)))
                     .ToArray();
+                var to = targetsOf[row.Text(Name)].OrderBy(target => (int)target[Position]!).ToArray();
+                var target = kind is DataTransformationConstraintKind.ForeignKey && to.Length > 0
+                    ? new DataTransformationForeignKeyTarget(
+                        new SqlObjectName(to[0].Text(RelationSchema), to[0].Text(RelationName)),
+                        to.Select(each => new SqlColumnName(each.Text(ColumnName))).ToArray())
+                    : null;
                 return new RecordedConstraint(
-                    new DataTransformationConstraint(row.Text(Name), kind, condition?.Columns ?? unique, condition),
+                    row.Text(TransformationId),
+                    new DataTransformationConstraint(row.Text(Name), kind, condition?.Columns ?? given, condition, target),
                     (int)row[AddedSequence]!,
                     (int?)row[DroppedSequence]);
             })
-            .OrderBy(constraint => constraint.AddedSequence)
+            .OrderBy(constraint => constraint.TransformationId, StringComparer.Ordinal)
+            .ThenBy(constraint => constraint.AddedSequence)
             .ToArray();
     }
+
+    /// <summary>
+    /// The command that records which tables an entry of a transformation's changes cleared:
+    /// its own first, then those of the transformations whose rows referred to it.
+    /// </summary>
+    public static InsertRowsCommand RecordClearing(string id, int sequence, IReadOnlyList<string> cleared) => new(
+        Clearings,
+        [TransformationId, Sequence, ClearedTransformationId, Position],
+        cleared.Select((each, position) => (IReadOnlyList<object?>)[id, sequence, each, position]).ToArray());
+
+    /// <summary>The filter that finds the rows of the clearing table that say a transformation's table was cleared.</summary>
+    public static SqlFilter[] ClearingOf(string id) => [Is(ClearedTransformationId, id)];
+
+    /// <summary>The entry of changes that a row of the clearing table belongs to: the transformation changed, and which entry.</summary>
+    public static (string TransformationId, int Sequence) ClearedBy(RegistryRow row) =>
+        (row.Text(TransformationId), (int)row[Sequence]!);
+
+    /// <summary>The filter that finds one entry of a transformation's changes.</summary>
+    public static SqlFilter[] ChangeIs(string id, int sequence) =>
+        [Is(TransformationId, id), new SqlFilter(Sequence, SqlFilterOperator.Equal, sequence)];
+
+    /// <summary>The tables each entry of a transformation's changes cleared, in the order they were recorded, by the entry.</summary>
+    public static IReadOnlyDictionary<int, IReadOnlyList<string>> ToClearings(IEnumerable<RegistryRow> rows) => rows
+        .GroupBy(row => (int)row[Sequence]!)
+        .ToDictionary(
+            group => group.Key,
+            group => (IReadOnlyList<string>)group
+                .OrderBy(row => (int)row[Position]!)
+                .Select(row => row.Text(ClearedTransformationId))
+                .ToArray());
+
+    /// <summary>The filter that finds the rows of the constraint target table that refer to a table.</summary>
+    public static SqlFilter[] TargetIs(SqlObjectName table) =>
+        [Is(RelationSchema, table.Schema), Is(RelationName, table.Name)];
+
+    /// <summary>The filter that finds the constraints of one kind, of every transformation.</summary>
+    public static SqlFilter[] ConstraintKindIs(DataTransformationConstraintKind kind) => [Is(Kind, kind.ToString())];
+
 
     /// <summary>
     /// The commands that remove the record of a transformation: what its input reads, its
@@ -641,6 +761,8 @@ internal static class DataTransformationRegistry
     /// </summary>
     public static IEnumerable<ISqlCommand> Delete(string id)
     {
+        yield return new DeleteRowsCommand(Clearings) { Filters = OfTransformation(id) };
+        yield return new DeleteRowsCommand(ConstraintTargets) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(ConstraintColumns) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Constraints) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(IndexColumns) { Filters = OfTransformation(id) };

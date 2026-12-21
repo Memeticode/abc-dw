@@ -26,7 +26,13 @@ public sealed class SqlServerLinkTests(SqlServerFixture sqlServer)
     [Fact]
     public async Task ALinkToAPostgreSqlServerIsNotAvailableAndSaysWhy()
     {
-        var kind = Assert.Single(await Controller.QueryAsync(new GetLinkKindsQuery()));
+        var kinds = await Controller.QueryAsync(new GetLinkKindsQuery());
+        var kind = Assert.Single(kinds, each => each.Kind == SqlLinkKind.Postgres);
+
+        // Nor a link to a SQL Server, for now.
+        var sqlServer = Assert.Single(kinds, each => each.Kind == SqlLinkKind.SqlServer);
+        Assert.Equal(SqlLinkAvailability.NotAvailable, sqlServer.Availability);
+        Assert.Equal("A database on SQL Server cannot make a link to a SQL Server.", sqlServer.Reason);
 
         Assert.Equal(SqlLinkKind.Postgres, kind.Kind);
         Assert.Equal(SqlLinkAvailability.NotAvailable, kind.Availability);

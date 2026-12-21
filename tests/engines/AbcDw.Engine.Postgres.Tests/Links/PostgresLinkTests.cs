@@ -49,7 +49,7 @@ public sealed class PostgresLinkTests(PostgresFixture postgres) : IAsyncLifetime
     }
 
     private static async Task<SqlLinkKindState> KindAsync(ISqlDbController controller) =>
-        Assert.Single(await controller.QueryAsync(new GetLinkKindsQuery()));
+        Assert.Single(await controller.QueryAsync(new GetLinkKindsQuery()), kind => kind.Kind == SqlLinkKind.Postgres);
 
     // Whether links can be made
 

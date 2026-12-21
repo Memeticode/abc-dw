@@ -36,7 +36,8 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         "transformation", "transformation_change", "transformation_revision", "transformation_revision_column",
         "transformation_column", "transformation_dependency", "transformation_identity_column",
         "transformation_index", "transformation_index_column",
-        "transformation_constraint", "transformation_constraint_column",
+        "transformation_constraint", "transformation_constraint_column", "transformation_constraint_target",
+        "transformation_change_clearing",
         "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
     ];
 
@@ -371,8 +372,10 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         await using var own = await StartApiOverNewDatabaseAsync();
 
         var before = (await GetAsync(own.Client, "/api/administration/database/connection-kinds")).AsArray();
-        var kind = Assert.Single(before)!;
-        Assert.Equal("Postgres", kind["kind"]!.GetValue<string>());
+        Assert.Equal(["Postgres", "SqlServer"], before.Select(each => each!["kind"]!.GetValue<string>()));
+        var kind = before[0]!;
+        Assert.Equal("""["Prefer","Require","VerifyFull"]""", kind["encryptions"]!.ToJsonString());
+        Assert.Null(kind["encryptionNote"]);
         Assert.Equal("CanBeEnabled", kind["availability"]!.GetValue<string>());
         Assert.Equal("The extension postgres_fdw is not installed in this database.", kind["reason"]!.GetValue<string>());
 
@@ -403,6 +406,18 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         var again = await PostAsync(own.Client, "/api/administration/database/connection-kinds/Postgres/enable?preview=true");
         Assert.Empty(again["steps"]![0]!["statements"]!.AsArray());
         await PostAsync(own.Client, "/api/administration/database/connection-kinds/Postgres/enable");
+
+        // A SQL Server is reached through an extension of its own, encrypted as FreeTDS is set up.
+        var sqlServer = before[1]!;
+        Assert.Equal("CanBeEnabled", sqlServer["availability"]!.GetValue<string>());
+        Assert.Equal("The extension tds_fdw is not installed in this database.", sqlServer["reason"]!.GetValue<string>());
+        Assert.Equal("NotAvailable", sqlServer["definitions"]!.GetValue<string>());
+        Assert.Equal("""["Require"]""", sqlServer["encryptions"]!.ToJsonString());
+        Assert.NotNull(sqlServer["encryptionNote"]);
+        var sqlServerPreview = await PostAsync(
+            own.Client, "/api/administration/database/connection-kinds/SqlServer/enable?preview=true");
+        Assert.Equal(["Install what a link to a SQL Server needs"], Descriptions(sqlServerPreview));
+        Assert.Equal(["CREATE EXTENSION IF NOT EXISTS tds_fdw"], Texts(sqlServerPreview["steps"]![0]!["statements"]));
     }
 
     [Fact]

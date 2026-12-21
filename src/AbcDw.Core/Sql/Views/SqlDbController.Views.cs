@@ -32,6 +32,13 @@ public abstract partial class SqlDbController
         SqlObjectName relation, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The columns of a relation that each view reading it directly reads, in any order and
+    /// possibly more than once. A view that no longer works reads none.
+    /// </summary>
+    protected abstract Task<List<SqlViewColumnRead>> GetViewColumnReadsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The columns a SELECT statement returns, as the database describes them, in order,
     /// without running the statement. A column's size is given where the database knows it,
     /// and whether it allows null where the database can tell; where it cannot, the column

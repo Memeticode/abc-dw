@@ -2,13 +2,15 @@ import { useId, useState } from 'react'
 import type { NewTransformationConstraint, TransformationColumn, TransformationConstraintKind } from '../../api/transformations'
 import { Dialog } from '../../components/Dialog'
 import { AddCheckForm } from '../referenceData/AddCheckForm'
+import { constraintKindLabels } from './constraintText'
+import { ForeignKeyForm } from './ForeignKeyForm'
 import { UniqueColumnsForm } from './UniqueColumnsForm'
 
-const kindLabels: Record<TransformationConstraintKind, string> = { Unique: 'Unique', Check: 'Check' }
-
 interface AddTransformationConstraintDialogProps {
+  /** The transformation whose table is to have the constraint. */
+  transformationId: string
   /** The columns of the transformation's table, its identity key among them when it has one. */
-  columns: Pick<TransformationColumn, 'name' | 'dataKind' | 'maxLength'>[]
+  columns: Pick<TransformationColumn, 'name' | 'dataKind' | 'maxLength' | 'precision' | 'scale'>[]
   onClose: () => void
   /** Called with the constraint the user asks for, which is then shown and confirmed. */
   onReview: (constraint: NewTransformationConstraint) => void
@@ -16,10 +18,16 @@ interface AddTransformationConstraintDialogProps {
 
 /**
  * The dialog for adding a constraint to the table of a transformation: first which kind,
- * columns that are unique together or a check every row meets, and then the form for that
- * kind. A key is not among them: the table has its key, and its merge key, from the start.
+ * columns that are unique together, a check every row meets, or a foreign key to a reference
+ * or another transformation, and then the form for that kind. A key is not among them: the
+ * table has its key, and its merge key, from the start.
  */
-export function AddTransformationConstraintDialog({ columns, onClose, onReview }: AddTransformationConstraintDialogProps) {
+export function AddTransformationConstraintDialog({
+  transformationId,
+  columns,
+  onClose,
+  onReview,
+}: AddTransformationConstraintDialogProps) {
   const kindId = useId()
   const [kind, setKind] = useState<TransformationConstraintKind>('Unique')
 
@@ -29,9 +37,9 @@ export function AddTransformationConstraintDialog({ columns, onClose, onReview }
         Kind
       </span>
       <div className="choice" role="group" aria-labelledby={kindId}>
-        {(Object.keys(kindLabels) as TransformationConstraintKind[]).map((each) => (
+        {(Object.keys(constraintKindLabels) as TransformationConstraintKind[]).map((each) => (
           <button key={each} type="button" aria-pressed={kind === each} onClick={() => setKind(each)}>
-            {kindLabels[each]}
+            {constraintKindLabels[each]}
           </button>
         ))}
       </div>
@@ -46,6 +54,14 @@ export function AddTransformationConstraintDialog({ columns, onClose, onReview }
           before={choice}
           onClose={onClose}
           onReview={(names) => onReview({ kind: 'Unique', columns: names })}
+        />
+      ) : kind === 'ForeignKey' ? (
+        <ForeignKeyForm
+          transformationId={transformationId}
+          columns={columns}
+          before={choice}
+          onClose={onClose}
+          onReview={onReview}
         />
       ) : (
         <AddCheckForm

@@ -123,6 +123,12 @@ public abstract partial class SqlDbController : ISqlDbController
                 .OrderBy(view => view.Schema, StringComparer.Ordinal)
                 .ThenBy(view => view.Name, StringComparer.Ordinal)
                 .ToArray(),
+            GetViewColumnReadsQuery q => (await GetViewColumnReadsAsync(q.Relation, cancellationToken))
+                .Distinct()
+                .OrderBy(read => read.View.Schema, StringComparer.Ordinal)
+                .ThenBy(read => read.View.Name, StringComparer.Ordinal)
+                .ThenBy(read => read.Column.Name, StringComparer.Ordinal)
+                .ToArray(),
             GetRelationsQuery => await GetRelationsAsync(cancellationToken),
             GetRelationColumnsQuery q => await GetRelationColumnsAsync(q.Relation, cancellationToken),
             GetRelationCommentQuery q => await GetRelationCommentAsync(q.Relation, cancellationToken),

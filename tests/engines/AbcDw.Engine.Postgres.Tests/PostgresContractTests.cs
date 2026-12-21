@@ -114,6 +114,8 @@ public sealed class PostgresUniqueConstraintTests(PostgresFixture postgres) : Un
 public sealed class PostgresDataTransformationIndexTests(PostgresFixture postgres) : DataTransformationIndexContractTests(postgres);
 
 public sealed class PostgresDataTransformationConstraintTests(PostgresFixture postgres) : DataTransformationConstraintContractTests(postgres);
+public sealed class PostgresDataTransformationForeignKeyTests(PostgresFixture postgres) : DataTransformationForeignKeyContractTests(postgres);
+public sealed class PostgresDataTransformationRebuildTests(PostgresFixture postgres) : DataTransformationRebuildContractTests(postgres);
 
 public sealed class PostgresDataRefreshRunTests(PostgresFixture postgres) : DataRefreshRunContractTests(postgres);
 

@@ -62,12 +62,16 @@ export function DataSourcesHome() {
       </p>
 
       <h2>Not built yet</h2>
-      <p>For now a connection goes to a PostgreSQL server, and every dataset is read where its rows are.</p>
+      <p>
+        For now a connection goes to a PostgreSQL server or a SQL Server, and every dataset is read where its rows
+        are.
+      </p>
       <PlannedParts
         parts={[
           {
-            title: 'SQL Server',
-            description: 'A connection to a SQL Server.',
+            title: 'More of a SQL Server',
+            description:
+              'The constraints and indexes of its tables on the Definition tab, and the keys its diagram draws.',
           },
           {
             title: 'Files',

@@ -83,7 +83,7 @@ function Loaded({ transformation }: { transformation: Transformation }) {
   const [searchParams] = useSearchParams()
   const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'definition'
 
-  const { id, publication, latestExecution, validations } = transformation
+  const { id, publication, latestExecution, validations, cleared } = transformation
   const notPassing = failing(validations)
   const agrees = transformation.problems.length === 0
   const behind = publication !== null && publication.revision !== transformation.revision
@@ -99,14 +99,20 @@ function Loaded({ transformation }: { transformation: Transformation }) {
             ) : (
               <span className="badge warn">No longer as registered</span>
             )}
-            {latestExecution && <StatusBadge status={latestExecution.status} />}
+            {cleared !== null ? (
+              <span className="badge">Cleared</span>
+            ) : (
+              latestExecution && <StatusBadge status={latestExecution.status} />
+            )}
             <ValidationStatusBadge summary={validations} />
           </div>
           <p className="muted">
             published in <span className="mono">{relationText(transformation.table)}</span> · revision{' '}
             {transformation.revision} ·{' '}
-            {publication === null
-              ? 'never published, so its table is empty'
+            {cleared !== null
+              ? 'cleared by a change, so its table is empty'
+              : publication === null
+                ? 'never published, so its table is empty'
               : `${publication.rowCount.toLocaleString()} ${publication.rowCount === 1 ? 'row' : 'rows'} published ${when(publication.publishedAt)}`}
           </p>
         </div>
@@ -123,7 +129,23 @@ function Loaded({ transformation }: { transformation: Transformation }) {
 
       <div className="toolbar">
         <p className="muted">
-          {latestExecution === null ? (
+          {cleared !== null ? (
+            <>
+              Its table was cleared {when(cleared.at)}
+              {cleared.by && <> by {cleared.by}</>}, by a change to{' '}
+              {cleared.byTransformationId === id ? (
+                'it'
+              ) : (
+                <>
+                  <Link className="mono" to={pathOf(cleared.byTransformationId)}>
+                    {cleared.byTransformationId}
+                  </Link>
+                  , whose rows its rows referred to
+                </>
+              )}
+              . It has not been refreshed since.
+            </>
+          ) : latestExecution === null ? (
             'It has not been refreshed yet.'
           ) : (
             <>

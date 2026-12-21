@@ -281,7 +281,24 @@ public sealed record DataTransformationPublication(
 /// refresh that failed since leaves the publication as it was. Null when it has never been refreshed.
 /// </param>
 public sealed record DataTransformationState(
-    DataTransformationPublication? Publication, DataRefreshExecution? LatestExecution);
+    DataTransformationPublication? Publication, DataRefreshExecution? LatestExecution)
+{
+    /// <summary>
+    /// When a change cleared the table of the transformation, when no refresh of it has run
+    /// since: the table is then empty, whatever the latest execution says. Null otherwise.
+    /// </summary>
+    public DataTransformationTableCleared? Cleared { get; init; }
+}
+
+/// <summary>That a change cleared the table of a transformation, because the table could not take it with its rows in it.</summary>
+/// <param name="ByTransformationId">
+/// The transformation that was changed: the one whose table it is, or one whose rows its rows
+/// referred to, which cleared it with its own.
+/// </param>
+/// <param name="Sequence">The entry of that transformation's changes that cleared it.</param>
+/// <param name="At">When.</param>
+/// <param name="By">Who made the change, when that is known.</param>
+public sealed record DataTransformationTableCleared(string ByTransformationId, int Sequence, DateTimeOffset At, string? By);
 
 /// <summary>
 /// One page of the runs, of the executions, or of the checks of a validation, that were

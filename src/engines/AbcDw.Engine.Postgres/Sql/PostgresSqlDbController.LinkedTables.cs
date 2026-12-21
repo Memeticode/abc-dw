@@ -61,6 +61,12 @@ public sealed partial class PostgresSqlDbController
     protected override async Task DuplicateLinkAsync(
         string from, SqlLink link, bool exists, CancellationToken cancellationToken)
     {
+        if (link.Kind == SqlLinkKind.SqlServer)
+        {
+            await DuplicateSqlServerLinkAsync(from, link, exists, cancellationToken);
+            return;
+        }
+
         await SetLinkSettingsAsync(link, null, cancellationToken);
         await RunAsync(
             SetLinkOriginSql,
@@ -178,7 +184,9 @@ public sealed partial class PostgresSqlDbController
 
     // A partition is read through the table it is part of, so it is not listed on its own.
     protected override Task<List<SqlRelation>> GetAllLinkRelationsAsync(SqlLink link, CancellationToken cancellationToken) =>
-        ThroughLinkAsync(
+        link.Kind == SqlLinkKind.SqlServer
+        ? GetAllSqlServerRelationsAsync(link, cancellationToken)
+        : ThroughLinkAsync(
             link,
             () => ReadAsync(
                 """
@@ -197,6 +205,11 @@ public sealed partial class PostgresSqlDbController
     protected override async Task<List<SqlCatalogColumn>> GetLinkColumnsAsync(
         SqlLink link, SqlObjectName relation, CancellationToken cancellationToken)
     {
+        if (link.Kind == SqlLinkKind.SqlServer)
+        {
+            return await GetSqlServerColumnsAsync(link, relation, cancellationToken);
+        }
+
         var columns = await ThroughLinkAsync(link, () => ReadRemoteColumnsAsync(relation, cancellationToken), cancellationToken);
         return columns.Select(column => column.Column).ToList();
     }
@@ -205,7 +218,9 @@ public sealed partial class PostgresSqlDbController
     // other server is sent, so that only that one row of its pg_description comes back.
     protected override Task<string?> ReadLinkRelationCommentAsync(
         SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
-        ThroughLinkAsync(
+        link.Kind == SqlLinkKind.SqlServer
+        ? ReadSqlServerRelationCommentAsync(link, relation, cancellationToken)
+        : ThroughLinkAsync(
             link,
             async () =>
             {
@@ -317,7 +332,9 @@ public sealed partial class PostgresSqlDbController
     // undone with everything else when the catalog is let go of.
     protected override Task<SqlRowSet?> ReadLinkRowsAsync(
         SqlLink link, GetLinkRowsQuery query, CancellationToken cancellationToken) =>
-        ThroughLinkAsync(
+        link.Kind == SqlLinkKind.SqlServer
+        ? ReadSqlServerRowsAsync(link, query, cancellationToken)
+        : ThroughLinkAsync(
             link,
             async () =>
             {
@@ -395,6 +412,12 @@ public sealed partial class PostgresSqlDbController
     protected override async Task AddLinkedTableAsync(
         SqlLink link, CreateLinkedTableCommand command, CancellationToken cancellationToken)
     {
+        if (link.Kind == SqlLinkKind.SqlServer)
+        {
+            await AddSqlServerLinkedTableAsync(link, command, cancellationToken);
+            return;
+        }
+
         var there = $"{Label(command.Relation)} in {Where(link)}";
         var remote = await ThroughLinkAsync(
             link, () => ReadRemoteColumnsAsync(command.Relation, cancellationToken), cancellationToken);

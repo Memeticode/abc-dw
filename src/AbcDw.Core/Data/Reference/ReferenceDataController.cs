@@ -899,6 +899,10 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// </summary>
     /// <param name="column">The column that is to refer to the other.</param>
     /// <param name="keyColumn">The column of the other reference's key.</param>
+    /// <param name="canBeResized">
+    /// Whether the column can be given a max length, as a column of a reference can. A column
+    /// of a transformation's table cannot: it holds what its SQL returns.
+    /// </param>
     /// <remarks>
     /// The two hold the same kind of value, in the same size: text of the same max length, and
     /// decimal numbers of the same precision and scale. Not every engine needs the sizes to be
@@ -907,7 +911,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// leaves both engines with the same column and the audit table with the same copy of it.
     /// Whether the column allows null does not matter.
     /// </remarks>
-    public static string? WhyNotReferring(SqlColumn column, SqlColumn keyColumn)
+    public static string? WhyNotReferring(SqlColumn column, SqlColumn keyColumn, bool canBeResized = true)
     {
         var target = $"'{keyColumn.Name.Name}'";
         if (column.DataKind != keyColumn.DataKind)
@@ -929,7 +933,9 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 {
                     (null, { } length) =>
                         $"it holds text of any length and {target} holds at most {length} characters. " +
-                        $"Give the column a max length of {length} first.",
+                        (canBeResized
+                            ? $"Give the column a max length of {length} first."
+                            : "Both must hold text of the same length."),
                     ({ } length, null) =>
                         $"it holds at most {length} characters and {target} holds text of any length. " +
                         "Both must hold text of the same length.",
@@ -1210,13 +1216,25 @@ public sealed class ReferenceDataController(ISqlDbController sql)
 
         // Said here by who refers to it and through what. The database would refuse too, and
         // name a foreign key that nobody has seen. A foreign key of its own goes with it.
-        var referring = (await sql.QueryAsync(
+        var others = (await sql.QueryAsync(
                 new GetReferencingForeignKeysQuery(ReferenceData.TableOf(id)), context, cancellationToken))
             .Where(other => other.Table != ReferenceData.TableOf(id))
+            .ToList();
+
+        // The table of a transformation is told by the transformation, when one is registered under its name.
+        var transformations = others.Any(other => other.Table.Schema == DataTransformationInternalDefinition.OutputSchema)
+            ? (await new DataTransformationController(sql).ListAsync(context, cancellationToken))
+                .Select(transformation => transformation.Id)
+                .ToHashSet(StringComparer.Ordinal)
+            : [];
+        var referring = others
             .Select(other =>
                 (ReferenceData.ReferenceOf(other.Table) is { } reference
                     ? $"reference '{reference}'"
-                    : $"table {other.Table.Schema}.{other.Table.Name}") +
+                    : other.Table.Schema == DataTransformationInternalDefinition.OutputSchema
+                      && transformations.Contains(other.Table.Name)
+                        ? $"transformation '{other.Table.Name}'"
+                        : $"table {other.Table.Schema}.{other.Table.Name}") +
                 $" (through {string.Join(", ", other.ForeignKey.Columns.Select(column => column.Name))})")
             .ToList();
         if (referring.Count > 0)

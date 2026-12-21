@@ -97,7 +97,8 @@ internal static class TransformationEndpoints
                 each.Revision,
                 PublicationDto.From(state.Publication),
                 RefreshExecutionDto.From(state.LatestExecution),
-                ValidationSummaryDto.From(validations.GetValueOrDefault(each.Id, DataValidationSummary.None))));
+                ValidationSummaryDto.From(validations.GetValueOrDefault(each.Id, DataValidationSummary.None)),
+                TableClearedDto.From(state.Cleared)));
         }
 
         return Results.Ok(list);
@@ -210,19 +211,22 @@ internal static class TransformationEndpoints
     {
         var transformations = new DataTransformationController(sql);
         var context = ApiUser.Context(http, request.Comment);
-        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        if (await transformations.GetAsync(id, context, cancellationToken) is not { } current)
         {
             return NoSuchTransformation(id);
         }
 
+        // A preview shows what a change would clear, whether or not that was allowed yet.
         var transformation = request.ToTransformation(id);
         if (preview == true)
         {
-            var plan = await transformations.PlanChangeAsync(transformation, context, cancellationToken);
-            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+            var (plan, clearing) = await transformations.PlanChangeWithClearingAsync(
+                transformation, clearTable: true, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(
+                sql, plan, context, cancellationToken, clearing?.Describe(current.TableColumns)));
         }
 
-        await transformations.ChangeAsync(transformation, context, cancellationToken);
+        await transformations.ChangeAsync(transformation, request.ClearTable == true, context, cancellationToken);
         return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
     }
 
@@ -305,10 +309,23 @@ internal static class TransformationEndpoints
         }
 
         BatchCommand plan;
+        var columns = (request.Columns ?? []).Select(column => new SqlColumnName(column)).ToArray();
         if (request.Kind is DataTransformationConstraintKind.Unique)
         {
-            var columns = (request.Columns ?? []).Select(column => new SqlColumnName(column)).ToArray();
             plan = await transformations.PlanAddUniqueConstraintAsync(id, columns, context, cancellationToken);
+        }
+        else if (request.Kind is DataTransformationConstraintKind.ForeignKey)
+        {
+            var target = request.Target
+                ?? throw new ArgumentException("A foreign key needs what it refers to: a reference or a transformation.");
+            plan = await transformations.PlanAddForeignKeyAsync(
+                id,
+                columns,
+                target.Kind,
+                target.Id,
+                target.Columns?.Select(column => new SqlColumnName(column)).ToArray(),
+                context,
+                cancellationToken);
         }
         else
         {
@@ -424,7 +441,8 @@ internal static class TransformationEndpoints
             RefreshExecutionDto.From(state.LatestExecution),
             ValidationSummaryDto.From(await new DataValidationController(sql).GetSummaryAsync(
                 DataValidationSubject.Transformation(id), context, cancellationToken)),
-            await transformations.GetProblemsAsync(id, context, cancellationToken));
+            await transformations.GetProblemsAsync(id, context, cancellationToken),
+            TableClearedDto.From(state.Cleared));
     }
 
     private static IResult NoSuchTransformation(string id) => ApiErrors.NotFound($"There is no transformation '{id}'.");

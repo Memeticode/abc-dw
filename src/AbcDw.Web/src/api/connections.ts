@@ -5,21 +5,30 @@ import type { Preview } from './preview'
 // sent with a request and is part of no answer.
 
 /** The kinds of server a connection can go to. */
-export type ConnectionKind = 'Postgres'
+export type ConnectionKind = 'Postgres' | 'SqlServer'
 
 /** What each kind is called on the page. */
 export const kindLabels: Record<ConnectionKind, string> = {
   Postgres: 'PostgreSQL server',
+  SqlServer: 'SQL Server',
 }
 
 /** What a server of each kind runs, as it is written before the server's version. */
 export const productNames: Record<ConnectionKind, string> = {
   Postgres: 'PostgreSQL',
+  SqlServer: 'SQL Server',
 }
 
 /** The port a server of each kind listens on unless it was set up otherwise. */
 export const defaultPorts: Record<ConnectionKind, number> = {
   Postgres: 5432,
+  SqlServer: 1433,
+}
+
+/** A database that is there on most servers of each kind, to connect through. */
+export const defaultDatabases: Record<ConnectionKind, string> = {
+  Postgres: 'postgres',
+  SqlServer: 'master',
 }
 
 /**
@@ -43,6 +52,10 @@ export interface ConnectionKindState {
   definitions: Availability
   /** Why they cannot be read as things are. Null when they can. */
   definitionsReason: string | null
+  /** The ways a connection of the kind can be encrypted here, the least guarded first. */
+  encryptions: Exclude<ConnectionEncryption, 'Other'>[]
+  /** Why the encryption cannot be chosen freely here, and what decides it instead. Null when it can. */
+  encryptionNote: string | null
 }
 
 /**

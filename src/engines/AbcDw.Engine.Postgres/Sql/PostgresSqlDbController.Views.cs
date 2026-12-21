@@ -28,6 +28,16 @@ public sealed partial class PostgresSqlDbController
         }
     }
 
+    // Run as text with EXECUTE, so that no name in the view is taken for one of the procedure's.
+    protected override IReadOnlyList<string> CreateViewInProcedureSql(SqlView view)
+    {
+        var create = $"CREATE VIEW {Quote(view.Name)} AS {view.Definition}";
+        var tag = PostgresSqlDialect.DollarTag(create);
+        return view.Owner is { } owner
+            ? [$"EXECUTE {tag}{create}{tag}", $"ALTER VIEW {Quote(view.Name)} OWNER TO {Quote(owner)}"]
+            : [$"EXECUTE {tag}{create}{tag}"];
+    }
+
     /// <summary>
     /// Refuses the statement that creates a view when PostgreSQL does not take it as exactly
     /// one statement.
@@ -155,6 +165,27 @@ public sealed partial class PostgresSqlDbController
             ("schema", relation.Schema),
             ("name", relation.Name));
     }
+
+    // A view's rule depends on each column it uses, and on every column for SELECT *.
+    protected override Task<List<SqlViewColumnRead>> GetViewColumnReadsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken) =>
+        ReadAsync(
+            """
+            SELECT DISTINCT vn.nspname::text, v.relname::text, a.attname::text
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_depend d ON d.refclassid = 'pg_class'::regclass AND d.refobjid = c.oid
+                            AND d.classid = 'pg_rewrite'::regclass AND d.refobjsubid > 0
+            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.refobjsubid
+            JOIN pg_rewrite r ON r.oid = d.objid
+            JOIN pg_class v ON v.oid = r.ev_class AND v.oid <> c.oid
+            JOIN pg_namespace vn ON vn.oid = v.relnamespace
+            WHERE n.nspname = @schema AND c.relname = @name
+            """,
+            reader => new SqlViewColumnRead(new SqlObjectName(reader.GetString(0), reader.GetString(1)), new SqlColumnName(reader.GetString(2))),
+            cancellationToken,
+            ("schema", relation.Schema),
+            ("name", relation.Name));
 
     // What a type is told in brackets, such as varchar(20) or numeric(10, 2), comes with the
     // description of a column that the statement passes on as it is. PostgreSQL does not

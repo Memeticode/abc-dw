@@ -93,6 +93,8 @@ public sealed class AbcDwDatabaseTests
                 "transformation_registry.transformation_index_column",
                 "transformation_registry.transformation_constraint",
                 "transformation_registry.transformation_constraint_column",
+                "transformation_registry.transformation_constraint_target",
+                "transformation_registry.transformation_change_clearing",
                 "transformation_registry.refresh_run",
                 "transformation_registry.refresh_execution",
                 "transformation_registry.transformation_publication",

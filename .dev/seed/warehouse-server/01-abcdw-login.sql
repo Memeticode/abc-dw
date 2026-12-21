@@ -8,6 +8,9 @@
 --   the extensions for connections to other PostgreSQL servers are installed, since neither
 --   is one a login that is no superuser may install, and the login is let use the first;
 --
+--   so is the extension for connections to a SQL Server, which the server's image adds, and
+--   the login is let use it;
+--
 --   the login is let keep the values sent with a statement out of the server's log, which it
 --   does for the statement that carries a connection's password.
 --
@@ -23,3 +26,5 @@ GRANT SET ON PARAMETER log_parameter_max_length TO abcdw;
 CREATE EXTENSION postgres_fdw;
 CREATE EXTENSION dblink;
 GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO abcdw;
+CREATE EXTENSION tds_fdw;
+GRANT USAGE ON FOREIGN DATA WRAPPER tds_fdw TO abcdw;

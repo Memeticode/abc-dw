@@ -167,13 +167,20 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
     /// <summary>
     /// The registered transformations with what the input of each reads, as it was found when
-    /// its current revision was registered, as a graph: what a transformation is built on,
-    /// what is built on something, and the order to refresh in.
+    /// its current revision was registered, and what the foreign keys of its table refer to,
+    /// as a graph: what a transformation is built on, what is built on something, and the
+    /// order to refresh in.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A foreign key counts as reading what it refers to. A transformation whose rows refer to
+    /// the rows of another is refreshed after it, so that a row it refers to is there first.
+    /// </para>
+    /// <para>
     /// The transformations are read first and what they read second. So a transformation that
     /// is being removed at that moment can be in the graph as one that reads nothing, and one
     /// that is being registered is not in it at all.
+    /// </para>
     /// </remarks>
     /// <exception cref="DatabaseNotSetUpException">The tables that record the transformations do not exist.</exception>
     public async Task<DataTransformationGraph> GetGraphAsync(
@@ -182,10 +189,71 @@ public sealed class DataTransformationController(ISqlDbController sql)
         await RequireRegistryAsync(context, cancellationToken);
         var transformations = await ReadAllAsync(DataTransformationRegistry.Transformations, [], [], context, cancellationToken);
         var reads = (await ReadAllAsync(DataTransformationRegistry.Dependencies, [], [], context, cancellationToken))
-            .ToLookup(DataTransformationRegistry.TransformationOf, DataTransformationRegistry.ToDependency);
+            .Select(row => (Id: DataTransformationRegistry.TransformationOf(row), Read: DataTransformationRegistry.ToDependency(row)))
+            .Concat((await ReadForeignKeysAsync(context, cancellationToken))
+                .Select(foreignKey => (Id: foreignKey.TransformationId, Read: foreignKey.Constraint.Target!.Dependency)))
+            .ToLookup(pair => pair.Id, pair => pair.Read);
         return new DataTransformationGraph(transformations
             .Select(row => DataTransformationRegistry.ToSummary(row).Id)
             .ToDictionary(id => id, id => (IReadOnlyList<DataTransformationDependency>)reads[id].ToArray()));
+    }
+
+    /// <summary>
+    /// What a transformation depends on besides what its input reads: what the foreign keys of
+    /// its table refer to.
+    /// </summary>
+    private async Task<IReadOnlyList<DataTransformationDependency>> ReadReferredToAsync(
+        string id, SqlContext? context, CancellationToken cancellationToken) =>
+        (await GetConstraintsAsync(id, context, cancellationToken))
+            .Where(constraint => constraint.Target is not null)
+            .Select(constraint => constraint.Target!.Dependency)
+            .ToArray();
+
+    /// <summary>The foreign keys the tables of the transformations have, of every transformation.</summary>
+    private async Task<IReadOnlyList<DataTransformationRegistry.RecordedConstraint>> ReadForeignKeysAsync(
+        SqlContext? context, CancellationToken cancellationToken)
+    {
+        var constraints = await ReadAllAsync(
+            DataTransformationRegistry.Constraints,
+            DataTransformationRegistry.ConstraintKindIs(DataTransformationConstraintKind.ForeignKey),
+            [],
+            context,
+            cancellationToken);
+        if (constraints.Count == 0)
+        {
+            return [];
+        }
+
+        // The tables of the columns and targets are small, and hold nothing else that is asked for here.
+        var columns = await ReadAllAsync(DataTransformationRegistry.ConstraintColumns, [], [], context, cancellationToken);
+        var targets = await ReadAllAsync(DataTransformationRegistry.ConstraintTargets, [], [], context, cancellationToken);
+        return DataTransformationRegistry.ToConstraints(constraints, columns, targets)
+            .Where(foreignKey => foreignKey.DroppedSequence is null && foreignKey.Constraint.Target is not null)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// The foreign keys of other transformations that refer to the table of a transformation,
+    /// in order of those transformations' IDs and then of when each was added. Empty when none do.
+    /// </summary>
+    /// <param name="id">The transformation referred to.</param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>Each foreign key with the transformation whose table has it.</returns>
+    /// <remarks>
+    /// While rows of those tables refer to a row of this one, a refresh of it that would leave
+    /// that row out fails.
+    /// </remarks>
+    public async Task<IReadOnlyList<(string TransformationId, DataTransformationConstraint ForeignKey)>> GetReferringAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataTransformation.CheckId(id);
+        await RequireRegistryAsync(context, cancellationToken);
+        var table = DataTransformationInternalDefinition.OutputTableOf(id);
+        return (await ReadForeignKeysAsync(context, cancellationToken))
+            .Where(foreignKey => foreignKey.Constraint.Target!.Table == table)
+            .Select(foreignKey => (foreignKey.TransformationId, foreignKey.Constraint))
+            .ToArray();
     }
 
     // Looking at a SELECT statement before it is registered
@@ -529,7 +597,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 continue;
             }
 
-            var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+            var objects = await ObjectsOfAsync(transformation, null, null, null, null, cancellationToken);
             foreach (var procedure in new[] { objects.CreateProcedure, objects.LoadProcedure, objects.DeleteProcedure })
             {
                 if (await GetDifferenceAsync(procedure, null, cancellationToken) is not null)
@@ -657,19 +725,19 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 $"in a circle: {DataTransformationGraph.DescribeCycle(circle)}.");
         }
 
-        // Nothing is registered while a refresh runs. The validation comes last: its view
-        // reads the table, which is there once the procedure that creates it has run.
+        // Nothing is registered while a refresh runs. The procedure that creates the table
+        // also creates the view of the validation, which reads the table.
+        var made = ObjectsOf(transformation, [], [], [hasRows]);
         return new BatchCommand(
         [
             DataRefreshRegistry.ShareLock(),
             new CreateOrReplaceViewCommand(objects.InputView),
             .. DataTransformationRegistry.Insert(registered, inspection.Dependencies, context),
-            new CreateOrReplaceProcedureCommand(objects.CreateProcedure),
+            new CreateOrReplaceProcedureCommand(made.CreateProcedure),
             new CreateOrReplaceProcedureCommand(objects.LoadProcedure),
-            new CreateOrReplaceProcedureCommand(objects.DeleteProcedure),
-            new ExecuteProcedureCommand(objects.CreateProcedure.Name),
+            new CreateOrReplaceProcedureCommand(made.DeleteProcedure),
+            new ExecuteProcedureCommand(made.CreateProcedure.Name),
             .. DataValidationRegistry.Insert(hasRows, DateTimeOffset.UtcNow, context),
-            new CreateOrReplaceViewCommand(hasRowsView),
         ]);
     }
 
@@ -717,6 +785,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
             var taken = constraints
                 .Where(constraint => constraint.DroppedSequence is not null)
                 .ToDictionary(constraint => constraint.DroppedSequence!.Value, constraint => constraint.Constraint);
+            var clearings = DataTransformationRegistry.ToClearings(await ReadAllAsync(
+                DataTransformationRegistry.Clearings, DataTransformationRegistry.OfTransformation(id), [], context, cancellationToken));
             return rows
                 .Select(DataTransformationRegistry.ToChange)
                 .Select(change => change.Kind switch
@@ -729,6 +799,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
                         change with { Constraint = taken.GetValueOrDefault(change.Sequence) },
                     _ => change,
                 })
+
+                // A change that could not be made to the table with its rows in it says which tables it cleared.
+                .Select(change => clearings.TryGetValue(change.Sequence, out var cleared) ? change with { ClearedTables = cleared } : change)
                 .ToArray();
         }
 
@@ -874,7 +947,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         var columns = await ReadAllAsync(
             DataTransformationRegistry.ConstraintColumns, DataTransformationRegistry.OfTransformation(id), [], context, cancellationToken);
-        return DataTransformationRegistry.ToConstraints(constraints, columns);
+        var targets = await ReadAllAsync(
+            DataTransformationRegistry.ConstraintTargets, DataTransformationRegistry.OfTransformation(id), [], context, cancellationToken);
+        return DataTransformationRegistry.ToConstraints(constraints, columns, targets);
     }
 
     /// <summary>
@@ -1026,6 +1101,206 @@ public sealed class DataTransformationController(ISqlDbController sql)
     }
 
     /// <summary>
+    /// Holds the rows of a transformation's table to referring to rows of a reference or of
+    /// another transformation: a foreign key. Each row then holds, in the columns that are
+    /// given, the key of a row that is there, or null in one of them. A refresh whose rows
+    /// would refer to a row that is not there fails, and the table is left as it was.
+    /// </summary>
+    /// <param name="id">The transformation whose table is to have the foreign key.</param>
+    /// <param name="columns">
+    /// The columns of its table that refer to the other: one for each column of the key that is
+    /// referred to, paired with them in the order of <paramref name="targetColumns"/>.
+    /// </param>
+    /// <param name="targetKind">Whether a reference or a transformation is referred to.</param>
+    /// <param name="targetId">The ID of the reference, or of a transformation other than this one.</param>
+    /// <param name="targetColumns">
+    /// The key that is referred to, its columns in any order: the key of a reference, or of a
+    /// transformation its merge key or, when it has one, its identity key. Left out, the key
+    /// of the reference, or the key of the transformation's table: its identity key when it has
+    /// one, and its merge key otherwise.
+    /// </param>
+    /// <param name="context">Who is adding it and why, which the entry of the change records, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <remarks>
+    /// <para>
+    /// The foreign key is not given a name by the caller, as <see cref="DataTransformationConstraint.Name"/>
+    /// describes, and makes no revision. A column refers to a key column that holds the same
+    /// kind of value in the same size, as <see cref="ReferenceDataController.WhyNotReferring"/> tells.
+    /// </para>
+    /// <para>
+    /// A row that rows of the table refer to cannot be deleted while they do. So a refresh of
+    /// the transformation referred to that would leave such a row out fails, and a row of a
+    /// reference that is referred to cannot be removed.
+    /// </para>
+    /// <para>
+    /// A foreign key to another transformation makes this one depend on it, as reading its
+    /// table would, as <see cref="GetGraphAsync"/> describes. So it is refused when the other
+    /// is built on this one, which would make each depend on the other.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The transformation, or the one referred to, is not registered, the reference referred to
+    /// does not exist, the one referred to is built on this one, or the table has a foreign key
+    /// from the same columns to the same key already.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The transformation is to refer to itself, what is referred to is neither a reference nor
+    /// a transformation, the columns are not one for each column of the key, one is given twice
+    /// or is not a column of the table, the key columns are not a key of what is referred to,
+    /// or a column does not hold what the key column it refers to holds.
+    /// </exception>
+    /// <exception cref="SqlBatchException">
+    /// The database refused, which it does when rows of the table refer to rows that are not
+    /// there, or a refresh is running.
+    /// </exception>
+    public async Task AddForeignKeyAsync(
+        string id,
+        IReadOnlyList<SqlColumnName> columns,
+        DataTransformationDependencyKind targetKind,
+        string targetId,
+        IReadOnlyList<SqlColumnName>? targetColumns = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanAddForeignKeyAsync(id, columns, targetKind, targetId, targetColumns, context, cancellationToken),
+            context,
+            cancellationToken);
+
+    /// <summary>The commands that give the table of the transformation, as it is now, the foreign key.</summary>
+    public async Task<BatchCommand> PlanAddForeignKeyAsync(
+        string id,
+        IReadOnlyList<SqlColumnName> columns,
+        DataTransformationDependencyKind targetKind,
+        string targetId,
+        IReadOnlyList<SqlColumnName>? targetColumns = null,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(columns);
+        var transformation = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        if (string.IsNullOrEmpty(targetId))
+        {
+            throw new ArgumentException(
+                $"A foreign key of transformation '{id}' needs a reference or a transformation to refer to.");
+        }
+
+        // What is referred to: its table, its columns, and the keys a foreign key can refer to.
+        SqlObjectName table;
+        IReadOnlyList<SqlColumn> targetTableColumns;
+        IReadOnlyList<SqlColumnName>[] keys;
+        string what;
+        switch (targetKind)
+        {
+            case DataTransformationDependencyKind.Reference:
+                var reference = await new ReferenceDataController(sql).GetAsync(targetId, context, cancellationToken)
+                    ?? throw new InvalidOperationException(
+                        $"Reference '{targetId}', which transformation '{id}' is to refer to, does not exist.");
+                table = reference.Table;
+                targetTableColumns = reference.Columns;
+                keys = [reference.KeyColumns];
+                what = $"reference '{targetId}'";
+                break;
+
+            case DataTransformationDependencyKind.Transformation:
+                if (targetId == id)
+                {
+                    throw new ArgumentException(
+                        $"Transformation '{id}' cannot refer to its own table. A foreign key refers to the key of a " +
+                        "reference or of another transformation.");
+                }
+
+                var other = await GetAsync(targetId, context, cancellationToken)
+                    ?? throw new InvalidOperationException(
+                        $"Transformation '{targetId}', which transformation '{id}' is to refer to, is not registered.");
+                table = DataTransformationInternalDefinition.OutputTableOf(targetId);
+                targetTableColumns = other.TableColumns;
+                keys = other.IdentityColumn is { } identity ? [[identity], other.MergeKeyColumns] : [other.MergeKeyColumns];
+                what = $"transformation '{targetId}'";
+                break;
+
+            default:
+                throw new ArgumentException(
+                    $"A foreign key of transformation '{id}' refers to a reference or to a transformation, not to " +
+                    $"{targetKind}.");
+        }
+
+        // A key, all of it and nothing else, each column of it once, in any order.
+        var asked = targetColumns ?? keys[0];
+        var key = keys.FirstOrDefault(candidate =>
+                asked.Count == candidate.Count && asked.Distinct().Count() == candidate.Count && asked.All(candidate.Contains))
+            ?? throw new ArgumentException(
+                $"A foreign key to {what} refers to " +
+                (keys.Length == 1
+                    ? $"its key, which is {Listed(keys[0])},"
+                    : $"its identity key, {Listed(keys[0])}, or to its merge key, {Listed(keys[1])},") +
+                $" and not to {(asked.Count == 0 ? "no columns" : Listed(asked))}.");
+
+        if (columns.Count != key.Count)
+        {
+            throw new ArgumentException(
+                $"A foreign key to {Listed(key)} of {what} needs one column for each of them, not " +
+                $"{(columns.Count == 1 ? "1 column" : $"{columns.Count} columns")}.");
+        }
+
+        var known = transformation.TableColumns.ToDictionary(column => column.Name);
+        var keyColumns = targetTableColumns.ToDictionary(column => column.Name);
+        var given = new HashSet<SqlColumnName>();
+        for (var i = 0; i < columns.Count; i++)
+        {
+            if (!known.TryGetValue(columns[i], out var column))
+            {
+                throw new ArgumentException(
+                    $"The table of transformation '{id}' has no column named '{columns[i].Name}' to refer to {what} with.");
+            }
+
+            if (!given.Add(columns[i]))
+            {
+                throw new ArgumentException(
+                    $"A foreign key of transformation '{id}' cannot use column '{columns[i].Name}' more than once.");
+            }
+
+            if (ReferenceDataController.WhyNotReferring(column, keyColumns[asked[i]], canBeResized: false) is { } reason)
+            {
+                throw new ArgumentException(
+                    $"Column '{columns[i].Name}' of transformation '{id}' cannot refer to '{asked[i].Name}' of {what}: {reason}");
+            }
+        }
+
+        // Kept in the order of the key that is referred to, whatever order it was asked for in,
+        // so that the same foreign key is always written, and told apart, the same way.
+        var referring = asked
+            .Select((target, i) => (Target: target, Column: columns[i]))
+            .ToDictionary(pair => pair.Target, pair => pair.Column);
+        var constraint = new DataTransformationConstraint(
+            DataTransformationConstraint.NewName(DataTransformationConstraintKind.ForeignKey),
+            DataTransformationConstraintKind.ForeignKey,
+            key.Select(target => referring[target]).ToArray(),
+            null,
+            new DataTransformationForeignKeyTarget(table, key.ToArray()));
+
+        // A transformation is refreshed after what it refers to, so the two cannot refer to each
+        // other, or to each other through others.
+        if (targetKind is DataTransformationDependencyKind.Transformation
+            && (await GetGraphAsync(context, cancellationToken)).GetUpstream(targetId, transitive: true)
+                .Any(read => read.Kind is DataTransformationDependencyKind.Transformation && read.Id == id))
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' cannot refer to transformation '{targetId}', because '{targetId}' is built on " +
+                $"'{id}'. Each would then have to be refreshed before the other.");
+        }
+
+        return await PlanAddConstraintAsync(
+            transformation,
+            constraint,
+            new CreateForeignKeyCommand(DataTransformationInternalDefinition.OutputTableOf(id), constraint.ToForeignKey()),
+            context,
+            cancellationToken);
+
+        static string Listed(IEnumerable<SqlColumnName> names) => string.Join(", ", names.Select(name => name.Name));
+    }
+
+    /// <summary>
     /// The commands that add a constraint to the table of a transformation: the entry in its
     /// changes, the record of the constraint, and the constraint itself.
     /// </summary>
@@ -1054,6 +1329,15 @@ public sealed class DataTransformationController(ISqlDbController sql)
             DataRefreshRegistry.ShareLock(),
             .. entries,
             .. DataTransformationRegistry.InsertConstraint(id, constraint, sequence),
+
+            // The procedure that creates the table gives it its constraints.
+            .. await RemakeTableProceduresAsync(
+                transformation,
+                null,
+                [.. await GetConstraintsAsync(id, context, cancellationToken), constraint],
+                null,
+                context,
+                cancellationToken),
             create,
         ]);
     }
@@ -1091,9 +1375,19 @@ public sealed class DataTransformationController(ISqlDbController sql)
             DataRefreshRegistry.ShareLock(),
             .. entries,
             DataTransformationRegistry.DropConstraint(id, constraint, sequence),
-            dropped.Kind is DataTransformationConstraintKind.Unique
-                ? new DropUniqueConstraintCommand(table, constraint)
-                : new DropCheckCommand(table, constraint),
+            .. await RemakeTableProceduresAsync(
+                transformation,
+                null,
+                (await GetConstraintsAsync(id, context, cancellationToken)).Where(each => each.Name != constraint).ToArray(),
+                null,
+                context,
+                cancellationToken),
+            dropped.Kind switch
+            {
+                DataTransformationConstraintKind.Unique => new DropUniqueConstraintCommand(table, constraint),
+                DataTransformationConstraintKind.ForeignKey => new DropForeignKeyCommand(table, constraint),
+                _ => new DropCheckCommand(table, constraint),
+            },
         ]);
     }
 
@@ -1236,6 +1530,10 @@ public sealed class DataTransformationController(ISqlDbController sql)
             DataRefreshRegistry.ShareLock(),
             .. entries,
             .. DataTransformationRegistry.InsertIndex(id, index, sequence),
+
+            // The procedure that creates the table gives it its indexes.
+            .. await RemakeTableProceduresAsync(
+                transformation, [.. await GetIndexesAsync(id, context, cancellationToken), index], null, null, context, cancellationToken),
             new CreateIndexCommand(DataTransformationInternalDefinition.OutputTableOf(id), index.ToIndex()),
         ]);
     }
@@ -1296,6 +1594,13 @@ public sealed class DataTransformationController(ISqlDbController sql)
             DataRefreshRegistry.ShareLock(),
             .. entries,
             DataTransformationRegistry.DropIndex(id, index, sequence),
+            .. await RemakeTableProceduresAsync(
+                transformation,
+                (await GetIndexesAsync(id, context, cancellationToken)).Where(each => each.Name != index).ToArray(),
+                null,
+                null,
+                context,
+                cancellationToken),
             new DropIndexCommand(DataTransformationInternalDefinition.OutputTableOf(id), index),
         ]);
     }
@@ -1342,22 +1647,81 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// <para>
     /// When columns are added, the views of the transformation's validations are made again
     /// from their SQL, so that one that selects every column of the table returns the new
-    /// ones too. What checking them found still holds, since the rows are as they were. To
-    /// change a column or take one away, or to change the merge key, the transformation is
-    /// removed and registered again. It can be given an identity key when it has none, as
-    /// <see cref="DataTransformation.IdentityColumn"/> describes: its table keeps its rows,
-    /// each of which is given a number, and the key then stays.
+    /// ones too. What checking them found still holds, since the rows are as they were. It can
+    /// be given an identity key when it has none, as <see cref="DataTransformation.IdentityColumn"/>
+    /// describes: its table keeps its rows, each of which is given a number. Any other change
+    /// to its columns or keys clears the table, which is refused here: see
+    /// <see cref="PlanChangeWithClearingAsync"/>.
     /// </para>
     /// </remarks>
     public async Task ChangeAsync(
         DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await ChangeAsync(transformation, clearTable: false, context, cancellationToken);
+
+    /// <summary>
+    /// Changes a transformation, as <see cref="ChangeAsync(DataTransformation, SqlContext?, CancellationToken)"/>
+    /// does, and clears its table when the change cannot be made with its rows in it and that is allowed.
+    /// </summary>
+    /// <param name="transformation">The definition as it is to be.</param>
+    /// <param name="clearTable">
+    /// Whether the table may be cleared, which <see cref="PlanChangeWithClearingAsync"/> tells. When
+    /// false, a change that would clear it is refused.
+    /// </param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    public async Task ChangeAsync(
+        DataTransformation transformation, bool clearTable, SqlContext? context = null, CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(
-            await PlanChangeAsync(transformation, context, cancellationToken), context, cancellationToken);
+            (await PlanChangeWithClearingAsync(transformation, clearTable, context, cancellationToken)).Plan,
+            context,
+            cancellationToken);
 
     /// <summary>The commands that change the transformation, with what its input reads as it is now.</summary>
-    /// <remarks>Every check that changing makes is made here, and nothing is changed, as for <see cref="PlanRegisterAsync"/>.</remarks>
+    /// <remarks>
+    /// Every check that changing makes is made here, and nothing is changed, as for <see cref="PlanRegisterAsync"/>.
+    /// A change that would clear the table is refused.
+    /// </remarks>
     public async Task<BatchCommand> PlanChangeAsync(
-        DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default)
+        DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        (await PlanChangeWithClearingAsync(transformation, clearTable: false, context, cancellationToken)).Plan;
+
+    /// <summary>
+    /// The commands that change the transformation, and what the change clears: null for a
+    /// change its table takes with its rows in it.
+    /// </summary>
+    /// <param name="transformation">The definition as it is to be.</param>
+    /// <param name="clearTable">Whether the table may be cleared. When false, a change that would clear it is refused.</param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <remarks>
+    /// <para>
+    /// A table keeps its rows through a change of its name, its description, or its SQL, through
+    /// columns that are added after the ones it has, and through an identity key it is given
+    /// when it has none. Any other change to its columns or its keys clears it: a column that is
+    /// taken away, renamed, moved, or made to hold something else, a merge key of other columns,
+    /// an identity key that is taken away or renamed, and a column that must have a value when
+    /// the rows the table holds have none for it.
+    /// </para>
+    /// <para>
+    /// The table is then deleted and created again, empty, by its procedures, which the change
+    /// makes again: with its constraints and indexes, but for those the new columns leave no
+    /// room for, which go and are entries of their own in the record of its changes, and with
+    /// the views of its validations. The tables of the transformations whose rows refer to its
+    /// rows, directly or through others, are cleared first, and their foreign keys to it are put
+    /// back once it is there again. The views of other transformations that read it are made
+    /// again. Every table that was cleared is empty until it is next refreshed, and the entry of
+    /// the change says which they were.
+    /// </para>
+    /// <para>
+    /// A change that clears the table is refused when it takes away a column that something
+    /// else reads or refers to: the SQL of another transformation, a validation, or a foreign
+    /// key of another transformation, which would also be refused a key that is no longer one
+    /// or a column that holds something else. It is refused, too, while a view AbcDw does not
+    /// manage reads the table.
+    /// </para>
+    /// </remarks>
+    public async Task<(BatchCommand Plan, DataTransformationClearing? Clearing)> PlanChangeWithClearingAsync(
+        DataTransformation transformation, bool clearTable, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transformation);
         transformation.Check();
@@ -1366,58 +1730,67 @@ public sealed class DataTransformationController(ISqlDbController sql)
             ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
         var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
         var columns = objects.Columns;
-        const string otherwise = "To change it in another way, remove the transformation and register it again.";
+        var table = objects.OutputTable.Name;
 
-        if (transformation.LoadStrategy != current.LoadStrategy
-            || !transformation.MergeKeyColumns.SequenceEqual(current.MergeKeyColumns))
+        if (transformation.LoadStrategy != current.LoadStrategy)
         {
-            throw new InvalidOperationException(
-                $"The merge key of transformation '{id}', and how its table is loaded, cannot be changed. {otherwise}");
+            throw new InvalidOperationException($"How the table of transformation '{id}' is loaded cannot be changed.");
         }
 
-        // An identity key is given once. Its numbers are what other tables keep, so it stays, under its name.
+        // Why the table cannot keep its rows through the change. None when it can.
+        var reasons = new List<string>();
+        if (!objects.MergeKeyColumns.SequenceEqual(current.MergeKeyColumns))
+        {
+            reasons.Add($"its merge key becomes {Listed(objects.MergeKeyColumns)}");
+        }
+
         if (current.IdentityColumn is { } key && transformation.IdentityColumn != key)
         {
-            throw new InvalidOperationException(
-                $"The identity key of transformation '{id}', '{key.Name}', cannot be taken away or given another " +
-                $"name. {otherwise}");
+            reasons.Add(transformation.IdentityColumn is { } renamed
+                ? $"its identity key, {key.Name}, is renamed {renamed.Name}"
+                : $"its identity key, {key.Name}, is taken away");
+        }
+
+        var names = columns.Select(column => column.Name).ToList();
+        var had = current.Columns.Select(column => column.Name).ToList();
+        reasons.AddRange(had.Where(name => !names.Contains(name)).Select(name => $"column '{name.Name}' is taken away"));
+        foreach (var has in current.Columns)
+        {
+            if (columns.FirstOrDefault(column => column.Name == has.Name) is { } becomes
+                && KindSizeAndNull(becomes) != KindSizeAndNull(has))
+            {
+                reasons.Add($"column '{has.Name.Name}' changes from {KindSizeAndNull(has)} to {KindSizeAndNull(becomes)}");
+            }
+        }
+
+        var kept = had.Where(names.Contains).ToList();
+        if (!kept.SequenceEqual(names.Where(kept.Contains)))
+        {
+            reasons.Add("its columns are put in another order");
+        }
+        else if (kept.Count == had.Count && !names.Take(had.Count).SequenceEqual(had))
+        {
+            reasons.Add($"column '{names.First(name => !had.Contains(name)).Name}' comes before columns it has");
+        }
+
+        var added = columns.Where(column => !had.Contains(column.Name)).ToArray();
+
+        // How many rows the table holds is asked only of a change that may clear them.
+        var required = added.FirstOrDefault(column => !column.IsNullable);
+        var rows = reasons.Count > 0 || required is not null
+            ? (await sql.QueryAsync(
+                new GetRowsQuery(table, 1) { Columns = [current.MergeKeyColumns[0]] }, context, cancellationToken)).TotalRowCount
+            : 0;
+
+        // The rows that are in the table have nothing to put in a new column, and nothing is made up for them.
+        if (reasons.Count == 0 && rows > 0 && required is not null)
+        {
+            reasons.Add($"column '{required!.Name.Name}' must have a value, and the rows it holds have none for it");
         }
 
         var keyed = current.IdentityColumn is null && objects.IdentityColumn is not null;
-
-        for (var i = 0; i < current.Columns.Count; i++)
-        {
-            var has = current.Columns[i];
-            if (i >= columns.Count || columns[i].Name != has.Name)
-            {
-                throw new InvalidOperationException(
-                    $"Column '{has.Name.Name}' of transformation '{id}' must stay where it is, as column {i + 1}. " +
-                    $"Columns can only be added after the ones it has. {otherwise}");
-            }
-
-            if (KindSizeAndNull(columns[i]) != KindSizeAndNull(has))
-            {
-                throw new InvalidOperationException(
-                    $"Column '{has.Name.Name}' of transformation '{id}' is {KindSizeAndNull(has)} and cannot become " +
-                    $"{KindSizeAndNull(columns[i])}. {otherwise}");
-            }
-        }
-
-        var added = columns.Skip(current.Columns.Count).ToArray();
-        var isNewRevision = added.Length > 0 || keyed || objects.InputView.Definition != current.InputSql;
-
-        // The rows that are in the table have nothing to put in a new column, and nothing is made up for them.
-        if (added.FirstOrDefault(column => !column.IsNullable) is { } required
-            && (await sql.QueryAsync(
-                new GetRowsQuery(objects.OutputTable.Name, 1) { Columns = [current.MergeKeyColumns[0]] },
-                context,
-                cancellationToken)).TotalRowCount > 0)
-        {
-            throw new InvalidOperationException(
-                $"Column '{required.Name.Name}' cannot be added to transformation '{id}' as a column that must have a " +
-                $"value, because the rows its table holds have none for it. Add it as a column that can be empty. " +
-                otherwise);
-        }
+        var clears = reasons.Count > 0;
+        var isNewRevision = clears || added.Length > 0 || keyed || objects.InputView.Definition != current.InputSql;
         var changed = new DataTransformation
         {
             Id = id,
@@ -1425,7 +1798,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             Description = Given(transformation.Description),
             InputSql = objects.InputView.Definition,
             Columns = columns,
-            MergeKeyColumns = current.MergeKeyColumns,
+            MergeKeyColumns = objects.MergeKeyColumns,
             IdentityColumn = transformation.IdentityColumn,
             LoadStrategy = current.LoadStrategy,
             Revision = current.Revision + (isNewRevision ? 1 : 0),
@@ -1434,20 +1807,29 @@ public sealed class DataTransformationController(ISqlDbController sql)
         // Nothing is changed while a refresh runs.
         // One moment for the change: the revision it makes and the entry that records it say the same.
         var now = DateTimeOffset.UtcNow;
-        var entries = await RecordChangeAsync(current, changed, now, context, cancellationToken);
         if (!isNewRevision)
         {
-            return new BatchCommand(
+            return (new BatchCommand(
             [
                 DataRefreshRegistry.ShareLock(),
                 .. DataTransformationRegistry.Change(changed, [], isNewRevision, now, context),
-                .. entries,
-            ]);
+                .. await RecordChangeAsync(current, changed, now, context, cancellationToken),
+            ]), null);
+        }
+
+        if (clears && !clearTable)
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' can only be changed this way by clearing its table, because " +
+                $"{DataTransformationClearing.Joined(reasons)}. Allow its table to be cleared to make the change.");
         }
 
         var inspection = await InspectAsync(changed.InputSql, context, cancellationToken);
         CheckColumns(changed, inspection.Columns);
-        var graph = (await GetGraphAsync(context, cancellationToken)).With(id, inspection.Dependencies);
+
+        // What its foreign keys refer to, it still depends on.
+        var graph = (await GetGraphAsync(context, cancellationToken))
+            .With(id, [.. inspection.Dependencies, .. await ReadReferredToAsync(id, context, cancellationToken)]);
         if (graph.GetCycle(id) is { Count: > 0 } circle)
         {
             throw new InvalidOperationException(
@@ -1455,11 +1837,39 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 $"in a circle: {DataTransformationGraph.DescribeCycle(circle)}.");
         }
 
+        return clears
+            ? await PlanClearingChangeAsync(current, changed, objects, reasons, rows, inspection, now, context, cancellationToken)
+            : (await PlanKeepingChangeAsync(current, changed, objects, added, keyed, inspection, now, context, cancellationToken), null);
+    }
+
+    /// <summary>The commands of a change that the table takes with its rows in it.</summary>
+    private async Task<BatchCommand> PlanKeepingChangeAsync(
+        DataTransformation current,
+        DataTransformation changed,
+        DataTransformationInternalDefinition objects,
+        IReadOnlyList<SqlColumn> added,
+        bool keyed,
+        DataTransformationInspection inspection,
+        DateTimeOffset now,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var id = changed.Id;
+
         // A view keeps the columns its table had when it was made, on every engine. So the
         // views of the validations are made again once the table has its new columns.
-        var validationViews = added.Length == 0 && !keyed
+        var validationViews = added.Count == 0 && !keyed
             ? []
             : (await ReadValidationsAsync(id, context, cancellationToken)).Select(DataValidationView.Of).ToArray();
+
+        // The key of a table cannot be replaced while foreign keys refer to it. Those that refer
+        // to the merge key go while the identity key comes, and come back to the merge key,
+        // which stays unique. They keep their names, and nothing is recorded of it.
+        var referring = keyed
+            ? (await GetReferringAsync(id, context, cancellationToken))
+                .Select(each => (Table: DataTransformationInternalDefinition.OutputTableOf(each.TransformationId), each.ForeignKey))
+                .ToArray()
+            : [];
 
         // The procedures are generated from the columns, so they are made again.
         return new BatchCommand(
@@ -1469,17 +1879,278 @@ public sealed class DataTransformationController(ISqlDbController sql)
             .. AddColumns(objects.OutputTable.Name, added),
 
             // The table keeps its rows, each of which is given a number, and its merge key stays unique.
+            .. referring.Select(each => new DropForeignKeyCommand(each.Table, each.ForeignKey.Name)),
             .. keyed
                 ? [new AddIdentityKeyCommand(objects.OutputTable.Name, objects.IdentityColumn!, objects.MergeKeyColumns)]
                 : Array.Empty<ISqlCommand>(),
+            .. referring.Select(each => new CreateForeignKeyCommand(each.Table, each.ForeignKey.ToForeignKey())),
             .. validationViews.Select(view => new CreateOrReplaceViewCommand(view)),
-            .. DataTransformationRegistry.Change(changed, inspection.Dependencies, isNewRevision, now, context),
-            .. entries,
-            new CreateOrReplaceProcedureCommand(objects.CreateProcedure),
+            .. DataTransformationRegistry.Change(changed, inspection.Dependencies, true, now, context),
+            .. await RecordChangeAsync(current, changed, now, context, cancellationToken),
             new CreateOrReplaceProcedureCommand(objects.LoadProcedure),
-            new CreateOrReplaceProcedureCommand(objects.DeleteProcedure),
+            .. await RemakeTableProceduresAsync(changed, null, null, null, context, cancellationToken),
         ]);
     }
+
+    /// <summary>
+    /// The commands of a change that clears the table, and what it clears, as
+    /// <see cref="PlanChangeWithClearingAsync"/> describes.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The change takes away a column that something else reads or refers to, leaves a foreign
+    /// key of another transformation without the key it refers to, or a view that AbcDw does
+    /// not manage reads the table.
+    /// </exception>
+    private async Task<(BatchCommand Plan, DataTransformationClearing Clearing)> PlanClearingChangeAsync(
+        DataTransformation current,
+        DataTransformation changed,
+        DataTransformationInternalDefinition objects,
+        IReadOnlyList<string> reasons,
+        long rows,
+        DataTransformationInspection inspection,
+        DateTimeOffset now,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var id = changed.Id;
+        var table = objects.OutputTable.Name;
+        var columns = changed.TableColumns.ToDictionary(column => column.Name);
+        var removed = current.TableColumns.Select(column => column.Name).Where(name => !columns.ContainsKey(name)).ToHashSet();
+        var refusals = new List<string>();
+
+        // Every view that reads the table goes with it, and comes back once the table is there
+        // again: those of its own validations by the procedures, the rest by the change.
+        var reads = removed.Count == 0
+            ? []
+            : await sql.QueryAsync(new GetViewColumnReadsQuery(table), context, cancellationToken);
+        var views = new List<SqlView>();
+        foreach (var view in await sql.QueryAsync(new GetReadingViewsQuery(table), context, cancellationToken))
+        {
+            string reader;
+            if (DataValidationView.Read(view) is { } validation)
+            {
+                var (subject, _, number) = validation;
+                reader = $"validation {number} of transformation '{subject.Id}'";
+                if (subject.Id != id)
+                {
+                    if (await new DataValidationController(sql).GetAsync(subject, number, context, cancellationToken)
+                        is not { IsRemoved: false } state)
+                    {
+                        refusals.Add($"view {Label(view)} reads its table");
+                        continue;
+                    }
+
+                    views.Add(DataValidationView.Of(state.Validation));
+                }
+            }
+            else if (DataTransformationInternalDefinition.IdOfInputView(view) is { } other
+                && await GetAsync(other, context, cancellationToken) is { } readBy)
+            {
+                reader = $"transformation '{other}'";
+                views.Add(new DataTransformationInternalDefinition(readBy, sql.Dialect).InputView);
+            }
+            else
+            {
+                refusals.Add($"view {Label(view)} reads its table");
+                continue;
+            }
+
+            var lost = reads.Where(read => read.View == view && removed.Contains(read.Column)).Select(read => read.Column).ToArray();
+            if (lost.Length > 0)
+            {
+                refusals.Add($"{reader} reads {ColumnWords(lost)}");
+            }
+        }
+
+        // The foreign keys of other transformations go while the table is made again, and come
+        // back to the same key, which it has to still have, with columns that still match.
+        var keys = changed.IdentityColumn is { } identity
+            ? new IReadOnlyList<SqlColumnName>[] { [identity], changed.MergeKeyColumns }
+            : [changed.MergeKeyColumns];
+        var referring = await GetReferringAsync(id, context, cancellationToken);
+        foreach (var (referrer, foreignKey) in referring)
+        {
+            var target = foreignKey.Target!;
+            var through = $"transformation '{referrer}' refers to {ColumnWords(target.Columns)} of its table " +
+                $"(through {Listed(foreignKey.Columns)})";
+            if (target.Columns.Any(removed.Contains))
+            {
+                refusals.Add(through);
+            }
+            else if (!keys.Any(each => each.ToHashSet().SetEquals(target.Columns)))
+            {
+                refusals.Add($"{through}, which would no longer be a key of it");
+            }
+            else
+            {
+                var theirs = (await GetAsync(referrer, context, cancellationToken))!.TableColumns.ToDictionary(column => column.Name);
+                var mismatch = foreignKey.Columns
+                    .Select((column, i) => (Column: column, Target: target.Columns[i]))
+                    .FirstOrDefault(pair => ReferenceDataController.WhyNotReferring(
+                        theirs[pair.Column], columns[pair.Target], canBeResized: false) is not null);
+                if (mismatch != default)
+                {
+                    refusals.Add($"{through}, and {mismatch.Column.Name} could then no longer refer to {mismatch.Target.Name}");
+                }
+            }
+        }
+
+        if (refusals.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' cannot be changed this way, because {DataTransformationClearing.Joined(refusals)}. " +
+                $"Change {(refusals.Count == 1 ? "that" : "those")} first.");
+        }
+
+        // Its own indexes and constraints are made again with the table, but for those the
+        // new columns leave no room for, which go.
+        var indexes = await GetIndexesAsync(id, context, cancellationToken);
+        var droppedIndexes = indexes
+            .Where(index => !index.KeyColumns.All(sort => columns.TryGetValue(sort.Column, out var column) && WhyNotIndexed(column) is null)
+                || !index.IncludedColumns.All(columns.ContainsKey))
+            .ToArray();
+        var constraints = await GetConstraintsAsync(id, context, cancellationToken);
+        var droppedConstraints = new List<DataTransformationConstraint>();
+        foreach (var constraint in constraints)
+        {
+            if (!await FitsAsync(constraint, table, columns, context, cancellationToken))
+            {
+                droppedConstraints.Add(constraint);
+            }
+        }
+
+        // The tables whose rows refer to its rows, and those whose rows refer to theirs, are
+        // cleared first, each before any it refers to.
+        var referrersOf = (await ReadForeignKeysAsync(context, cancellationToken))
+            .ToLookup(foreignKey => foreignKey.Constraint.Target!.Table, foreignKey => foreignKey.TransformationId);
+        var reached = new List<string>();
+        var pending = new Queue<string>([id]);
+        while (pending.TryDequeue(out var at))
+        {
+            foreach (var referrer in referrersOf[DataTransformationInternalDefinition.OutputTableOf(at)].Distinct().Order(StringComparer.Ordinal))
+            {
+                if (referrer != id && !reached.Contains(referrer))
+                {
+                    reached.Add(referrer);
+                    pending.Enqueue(referrer);
+                }
+            }
+        }
+
+        var cleared = new List<string>();
+        var left = reached.ToHashSet(StringComparer.Ordinal);
+        while (left.Count > 0)
+        {
+            var next = left
+                .Where(each => !referrersOf[DataTransformationInternalDefinition.OutputTableOf(each)].Any(other => other != each && left.Contains(other)))
+                .Order(StringComparer.Ordinal)
+                .First();
+            cleared.Add(next);
+            left.Remove(next);
+        }
+
+        var made = ObjectsOf(
+            changed,
+            indexes.Except(droppedIndexes).ToArray(),
+            constraints.Except(droppedConstraints).ToArray(),
+            await ReadValidationsAsync(id, context, cancellationToken));
+
+        // The change is an entry, and each index and constraint that goes is one after it.
+        var (entries, sequence) = await RecordEntryAsync(changed, DataTransformationChangeKind.Changed, now, context, cancellationToken);
+        var dropped = new List<ISqlCommand>();
+        var after = sequence;
+        foreach (var index in droppedIndexes)
+        {
+            after++;
+            dropped.Add(DataTransformationRegistry.Record(
+                DataTransformationChange.Of(changed, after, DataTransformationChangeKind.IndexDropped, now, context)));
+            dropped.Add(DataTransformationRegistry.DropIndex(id, index.Name, after));
+        }
+
+        foreach (var constraint in droppedConstraints)
+        {
+            after++;
+            dropped.Add(DataTransformationRegistry.Record(
+                DataTransformationChange.Of(changed, after, DataTransformationChangeKind.ConstraintDropped, now, context)));
+            dropped.Add(DataTransformationRegistry.DropConstraint(id, constraint.Name, after));
+        }
+
+        var foreignKeys = referring
+            .Select(each => (Table: DataTransformationInternalDefinition.OutputTableOf(each.TransformationId), each.ForeignKey))
+            .ToArray();
+        var plan = new BatchCommand(
+        [
+            DataRefreshRegistry.ShareLock(),
+            new CreateOrReplaceViewCommand(objects.InputView),
+            .. cleared.SelectMany(each => new ISqlCommand[]
+            {
+                new DeleteRowsCommand(DataTransformationInternalDefinition.OutputTableOf(each)) { AllRows = true },
+                DataRefreshRegistry.DeletePublication(each),
+
+                // What checking its validations found was found of rows that are gone.
+                DataValidationRegistry.DeleteResults(DataValidationSubject.Transformation(each)),
+            }),
+            .. foreignKeys.Select(each => new DropForeignKeyCommand(each.Table, each.ForeignKey.Name)),
+            .. views.Select(view => new DropObjectCommand(view.Name, SqlObjectKind.View)),
+            new CreateOrReplaceProcedureCommand(made.CreateProcedure),
+            new CreateOrReplaceProcedureCommand(made.LoadProcedure),
+            new CreateOrReplaceProcedureCommand(made.DeleteProcedure),
+            new ExecuteProcedureCommand(made.DeleteProcedure.Name),
+            new ExecuteProcedureCommand(made.CreateProcedure.Name),
+            .. foreignKeys.Select(each => new CreateForeignKeyCommand(each.Table, each.ForeignKey.ToForeignKey())),
+            .. views.Select(view => new CreateOrReplaceViewCommand(view)),
+            .. DataTransformationRegistry.Change(changed, inspection.Dependencies, true, now, context),
+            .. entries,
+            .. dropped,
+            DataTransformationRegistry.RecordClearing(id, sequence, [id, .. cleared]),
+            DataRefreshRegistry.DeletePublication(id),
+            DataValidationRegistry.DeleteResults(DataValidationSubject.Transformation(id)),
+        ]);
+        return (plan, new DataTransformationClearing(reasons, rows, cleared, droppedIndexes, droppedConstraints));
+    }
+
+    /// <summary>Whether a constraint of a transformation's table can be had by the table with the given columns.</summary>
+    private async Task<bool> FitsAsync(
+        DataTransformationConstraint constraint,
+        SqlObjectName table,
+        IReadOnlyDictionary<SqlColumnName, SqlColumn> columns,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        switch (constraint.Kind)
+        {
+            case DataTransformationConstraintKind.Unique:
+                return constraint.Columns.All(name => columns.TryGetValue(name, out var column) && WhyNotIndexed(column) is null);
+
+            case DataTransformationConstraintKind.Check:
+                try
+                {
+                    SqlCheckRules.Check(table, columns.Values.ToArray(), constraint.Condition!);
+                    return true;
+                }
+                catch (ArgumentException)
+                {
+                    return false;
+                }
+
+            default:
+                var target = constraint.Target!;
+                var targetColumns = target.Kind is DataTransformationDependencyKind.Reference
+                    ? (await new ReferenceDataController(sql).GetAsync(target.Id, context, cancellationToken))?.Columns
+                    : (await GetAsync(target.Id, context, cancellationToken))?.TableColumns;
+                var keyColumns = (targetColumns ?? []).ToDictionary(column => column.Name);
+                return constraint.Columns.Select((name, i) => (Name: name, Target: target.Columns[i])).All(pair =>
+                    columns.TryGetValue(pair.Name, out var column)
+                    && keyColumns.TryGetValue(pair.Target, out var keyColumn)
+                    && ReferenceDataController.WhyNotReferring(column, keyColumn, canBeResized: false) is null);
+        }
+    }
+
+    /// <summary>Columns in words: <c>column 'a'</c>, or <c>columns 'a' and 'b'</c>.</summary>
+    private static string ColumnWords(IReadOnlyList<SqlColumnName> names) =>
+        (names.Count == 1 ? "column " : "columns ") + DataTransformationClearing.Joined(names.Select(name => $"'{name.Name}'").ToArray());
+
+    private static string Listed(IEnumerable<SqlColumnName> names) => string.Join(", ", names.Select(name => name.Name));
 
     /// <summary>
     /// Removes a transformation: drops the views of its validations, its table with every row
@@ -1520,14 +2191,22 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 $"{(readers.Count == 1 ? "reads" : "read")} its table, {Label(table)}.");
         }
 
+        // Said by who refers to it and through what: nobody has seen the name of a foreign key
+        // that a transformation was given. One made by other means is named.
         var references = await sql.QueryAsync(new GetReferencingForeignKeysQuery(table), context, cancellationToken);
         if (references.Count > 0)
         {
+            var transformations = await ListAsync(context, cancellationToken);
             throw new InvalidOperationException(
                 $"Transformation '{id}' cannot be removed because " +
-                string.Join(", ", references.Select(reference =>
-                    $"foreign key '{reference.ForeignKey.Name}' of {Label(reference.Table)}")) +
-                $" {(references.Count == 1 ? "refers" : "refer")} to its table, {Label(table)}.");
+                string.Join(" and ", references.Select(reference =>
+                    reference.Table.Schema == DataTransformationInternalDefinition.OutputSchema
+                    && transformations.Any(each => each.Id == reference.Table.Name)
+                        ? $"transformation '{reference.Table.Name}' (through " +
+                          $"{string.Join(", ", reference.ForeignKey.Columns.Select(column => column.Name))})"
+                        : $"foreign key '{reference.ForeignKey.Name}' of {Label(reference.Table)}")) +
+                $" {(references.Count == 1 ? "refers" : "refer")} to its table, {Label(table)}. " +
+                $"Drop {(references.Count == 1 ? "that foreign key" : "those foreign keys")} first.");
         }
 
         // The procedure that deletes the table is what deletes it. A transformation that has
@@ -1583,15 +2262,17 @@ public sealed class DataTransformationController(ISqlDbController sql)
     {
         var transformation = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
-        var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+        var indexes = await CurrentIndexesAsync(id, context, cancellationToken);
+        var constraints = await CurrentConstraintsAsync(id, context, cancellationToken);
+        var objects = await ObjectsOfAsync(transformation, indexes, constraints, null, context, cancellationToken);
 
         var problems = new List<string>();
         await AddViewProblemsAsync(transformation, objects.InputView, problems, context, cancellationToken);
         await AddTableProblemsAsync(
             transformation,
             objects,
-            await GetIndexesAsync(id, context, cancellationToken),
-            await GetConstraintsAsync(id, context, cancellationToken),
+            indexes,
+            constraints,
             problems,
             context,
             cancellationToken);
@@ -1808,10 +2489,17 @@ public sealed class DataTransformationController(ISqlDbController sql)
             : [];
         foreach (var constraint in constraints)
         {
-            var has = constraint.Kind is DataTransformationConstraintKind.Unique
-                ? inTable.Any(each => each.Kind is SqlRelationConstraintKind.Unique && each.Name == constraint.Name
-                    && each.Columns.SequenceEqual(constraint.Columns.Select(column => column.Name)))
-                : actual.Checks.Any(check => check.Name == constraint.Name);
+            var has = constraint.Kind switch
+            {
+                DataTransformationConstraintKind.Unique => inTable.Any(each =>
+                    each.Kind is SqlRelationConstraintKind.Unique && each.Name == constraint.Name
+                    && each.Columns.SequenceEqual(constraint.Columns.Select(column => column.Name))),
+                DataTransformationConstraintKind.ForeignKey => actual.ForeignKeys.Any(each =>
+                    each.Name == constraint.Name && each.ReferencedTable == constraint.Target!.Table
+                    && each.Columns.SequenceEqual(constraint.Columns)
+                    && each.ReferencedColumns.SequenceEqual(constraint.Target.Columns)),
+                _ => actual.Checks.Any(check => check.Name == constraint.Name),
+            };
             if (!has)
             {
                 problems.Add(
@@ -1836,6 +2524,106 @@ public sealed class DataTransformationController(ISqlDbController sql)
     }
 
     // Helpers
+
+    /// <summary>
+    /// The SQL objects of a transformation as it is registered, with the procedure that creates
+    /// its table also giving it its constraints and indexes and creating the views of its
+    /// validations, and the procedure that deletes it dropping those views first.
+    /// </summary>
+    /// <param name="transformation">The definition the objects are for.</param>
+    /// <param name="indexes">Its indexes, or null for the ones it has.</param>
+    /// <param name="constraints">Its constraints, or null for the ones it has.</param>
+    /// <param name="validations">Its validations, or null for the ones it has.</param>
+    /// <param name="context">Who is asking and why.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    internal async Task<DataTransformationInternalDefinition> ObjectsOfAsync(
+        DataTransformation transformation,
+        IReadOnlyList<DataTransformationIndex>? indexes,
+        IReadOnlyList<DataTransformationConstraint>? constraints,
+        IReadOnlyList<DataValidation>? validations,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var id = transformation.Id;
+        return ObjectsOf(
+            transformation,
+            indexes ?? await CurrentIndexesAsync(id, context, cancellationToken),
+            constraints ?? await CurrentConstraintsAsync(id, context, cancellationToken),
+            validations ?? await ReadValidationsAsync(id, context, cancellationToken));
+    }
+
+    /// <summary>
+    /// The SQL objects of a transformation whose table has the given constraints, indexes, and
+    /// validations, as <see cref="ObjectsOfAsync"/> describes.
+    /// </summary>
+    /// <remarks>
+    /// The constraints come first, in the order they were added, then the indexes, then the
+    /// views, which read the table as it is then.
+    /// </remarks>
+    internal DataTransformationInternalDefinition ObjectsOf(
+        DataTransformation transformation,
+        IReadOnlyList<DataTransformationIndex> indexes,
+        IReadOnlyList<DataTransformationConstraint> constraints,
+        IReadOnlyList<DataValidation> validations)
+    {
+        var table = new DataTransformationInternalDefinition(transformation, sql.Dialect).OutputTable;
+        var views = validations.Select(DataValidationView.Of).ToArray();
+        ISqlCommand[] made =
+        [
+            .. constraints.Select(constraint => CreateCommandOf(table.Name, constraint)),
+            .. indexes.Select(index => new CreateIndexCommand(table.Name, index.ToIndex())),
+            .. views.Select(view => new CreateOrReplaceViewCommand(view)),
+        ];
+        return new DataTransformationInternalDefinition(
+            transformation,
+            sql.Dialect,
+            made.SelectMany(command => sql.ScriptForProcedure(command, table)).ToArray(),
+            views.SelectMany(view => sql.ScriptForProcedure(new DropObjectCommand(view.Name, SqlObjectKind.View), table)).ToArray());
+    }
+
+    /// <summary>The indexes the table of a transformation has, read without asking first whether the registry is there.</summary>
+    private async Task<IReadOnlyList<DataTransformationIndex>> CurrentIndexesAsync(
+        string id, SqlContext? context, CancellationToken cancellationToken) =>
+        (await ReadIndexesAsync(id, context, cancellationToken))
+            .Where(index => index.DroppedSequence is null)
+            .Select(index => index.Index)
+            .ToArray();
+
+    /// <summary>The constraints the table of a transformation has, read without asking first whether the registry is there.</summary>
+    private async Task<IReadOnlyList<DataTransformationConstraint>> CurrentConstraintsAsync(
+        string id, SqlContext? context, CancellationToken cancellationToken) =>
+        (await ReadConstraintsAsync(id, context, cancellationToken))
+            .Where(constraint => constraint.DroppedSequence is null)
+            .Select(constraint => constraint.Constraint)
+            .ToArray();
+
+    /// <summary>The command that gives a table a constraint of a transformation.</summary>
+    private static ISqlCommand CreateCommandOf(SqlObjectName table, DataTransformationConstraint constraint) => constraint.Kind switch
+    {
+        DataTransformationConstraintKind.Unique => new CreateUniqueConstraintCommand(table, constraint.Name, constraint.Columns),
+        DataTransformationConstraintKind.ForeignKey => new CreateForeignKeyCommand(table, constraint.ToForeignKey()),
+        _ => new CreateCheckCommand(table, constraint.Name, constraint.Condition!),
+    };
+
+    /// <summary>
+    /// The commands that make the procedures that create and delete the table of a
+    /// transformation again, for its table with the given constraints, indexes, and validations.
+    /// </summary>
+    internal async Task<IReadOnlyList<ISqlCommand>> RemakeTableProceduresAsync(
+        DataTransformation transformation,
+        IReadOnlyList<DataTransformationIndex>? indexes,
+        IReadOnlyList<DataTransformationConstraint>? constraints,
+        IReadOnlyList<DataValidation>? validations,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var objects = await ObjectsOfAsync(transformation, indexes, constraints, validations, context, cancellationToken);
+        return
+        [
+            new CreateOrReplaceProcedureCommand(objects.CreateProcedure),
+            new CreateOrReplaceProcedureCommand(objects.DeleteProcedure),
+        ];
+    }
 
     /// <summary>The identity key of a transformation as a column of its table: a whole number the database gives each row.</summary>
     private static SqlColumn IdentityKey(SqlColumnName name) =>
@@ -1971,7 +2759,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
     }
 
     /// <summary>The validations of a transformation that are there, in the order of their numbers, as they are registered.</summary>
-    private async Task<IReadOnlyList<DataValidation>> ReadValidationsAsync(
+    internal async Task<IReadOnlyList<DataValidation>> ReadValidationsAsync(
         string id, SqlContext? context, CancellationToken cancellationToken) =>
         (await ReadAllAsync(
             DataValidationRegistry.Validations,

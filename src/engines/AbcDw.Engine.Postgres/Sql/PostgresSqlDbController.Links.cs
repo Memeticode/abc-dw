@@ -14,6 +14,11 @@ public sealed partial class PostgresSqlDbController
     protected override async Task<SqlLinkKindState> GetLinkKindStateAsync(
         SqlLinkKind kind, CancellationToken cancellationToken)
     {
+        if (kind == SqlLinkKind.SqlServer)
+        {
+            return await GetSqlServerLinkKindStateAsync(cancellationToken);
+        }
+
         // dblink is found by the schema it was installed in, which is where its functions are.
         var facts = (await ReadAsync(
             """
@@ -89,8 +94,17 @@ public sealed partial class PostgresSqlDbController
     /// <param name="login">The login's name.</param>
     /// <param name="allow">The statements with which an administrator lets the login use it.</param>
     /// <param name="install">The statements with which an administrator installs it for the login.</param>
+    /// <param name="notOnServer">What is said when the server lacks it, when that is not that it comes with PostgreSQL.</param>
     private static (SqlLinkAvailability Availability, string? Reason) ExtensionState(
-        string extension, bool installed, bool mayUse, bool onServer, bool mayInstall, string login, string allow, string install)
+        string extension,
+        bool installed,
+        bool mayUse,
+        bool onServer,
+        bool mayInstall,
+        string login,
+        string allow,
+        string install,
+        string? notOnServer = null)
     {
         if (installed)
         {
@@ -104,8 +118,8 @@ public sealed partial class PostgresSqlDbController
         if (!onServer)
         {
             return (SqlLinkAvailability.NotAvailable,
-                $"The extension {extension}, which comes with PostgreSQL's additional modules, is not on this " +
-                "database's server.");
+                notOnServer ?? $"The extension {extension}, which comes with PostgreSQL's additional modules, is not on " +
+                "this database's server.");
         }
 
         return mayInstall
@@ -119,6 +133,15 @@ public sealed partial class PostgresSqlDbController
     // it is there already, which is all that was wanted.
     protected override async Task InstallLinkKindAsync(SqlLinkKindState state, CancellationToken cancellationToken)
     {
+        if (state.Kind == SqlLinkKind.SqlServer)
+        {
+            await TryRunAsync(
+                "CREATE EXTENSION IF NOT EXISTS tds_fdw",
+                e => IsError(e, PostgresErrorCodes.UniqueViolation),
+                cancellationToken);
+            return;
+        }
+
         if (state.Availability == SqlLinkAvailability.CanBeEnabled)
         {
             await TryRunAsync(
@@ -166,7 +189,7 @@ public sealed partial class PostgresSqlDbController
             },
             cancellationToken,
             ("name", name));
-        return links.FirstOrDefault();
+        return links.FirstOrDefault() ?? await ReadSqlServerLinkAsync(name, cancellationToken);
     }
 
     // The settings a link is made from, the password among them, travel as the values of one
@@ -300,6 +323,12 @@ public sealed partial class PostgresSqlDbController
 
     protected override async Task AddLinkAsync(SqlLink link, SqlSecret password, CancellationToken cancellationToken)
     {
+        if (link.Kind == SqlLinkKind.SqlServer)
+        {
+            await AddSqlServerLinkAsync(link, password, cancellationToken);
+            return;
+        }
+
         await KeepValuesOutOfTheLogAsync(cancellationToken);
         await SetLinkSettingsAsync(link, password, cancellationToken);
         await RunAsync(CreateLinkSql, cancellationToken);
@@ -308,6 +337,12 @@ public sealed partial class PostgresSqlDbController
 
     protected override async Task ChangeLinkAsync(SqlLink link, SqlSecret? password, CancellationToken cancellationToken)
     {
+        if (link.Kind == SqlLinkKind.SqlServer)
+        {
+            await ChangeSqlServerLinkAsync(link, password, cancellationToken);
+            return;
+        }
+
         if (password is not null)
         {
             await KeepValuesOutOfTheLogAsync(cancellationToken);
@@ -412,7 +447,7 @@ public sealed partial class PostgresSqlDbController
                 IF EXISTS (
                     SELECT 1 FROM pg_foreign_server server
                     JOIN pg_foreign_data_wrapper wrapper ON wrapper.oid = server.srvfdw
-                    WHERE wrapper.fdwname = 'postgres_fdw' AND server.srvname = '{name}')
+                    WHERE wrapper.fdwname IN ('postgres_fdw', '{TdsWrapper}') AND server.srvname = '{name}')
                 THEN
                     FOR mapping IN SELECT umuser, usename FROM pg_user_mappings WHERE srvname = '{name}' LOOP
                         EXECUTE format(
@@ -458,6 +493,11 @@ public sealed partial class PostgresSqlDbController
 
     protected override async Task<SqlLinkTest> ReachThroughLinkAsync(SqlLink link, CancellationToken cancellationToken)
     {
+        if (link.Kind == SqlLinkKind.SqlServer)
+        {
+            return await ReachSqlServerAsync(link, cancellationToken);
+        }
+
         var transaction = BatchTransaction!;
         var server = Quote(link.Name);
 

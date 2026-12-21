@@ -1,6 +1,8 @@
 using AbcDw.Engine.ContractTests;
 using AbcDw.Engine.Postgres.Tests;
+using DotNet.Testcontainers.Builders;
 using Npgsql;
+using Testcontainers.MsSql;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -13,18 +15,34 @@ namespace AbcDw.Engine.Postgres.Tests;
 public sealed class PostgresFixture : SqlEngineFixture
 {
     // The one server is both ends of every link the tests make, and the test classes run side
-    // by side, so it takes more connections at once than a server allows as it comes.
-    private readonly PostgreSqlContainer _container =
-        new PostgreSqlBuilder("postgres:17").WithCommand("-c", "max_connections=300").Build();
+    // by side, so it takes more connections at once than a server allows as it comes. It is
+    // made from the image AbcDw's database runs on in development, .dev/postgres, which adds
+    // what links to a SQL Server need. The image is built the first time, which takes the
+    // network once, and is kept by Docker from then on.
+    private PostgreSqlContainer? _server;
     private PostgresSqlDbController? _controller;
+
+    private PostgreSqlContainer Container =>
+        _server ?? throw new InvalidOperationException("The fixture has not been initialized.");
 
     public override ISqlDbController Controller =>
         _controller ?? throw new InvalidOperationException("The fixture has not been initialized.");
 
+    /// <summary>The name of the image the server is made from, which has tds_fdw and FreeTDS.</summary>
+    public const string Image = "abcdw-test-postgres:17";
+
     public override async ValueTask InitializeAsync()
     {
-        await _container.StartAsync();
-        _controller = new PostgresSqlDbController(_container.GetConnectionString());
+        await new ImageFromDockerfileBuilder()
+            .WithDockerfileDirectory(CommonDirectoryPath.GetGitDirectory(), Path.Combine(".dev", "postgres"))
+            .WithDockerfile("Dockerfile")
+            .WithName(Image)
+            .WithCleanUp(false)
+            .Build()
+            .CreateAsync();
+        _server = new PostgreSqlBuilder(Image).WithCommand("-c", "max_connections=300").Build();
+        await Container.StartAsync();
+        _controller = new PostgresSqlDbController(Container.GetConnectionString());
         await new AbcDwDatabase(_controller).SetUpAsync();
     }
 
@@ -54,11 +72,64 @@ public sealed class PostgresFixture : SqlEngineFixture
         return (container.IpAddress, settings.Username!, settings.Password!);
     }
 
+    // A SQL Server, for links of that kind. It is started when a test first asks for it.
+    private readonly Lazy<Task<MsSqlContainer>> _sqlServer = new(async () =>
+    {
+        var container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
+        await container.StartAsync();
+        return container;
+    });
+
+    /// <summary>
+    /// A SQL Server, as the PostgreSQL server reaches it: its address in the containers'
+    /// network and its port.
+    /// </summary>
+    public async Task<(string Address, int Port)> GetSqlServerAsync()
+    {
+        var container = await _sqlServer.Value;
+        return (container.IpAddress, 1433);
+    }
+
+    /// <summary>Runs T-SQL on the SQL Server as its administrator, sa, and fails when it does.</summary>
+    /// <param name="sql">The statements, with GO between batches where SQL Server needs them.</param>
+    public async Task SqlServerAsync(string sql)
+    {
+        var result = await (await _sqlServer.Value).ExecScriptAsync(sql);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"The SQL Server refused the script: {result.Stderr}{result.Stdout}");
+        }
+    }
+
+    /// <summary>
+    /// Creates a database of its own on the SQL Server, and a login that may read it, and
+    /// returns their names and the login's password. The database has no tables yet.
+    /// </summary>
+    public async Task<(string Database, string Login, string Password)> CreateSqlServerDatabaseAsync()
+    {
+        var made = (Database: Unique("mssql"), Login: Unique("reader"), Password: $"Pw-{Guid.NewGuid():N}");
+        await SqlServerAsync(
+            $"""
+            CREATE LOGIN [{made.Login}] WITH PASSWORD = '{made.Password}', CHECK_POLICY = OFF;
+            CREATE DATABASE [{made.Database}];
+            GO
+            USE [{made.Database}];
+            CREATE USER [{made.Login}] FOR LOGIN [{made.Login}];
+            ALTER ROLE db_datareader ADD MEMBER [{made.Login}];
+            """);
+        return made;
+    }
+
     public override async ValueTask DisposeAsync()
     {
         if (_encrypted.IsValueCreated)
         {
             await (await _encrypted.Value).DisposeAsync();
+        }
+
+        if (_sqlServer.IsValueCreated)
+        {
+            await (await _sqlServer.Value).DisposeAsync();
         }
 
         await DisposeOwnDatabasesAsync();
@@ -67,7 +138,10 @@ public sealed class PostgresFixture : SqlEngineFixture
             await _controller.DisposeAsync();
         }
 
-        await _container.DisposeAsync();
+        if (_server is not null)
+        {
+            await _server.DisposeAsync();
+        }
     }
 
     public override async Task<ISqlDbController> CreateEmptyDatabaseAsync()
@@ -75,7 +149,7 @@ public sealed class PostgresFixture : SqlEngineFixture
         var name = Unique("empty");
         await ExecuteAsync($"CREATE DATABASE \"{name}\"");
         return new PostgresSqlDbController(
-            new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = name }.ConnectionString);
+            new NpgsqlConnectionStringBuilder(Container.GetConnectionString()) { Database = name }.ConnectionString);
     }
 
     // Nothing listens on port 1, so the connection is refused at once.
@@ -149,7 +223,7 @@ public sealed class PostgresFixture : SqlEngineFixture
     /// reaches this same server over the network, which asks for a password, as another
     /// server would. A connection to localhost is let in without one.
     /// </summary>
-    public string ServerAddress => _container.IpAddress;
+    public string ServerAddress => Container.IpAddress;
 
     /// <summary>The port the server listens on at <see cref="ServerAddress"/>.</summary>
     public const int ServerPort = 5432;
@@ -214,16 +288,29 @@ public sealed class PostgresFixture : SqlEngineFixture
         return values;
     }
 
+    /// <summary>Runs a query directly as a login, in the database the controller under test uses, and returns its one value as text, or null.</summary>
+    public async Task<string?> ScalarAsAsync((string Name, string Password) login, string sql)
+    {
+        var settings = SettingsFor(null);
+        settings.Username = login.Name;
+        settings.Password = login.Password;
+        await using var connection = new NpgsqlConnection(settings.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        var value = await command.ExecuteScalarAsync();
+        return value is null or DBNull ? null : value.ToString();
+    }
+
     /// <summary>Everything the server has written to its log since the container started.</summary>
     public async Task<string> ReadServerLogAsync()
     {
-        var (stdout, stderr) = await _container.GetLogsAsync();
+        var (stdout, stderr) = await Container.GetLogsAsync();
         return stdout + stderr;
     }
 
     private NpgsqlConnectionStringBuilder SettingsFor(string? database)
     {
-        var settings = new NpgsqlConnectionStringBuilder(_container.GetConnectionString());
+        var settings = new NpgsqlConnectionStringBuilder(Container.GetConnectionString());
         if (database is not null)
         {
             settings.Database = database;

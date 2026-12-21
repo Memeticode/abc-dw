@@ -387,6 +387,8 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
                 "Share lock abcdw_refresh until the batch ends",
                 "Insert 1 row into table validation_registry.validation",
                 "Insert 1 row into table validation_registry.validation_change",
+                $"Create or replace procedure transform.up_create_{sales.Id}",
+                $"Create or replace procedure transform.up_delete_{sales.Id}",
                 $"Create or replace view validation.{sales.Id}__r0002",
             ],
             steps);
@@ -823,6 +825,8 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
                 "Update severity, name, description, sql, revision, changed_at, changed_by in the rows filtered on " +
                 "subject_kind, subject_id, number, removed_at of table validation_registry.validation",
                 "Insert 1 row into table validation_registry.validation_change",
+                $"Create or replace procedure transform.up_create_{sales.Id}",
+                $"Create or replace procedure transform.up_delete_{sales.Id}",
                 $"Create or replace view validation.{sales.Id}__r0002",
                 "Delete the rows filtered on subject_kind, subject_id, number of table validation_registry.validation_result",
             ],
@@ -907,6 +911,8 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
                 "table validation_registry.validation",
                 "Insert 1 row into table validation_registry.validation_change",
                 "Delete the rows filtered on subject_kind, subject_id, number of table validation_registry.validation_result",
+                $"Create or replace procedure transform.up_create_{sales.Id}",
+                $"Create or replace procedure transform.up_delete_{sales.Id}",
             ],
             steps);
         Assert.False(await ViewExistsAsync(sales, 2));

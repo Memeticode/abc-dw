@@ -101,6 +101,8 @@ public abstract partial class SqlDbController
                         $"A link to {SqlLinkRules.Describe(command.Link.Kind)} cannot be made here. {state.Reason}");
                 }
 
+                state.CheckEncryption(command.Link);
+
                 if (await ReadLinkAsync(command.Link.Name, cancellationToken) is not null)
                 {
                     throw new InvalidOperationException($"Link {command.Link.Name} already exists.");
@@ -122,10 +124,16 @@ public abstract partial class SqlDbController
         await InTransactionAsync(
             async () =>
             {
-                if (await ReadLinkAsync(command.Link.Name, cancellationToken) is null)
+                var current = await ReadLinkAsync(command.Link.Name, cancellationToken)
+                    ?? throw new InvalidOperationException($"Link {command.Link.Name} does not exist.");
+                if (current.Kind != command.Link.Kind)
                 {
-                    throw new InvalidOperationException($"Link {command.Link.Name} does not exist.");
+                    throw new InvalidOperationException(
+                        $"Link {command.Link.Name} goes to {SqlLinkRules.Describe(current.Kind)}, and cannot be " +
+                        $"changed to go to {SqlLinkRules.Describe(command.Link.Kind)}.");
                 }
+
+                (await GetLinkKindStateAsync(command.Link.Kind, cancellationToken)).CheckEncryption(command.Link);
 
                 await ChangeLinkAsync(command.Link, command.Password, cancellationToken);
             },

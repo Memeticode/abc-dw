@@ -67,10 +67,11 @@ public abstract partial class SqlDbController
     private SqlRelationColumn ToRelationColumn(SqlObjectName relation, SqlCatalogColumn column, string? comment)
     {
         comment = Said(comment);
+        var shown = column.ShownTypeName ?? column.TypeName;
         if (!CanBeNamed(column.Name))
         {
             return new SqlRelationColumn(
-                column.Name, column.TypeName, null, "Its name has characters that a column name cannot have here.", comment);
+                column.Name, shown, null, "Its name has characters that a column name cannot have here.", comment);
         }
 
         try
@@ -78,12 +79,12 @@ public abstract partial class SqlDbController
             // The comment is the relation column's, whatever kind of relation it is, so the
             // column itself is described without it.
             return new SqlRelationColumn(
-                column.Name, column.TypeName, ToColumn(relation, column with { Comment = null }), null, comment);
+                column.Name, shown, ToColumn(relation, column with { Comment = null }), null, comment);
         }
         catch (NotSupportedException)
         {
             return new SqlRelationColumn(
-                column.Name, column.TypeName, null, $"No data kind represents its type, {column.TypeName}.", comment);
+                column.Name, shown, null, $"No data kind represents its type, {shown}.", comment);
         }
     }
 

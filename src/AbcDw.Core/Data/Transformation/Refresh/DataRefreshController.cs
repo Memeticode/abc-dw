@@ -724,16 +724,33 @@ public sealed class DataRefreshController(ISqlDbController sql)
             var transformation = await Transformations.GetAsync(transformationId, context, CancellationToken.None);
             var broken = (await Transformations.GetConstraintsAsync(transformationId, context, CancellationToken.None))
                 .FirstOrDefault(constraint => message.Contains(constraint.Name, StringComparison.OrdinalIgnoreCase));
-            if (transformation is null || broken is null)
+            if (transformation is null)
             {
                 return message;
             }
 
+            // A foreign key of another transformation, whose rows still refer to rows this refresh would leave out.
+            if (broken is null)
+            {
+                var (referrer, foreignKey) = (await Transformations.GetReferringAsync(transformationId, context, CancellationToken.None))
+                    .FirstOrDefault(each => message.Contains(each.ForeignKey.Name, StringComparison.OrdinalIgnoreCase));
+                return foreignKey is null
+                    ? message
+                    : $"Its input was refused. It leaves out rows that rows of transformation '{referrer}' still refer to, " +
+                      $"and that table has the constraint that {foreignKey.Describe([])}.";
+            }
+
             var words = broken.Describe(transformation.TableColumns);
-            return broken.Kind is DataTransformationConstraintKind.Unique
-                ? $"Its input was refused. It returns rows that hold the same " +
-                  $"{string.Join(", ", broken.Columns.Select(column => column.Name))}, and its table has the constraint that {words}."
-                : $"Its input was refused. It returns a row that does not meet the check that {words}.";
+            return broken.Kind switch
+            {
+                DataTransformationConstraintKind.Unique =>
+                    $"Its input was refused. It returns rows that hold the same " +
+                    $"{string.Join(", ", broken.Columns.Select(column => column.Name))}, and its table has the constraint that {words}.",
+                DataTransformationConstraintKind.ForeignKey =>
+                    $"Its input was refused. It returns a row that refers to a row of {broken.Target!.Describe()} that is not " +
+                    $"there, and its table has the constraint that {words}.",
+                _ => $"Its input was refused. It returns a row that does not meet the check that {words}.",
+            };
         }
         catch (Exception)
         {
@@ -826,9 +843,38 @@ public sealed class DataRefreshController(ISqlDbController sql)
             [],
             context,
             cancellationToken);
+        var execution = latest.Items.Count == 0 ? null : latest.Items[0];
         return new DataTransformationState(
             publications.Count == 0 ? null : DataRefreshRegistry.ToPublication(publications[0]),
-            latest.Items.Count == 0 ? null : latest.Items[0]);
+            execution)
+        {
+            Cleared = await ReadClearedAsync(transformationId, execution, context, cancellationToken),
+        };
+    }
+
+    /// <summary>
+    /// The latest change that cleared the table of a transformation, when no refresh of it has
+    /// run since. A refresh cannot run while a transformation is changed, so one that started
+    /// after the change is one that ran since.
+    /// </summary>
+    private async Task<DataTransformationTableCleared?> ReadClearedAsync(
+        string transformationId, DataRefreshExecution? latest, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var clearings = await ReadAllAsync(
+            DataTransformationRegistry.Clearings, DataTransformationRegistry.ClearingOf(transformationId), [], context, cancellationToken);
+        DataTransformationTableCleared? cleared = null;
+        foreach (var (by, sequence) in clearings.Select(DataTransformationRegistry.ClearedBy))
+        {
+            var entries = await ReadAllAsync(
+                DataTransformationRegistry.Changes, DataTransformationRegistry.ChangeIs(by, sequence), [], context, cancellationToken);
+            if (entries.Count == 1 && DataTransformationRegistry.ToChange(entries[0]) is var change
+                && (cleared is null || change.ChangedAt > cleared.At))
+            {
+                cleared = new DataTransformationTableCleared(by, sequence, change.ChangedAt, change.ChangedBy);
+            }
+        }
+
+        return cleared is not null && (latest is null || latest.RunStartedAt < cleared.At) ? cleared : null;
     }
 
     // Helpers

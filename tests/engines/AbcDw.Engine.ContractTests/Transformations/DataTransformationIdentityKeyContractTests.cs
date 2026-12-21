@@ -198,11 +198,11 @@ public abstract class DataTransformationIdentityKeyContractTests(SqlEngineFixtur
     }
 
     [Fact]
-    public async Task AnIdentityKeyStaysUnderItsNameAndCannotHaveTheNameOfAColumn()
+    public async Task AnIdentityKeyIsTakenAwayOrRenamedOnlyByClearingTheTableAndCannotHaveTheNameOfAColumn()
     {
         var (orders, sales, key) = await RegisterKeyedSalesAsync();
-        const string otherwise = "To change it in another way, remove the transformation and register it again.";
-        var cannot = $"The identity key of transformation '{sales.Id}', '{key}', cannot be taken away or given another name. {otherwise}";
+        var cannot = $"Transformation '{sales.Id}' can only be changed this way by clearing its table, because its identity key, {key}, ";
+        const string allow = ". Allow its table to be cleared to make the change.";
 
         var takenAway = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.ChangeAsync(Changed(sales)));
         var renamed = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -211,8 +211,8 @@ public abstract class DataTransformationIdentityKeyContractTests(SqlEngineFixtur
         var named = await Assert.ThrowsAsync<ArgumentException>(() => Transformations.RegisterAsync(Keyed(plain, key: "Customer")));
         var unwritable = await Assert.ThrowsAsync<ArgumentException>(() => Transformations.RegisterAsync(Keyed(plain, key: "sales key")));
 
-        Assert.Equal(cannot, takenAway.Message);
-        Assert.Equal(cannot, renamed.Message);
+        Assert.Equal($"{cannot}is taken away{allow}", takenAway.Message);
+        Assert.Equal($"{cannot}is renamed sales_key{allow}", renamed.Message);
         Assert.Equal(
             $"The identity key of transformation '{plain.Id}' cannot be named 'Customer', because its SQL returns a column " +
             "of that name. Give the identity key another name.",

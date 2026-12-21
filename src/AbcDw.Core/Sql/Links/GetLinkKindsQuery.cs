@@ -34,7 +34,47 @@ public sealed record SqlLinkKindState(
     SqlLinkAvailability Availability,
     string? Reason,
     SqlLinkAvailability Definitions,
-    string? DefinitionsReason);
+    string? DefinitionsReason)
+{
+    /// <summary>
+    /// The ways this database can encrypt a link of the kind, the least guarded first. A link
+    /// is made or changed to one of them only. All three, unless the engine says otherwise.
+    /// </summary>
+    public IReadOnlyList<SqlLinkEncryption> Encryptions { get; init; } =
+        [SqlLinkEncryption.Prefer, SqlLinkEncryption.Require, SqlLinkEncryption.VerifyFull];
+
+    /// <summary>
+    /// Why the encryption of a link of the kind is not chosen here as it is for others, and
+    /// who decides it instead, in a sentence or two. Null when every way can be chosen.
+    /// </summary>
+    public string? EncryptionNote { get; init; }
+
+    /// <summary>Whether two states say the same, the ways of encrypting compared one by one.</summary>
+    public bool Equals(SqlLinkKindState? other) =>
+        other is not null
+        && Kind == other.Kind
+        && Availability == other.Availability
+        && Reason == other.Reason
+        && Definitions == other.Definitions
+        && DefinitionsReason == other.DefinitionsReason
+        && Encryptions.SequenceEqual(other.Encryptions)
+        && EncryptionNote == other.EncryptionNote;
+
+    public override int GetHashCode() => HashCode.Combine(Kind, Availability, Reason, Definitions, DefinitionsReason);
+
+    /// <summary>Checks that a link of the kind can be encrypted as the given one is.</summary>
+    /// <exception cref="InvalidOperationException">It cannot, with the ways it can.</exception>
+    public void CheckEncryption(SqlLink link)
+    {
+        if (!Encryptions.Contains(link.Encryption))
+        {
+            var ways = string.Join(" or ", Encryptions);
+            throw new InvalidOperationException(
+                $"A link to {SqlLinkRules.Describe(Kind)} is encrypted here as {ways} only, not as " +
+                $"{link.Encryption}. {EncryptionNote}".TrimEnd());
+        }
+    }
+}
 
 /// <summary>Whether a database can do something with links of a kind.</summary>
 public enum SqlLinkAvailability

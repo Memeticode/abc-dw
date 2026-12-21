@@ -165,13 +165,29 @@ public sealed record ConnectionStateDto(
 /// does: connections are made, and rows read through them, while it is missing.
 /// </param>
 /// <param name="DefinitionsReason">Why they cannot be read as things are. Null when they can.</param>
+/// <param name="Encryptions">
+/// The ways a connection of the kind can be encrypted here, the least guarded first. A
+/// connection is made or changed to one of them only.
+/// </param>
+/// <param name="EncryptionNote">
+/// Why the encryption of a connection of the kind cannot be chosen freely here, and what
+/// decides it instead. Null when every way can be chosen.
+/// </param>
 public sealed record ConnectionKindDto(
     SqlLinkKind Kind,
     SqlLinkAvailability Availability,
     string? Reason,
     SqlLinkAvailability Definitions,
-    string? DefinitionsReason)
+    string? DefinitionsReason,
+    IReadOnlyList<SqlLinkEncryption> Encryptions,
+    string? EncryptionNote)
 {
     public static ConnectionKindDto From(SqlLinkKindState state) => new(
-        state.Kind, state.Availability, state.Reason, state.Definitions, state.DefinitionsReason);
+        state.Kind,
+        state.Availability,
+        state.Reason,
+        state.Definitions,
+        state.DefinitionsReason,
+        state.Encryptions,
+        state.EncryptionNote);
 }

@@ -114,6 +114,8 @@ public sealed class SqlServerUniqueConstraintTests(SqlServerFixture sqlServer) :
 public sealed class SqlServerDataTransformationIndexTests(SqlServerFixture sqlServer) : DataTransformationIndexContractTests(sqlServer);
 
 public sealed class SqlServerDataTransformationConstraintTests(SqlServerFixture sqlServer) : DataTransformationConstraintContractTests(sqlServer);
+public sealed class SqlServerDataTransformationForeignKeyTests(SqlServerFixture sqlServer) : DataTransformationForeignKeyContractTests(sqlServer);
+public sealed class SqlServerDataTransformationRebuildTests(SqlServerFixture sqlServer) : DataTransformationRebuildContractTests(sqlServer);
 
 public sealed class SqlServerDataRefreshRunTests(SqlServerFixture sqlServer) : DataRefreshRunContractTests(sqlServer);
 

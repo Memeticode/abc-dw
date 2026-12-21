@@ -41,6 +41,11 @@ public abstract class LinkContractTests(SqlEngineFixture engine) : SqlContractTe
             // Whether the constraints and indexes at the other end can be read is told the same way.
             Assert.True(Enum.IsDefined(state.Definitions));
             Assert.Equal(state.Definitions == SqlLinkAvailability.Available, state.DefinitionsReason is null);
+
+            // A link is encrypted in at least one way, and a kind that cannot be encrypted every way says why.
+            Assert.NotEmpty(state.Encryptions);
+            Assert.DoesNotContain(SqlLinkEncryption.Other, state.Encryptions);
+            Assert.Equal(state.Encryptions.Count < 3, state.EncryptionNote is not null);
         });
     }
 

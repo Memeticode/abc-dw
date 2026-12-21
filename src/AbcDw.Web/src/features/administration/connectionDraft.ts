@@ -1,4 +1,5 @@
 import {
+  defaultDatabases,
   defaultPorts,
   type Connection,
   type ConnectionEncryption,
@@ -29,7 +30,7 @@ export interface ConnectionDraft {
 export const emptyDraft = (kind: ConnectionKind): ConnectionDraft => ({
   server: '',
   port: String(defaultPorts[kind]),
-  database: 'postgres',
+  database: defaultDatabases[kind],
   login: '',
   // A new connection is encrypted unless whoever makes it says otherwise.
   encryption: 'Require',

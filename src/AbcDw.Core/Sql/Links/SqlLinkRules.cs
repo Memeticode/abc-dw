@@ -29,6 +29,7 @@ public static class SqlLinkRules
     public static int DefaultPort(SqlLinkKind kind) => kind switch
     {
         SqlLinkKind.Postgres => 5432,
+        SqlLinkKind.SqlServer => 1433,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "The kind of link is not known."),
     };
 
@@ -44,6 +45,11 @@ public static class SqlLinkRules
         // PostgreSQL keeps every name that begins with pg_ for schemas of its own.
         SqlLinkKind.Postgres =>
             schema is "information_schema" || schema.StartsWith("pg_", StringComparison.Ordinal),
+
+        // SQL Server keeps its catalog in sys and INFORMATION_SCHEMA, whatever case they are written in.
+        SqlLinkKind.SqlServer =>
+            string.Equals(schema, "sys", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(schema, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "The kind of link is not known."),
     };
 
@@ -60,6 +66,7 @@ public static class SqlLinkRules
     public static string Describe(SqlLinkKind kind) => kind switch
     {
         SqlLinkKind.Postgres => "a PostgreSQL server",
+        SqlLinkKind.SqlServer => "a SQL Server",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "The kind of link is not known."),
     };
 
