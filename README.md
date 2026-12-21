@@ -735,14 +735,16 @@ dotnet test --solution AbcDw.slnx
 
 The integration tests use Docker-hosted database instances.
 
-The browser tests drive the application as a person does, in a real browser. Run them from `src/AbcDw.Web`:
+The browser tests drive the application as a person does, in a real browser. They are an npm package of their own in `tests/AbcDw.Web.Tests`, with a folder for each feature of the application, `sign-in` and `shell` for what is around the features, and `support` for what the tests share. Run them from there:
 
 ```sh
-npm run test:e2e       # runs them all
-npm run test:e2e:ui    # opens Playwright's window, to run, watch, and step through them
+npm install          # once, and again when the packages they use change
+npm test             # runs them all
+npm test -- sign-in  # runs those of one folder, or of one file by its name
+npm run test:ui      # opens Playwright's window, to run, watch, and step through them
 ```
 
-A run builds the host and the front end as they are in the working tree, into `src/AbcDw.Web/e2e/.run`, starts one PostgreSQL container for itself, and removes it at the end. Every test has a database of its own, copied from one that is set up and holds nothing, and a host of its own over it on a port the machine picks, so the tests run side by side and none sees what another did. A test sets up what it starts from through the API and drives in the browser only what it is about. A test that fails leaves a screenshot and a trace under `test-results`, and `npx playwright show-report` opens the report of the last run.
+A run builds the host and the front end as they are in the working tree, into `tests/AbcDw.Web.Tests/.run`, starts one PostgreSQL container for itself, and removes it at the end. The front end is built with the packages of `src/AbcDw.Web`, so `npm install` has to have been run there as well. Every test has a database of its own, copied from one that is set up and holds nothing, and a host of its own over it on a port the machine picks, so the tests run side by side and none sees what another did. Three run at a time: more at once made a run no shorter, and each test slower. `npm test -- --workers=6` gives one run another number. A test sets up what it starts from through the API and drives in the browser only what it is about. A test that fails leaves a screenshot and a trace under `test-results`, and `npx playwright show-report` opens the report of the last run. The tests' own code is checked with `npm run typecheck` and `npm run lint`.
 
 They need the .NET SDK, Docker, and Microsoft Edge, which they drive as it is installed. The tests of signing in with a sign-in method start a Keycloak container of their own, with the realm the development environment has, which takes them half a minute or so. Those of signing in against an Active Directory start a domain controller of their own, whose image is built from `.dev/seed/directory` the first time, which takes the network once. Edge is on no PC of that domain, so in those tests it has no ticket to show and is told so, and the ticket that signs someone in with nothing typed is made in the container. The API tests that sign in against that domain build and start it the same way. Another installed browser is named in `ABCDW_E2E_CHANNEL`, such as `chrome`. They use neither the development database nor a host that is running. With `ABCDW_E2E_SKIP_BUILD=1` a run uses the host and the front end as they were last built for the tests.
 
@@ -788,8 +790,8 @@ The host's own connection to its database is encrypted as its connection string 
 | `src/engines` | PostgreSQL and SQL Server implementations. |
 | `src/AbcDw.Server` | Engine-independent HTTP API. |
 | `src/AbcDw.Host` | Executable ASP.NET Core application, engine selection, API hosting, and UI serving. |
-| `src/AbcDw.Web` | React and TypeScript web application, with its browser tests in `e2e`. |
-| `tests` | Automated tests. |
+| `src/AbcDw.Web` | React and TypeScript web application. |
+| `tests` | Automated tests: the .NET test projects, and the browser tests in `AbcDw.Web.Tests`. |
 | `.dev` | Local development infrastructure. |
 
 ## Current status and roadmap

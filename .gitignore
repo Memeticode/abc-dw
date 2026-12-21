@@ -9,6 +9,6 @@ src/AbcDw.Host/wwwroot/
 TestResults/
 
 # What a run of the browser tests builds, and what it leaves of a test that failed.
-src/AbcDw.Web/e2e/.run/
-src/AbcDw.Web/test-results/
-src/AbcDw.Web/playwright-report/
+tests/AbcDw.Web.Tests/.run/
+tests/AbcDw.Web.Tests/test-results/
+tests/AbcDw.Web.Tests/playwright-report/
