@@ -1,4 +1,4 @@
-import { kindAndSize, type DataKind } from '../../api/dataKinds'
+import { isShape, kindAndSize, type DataKind } from '../../api/dataKinds'
 import type { Column, NewColumn, Reference, RowSet, RowValues, Value } from '../../api/references'
 
 // How the values of rows are shown, typed in, and told apart.
@@ -9,7 +9,7 @@ const numericKinds: ReadonlySet<DataKind> = new Set(['Int16', 'Int32', 'Int64', 
 export const isNumeric = (kind: DataKind) => numericKinds.has(kind)
 
 /** Whether rows can be sorted on a column of the kind. */
-export const isSortable = (kind: DataKind) => kind !== 'JSON' && kind !== 'Binary'
+export const isSortable = (kind: DataKind) => kind !== 'JSON' && kind !== 'Binary' && !isShape(kind)
 
 const wholeNumberKinds: ReadonlySet<DataKind> = new Set(['Int16', 'Int32', 'Int64'])
 

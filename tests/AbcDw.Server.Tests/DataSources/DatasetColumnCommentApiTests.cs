@@ -31,7 +31,7 @@ public sealed class DatasetColumnCommentApiTests(ApiFixture api) : ApiTests(api)
         await Api.Sql.ExecuteAsync(new CreateSchemaCommand(schema));
         await Api.ExecuteAsync(
             $"""
-            CREATE TABLE "{schema}".orders (order_id bigint PRIMARY KEY, customer varchar(40), amount numeric(12, 2), place point);
+            CREATE TABLE "{schema}".orders (order_id bigint PRIMARY KEY, customer varchar(40), amount numeric(12, 2), place xml);
             COMMENT ON COLUMN "{schema}".orders.amount IS 'Before tax, as the till rang it up.';
             COMMENT ON COLUMN "{schema}".orders.place IS 'Where it was sold.';
             """);
@@ -70,7 +70,7 @@ public sealed class DatasetColumnCommentApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(40, others[0]!["maxLength"]!.GetValue<int>());
         Assert.Null(others[0]!["unusable"]);
         Assert.Null(others[1]!["dataKind"]);
-        Assert.Equal("No data kind represents its type, point.", others[1]!["unusable"]!.GetValue<string>());
+        Assert.Equal("No data kind represents its type, xml.", others[1]!["unusable"]!.GetValue<string>());
         Assert.Equal([null, "Where it was sold."], NullableTexts(others, "comment"));
 
         // The table itself, before or without registering, has the same comments.
@@ -88,7 +88,7 @@ public sealed class DatasetColumnCommentApiTests(ApiFixture api) : ApiTests(api)
         await Api.Sql.ExecuteAsync(new CreateSchemaCommand(schema));
         await Api.ExecuteAsync(
             $"""
-            CREATE TABLE "{schema}".orders (order_id bigint PRIMARY KEY, amount numeric(12, 2), place point);
+            CREATE TABLE "{schema}".orders (order_id bigint PRIMARY KEY, amount numeric(12, 2), place xml);
             COMMENT ON COLUMN "{schema}".orders.amount IS 'Before tax.';
             """);
 

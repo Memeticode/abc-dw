@@ -216,11 +216,12 @@ public sealed partial class SqlServerSqlDbController
         string sql, CancellationToken cancellationToken)
     {
         // max_length is in bytes, two for each character of nvarchar and nchar, and -1 for an
-        // unbounded column.
+        // unbounded column. A type that is made in .NET, such as geography, has no name among
+        // the system's types, and is named by what the column says it is.
         var statement = sql.Trim().TrimEnd(';');
         var described = await ReadAsync(
             """
-            SELECT name, TYPE_NAME(system_type_id), is_nullable, error_message,
+            SELECT name, COALESCE(TYPE_NAME(system_type_id), user_type_name), is_nullable, error_message,
                    CAST(max_length AS int), CAST(precision AS int), CAST(scale AS int)
             FROM sys.dm_exec_describe_first_result_set(@sql, NULL, 0)
             WHERE is_hidden = 0 OR error_message IS NOT NULL

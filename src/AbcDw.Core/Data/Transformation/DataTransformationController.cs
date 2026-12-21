@@ -1551,6 +1551,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
     {
         { DataKind: SqlDataKind.JSON } => "it holds JSON values, which have no order.",
         { DataKind: SqlDataKind.Binary } => "it holds binary values, which can be of any length.",
+        { DataKind: SqlDataKind.Geography or SqlDataKind.Geometry } => "it holds shapes, which have no order.",
         { DataKind: SqlDataKind.String, MaxLength: null } =>
             "it holds text of any length. A column that an index is ordered by holds at most " +
             $"{SqlColumnRules.MaxIndexedLength} characters, and a column of a transformation keeps the size it was " +

@@ -57,7 +57,7 @@ public static class SqlCheckRules
         var name = $"column '{column.Name.Name}'";
         var kind = column.DataKind;
 
-        if (kind is SqlDataKind.JSON or SqlDataKind.Binary)
+        if (!SqlRowRules.CanCompare(kind))
         {
             throw new ArgumentException(
                 $"A check of {Label(table)} cannot be about {name}, which holds {kind} values. " +
@@ -252,12 +252,12 @@ public static class SqlCheckRules
 
     /// <summary>Whether a comparison can be made between values of a data kind.</summary>
     public static bool CanCompare(SqlDataKind kind, SqlComparison comparison) =>
-        kind is not (SqlDataKind.JSON or SqlDataKind.Binary)
+        SqlRowRules.CanCompare(kind)
         && (comparison is SqlComparison.Equal or SqlComparison.NotEqual || IsOrdered(kind));
 
     /// <summary>Whether values of a data kind have an order, so that one can be smaller than another.</summary>
     public static bool IsOrdered(SqlDataKind kind) =>
-        kind is not (SqlDataKind.JSON or SqlDataKind.Binary or SqlDataKind.Boolean or SqlDataKind.Uuid);
+        SqlRowRules.CanCompare(kind) && kind is not (SqlDataKind.Boolean or SqlDataKind.Uuid);
 
     private static bool IsNumber(SqlDataKind kind) =>
         kind is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64 or SqlDataKind.Float32

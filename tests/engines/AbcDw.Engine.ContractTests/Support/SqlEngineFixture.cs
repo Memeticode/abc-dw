@@ -39,6 +39,12 @@ public abstract class SqlEngineFixture : IAsyncLifetime
         Controller.ExecuteAsync(new DeleteRowsCommand(table) { AllRows = true });
 
     /// <summary>
+    /// The data kinds the engine holds, in the order of <see cref="SqlDataKind"/>: every one,
+    /// unless an engine says otherwise.
+    /// </summary>
+    public virtual IReadOnlyList<SqlDataKind> DataKinds { get; } = Enum.GetValues<SqlDataKind>();
+
+    /// <summary>
     /// Creates a table with an <c>id</c> column (<see cref="SqlDataKind.Int64"/>) and an
     /// <c>outline</c> column of a type that no <see cref="SqlDataKind"/> represents,
     /// holding one row whose <c>id</c> is 7.

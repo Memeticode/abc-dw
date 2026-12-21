@@ -16,12 +16,15 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     private static readonly string[] Schemas =
     [
         "transform", "warehouse", "reference", "validation", "data_source_registry", "transformation_registry",
-        "validation_registry", "reference_registry", "deployment_registry",
+        "validation_registry", "reference_registry", "deployment_registry", "agent_registry",
     ];
 
     /// <summary>The tables of its own that AbcDw keeps of who may sign in.</summary>
     private static readonly string[] AccessTables =
         ["user_account", "user_password", "user_session", "sign_in_method", "user_identity", "sign_in_rule"];
+
+    /// <summary>The tables of its own that AbcDw keeps of the agent: its settings, and the chats users have with it.</summary>
+    private static readonly string[] AgentTables = ["settings_revision", "chat", "chat_message"];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of data sources.</summary>
     private static readonly string[] SourceTables =
@@ -61,6 +64,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         .. ReferenceTables.Select(table => $"reference_registry.{table}"),
         "deployment_registry.environment",
         "deployment_registry.secret",
+        .. AgentTables.Select(table => $"agent_registry.{table}"),
     ];
 
     /// <summary>
@@ -124,11 +128,14 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(settings.Username, database["user"]!.GetValue<string>());
 
         var schemas = database["schemas"]!.AsArray();
-        Assert.Equal([.. Schemas, "access_registry"], schemas.Select(schema => schema!["name"]!.GetValue<string>()));
+        // The schema that keeps users comes before the agent's, whose chats are those of users.
+        Assert.Equal(
+            [.. Schemas.SkipLast(1), "access_registry", "agent_registry"],
+            schemas.Select(schema => schema!["name"]!.GetValue<string>()));
         Assert.Equal(
             [
                 "Warehouse", "Warehouse", "Warehouse", "Warehouse", "Catalog", "Catalog", "Catalog", "Catalog",
-                "Deployment", "Deployment",
+                "Deployment", "Deployment", "Deployment",
             ],
             schemas.Select(schema => schema!["group"]!.GetValue<string>()));
         Assert.All(schemas, schema => Assert.False(string.IsNullOrWhiteSpace(schema!["holds"]!.GetValue<string>())));
@@ -140,6 +147,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(ReferenceTables, Texts(schemas[7]!["tables"]));
         Assert.Equal(["environment", "secret"], Texts(schemas[8]!["tables"]));
         Assert.Equal(AccessTables, Texts(schemas[9]!["tables"]));
+        Assert.Equal(AgentTables, Texts(schemas[10]!["tables"]));
         Assert.All(schemas.Take(4), schema => Assert.Empty(schema!["tables"]!.AsArray()));
     }
 
@@ -204,7 +212,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         string[] missing =
         [
             "transform", "reference", "validation", "data_source_registry", "transformation_registry", "reference_registry",
-            "deployment_registry",
+            "deployment_registry", "agent_registry",
         ];
 
         var preview = await PostAsync(own.Client, "/api/administration/database/setup?preview=true");

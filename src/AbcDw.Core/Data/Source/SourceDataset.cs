@@ -76,11 +76,19 @@ public sealed class SourceDataset
         }
     }
 
+    /// <summary>
+    /// How the dataset reads each column that it does not read as what the relation keeps it
+    /// as, such as a flat shape that it reads as a place on the earth. Most datasets have none.
+    /// </summary>
+    public IReadOnlyDictionary<SqlColumnName, SqlColumnReading> Readings { get; init; } =
+        new Dictionary<SqlColumnName, SqlColumnReading>();
+
     /// <summary>Checks that the dataset can be registered.</summary>
     /// <exception cref="ArgumentException">
     /// An ID is not valid, the description breaks a rule of <see cref="DescriptionRules"/>,
-    /// there are no columns, or two columns have the same name. Names that differ only in
-    /// their capitals count as the same, because not every engine tells them apart.
+    /// there are no columns, two columns have the same name, or a reading is of something that
+    /// is not a column of the dataset or gives another kind than the column has. Names that
+    /// differ only in their capitals count as the same, because not every engine tells them apart.
     /// </exception>
     public void Check()
     {
@@ -100,6 +108,19 @@ public sealed class SourceDataset
             if (!names.Add(column.Name.Name))
             {
                 throw new ArgumentException($"{label} lists column '{column.Name.Name}' more than once.");
+            }
+        }
+
+        foreach (var (name, reading) in Readings)
+        {
+            var column = Columns.FirstOrDefault(each => each.Name == name)
+                ?? throw new ArgumentException(
+                    $"{label} says how to read column '{name.Name}', which is not one of its columns.");
+            if (column.DataKind != SqlColumnReadings.KindOf(reading))
+            {
+                throw new ArgumentException(
+                    $"{label} reads column '{name.Name}' {SqlColumnReadings.Words(reading)}, which makes it " +
+                    $"{SqlColumnReadings.KindOf(reading)} and not {column.DataKind}.");
             }
         }
     }

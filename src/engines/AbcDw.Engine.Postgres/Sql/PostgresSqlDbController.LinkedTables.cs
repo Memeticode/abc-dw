@@ -262,10 +262,19 @@ public sealed partial class PostgresSqlDbController
     /// relation. It is called while <see cref="ThroughLinkAsync"/> has the catalog in reach.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// A type that comes with PostgreSQL has the same number on every server, so what this
     /// database calls it is what the other one does. A type that someone defined there is
     /// reported with its schema, which no data kind is mapped from, so it is never taken for
     /// a type of the same name here.
+    /// </para>
+    /// <para>
+    /// Shapes are read where this database has PostGIS. A point, a path, or a polygon of
+    /// PostgreSQL's own is read as a flat shape, as one of this database is. A type that
+    /// someone defined there under the name geometry or geography is taken for the one PostGIS
+    /// defines there, and is read as this database's type of that name: the two servers hand
+    /// a shape over as text that either reads.
+    /// </para>
     /// </remarks>
     private async Task<List<RemoteColumn>> ReadRemoteColumnsAsync(SqlObjectName relation, CancellationToken cancellationToken)
     {
@@ -290,10 +299,14 @@ public sealed partial class PostgresSqlDbController
         // the columns of tables only. A comment is reported whatever the relation is: it is
         // the description of the relation's row in pg_class, numbered by the column, and the
         // number pg_class has is the same on every server.
+        var shapes = FindShapeSchema();
         return await ReadAsync(
-            """
+            $"""
             SELECT a.attname::text,
-                   CASE WHEN a.atttypid < 16384 THEN t.typname::text ELSE n.nspname::text || '.' || t.typname::text END,
+                   CASE WHEN own_shape.is_one AND @shapes <> '' THEN 'geometry'
+                        WHEN their_shape.is_one AND @shapes <> '' THEN t.typname::text
+                        WHEN a.atttypid < 16384 THEN t.typname::text
+                        ELSE n.nspname::text || '.' || t.typname::text END,
                    a.attnotnull,
                    CASE WHEN @table AND t.typname IN ('varchar', 'bpchar') AND a.atttypmod > 4
                         THEN a.atttypmod - 4 END,
@@ -301,11 +314,16 @@ public sealed partial class PostgresSqlDbController
                         THEN ((a.atttypmod - 4) >> 16) & 65535 END,
                    CASE WHEN @table AND t.typname = 'numeric' AND a.atttypmod >= 4
                         THEN (((a.atttypmod - 4) & 2047) # 1024) - 1024 END,
-                   CASE WHEN a.atttypid < 16384 THEN format_type(a.atttypid, a.atttypmod) ELSE '' END,
-                   d.description
+                   CASE WHEN their_shape.is_one AND @shapes <> '' THEN @shapes || '.' || t.typname::text
+                        WHEN a.atttypid < 16384 THEN format_type(a.atttypid, a.atttypmod) ELSE '' END,
+                   d.description,
+                   CASE WHEN a.atttypid < 16384 THEN t.typname::text ELSE n.nspname::text || '.' || t.typname::text END,
+                   own_shape.is_one, their_shape.is_one
             FROM pg_temp.abcdw_remote_attribute a
             JOIN pg_temp.abcdw_remote_type t ON t.oid = a.atttypid
             JOIN pg_temp.abcdw_remote_namespace n ON n.oid = t.typnamespace
+            CROSS JOIN LATERAL (SELECT a.atttypid < 16384 AND t.typname IN ({OwnShapeTypes}) AS is_one) own_shape
+            CROSS JOIN LATERAL (SELECT a.atttypid >= 16384 AND t.typname IN ('geometry', 'geography') AS is_one) their_shape
             LEFT JOIN pg_temp.abcdw_remote_description d
                    ON d.objoid = @relation::oid AND d.classoid = 'pg_catalog.pg_class'::regclass
                   AND d.objsubid = a.attnum
@@ -320,11 +338,17 @@ public sealed partial class PostgresSqlDbController
                     MaxLength: reader.IsDBNull(3) ? null : reader.GetInt32(3),
                     Precision: reader.IsDBNull(4) ? null : reader.GetInt32(4),
                     Scale: reader.IsDBNull(5) ? null : reader.GetInt32(5),
-                    Comment: reader.IsDBNull(7) ? null : reader.GetString(7)),
+                    Comment: reader.IsDBNull(7) ? null : reader.GetString(7),
+                    ShownTypeName: reader.GetString(8),
+                    WhyUnusable: shapes is null && (reader.GetBoolean(9) || reader.GetBoolean(10))
+                        ? ShapesNeedPostGis(reader.GetString(8))
+                        : null,
+                    Readings: shapes is not null && reader.GetBoolean(9) ? ReadingsOfOwnShapes : null),
                 reader.GetString(6)),
             cancellationToken,
             ("relation", found[0].Oid),
-            ("table", found[0].IsTable));
+            ("table", found[0].IsTable),
+            ("shapes", shapes ?? ""));
     }
 
     // The rows are read through a foreign table that lasts no longer than the question. It is
@@ -382,7 +406,7 @@ public sealed partial class PostgresSqlDbController
                     cancellationToken))[0];
                 var firstSortable = usable
                     .Select(column => ToColumn(query.Relation, column.Column))
-                    .FirstOrDefault(column => column.DataKind is not (SqlDataKind.JSON or SqlDataKind.Binary));
+                    .FirstOrDefault(SqlRowRules.CanSort);
                 return (SqlRowSet?)await GetRowsAsync(
                     new GetRowsQuery(new SqlObjectName(schema, "abcdw_peek"), query.Limit, query.Offset)
                     {
@@ -438,8 +462,9 @@ public sealed partial class PostgresSqlDbController
             catch (NotSupportedException)
             {
                 throw new InvalidOperationException(
-                    $"Column '{column.Name}' of {there} cannot be read here. No data kind represents its type, " +
-                    $"{found.Column.TypeName}.");
+                    $"Column '{column.Name}' of {there} cannot be read here. " +
+                    (found.Column.WhyUnusable
+                        ?? $"No data kind represents its type, {found.Column.ShownTypeName ?? found.Column.TypeName}."));
             }
 
             definitions.Add($"{Quote(column)} {found.TypeSql}");

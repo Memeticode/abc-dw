@@ -17,7 +17,7 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(
             ["data_source_registry", "transformation_registry", "validation_registry", "reference_registry"],
             Names(AbcDwSchemaGroup.Catalog));
-        Assert.Equal(["deployment_registry", "access_registry"], Names(AbcDwSchemaGroup.Deployment));
+        Assert.Equal(["deployment_registry", "access_registry", "agent_registry"], Names(AbcDwSchemaGroup.Deployment));
         Assert.Contains(ReferenceData.Schema, Names(AbcDwSchemaGroup.Warehouse));
         Assert.Contains(DataValidationView.Schema, Names(AbcDwSchemaGroup.Warehouse));
     }
@@ -115,6 +115,9 @@ public sealed class AbcDwDatabaseTests
                 "access_registry.sign_in_method",
                 "access_registry.user_identity",
                 "access_registry.sign_in_rule",
+                "agent_registry.settings_revision",
+                "agent_registry.chat",
+                "agent_registry.chat_message",
             ],
             AbcDwDatabase.OwnTables.Select(table => $"{table.Name.Schema}.{table.Name.Name}"));
     }
@@ -372,10 +375,18 @@ public sealed class AbcDwDatabaseTests
 
                 // The name of the secret a sign-in method is let into its provider with, which is no secret.
                 "sign_in_method.secret: String",
+
+                // The name of the secret that holds the key the agent's provider lets the deployment in with, which is no secret.
+                "settings_revision.secret: String",
+
+                // How many tokens a provider counted for an answer of the agent, which are numbers and the token of nothing.
+                "chat_message.input_tokens: Int64",
+                "chat_message.output_tokens: Int64",
             ],
             named);
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("connection", "password_secret"));
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("sign_in_method", "secret"));
+        Assert.Equal(SecretRules.MaxNameLength, MaxLength("settings_revision", "secret"));
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("secret", "name"));
         Assert.Equal(SecretKey.Create().Id.Length, MaxLength("secret", "key_id"));
         Assert.True(PasswordHash.Of(new SqlSecret("a password of some length")).Length <= MaxLength("user_password", "password_hash"));

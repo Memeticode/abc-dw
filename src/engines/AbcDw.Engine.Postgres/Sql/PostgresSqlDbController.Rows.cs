@@ -68,7 +68,7 @@ public sealed partial class PostgresSqlDbController
             $"FROM {from}{read.Where}{orderBy} " +
             $"LIMIT {read.Limit.ToString(CultureInfo.InvariantCulture)} " +
             $"OFFSET {read.Offset.ToString(CultureInfo.InvariantCulture)}";
-        var rowsSql = $"SELECT {string.Join(", ", read.Columns.Select(column => Quote(column.Name)))} {page}";
+        var rowsSql = $"SELECT {string.Join(", ", read.Columns.Select(ReadSql))} {page}";
         IReadOnlyList<SqlParameterValue> countValues = read.Values;
         IReadOnlyList<SqlParameterValue> rowsValues = read.Values;
 
@@ -79,10 +79,10 @@ public sealed partial class PostgresSqlDbController
             // any shape, so each column is read as the type its kind is read as, and said to be so.
             const string statement = "abcdw_statement";
             var typed = read.Columns
-                .Select(column => (Name: Quote(column.Name), Type: PostgresSqlDialect.TypeName(column.DataKind)))
+                .Select(column => (Name: Quote(column.Name), Read: ReadSql(column), Type: ReadTypeName(column.DataKind)))
                 .ToList();
             var rowsThrough = ThroughRoutine(
-                $"SELECT {string.Join(", ", typed.Select(column => $"{column.Name}::{column.Type}"))} {page}", read.Values);
+                $"SELECT {string.Join(", ", typed.Select(column => $"{column.Read}::{column.Type}"))} {page}", read.Values);
             var countThrough = ThroughRoutine(countSql, read.Values);
             rowsSql = RunAsSql(
                 runAs, statement, read.Values, string.Join(", ", typed.Select(column => $"{column.Name} {column.Type}")));
@@ -95,14 +95,15 @@ public sealed partial class PostgresSqlDbController
         {
             // Inside a batch the rows are read as the batch has left them. The batch's own
             // changes cannot move between the two statements.
-            return await ReadBothAsync(batchConnection, BatchTransaction);
+            return await ReadPlainlyAsync(
+                (NpgsqlConnection)batchConnection, () => ReadBothAsync(batchConnection, BatchTransaction));
         }
 
         // One snapshot for both statements, so the total always matches the page.
         await using var connection = await OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(
             IsolationLevel.RepeatableRead, cancellationToken);
-        var result = await ReadBothAsync(connection, transaction);
+        var result = await ReadPlainlyAsync((NpgsqlConnection)connection, () => ReadBothAsync(connection, transaction));
         await transaction.CommitAsync(cancellationToken);
         return result;
 
@@ -161,6 +162,7 @@ public sealed partial class PostgresSqlDbController
         SqlDataKind.DateTime => reader.GetDateTime(ordinal),
         SqlDataKind.DateTimeOffset => reader.GetFieldValue<DateTimeOffset>(ordinal),
         SqlDataKind.JSON => reader.GetString(ordinal),
+        SqlDataKind.Geography or SqlDataKind.Geometry => ReadShape(reader.GetString(ordinal), kind),
         _ => throw new NotSupportedException($"The PostgreSQL engine cannot read {kind} values."),
     };
 }

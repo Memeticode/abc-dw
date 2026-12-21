@@ -293,4 +293,27 @@ public sealed class SqlRowRulesTests
 
         Assert.Contains("the table has no key", error.Message);
     }
+
+    [Theory]
+    [InlineData(SqlDataKind.Geography)]
+    [InlineData(SqlDataKind.Geometry)]
+    public void AShapeIsStoredAsItIsWrittenAndIsNeitherComparedNorSorted(SqlDataKind kind)
+    {
+        var place = new SqlColumn { Name = new("place"), DataKind = kind };
+
+        Assert.Equal("POINT (1 2)", SqlRowRules.CheckValue("point(1 2)", place));
+        Assert.Null(SqlRowRules.CheckValue(null, place));
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckValue("nowhere", place));
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckValue(12, place));
+
+        Assert.False(SqlRowRules.CanCompare(kind));
+        Assert.False(SqlRowRules.CanSort(place));
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckSort(place));
+        var refusal = Assert.Throws<ArgumentException>(
+            () => SqlRowRules.CheckFilter(new SqlFilter(new("place"), SqlFilterOperator.Equal, "POINT (1 2)"), place));
+        Assert.Equal($"The filter operator Equal cannot be used on column 'place', which holds {kind} values.", refusal.Message);
+
+        // Whether a row has a shape at all can be asked.
+        Assert.Null(SqlRowRules.CheckFilter(new SqlFilter(new("place"), SqlFilterOperator.IsNotNull, null), place));
+    }
 }

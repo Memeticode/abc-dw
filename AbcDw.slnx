@@ -4,9 +4,15 @@
     <Project Path="src/AbcDw.Host/AbcDw.Host.csproj" />
     <Project Path="src/AbcDw.Server/AbcDw.Server.csproj" />
   </Folder>
+  <Folder Name="/src/agents/">
+    <Project Path="src/agents/AbcDw.Agent.Claude/AbcDw.Agent.Claude.csproj" />
+  </Folder>
   <Folder Name="/src/engines/">
     <Project Path="src/engines/AbcDw.Engine.Postgres/AbcDw.Engine.Postgres.csproj" />
     <Project Path="src/engines/AbcDw.Engine.SqlServer/AbcDw.Engine.SqlServer.csproj" />
+  </Folder>
+  <Folder Name="/tests/agents/">
+    <Project Path="tests/agents/AbcDw.Agent.Claude.Tests/AbcDw.Agent.Claude.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/engines/">
     <Project Path="tests/engines/AbcDw.Engine.ContractTests/AbcDw.Engine.ContractTests.csproj" />

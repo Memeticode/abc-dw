@@ -11,6 +11,8 @@
 --   so is the extension for connections to a SQL Server, which the server's image adds, and
 --   the login is let use it;
 --
+--   PostGIS is installed, which the server's image adds too, for columns of shapes;
+--
 --   the login is let keep the values sent with a statement out of the server's log, which it
 --   does for the statement that carries a connection's password.
 --
@@ -28,3 +30,4 @@ CREATE EXTENSION dblink;
 GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO abcdw;
 CREATE EXTENSION tds_fdw;
 GRANT USAGE ON FOREIGN DATA WRAPPER tds_fdw TO abcdw;
+CREATE EXTENSION postgis;

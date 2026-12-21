@@ -41,6 +41,9 @@ internal sealed record ApiAccess(UserRole Read, UserRole Change)
     /// <summary>How the deployment is set up: read by engineers, changed by administrators.</summary>
     public static ApiAccess Administration { get; } = new(UserRole.Engineer, UserRole.Administrator);
 
+    /// <summary>What is a user's own, such as their chats with the agent: read and changed by whoever is signed in, whatever their role.</summary>
+    public static ApiAccess Own { get; } = new(UserRole.Consumer, UserRole.Consumer);
+
     /// <summary>What everyone who is signed in is shown of how the deployment is set up, and administrators change.</summary>
     public static ApiAccess ShownToAll { get; } = new(UserRole.Consumer, UserRole.Administrator);
 

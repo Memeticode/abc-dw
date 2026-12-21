@@ -18,6 +18,8 @@ public sealed class DataTransformationInternalDefinitionTests
 
         public string Quote(SqlColumnName name) => Quote(name.Name);
 
+        public string ReadAs(SqlColumn column, SqlColumnReading? reading = null) => Quote(column.Name);
+
         public string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
             $"{Quote(column.Name)} {SqlColumnRules.KindAndSize(column)}" +
             (column.IsNullable ? "" : " NOT NULL") + (isKey ? " KEY" : "") + (isIndexed ? " INDEXED" : "");

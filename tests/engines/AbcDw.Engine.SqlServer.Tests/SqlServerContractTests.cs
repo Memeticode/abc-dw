@@ -87,6 +87,12 @@ public sealed class SqlServerUserAccessTests(SqlServerFixture sqlServer) : UserA
 
 public sealed class SqlServerSignInMethodTests(SqlServerFixture sqlServer) : SignInMethodContractTests(sqlServer);
 
+public sealed class SqlServerAgentSettingsTests(SqlServerFixture sqlServer) : AgentSettingsContractTests(sqlServer);
+
+public sealed class SqlServerAgentChatTests(SqlServerFixture sqlServer) : AgentChatContractTests(sqlServer);
+
+public sealed class SqlServerAgentChatAnswererTests(SqlServerFixture sqlServer) : AgentChatAnswererContractTests(sqlServer);
+
 public sealed class SqlServerRelationTests(SqlServerFixture sqlServer) : RelationContractTests(sqlServer);
 
 public sealed class SqlServerReadingViewsTests(SqlServerFixture sqlServer) : ReadingViewsContractTests(sqlServer);

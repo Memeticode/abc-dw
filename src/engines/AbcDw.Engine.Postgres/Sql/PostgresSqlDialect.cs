@@ -7,7 +7,12 @@ namespace AbcDw.Engine.Postgres;
 /// The pieces of SQL text that are particular to PostgreSQL: how names are quoted, the
 /// expressions an engine-neutral definition needs, and how data kinds map to column types.
 /// </summary>
-internal sealed partial class PostgresSqlDialect : ISqlDialect
+/// <param name="shapeSchema">
+/// Returns the schema the extension PostGIS is installed in, quoted, which is where the types
+/// of shapes are. It is asked only when a type of shapes has to be named, and throws
+/// <see cref="NotSupportedException"/> when the database has no PostGIS.
+/// </param>
+internal sealed partial class PostgresSqlDialect(Func<string> shapeSchema) : ISqlDialect
 {
     /// <summary>PostgreSQL silently truncates identifiers longer than this many bytes.</summary>
     public const int MaxIdentifierLength = 63;
@@ -43,10 +48,95 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
     public string Quote(SqlColumnName name) => Quote(name.Name);
 
     /// <summary>
+    /// What a refusal of AbcDw's own starts with where it is carried inside an error of the
+    /// database: SQL has no way to refuse a row in an expression but to fail on purpose, and
+    /// the sentence travels in what it fails on.
+    /// </summary>
+    internal const string RefusalMark = "AbcDw: ";
+
+    // A flat shape can be kept as one of the types of shapes PostgreSQL has by itself, point,
+    // path, or polygon, which PostGIS turns into its own, and a shape on the earth can arrive
+    // from a SQL Server as a flat one. For a column that is of the type of its kind already
+    // this changes nothing.
+    public string ReadAs(SqlColumn column, SqlColumnReading? reading = null)
+    {
+        var name = Quote(column.Name);
+        if (reading is { } way)
+        {
+            return $"{OnTheEarthSql(column.Name, way)} AS {name}";
+        }
+
+        return column.DataKind switch
+        {
+            SqlDataKind.Geography => $"{FromFlatSql(column.Name)} AS {name}",
+            SqlDataKind.Geometry => $"{name}::{TypeName(column.DataKind)} AS {name}",
+            _ => name,
+        };
+    }
+
+    /// <summary>
+    /// The expression that reads a column as a shape on the earth, whether the relation keeps it
+    /// as one or hands it over flat, as the linked table of a SQL Server does.
+    /// </summary>
+    /// <remarks>
+    /// A flat shape is held to the earth before it is made one on it, as in
+    /// <see cref="OnTheEarthSql"/>: SQL Server takes a longitude beyond 180, which PostGIS
+    /// would move. One that the relation keeps as a shape on the earth is on it already.
+    /// </remarks>
+    private string FromFlatSql(SqlColumnName column)
+    {
+        var schema = shapeSchema();
+        var name = Quote(column);
+        var flat = $"{name}::{schema}.geometry";
+        return
+            $"CASE WHEN {name} IS NULL THEN NULL " +
+            $"WHEN pg_catalog.pg_typeof({name}) = '{schema}.geometry'::pg_catalog.regtype AND ({OffTheEarthSql(schema, flat)}) " +
+            $"THEN ('{RefusalMark}The shape ' || {schema}.ST_AsText({flat}) || ' of column ''{column.Name}'' is not on the " +
+            $"earth: a longitude is from -180 to 180 and a latitude from -90 to 90.')::integer::text::{schema}.geography " +
+            $"ELSE {name}::{schema}.geography END";
+    }
+
+    /// <summary>The condition that a flat shape has a point outside the numbers a place on the earth has.</summary>
+    private static string OffTheEarthSql(string schema, string flat) =>
+        $"{schema}.ST_XMin({flat}) < -180 OR {schema}.ST_XMax({flat}) > 180 " +
+        $"OR {schema}.ST_YMin({flat}) < -90 OR {schema}.ST_YMax({flat}) > 90";
+
+    /// <summary>
+    /// The expression that reads a flat shape of a column as a place on the earth, in the usual
+    /// coordinate system, and fails on a shape that is not on the earth when it is read so.
+    /// </summary>
+    /// <remarks>
+    /// PostGIS moves a point that is off the earth onto it and says so in a notice nobody
+    /// reads, which would put a place where it is not. So the shape's bounds are looked at
+    /// first, and one that is out of them is turned into a number it is not, with the reason
+    /// in it: the one way an expression has to refuse. What fails names the shape, so that
+    /// PostgreSQL does not work it out before it has a row.
+    /// </remarks>
+    private string OnTheEarthSql(SqlColumnName column, SqlColumnReading reading)
+    {
+        var schema = shapeSchema();
+        var flat = $"{Quote(column)}::{schema}.geometry";
+        var latitudeFirst = reading is SqlColumnReading.OnTheEarthLatitudeFirst;
+        var placed = latitudeFirst ? $"{schema}.ST_FlipCoordinates({flat})" : flat;
+        var order = latitudeFirst ? "latitude then longitude" : "longitude then latitude";
+        return
+            $"CASE WHEN {Quote(column)} IS NULL THEN NULL " +
+            $"WHEN {OffTheEarthSql(schema, placed)} " +
+            $"THEN ('{RefusalMark}The shape ' || {schema}.ST_AsText({flat}) || ' of column ''{column.Name}'' is not on the " +
+            $"earth when its points are read as {order}.')::integer::text::{schema}.geography " +
+            $"ELSE {schema}.ST_SetSRID({placed}, {SqlShapeText.EarthSrid})::{schema}.geography END";
+    }
+
+    /// <summary>
     /// The type used for a value of the given kind where a size does not apply, such as a
     /// parameter of a routine.
     /// </summary>
-    public static string TypeName(SqlDataKind kind) => kind switch
+    /// <remarks>
+    /// A type of shapes is named with the schema PostGIS is in, because not everything that
+    /// names one looks for it there: a routine that runs as a role looks in PostgreSQL's own
+    /// schema and nowhere else.
+    /// </remarks>
+    public string TypeName(SqlDataKind kind) => kind switch
     {
         SqlDataKind.Boolean => "boolean",
         SqlDataKind.Int16 => "smallint",
@@ -63,6 +153,8 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
         SqlDataKind.DateTime => "timestamp",
         SqlDataKind.DateTimeOffset => "timestamptz",
         SqlDataKind.JSON => "jsonb",
+        SqlDataKind.Geography => $"{shapeSchema()}.geography",
+        SqlDataKind.Geometry => $"{shapeSchema()}.geometry",
         _ => throw new NotSupportedException($"PostgreSQL has no column type mapped for data kind '{kind}'."),
     };
 
@@ -70,7 +162,7 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
     /// The type of a column of a table: the type for its kind, with the column's max length
     /// or its precision and scale.
     /// </summary>
-    public static string ColumnTypeName(SqlColumn column) => column.DataKind switch
+    public string ColumnTypeName(SqlColumn column) => column.DataKind switch
     {
         SqlDataKind.String when column.MaxLength is { } maxLength => $"varchar({maxLength})",
         // A numeric with no precision would hold any number of digits, which other engines cannot.
@@ -129,6 +221,15 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
         var columns = into.Columns.Select(column => Quote(column.Name)).ToList();
         var keys = into.KeyColumns.Select(Quote).ToList();
         var others = columns.Except(keys).ToList();
+
+        // A shape is compared by what it is kept as, written as text. PostgreSQL finds how two
+        // values are compared by looking for an operator, and the one for shapes is in the
+        // schema of PostGIS, where a procedure that runs as a role does not look.
+        var shapes = into.Columns
+            .Where(column => SqlShapeText.IsShape(column.DataKind))
+            .Select(column => Quote(column.Name))
+            .ToHashSet();
+        string Compared(string row, string column) => shapes.Contains(column) ? $"{row}.{column}::text" : $"{row}.{column}";
         var columnList = string.Join(", ", columns);
         var keyList = string.Join(", ", keys);
 
@@ -188,8 +289,8 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
         // the input does not return is deleted.
         var whenMatched = others.Count == 0
             ? ""
-            : $"WHEN MATCHED AND ({string.Join(", ", others.Select(column => $"t$.{column}"))}) IS DISTINCT FROM " +
-              $"({string.Join(", ", others.Select(column => $"s$.{column}"))}) " +
+            : $"WHEN MATCHED AND ({string.Join(", ", others.Select(column => Compared("t$", column)))}) IS DISTINCT FROM " +
+              $"({string.Join(", ", others.Select(column => Compared("s$", column)))}) " +
               $"THEN UPDATE SET {string.Join(", ", others.Select(column => $"{column} = s$.{column}"))} ";
         lines.Add(others.Count == 0
             ? "  -- Add the rows whose key is not in the table yet, and delete the ones the input no longer returns."
@@ -245,6 +346,10 @@ internal sealed partial class PostgresSqlDialect : ISqlDialect
         "timestamp" => SqlDataKind.DateTime,
         "timestamptz" => SqlDataKind.DateTimeOffset,
         "json" or "jsonb" => SqlDataKind.JSON,
+
+        // The two types of shapes that the extension PostGIS adds.
+        "geography" => SqlDataKind.Geography,
+        "geometry" => SqlDataKind.Geometry,
         _ => throw new NotSupportedException(
             $"{owner} has PostgreSQL type '{typeName}', which has no matching data kind."),
     };

@@ -583,6 +583,30 @@ public abstract class DataSourceContractTests(SqlEngineFixture engine) : SqlCont
         Assert.Equal([[7L]], await RowsAsync(new(source.Schema, "shapes"), "id"));
     }
 
+    [Fact]
+    public async Task AColumnIsReadAsItIsUnlessItOffersAnotherWayAndADatasetWithoutOneHasNone()
+    {
+        var source = await CreateSourceAsync();
+        var orders = await CreateOrdersAsync();
+
+        var columns = (await Sources.GetRelationColumnsAsync(source, orders))!;
+        var refusal = await Assert.ThrowsAsync<ArgumentException>(() => Sources.RegisterAsync(
+            source.Id,
+            "orders",
+            orders,
+            [new("order_id"), new("amount")],
+            readings: new Dictionary<SqlColumnName, SqlColumnReading> { [new("amount")] = SqlColumnReading.OnTheEarth }));
+        await Sources.RegisterAsync(source.Id, "orders", orders, [new("order_id"), new("amount")]);
+
+        Assert.All(columns, column => Assert.Null(column.Readings));
+        Assert.Equal(
+            $"Column 'amount' of {orders.Schema}.orders cannot be read as a place on the earth, longitude first. It is read " +
+            "as what it is and in no other way.",
+            refusal.Message);
+        Assert.Empty((await Sources.GetDatasetAsync(source.Id, "orders"))!.Readings);
+        Assert.Empty(Assert.Single(await Sources.ListDatasetsAsync(source.Id)).Readings);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("Orders")]

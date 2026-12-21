@@ -5,6 +5,7 @@ import { sessionKeys } from './api/session'
 import { EmptyState } from './components/Feedback'
 import {
   AdministrationPage,
+  AgentsSection,
   ConnectionsSection,
   DatabaseSection,
   EnvironmentSection,
@@ -24,6 +25,7 @@ import { TransformationDetail } from './features/dataTransformation/Transformati
 import { ChangeTransformation, NewTransformation } from './features/dataTransformation/TransformationEditor'
 import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
 import { ReferenceDetail } from './features/referenceData/ReferenceDetail'
+import { AgentDock } from './features/agent/AgentDock'
 import { DocumentTitle } from './shell/DocumentTitle'
 import { FeatureNav } from './shell/FeatureNav'
 import { ForThoseWhoChange } from './shell/ForThoseWhoChange'
@@ -48,7 +50,8 @@ onSessionEnded(() => void queryClient.invalidateQueries({ queryKey: sessionKeys.
 
 /**
  * The shell of the application: the features on the left, and the page of the feature the
- * address names on the right, for someone the gate has let in. A new feature is an entry in
+ * address names on the right, with the panel of the agent docked to it when that is open,
+ * for someone the gate has let in. A new feature is an entry in
  * the list of features and a route here, and a view that the browser's tab is to name is an
  * entry in pageTitle.
  */
@@ -72,71 +75,74 @@ function Shell() {
       <DocumentTitle />
       <div className={`app${role}`}>
         <FeatureNav />
-        <main className="app-main">
-          <Routes>
-            <Route index element={<Navigate to="/reference-data" replace />} />
-            <Route path="administration" element={<AdministrationPage />}>
-              <Route index element={<Navigate to="/administration/engine" replace />} />
-              <Route path="engine" element={<DatabaseSection />} />
-              <Route path="environment" element={<EnvironmentSection />} />
-              <Route path="users" element={<UsersSection />} />
-              <Route path="secrets" element={<SecretsSection />} />
-              <Route path="connections" element={<ConnectionsSection />} />
-            </Route>
-            <Route path="data-sources" element={<DataSourcesPage />}>
-              <Route index element={<DataSourcesHome />} />
-              {/* The two lists these addresses once opened are now one tree. */}
-              <Route path="sources" element={<Navigate to="/data-sources" replace />} />
-              <Route path="connections" element={<Navigate to="/data-sources" replace />} />
-              <Route path="sources/:sourceId" element={<DataSourceDetail />} />
-              <Route path="sources/:sourceId/datasets/:datasetId" element={<DatasetDetail />} />
-              <Route path="sources/:sourceId/relations/:schema/:name" element={<RelationPreview />} />
-              <Route path="connections/this-database" element={<ThisDatabaseConnection />} />
-              <Route path="connections/:connectionId" element={<ConnectionDetail />} />
-            </Route>
-            <Route path="data-transformation" element={<DataTransformationPage />}>
-              <Route index element={<RefreshRuns />} />
-              <Route path="graph" element={<TransformationGraphView />} />
+        <AgentDock>
+          <main className="app-main">
+            <Routes>
+              <Route index element={<Navigate to="/reference-data" replace />} />
+              <Route path="administration" element={<AdministrationPage />}>
+                <Route index element={<Navigate to="/administration/engine" replace />} />
+                <Route path="engine" element={<DatabaseSection />} />
+                <Route path="environment" element={<EnvironmentSection />} />
+                <Route path="users" element={<UsersSection />} />
+                <Route path="secrets" element={<SecretsSection />} />
+                <Route path="agents" element={<AgentsSection />} />
+                <Route path="connections" element={<ConnectionsSection />} />
+              </Route>
+              <Route path="data-sources" element={<DataSourcesPage />}>
+                <Route index element={<DataSourcesHome />} />
+                {/* The two lists these addresses once opened are now one tree. */}
+                <Route path="sources" element={<Navigate to="/data-sources" replace />} />
+                <Route path="connections" element={<Navigate to="/data-sources" replace />} />
+                <Route path="sources/:sourceId" element={<DataSourceDetail />} />
+                <Route path="sources/:sourceId/datasets/:datasetId" element={<DatasetDetail />} />
+                <Route path="sources/:sourceId/relations/:schema/:name" element={<RelationPreview />} />
+                <Route path="connections/this-database" element={<ThisDatabaseConnection />} />
+                <Route path="connections/:connectionId" element={<ConnectionDetail />} />
+              </Route>
+              <Route path="data-transformation" element={<DataTransformationPage />}>
+                <Route index element={<RefreshRuns />} />
+                <Route path="graph" element={<TransformationGraphView />} />
+                <Route
+                  path="new"
+                  element={
+                    <ForThoseWhoChange>
+                      <NewTransformation />
+                    </ForThoseWhoChange>
+                  }
+                />
+                <Route path="runs/:runId" element={<RunDetail />} />
+                <Route path="transformations/:id" element={<TransformationDetail />} />
+                <Route
+                  path="transformations/:id/change"
+                  element={
+                    <ForThoseWhoChange>
+                      <ChangeTransformation />
+                    </ForThoseWhoChange>
+                  }
+                />
+              </Route>
+              <Route path="reference-data" element={<ReferenceDataPage />}>
+                <Route
+                  index
+                  element={
+                    <EmptyState title="No reference selected">
+                      Pick a reference on the left to see and change its rows, or create a new one.
+                    </EmptyState>
+                  }
+                />
+                <Route path=":id" element={<ReferenceDetail />} />
+              </Route>
               <Route
-                path="new"
+                path="*"
                 element={
-                  <ForThoseWhoChange>
-                    <NewTransformation />
-                  </ForThoseWhoChange>
-                }
-              />
-              <Route path="runs/:runId" element={<RunDetail />} />
-              <Route path="transformations/:id" element={<TransformationDetail />} />
-              <Route
-                path="transformations/:id/change"
-                element={
-                  <ForThoseWhoChange>
-                    <ChangeTransformation />
-                  </ForThoseWhoChange>
-                }
-              />
-            </Route>
-            <Route path="reference-data" element={<ReferenceDataPage />}>
-              <Route
-                index
-                element={
-                  <EmptyState title="No reference selected">
-                    Pick a reference on the left to see and change its rows, or create a new one.
+                  <EmptyState title="There is no such page">
+                    <Link to="/reference-data">Go to Reference Data</Link>
                   </EmptyState>
                 }
               />
-              <Route path=":id" element={<ReferenceDetail />} />
-            </Route>
-            <Route
-              path="*"
-              element={
-                <EmptyState title="There is no such page">
-                  <Link to="/reference-data">Go to Reference Data</Link>
-                </EmptyState>
-              }
-            />
-          </Routes>
-        </main>
+            </Routes>
+          </main>
+        </AgentDock>
       </div>
     </BrowserRouter>
   )

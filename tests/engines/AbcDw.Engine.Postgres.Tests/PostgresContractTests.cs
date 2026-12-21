@@ -87,6 +87,12 @@ public sealed class PostgresUserAccessTests(PostgresFixture postgres) : UserAcce
 
 public sealed class PostgresSignInMethodTests(PostgresFixture postgres) : SignInMethodContractTests(postgres);
 
+public sealed class PostgresAgentSettingsTests(PostgresFixture postgres) : AgentSettingsContractTests(postgres);
+
+public sealed class PostgresAgentChatTests(PostgresFixture postgres) : AgentChatContractTests(postgres);
+
+public sealed class PostgresAgentChatAnswererTests(PostgresFixture postgres) : AgentChatAnswererContractTests(postgres);
+
 public sealed class PostgresRelationTests(PostgresFixture postgres) : RelationContractTests(postgres);
 
 public sealed class PostgresReadingViewsTests(PostgresFixture postgres) : ReadingViewsContractTests(postgres);

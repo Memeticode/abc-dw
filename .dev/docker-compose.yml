@@ -39,6 +39,15 @@
 #
 #   docker compose -f .dev/docker-compose.yml exec postgres psql -U postgres -d abcdw -c "CREATE EXTENSION tds_fdw" -c "GRANT USAGE ON FOREIGN DATA WRAPPER tds_fdw TO abcdw"
 #
+# The image also has PostGIS, which columns of shapes need. A container made from the image as it
+# was before does not. It is made anew, on the same volume, with
+#
+#   docker compose -f .dev/docker-compose.yml up -d --build --force-recreate --no-deps postgres
+#
+# A volume made before that has no PostGIS in the AbcDw database, and its superuser installs it once, with
+#
+#   docker compose -f .dev/docker-compose.yml exec postgres psql -U postgres -d abcdw -c "CREATE EXTENSION postgis"
+#
 # To sign in with the identity provider, keep its client secret under Secrets on the
 # Administration page, then add a sign-in method under Users, below the users:
 #
@@ -94,7 +103,7 @@ name: abcdw-dev
 
 services:
   postgres:
-    # postgres:17 with tds_fdw and FreeTDS, for connections to a SQL Server.
+    # postgres:17 with tds_fdw and FreeTDS, for connections to a SQL Server, and PostGIS, for shapes.
     build: ./postgres
     image: abcdw-dev-postgres:17
     # The server's superuser is postgres. AbcDw does not sign in as it: the seed makes the AbcDw

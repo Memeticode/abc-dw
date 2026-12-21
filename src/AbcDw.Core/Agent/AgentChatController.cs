@@ -1,0 +1,230 @@
+namespace AbcDw;
+
+/// <summary>
+/// Reads and changes the chats users have with the agent: starting one, listing those of a
+/// user, adding a message to one, giving one another title, and taking one away.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A chat is its user's alone. Everything here asks whose chat is meant, and a chat of
+/// another user is, to whoever asks, a chat that is not there: nothing tells the two apart.
+/// Who the user is belongs to the code that calls this, as it does for a
+/// <see cref="SqlContext"/>.
+/// </para>
+/// <para>
+/// A chat only grows. A message that was added stays as it was added, and none is taken out
+/// of a chat: what the agent answered rests on everything before it, and a provider may ask
+/// for an earlier answer back unchanged. A chat goes as a whole, when its user takes it away
+/// or is taken away themselves.
+/// </para>
+/// <para>
+/// The chats are kept in the deployment's database, in tables that setting the database up
+/// creates. Nothing here asks a provider: this keeps what was said, and what is said next is
+/// for <see cref="AgentChatAnswerer"/>, which asks an <see cref="IAgentProvider"/>.
+/// </para>
+/// </remarks>
+/// <param name="sql">The controller that reaches the deployment's database.</param>
+/// <param name="clock">What tells the time, or null for the time it is.</param>
+public sealed class AgentChatController(ISqlDbController sql, TimeProvider? clock = null)
+{
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    /// <summary>The chats of a user, the one that was last added to first.</summary>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    public async Task<IReadOnlyList<AgentChat>> ListAsync(string userName, CancellationToken cancellationToken = default)
+    {
+        await AgentRegistry.RequireAsync(sql, AgentRegistry.Chats, null, cancellationToken);
+        if (!UserRules.IsName(userName))
+        {
+            return [];
+        }
+
+        var rows = await RegistryRow.ReadAllAsync(
+            sql, AgentRegistry.Chats, AgentRegistry.ChatsOf(userName), AgentRegistry.LatestChangedFirst, null, cancellationToken);
+        return rows.Select(AgentRegistry.ToChat).ToArray();
+    }
+
+    /// <summary>The chat of an ID, or null when the user has no such chat.</summary>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    public async Task<AgentChat?> FindAsync(Guid id, string userName, CancellationToken cancellationToken = default)
+    {
+        await AgentRegistry.RequireAsync(sql, AgentRegistry.Chats, null, cancellationToken);
+        if (!UserRules.IsName(userName))
+        {
+            return null;
+        }
+
+        var rows = await RegistryRow.ReadAllAsync(
+            sql, AgentRegistry.Chats, AgentRegistry.ChatIs(id, userName), [], null, cancellationToken);
+        return rows.Select(AgentRegistry.ToChat).FirstOrDefault();
+    }
+
+    /// <summary>The chat of an ID.</summary>
+    /// <exception cref="InvalidOperationException">The user has no such chat.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    public async Task<AgentChat> GetAsync(Guid id, string userName, CancellationToken cancellationToken = default) =>
+        await FindAsync(id, userName, cancellationToken)
+        ?? throw new InvalidOperationException($"User '{userName}' has no chat '{id}'.");
+
+    /// <summary>The messages of a chat, in the order they were added.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The user has no such chat, or a message of it was kept by a later version in a way this one cannot read.
+    /// </exception>
+    /// <exception cref="DatabaseNotSetUpException">A table that keeps chats is missing.</exception>
+    public async Task<IReadOnlyList<AgentChatMessage>> GetMessagesAsync(
+        Guid id, string userName, CancellationToken cancellationToken = default)
+    {
+        var chat = await GetAsync(id, userName, cancellationToken);
+        await AgentRegistry.RequireAsync(sql, AgentRegistry.Messages, null, cancellationToken);
+        var rows = await RegistryRow.ReadAllAsync(
+            sql, AgentRegistry.Messages, AgentRegistry.MessagesOf(chat.Id), AgentRegistry.ByNumber, null, cancellationToken);
+        return rows.Select(AgentRegistry.ToMessage).ToArray();
+    }
+
+    /// <summary>Starts a chat for a user, with no messages, and answers with it.</summary>
+    /// <param name="userName">The user whose chat it is to be.</param>
+    /// <param name="title">What the chat is called, or null for one that is called by how its first message begins.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="ArgumentException">The title breaks a rule of <see cref="AgentChat.TitleAsTyped"/>.</exception>
+    /// <exception cref="InvalidOperationException">There is no user of that name.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    public async Task<AgentChat> StartAsync(
+        string userName, string? title = null, CancellationToken cancellationToken = default)
+    {
+        await AgentRegistry.RequireAsync(sql, AgentRegistry.Chats, null, cancellationToken);
+        var user = await new UserController(sql).GetAsync(userName, cancellationToken: cancellationToken);
+        var now = _clock.GetUtcNow();
+        var chat = new AgentChat(Guid.NewGuid(), user.Name, AgentChat.TitleAsTyped(title), now, now);
+        await sql.ExecuteAsync(AgentRegistry.Start(chat), By(user.Name), cancellationToken);
+        return chat;
+    }
+
+    /// <summary>
+    /// Gives a chat another title, and answers with the chat as it is then. A title that
+    /// says nothing takes the title away.
+    /// </summary>
+    /// <exception cref="ArgumentException">The title breaks a rule of <see cref="AgentChat.TitleAsTyped"/>.</exception>
+    /// <exception cref="InvalidOperationException">The user has no such chat.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    public async Task<AgentChat> RenameAsync(
+        Guid id, string userName, string? title, CancellationToken cancellationToken = default)
+    {
+        var chat = await GetAsync(id, userName, cancellationToken);
+        var renamed = chat with { Title = AgentChat.TitleAsTyped(title) };
+        if (renamed.Title == chat.Title)
+        {
+            return chat;
+        }
+
+        renamed = renamed with { ChangedAt = _clock.GetUtcNow() };
+        await sql.ExecuteAsync(AgentRegistry.Change(renamed), By(userName), cancellationToken);
+        return renamed;
+    }
+
+    /// <summary>Takes a chat away, with its messages. What was said in it is gone.</summary>
+    /// <exception cref="InvalidOperationException">The user has no such chat.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    public async Task RemoveAsync(Guid id, string userName, CancellationToken cancellationToken = default)
+    {
+        var chat = await GetAsync(id, userName, cancellationToken);
+        await sql.ExecuteAsync(AgentRegistry.Remove(chat.Id, chat.UserName), By(userName), cancellationToken);
+    }
+
+    /// <summary>
+    /// Adds a message to a chat as its next, and answers with it as the chat holds it. A chat
+    /// that has no title when its user writes is called by how that message begins.
+    /// </summary>
+    /// <remarks>
+    /// Whether the message follows from the ones before it, as the results of calls follow
+    /// the answer that made them, is not looked at here: a chat is asked to be one a provider
+    /// can answer when it is sent to one, as <see cref="AgentRequest.Check"/> does.
+    /// </remarks>
+    /// <param name="id">The chat.</param>
+    /// <param name="userName">The user whose chat it is.</param>
+    /// <param name="message">The message.</param>
+    /// <param name="end">
+    /// How the answer ended, for an answer of the agent. Left out, an answer that calls tools
+    /// ended to call them, and any other said what it had to say.
+    /// </param>
+    /// <param name="explanation">Why the answer ended as it did, when something was said of it.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="ArgumentException">
+    /// The message breaks a rule that <see cref="AgentMessage.Check"/> checks, other than
+    /// having no parts where <see cref="AgentChatMessage"/> says an answer may; or how it
+    /// ended is said of a message that is no answer, or does not go with what the answer holds.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The user has no such chat.</exception>
+    /// <exception cref="DatabaseNotSetUpException">A table that keeps chats is missing.</exception>
+    /// <exception cref="SqlBatchException">Another message was added to the chat since its last was read.</exception>
+    public async Task<AgentChatMessage> AddAsync(
+        Guid id,
+        string userName,
+        AgentMessage message,
+        AgentAnswerEnd? end = null,
+        string? explanation = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        end = CheckEnd(message, end, explanation);
+        var chat = await GetAsync(id, userName, cancellationToken);
+        await AgentRegistry.RequireAsync(sql, AgentRegistry.Messages, null, cancellationToken);
+        var last = await sql.QueryAsync(AgentRegistry.LastNumberOf(chat.Id), cancellationToken: cancellationToken);
+        var now = _clock.GetUtcNow();
+        var added = new AgentChatMessage(last.Rows.Count == 0 ? 1 : (int)last.Rows[0][0]! + 1, message, now)
+        {
+            End = end,
+            Explanation = string.IsNullOrWhiteSpace(explanation) ? null : explanation,
+        };
+        var title = chat.Title ?? (message.Role == AgentMessageRole.User ? AgentChat.TitleFrom(message) : null);
+        await sql.ExecuteAsync(
+            new BatchCommand(
+            [
+                AgentRegistry.Add(chat.Id, added),
+                AgentRegistry.Change(chat with { Title = title, ChangedAt = now }),
+            ]),
+            By(userName),
+            cancellationToken);
+        return added;
+    }
+
+    /// <summary>Checks a message together with how it is said to have ended, and answers with how it ended.</summary>
+    private static AgentAnswerEnd? CheckEnd(AgentMessage message, AgentAnswerEnd? end, string? explanation)
+    {
+        if (message.Role != AgentMessageRole.Agent)
+        {
+            message.Check();
+            return end is null && explanation is null
+                ? null
+                : throw new ArgumentException("Only an answer of the agent has an end, and something said of why.");
+        }
+
+        if (end is { } said && !Enum.IsDefined(said))
+        {
+            throw new ArgumentException($"'{said}' is not a way an answer can end.");
+        }
+
+        // An answer that did not end by itself can have been stopped before anything of it was written.
+        if (message.Parts is { Count: 0 } && AgentChatMessage.MaySayNothing(end))
+        {
+            (message.Origin ?? throw new ArgumentException("An answer of the agent says which provider wrote it.")).Check();
+        }
+        else
+        {
+            message.Check();
+        }
+
+        var calls = message.ToolCalls.Any();
+        end ??= calls ? AgentAnswerEnd.CallsTools : AgentAnswerEnd.Finished;
+        if (calls != (end == AgentAnswerEnd.CallsTools))
+        {
+            throw new ArgumentException(
+                calls
+                    ? "An answer that calls tools ended to call them."
+                    : "An answer that ended to call tools calls at least one.");
+        }
+
+        return end;
+    }
+
+    private static SqlContext By(string userName) => new() { User = userName };
+}

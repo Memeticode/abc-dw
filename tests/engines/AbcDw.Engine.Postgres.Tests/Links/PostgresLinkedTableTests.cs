@@ -213,7 +213,7 @@ public sealed class PostgresLinkedTableTests(PostgresFixture postgres) : IAsyncL
                 amount numeric(12, 2),
                 loose numeric,
                 taken_at timestamptz,
-                place point,
+                place xml,
                 feeling mood,
                 "Unit Price" numeric(8, 2));
             CREATE VIEW public.reading_codes AS SELECT code, amount FROM public.readings;
@@ -235,7 +235,7 @@ public sealed class PostgresLinkedTableTests(PostgresFixture postgres) : IAsyncL
                 "amount:numeric:Decimal:null::12:2",
                 "loose:numeric:Decimal:null:::",
                 "taken_at:timestamptz:DateTimeOffset:null:::",
-                "place:point:No data kind represents its type, point.",
+                "place:xml:No data kind represents its type, xml.",
                 "feeling:public.mood:No data kind represents its type, public.mood.",
                 "Unit Price:numeric:Its name has characters that a column name cannot have here.",
             ],
@@ -594,7 +594,7 @@ public sealed class PostgresLinkedTableTests(PostgresFixture postgres) : IAsyncL
     [Fact]
     public async Task ALinkedTableIsNotMadeForWhatIsNotThereOrCannotBeRead()
     {
-        await postgres.ExecuteAsync("ALTER TABLE public.items ADD COLUMN place point", _remote);
+        await postgres.ExecuteAsync("ALTER TABLE public.items ADD COLUMN place xml", _remote);
         var link = await CreateLinkAsync();
         var schema = await CreateSchemaAsync();
         var there = $"in database {_remote} on {postgres.ServerAddress}";
@@ -609,7 +609,7 @@ public sealed class PostgresLinkedTableTests(PostgresFixture postgres) : IAsyncL
             await RefusalAsync(new SqlObjectName("public", "nothing"), "id"));
         Assert.Equal($"public.items {there} has no column named 'colour'.", await RefusalAsync(Items, "id", "colour"));
         Assert.Equal(
-            $"Column 'place' of public.items {there} cannot be read here. No data kind represents its type, point.",
+            $"Column 'place' of public.items {there} cannot be read here. No data kind represents its type, xml.",
             await RefusalAsync(Items, "id", "place"));
         Assert.Null(await Controller.QueryAsync(new GetRelationColumnsQuery(new SqlObjectName(schema, "refused"))));
 

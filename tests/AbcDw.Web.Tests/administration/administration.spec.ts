@@ -14,6 +14,7 @@ const everySection = [
   ['Environment', 'environment'],
   ['Users', 'users'],
   ['Secrets', 'secrets'],
+  ['Agents', 'agents'],
   ['Connections', 'connections'],
 ] as const
 

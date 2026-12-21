@@ -1,3 +1,4 @@
+import { isShape } from '../../api/dataKinds'
 import type { Column } from '../../api/references'
 
 /** The most characters a text column can hold and still be one an index is ordered by, or one that is kept unique. */
@@ -18,6 +19,10 @@ export function whyNotIndexed(column: IndexableColumn): string | null {
 
   if (column.dataKind === 'Binary') {
     return 'binary values have no max length'
+  }
+
+  if (isShape(column.dataKind)) {
+    return 'shapes have no order'
   }
 
   if (column.dataKind === 'String' && column.maxLength == null) {

@@ -17,8 +17,8 @@ public sealed class PostgresFixture : SqlEngineFixture
     // The one server is both ends of every link the tests make, and the test classes run side
     // by side, so it takes more connections at once than a server allows as it comes. It is
     // made from the image AbcDw's database runs on in development, .dev/postgres, which adds
-    // what links to a SQL Server need. The image is built the first time, which takes the
-    // network once, and is kept by Docker from then on.
+    // what links to a SQL Server and columns of shapes need. The image is built the first time,
+    // which takes the network once, and is kept by Docker from then on.
     private PostgreSqlContainer? _server;
     private PostgresSqlDbController? _controller;
 
@@ -43,6 +43,10 @@ public sealed class PostgresFixture : SqlEngineFixture
         _server = new PostgreSqlBuilder(Image).WithCommand("-c", "max_connections=300").Build();
         await Container.StartAsync();
         _controller = new PostgresSqlDbController(Container.GetConnectionString());
+
+        // The database every class shares holds shapes. One a test makes for itself does not,
+        // until the test installs PostGIS in it.
+        await ExecuteAsync("CREATE EXTENSION postgis");
         await new AbcDwDatabase(_controller).SetUpAsync();
     }
 
@@ -191,8 +195,8 @@ public sealed class PostgresFixture : SqlEngineFixture
 
     public override Task CreateTableWithUnsupportedColumnAsync(SqlObjectName table) => ExecuteAsync(
         $"""
-        CREATE TABLE "{table.Schema}"."{table.Name}" (id bigint, outline point);
-        INSERT INTO "{table.Schema}"."{table.Name}" VALUES (7, point(1, 2));
+        CREATE TABLE "{table.Schema}"."{table.Name}" (id bigint, outline xml);
+        INSERT INTO "{table.Schema}"."{table.Name}" VALUES (7, '<point x="1" y="2" />');
         """);
 
     public override Task CommentOnColumnAsync(SqlObjectName relation, string column, string comment) => ExecuteAsync(

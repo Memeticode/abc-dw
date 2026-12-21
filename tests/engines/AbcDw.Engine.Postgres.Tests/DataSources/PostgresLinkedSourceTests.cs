@@ -518,7 +518,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     [Fact]
     public async Task ADatasetIsNotRegisteredFromWhatIsNotThereOrCannotBeUsed()
     {
-        await RemoteAsync("ALTER TABLE public.items ADD COLUMN place point");
+        await RemoteAsync("ALTER TABLE public.items ADD COLUMN place xml");
         var source = await CreateSourceAsync();
 
         var noRelation = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -532,7 +532,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         Assert.Equal($"public.items in database {_remote} has no column named 'colour'.", noColumn.Message);
         Assert.Equal(
             $"Column 'place' of public.items in database {_remote} cannot be part of a dataset. No data kind " +
-            "represents its type, point.",
+            "represents its type, xml.",
             unusable.Message);
     }
 
@@ -622,7 +622,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         await RemoteAsync(
             $"""
-            ALTER TABLE public.items ADD COLUMN place point;
+            ALTER TABLE public.items ADD COLUMN place xml;
             COMMENT ON COLUMN public.items.label IS 'What the item is called on the shelf.';
             COMMENT ON COLUMN public.items.place IS 'Where it is kept.';
             CREATE VIEW public.item_labels AS SELECT id, label FROM public.items;
@@ -757,7 +757,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     [Fact]
     public async Task TheRowsOfARelationThereCanBeLookedAtAndNothingIsLeftBehind()
     {
-        await RemoteAsync("ALTER TABLE public.items ADD COLUMN place point");
+        await RemoteAsync("ALTER TABLE public.items ADD COLUMN place xml");
         var source = await CreateSourceAsync();
 
         var rows = await Sources.GetRelationRowsAsync(source, Items, 10);
@@ -784,7 +784,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     [Fact]
     public async Task ARelationThereThatCannotBeLookedAtSaysWhy()
     {
-        await RemoteAsync("CREATE TABLE public.salaries (id integer); CREATE TABLE public.shapes (outline point)");
+        await RemoteAsync("CREATE TABLE public.salaries (id integer); CREATE TABLE public.shapes (outline xml)");
         await RemoteAsync($"GRANT SELECT ON public.shapes TO \"{_reader.Name}\"");
         var source = await CreateSourceAsync();
         var there = $"in database {_remote} on {postgres.ServerAddress}";
@@ -813,8 +813,8 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         await RemoteAsync(
             $"""
-            CREATE TABLE public."Readings" (id bigint, place point, note text);
-            INSERT INTO public."Readings" VALUES (1, point(1, 2), 'first');
+            CREATE TABLE public."Readings" (id bigint, place xml, note text);
+            INSERT INTO public."Readings" VALUES (1, '<at x="1" y="2" />', 'first');
             GRANT SELECT ON public."Readings" TO "{_reader.Name}";
             CREATE TABLE public.salaries (id integer);
             """);

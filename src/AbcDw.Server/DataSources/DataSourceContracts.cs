@@ -140,7 +140,8 @@ public sealed record RelationColumnDto(
     int? Precision,
     int? Scale,
     string? Unusable,
-    string? Comment)
+    string? Comment,
+    IReadOnlyList<SqlColumnReading> Readings)
 {
     public static RelationColumnDto From(SqlRelationColumn column) => new(
         column.Name,
@@ -151,7 +152,8 @@ public sealed record RelationColumnDto(
         column.Column?.Precision,
         column.Column?.Scale,
         column.Unusable,
-        column.Comment);
+        column.Comment,
+        column.Readings ?? []);
 }
 
 /// <summary>A constraint of a relation, as the database that holds the relation has it.</summary>
@@ -228,7 +230,11 @@ public sealed record RelationIndexColumnDto(string Expression, bool IsDescending
 /// empty or only spaces counts as none.
 /// </param>
 public sealed record RegisterDatasetRequest(
-    string? Id, RelationNameDto? BackingRelation, IReadOnlyList<string>? Columns, string? Description = null);
+    string? Id,
+    RelationNameDto? BackingRelation,
+    IReadOnlyList<string>? Columns,
+    string? Description = null,
+    IReadOnlyDictionary<string, SqlColumnReading>? Readings = null);
 
 /// <summary>A dataset as it was registered, and what no longer agrees with the database.</summary>
 /// <param name="SourceId">The ID of the data source it belongs to.</param>
@@ -295,7 +301,8 @@ public sealed record DatasetDto(
                 .Select(column => DatasetColumnDto.From(
                     column,
                     comments.GetValueOrDefault(column.Name.Name),
-                    backing?.FirstOrDefault(there => there.Name == column.Name.Name)?.Comment))
+                    backing?.FirstOrDefault(there => there.Name == column.Name.Name)?.Comment,
+                    dataset.Readings.TryGetValue(column.Name, out var reading) ? reading : null))
                 .ToArray(),
             backing?.Where(column => !registered.Contains(column.Name)).Select(RelationColumnDto.From).ToArray(),
             problems,
@@ -323,9 +330,10 @@ public sealed record DatasetColumnDto(
     int? Precision,
     int? Scale,
     string? Comment,
-    string? SourceComment)
+    string? SourceComment,
+    SqlColumnReading? Reading)
 {
-    public static DatasetColumnDto From(SqlColumn column, string? comment, string? sourceComment) => new(
+    public static DatasetColumnDto From(SqlColumn column, string? comment, string? sourceComment, SqlColumnReading? reading) => new(
         column.Name.Name,
         column.DataKind,
         column.IsNullable,
@@ -333,7 +341,8 @@ public sealed record DatasetColumnDto(
         column.Precision,
         column.Scale,
         comment,
-        sourceComment);
+        sourceComment,
+        reading);
 }
 
 /// <summary>The request to give a column of a dataset a comment of the users' own, or take it away.</summary>

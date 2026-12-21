@@ -28,6 +28,7 @@ public sealed record SecretsDto(bool CanKeep, string? KeyId, string? ProvidedDir
 /// </param>
 /// <param name="UsedBy">The IDs of the connections that sign in with it, in order.</param>
 /// <param name="UsedBySignInMethods">The IDs of the sign-in methods that are let into their provider with it, in order.</param>
+/// <param name="UsedByAgent">Whether it holds the key the agent's provider lets the deployment in with, as the agent's settings say.</param>
 public sealed record SecretDto(
     string Name,
     SecretOrigin Origin,
@@ -36,10 +37,15 @@ public sealed record SecretDto(
     string? ChangedBy,
     bool? IsUnderCurrentKey,
     IReadOnlyList<string> UsedBy,
-    IReadOnlyList<string> UsedBySignInMethods)
+    IReadOnlyList<string> UsedBySignInMethods,
+    bool UsedByAgent)
 {
     public static SecretDto From(
-        SecretInfo secret, string? currentKey, IEnumerable<DataConnection> connections, IEnumerable<SignInMethod> methods) => new(
+        SecretInfo secret,
+        string? currentKey,
+        IEnumerable<DataConnection> connections,
+        IEnumerable<SignInMethod> methods,
+        AgentSettings agent) => new(
         secret.Name,
         secret.Origin,
         secret.Description,
@@ -55,7 +61,8 @@ public sealed record SecretDto(
             .Where(method => method.Secret == secret.Name)
             .Select(method => method.Id)
             .Order(StringComparer.Ordinal)
-            .ToArray());
+            .ToArray(),
+        agent.Secret == secret.Name);
 }
 
 /// <summary>The request to keep a secret under a name, in place of the one kept under it when there is one.</summary>

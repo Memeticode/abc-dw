@@ -113,9 +113,7 @@ public sealed partial class SqlServerSqlDbController
         // One statement returns both the total and the page, so they are read together.
         // The outer join keeps the total when the page is empty.
         var orderBy = read.Orderings.Count > 0 ? string.Join(", ", read.Orderings) : "(SELECT NULL)";
-        var selected = read.Columns.Select(column => column.DataKind == SqlDataKind.JSON
-            ? $"CAST(page.{Quote(column.Name)} AS nvarchar(max))"
-            : $"page.{Quote(column.Name)}");
+        var selected = read.Columns.Select(column => ReadSql($"page.{Quote(column.Name)}", column));
         var first = read.Offset.ToString(CultureInfo.InvariantCulture);
         var last = ((long)read.Offset + read.Limit).ToString(CultureInfo.InvariantCulture);
         var sql =
@@ -147,23 +145,30 @@ public sealed partial class SqlServerSqlDbController
 
         long total = 0;
         var rows = new List<IReadOnlyList<object?>>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        try
         {
-            total = reader.GetInt64(0);
-            if (reader.IsDBNull(1))
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
             {
-                // The outer join produced the total with no page row beside it.
-                continue;
-            }
+                total = reader.GetInt64(0);
+                if (reader.IsDBNull(1))
+                {
+                    // The outer join produced the total with no page row beside it.
+                    continue;
+                }
 
-            var row = new object?[read.Columns.Count];
-            for (var i = 0; i < read.Columns.Count; i++)
-            {
-                row[i] = reader.IsDBNull(i + 2) ? null : ReadValue(reader, i + 2, read.Columns[i].DataKind);
-            }
+                var row = new object?[read.Columns.Count];
+                for (var i = 0; i < read.Columns.Count; i++)
+                {
+                    row[i] = reader.IsDBNull(i + 2) ? null : ReadValue(reader, i + 2, read.Columns[i].DataKind);
+                }
 
-            rows.Add(row);
+                rows.Add(row);
+            }
+        }
+        catch (SqlException error) when (RefusalIn(error.Message) is { } refusal)
+        {
+            throw new ReadRefusedException(refusal, error);
         }
 
         return new SqlRowSet { Columns = read.Columns, Rows = rows, TotalRowCount = total };
@@ -187,6 +192,7 @@ public sealed partial class SqlServerSqlDbController
         SqlDataKind.DateTime => DateTime.SpecifyKind(reader.GetDateTime(ordinal), DateTimeKind.Unspecified),
         SqlDataKind.DateTimeOffset => reader.GetFieldValue<DateTimeOffset>(ordinal).ToUniversalTime(),
         SqlDataKind.JSON => reader.GetString(ordinal),
+        SqlDataKind.Geography or SqlDataKind.Geometry => ReadShape(reader.GetString(ordinal), kind),
         _ => throw new NotSupportedException($"The SQL Server engine cannot read {kind} values."),
     };
 }

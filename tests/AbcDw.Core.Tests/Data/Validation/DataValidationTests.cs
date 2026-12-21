@@ -181,6 +181,8 @@ public sealed class DataValidationTests
 
         public string Quote(SqlColumnName name) => Quote(name.Name);
 
+        public string ReadAs(SqlColumn column, SqlColumnReading? reading = null) => Quote(column.Name);
+
         public string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) => throw new NotSupportedException();
 
         public string LoadSql(SqlObjectName from, SqlTable into) => throw new NotSupportedException();

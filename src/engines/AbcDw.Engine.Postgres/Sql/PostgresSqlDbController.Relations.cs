@@ -6,7 +6,9 @@ namespace AbcDw.Engine.Postgres;
 public sealed partial class PostgresSqlDbController
 {
     // A partition is read through the table it is part of, so it is not listed on its own.
-    // PostgreSQL keeps every name that starts with pg_ for schemas of its own.
+    // PostgreSQL keeps every name that starts with pg_ for schemas of its own. What an
+    // extension brought with it, such as the table of coordinate systems of PostGIS, is the
+    // database's equipment and nobody's data, so it is not listed either.
     protected override Task<List<SqlRelation>> GetAllRelationsAsync(CancellationToken cancellationToken) =>
         ReadAsync(
             """
@@ -15,6 +17,8 @@ public sealed partial class PostgresSqlDbController
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE c.relkind::text = ANY (@kinds) AND NOT c.relispartition
               AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+              AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                               WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
             """,
             reader => new SqlRelation(
                 new SqlObjectName(reader.GetString(0), reader.GetString(1)), RelationKindOf(reader.GetString(2))),

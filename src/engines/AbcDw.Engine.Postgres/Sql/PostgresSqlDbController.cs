@@ -13,6 +13,7 @@ namespace AbcDw.Engine.Postgres;
 public sealed partial class PostgresSqlDbController : SqlDbController, IAsyncDisposable
 {
     private readonly NpgsqlDataSource _dataSource;
+    private readonly PostgresSqlDialect _dialect;
 
     public PostgresSqlDbController(string connectionString)
     {
@@ -20,6 +21,7 @@ public sealed partial class PostgresSqlDbController : SqlDbController, IAsyncDis
         // so the reset that does this is never turned off.
         var settings = new NpgsqlConnectionStringBuilder(connectionString) { NoResetOnClose = false };
         _dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+        _dialect = new PostgresSqlDialect(ShapeSchema);
         Connection = Describe(settings);
     }
 
@@ -27,7 +29,7 @@ public sealed partial class PostgresSqlDbController : SqlDbController, IAsyncDis
 
     public override string EngineName => "PostgreSQL";
 
-    public override ISqlDialect Dialect { get; } = new PostgresSqlDialect();
+    public override ISqlDialect Dialect => _dialect;
 
     protected override async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken) =>
         await _dataSource.OpenConnectionAsync(cancellationToken);
@@ -45,8 +47,9 @@ public sealed partial class PostgresSqlDbController : SqlDbController, IAsyncDis
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    protected override DbParameter CreateParameter(SqlParameterValue value) =>
-        new NpgsqlParameter(value.Name, DbType(value.Kind)) { Value = value.Value };
+    protected override DbParameter CreateParameter(SqlParameterValue value) => SqlShapeText.IsShape(value.Kind)
+        ? ShapeParameter(value)
+        : new NpgsqlParameter(value.Name, DbType(value.Kind)) { Value = value.Value };
 
     private static NpgsqlDbType DbType(SqlDataKind kind) => kind switch
     {

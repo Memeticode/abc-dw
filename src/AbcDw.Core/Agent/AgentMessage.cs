@@ -1,0 +1,262 @@
+namespace AbcDw;
+
+/// <summary>
+/// One message of a chat with the agent: what the user wrote, what the agent answered, or
+/// what the deployment answered the agent's calls of its tools with.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A message is written the same way whichever provider answers for the agent, so that the
+/// chats, and everything that shows or continues one, know nothing of providers. An
+/// <see cref="IAgentProvider"/> turns messages into what its provider reads, and the
+/// provider's answer into a message.
+/// </para>
+/// <para>
+/// A message is made of <see cref="Parts"/>, in the order they were said. What the user
+/// writes is text. An answer of the agent is text, calls of tools, or both. The results of
+/// those calls are a message of their own, which follows the answer that made the calls.
+/// </para>
+/// </remarks>
+public sealed record AgentMessage
+{
+    /// <summary>The most a user can write in one message, in characters: room for a long statement of SQL, and an end to what one message sends to a provider.</summary>
+    public const int MaxUserTextLength = 50_000;
+
+    /// <summary>Who said it.</summary>
+    public required AgentMessageRole Role { get; init; }
+
+    /// <summary>
+    /// What was said, in the order it was said. Never empty, but in an answer a chat keeps
+    /// that ended before anything of it was written, as <see cref="AgentChatMessage"/> says.
+    /// </summary>
+    public required IReadOnlyList<AgentPart> Parts { get; init; }
+
+    /// <summary>
+    /// Which provider wrote the message, for an answer of the agent. Null for what the user
+    /// wrote and for the results of calls, which no provider wrote.
+    /// </summary>
+    public AgentMessageOrigin? Origin { get; init; }
+
+    /// <summary>A message of the user that says the text.</summary>
+    public static AgentMessage OfUser(string text) => new() { Role = AgentMessageRole.User, Parts = [new AgentText(text)] };
+
+    /// <summary>The text of the message: its parts that are text, one after another. Empty for a message that has none.</summary>
+    public string Text => string.Concat(Parts.OfType<AgentText>().Select(part => part.Text));
+
+    /// <summary>The calls of tools the message makes, in the order it makes them. None but in an answer of the agent.</summary>
+    public IEnumerable<AgentToolCall> ToolCalls => Parts.OfType<AgentToolCall>();
+
+    /// <summary>Checks that the message is one a chat can hold.</summary>
+    /// <exception cref="ArgumentException">
+    /// The message has no parts, a part breaks a rule of its own, a part is not one its role
+    /// says, two calls or two results have the same ID, what the user wrote is longer than
+    /// <see cref="MaxUserTextLength"/>, an answer of the agent does not say which provider
+    /// wrote it, or another message does.
+    /// </exception>
+    public void Check()
+    {
+        if (!Enum.IsDefined(Role))
+        {
+            throw new ArgumentException($"'{Role}' is not who a message can be said by.");
+        }
+
+        if (Parts is null || Parts.Count == 0 || Parts.Any(part => part is null))
+        {
+            throw new ArgumentException("A message says something: it has at least one part.");
+        }
+
+        foreach (var part in Parts)
+        {
+            part.Check();
+        }
+
+        switch (Role)
+        {
+            case AgentMessageRole.User:
+                if (Parts.Any(part => part is not AgentText))
+                {
+                    throw new ArgumentException("What a user writes is text.");
+                }
+
+                if (Text.Length > MaxUserTextLength)
+                {
+                    throw new ArgumentException(
+                        $"The message has {Text.Length} characters. The most allowed is {MaxUserTextLength}.");
+                }
+
+                break;
+
+            case AgentMessageRole.Agent:
+                if (Parts.Any(part => part is AgentToolResult))
+                {
+                    throw new ArgumentException(
+                        "An answer of the agent is text and calls of tools. The results of calls are a message of their own.");
+                }
+
+                CheckIdsDiffer(ToolCalls.Select(call => call.Id), "calls");
+                break;
+
+            default:
+                if (Parts.Any(part => part is not AgentToolResult))
+                {
+                    throw new ArgumentException("A message of results holds the results of calls and nothing else.");
+                }
+
+                CheckIdsDiffer(Parts.OfType<AgentToolResult>().Select(result => result.CallId), "results");
+                break;
+        }
+
+        if (Role == AgentMessageRole.Agent)
+        {
+            (Origin ?? throw new ArgumentException("An answer of the agent says which provider wrote it.")).Check();
+        }
+        else if (Origin is not null)
+        {
+            throw new ArgumentException("Only an answer of the agent is written by a provider.");
+        }
+    }
+
+    private static void CheckIdsDiffer(IEnumerable<string> ids, string what)
+    {
+        if (ids.GroupBy(id => id, StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1) is { } twice)
+        {
+            throw new ArgumentException($"Two {what} of the message have the ID '{twice.Key}'. Each has an ID of its own.");
+        }
+    }
+
+    /// <summary>Whether another message is this one in everything, each of its parts included.</summary>
+    public bool Equals(AgentMessage? other) =>
+        other is not null && Role == other.Role && Origin == other.Origin && Parts.SequenceEqual(other.Parts);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(Role, Origin, Parts.Count);
+}
+
+/// <summary>Who a message of a chat is said by.</summary>
+public enum AgentMessageRole
+{
+    /// <summary>The user whose chat it is.</summary>
+    User,
+
+    /// <summary>The agent: what the provider answered.</summary>
+    Agent,
+
+    /// <summary>The deployment, answering the calls of tools that the agent's answer before it made.</summary>
+    Tool,
+}
+
+/// <summary>
+/// Which provider wrote an answer of the agent, with which model, and what the provider said
+/// of it besides the answer.
+/// </summary>
+/// <param name="Provider">The provider that wrote the answer.</param>
+/// <param name="Model">The model that wrote it, by the name the provider knows it by.</param>
+public sealed record AgentMessageOrigin(AgentProviderKind Provider, string Model)
+{
+    /// <summary>
+    /// The answer as the provider itself gave it, in the provider's own form, or null when
+    /// that was not kept. A provider can put into an answer what only it reads, such as how
+    /// it reasoned, sealed, and may want all of it back as it was when the chat goes on. So
+    /// an <see cref="IAgentProvider"/> that is sent a message it wrote itself sends this back
+    /// in place of the parts, and one that is sent the message of another goes by the parts.
+    /// </summary>
+    public string? Original { get; init; }
+
+    /// <summary>How many tokens the provider counted for what it was sent to answer, when it said.</summary>
+    public long? InputTokens { get; init; }
+
+    /// <summary>How many tokens the provider counted for the answer, when it said.</summary>
+    public long? OutputTokens { get; init; }
+
+    internal void Check()
+    {
+        if (!Enum.IsDefined(Provider))
+        {
+            throw new ArgumentException($"'{Provider}' is not a provider an agent can have.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Model) || Model.Length > AgentSettings.MaxModelLength)
+        {
+            throw new ArgumentException(
+                $"An answer names the model that wrote it, in at most {AgentSettings.MaxModelLength} characters.");
+        }
+
+        if (InputTokens < 0 || OutputTokens < 0)
+        {
+            throw new ArgumentException("A count of tokens is not negative.");
+        }
+    }
+}
+
+/// <summary>One part of a message: some text, a call of a tool, or the result of one.</summary>
+public abstract record AgentPart
+{
+    private protected AgentPart()
+    {
+    }
+
+    /// <summary>Checks that the part is one a message can hold.</summary>
+    /// <exception cref="ArgumentException">The part breaks a rule of its kind.</exception>
+    internal abstract void Check();
+}
+
+/// <summary>Text that the user wrote or the agent answered.</summary>
+/// <param name="Text">The text, which says something.</param>
+public sealed record AgentText(string Text) : AgentPart
+{
+    internal override void Check()
+    {
+        if (string.IsNullOrWhiteSpace(Text))
+        {
+            throw new ArgumentException("A part of a message that is text says something. Leave it out instead.");
+        }
+    }
+}
+
+/// <summary>
+/// A call of a tool that the agent makes in an answer: which <see cref="AgentTool"/> it asks
+/// for, and with what. The deployment decides whether the call is run, and answers it with an
+/// <see cref="AgentToolResult"/> either way.
+/// </summary>
+/// <param name="Id">What tells the call from the others, which the provider made up. The result of the call names it.</param>
+/// <param name="Tool">The name of the tool that is called.</param>
+/// <param name="Input">What the tool is called with: a JSON object, as text.</param>
+public sealed record AgentToolCall(string Id, string Tool, string Input) : AgentPart
+{
+    internal override void Check()
+    {
+        if (string.IsNullOrWhiteSpace(Id))
+        {
+            throw new ArgumentException("A call of a tool has an ID, which its result names.");
+        }
+
+        AgentTool.CheckName(Tool);
+        if (!AgentTool.IsJsonObject(Input))
+        {
+            throw new ArgumentException($"What tool '{Tool}' is called with is a JSON object.");
+        }
+    }
+}
+
+/// <summary>What the deployment answers a call of a tool with.</summary>
+/// <param name="CallId">The ID of the call it answers.</param>
+/// <param name="Content">The answer, as text the agent reads: what the tool found or did, or why it did not.</param>
+/// <param name="IsError">
+/// Whether the call was not carried out: the tool failed, the user may not do what it does,
+/// or the user declined it. The content then says why.
+/// </param>
+public sealed record AgentToolResult(string CallId, string Content, bool IsError = false) : AgentPart
+{
+    internal override void Check()
+    {
+        if (string.IsNullOrWhiteSpace(CallId))
+        {
+            throw new ArgumentException("The result of a call names the call by its ID.");
+        }
+
+        if (Content is null)
+        {
+            throw new ArgumentException("The result of a call has an answer, which can be empty.");
+        }
+    }
+}

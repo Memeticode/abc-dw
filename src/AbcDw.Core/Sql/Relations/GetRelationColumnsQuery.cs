@@ -25,9 +25,18 @@ public sealed record GetRelationColumnsQuery(SqlObjectName Relation) : ISqlQuery
 /// column the model cannot use. A comment that says nothing counts as none. The columns of a
 /// SQL Server synonym have none: what it names keeps them.
 /// </param>
+/// <param name="Readings">
+/// The ways the column can be read other than as what <paramref name="Column"/> says, or null
+/// when there are none, as for most columns.
+/// </param>
 /// <remarks>
 /// A column cannot be used when no <see cref="SqlDataKind"/> represents its type, or when its
 /// name has characters that <see cref="SqlIdentifier"/> does not allow.
 /// </remarks>
 public sealed record SqlRelationColumn(
-    string Name, string TypeName, SqlColumn? Column, string? Unusable, string? Comment = null);
+    string Name,
+    string TypeName,
+    SqlColumn? Column,
+    string? Unusable,
+    string? Comment = null,
+    IReadOnlyList<SqlColumnReading>? Readings = null);

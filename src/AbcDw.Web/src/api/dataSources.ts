@@ -82,6 +82,19 @@ export interface Relation extends RelationName {
   kind: RelationKind
 }
 
+/**
+ * A way a column can be read other than as what it is. The ones there are today are of a flat
+ * shape that the database keeps as two numbers to a point, which it can also be read as a
+ * place on the earth by, and then which of the two numbers is the longitude is said.
+ */
+export type ColumnReading = 'OnTheEarth' | 'OnTheEarthLatitudeFirst'
+
+/** What a reading makes of a column, in words. */
+export const readingText: Record<ColumnReading, string> = {
+  OnTheEarth: 'a place on the earth, longitude first',
+  OnTheEarthLatitudeFirst: 'a place on the earth, latitude first',
+}
+
 /** A column of a relation that can be registered. */
 export interface RelationColumn {
   name: string
@@ -101,6 +114,8 @@ export interface RelationColumn {
    * null when it has none. It is the source's, and AbcDw never changes it.
    */
   comment: string | null
+  /** The other ways a dataset can read the column, each of which makes it a Geography. Empty for most columns. */
+  readings: ColumnReading[]
 }
 
 export type RelationConstraintKind = 'PrimaryKey' | 'Unique' | 'ForeignKey' | 'Check' | 'Exclusion'
@@ -144,6 +159,8 @@ export interface RegisterDatasetRequest {
   columns: string[]
   /** What the dataset holds and what it is for, or null for none. */
   description?: string | null
+  /** How the dataset reads each column that it does not read as what it is, by the column's name. */
+  readings?: Record<string, ColumnReading>
 }
 
 export interface DatasetColumn {
@@ -162,6 +179,8 @@ export interface DatasetColumn {
    * could not be read. It is the source's, and AbcDw never changes it.
    */
   sourceComment: string | null
+  /** How the dataset reads the column, when that is not as what the relation keeps it as, or null. */
+  reading: ColumnReading | null
 }
 
 export interface Dataset {

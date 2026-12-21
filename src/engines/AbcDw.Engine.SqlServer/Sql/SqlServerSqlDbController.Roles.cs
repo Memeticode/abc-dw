@@ -188,8 +188,8 @@ public sealed partial class SqlServerSqlDbController
         // A number is sent with the decimal places it has, however many.
         { Kind: SqlDataKind.Decimal, Value: decimal number } => $"decimal(38, {number.Scale})",
 
-        // JSON is sent as text.
-        { Kind: SqlDataKind.JSON } => TypeName(SqlDataKind.String),
+        // JSON is sent as text, and so is a shape.
+        { Kind: SqlDataKind.JSON or SqlDataKind.Geography or SqlDataKind.Geometry } => TypeName(SqlDataKind.String),
         _ => TypeName(value.Kind),
     };
 }

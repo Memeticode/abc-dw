@@ -1,4 +1,4 @@
-import type { DataKind } from '../../api/dataKinds'
+import { isShape, type DataKind } from '../../api/dataKinds'
 import type { CheckCondition, Column, Comparison } from '../../api/references'
 
 /** What a check can ask of a column, as the form for adding one offers it. */
@@ -35,8 +35,8 @@ export const askWords: Record<Ask, string> = {
 
 const numbers: DataKind[] = ['Int16', 'Int32', 'Int64', 'Float32', 'Float64', 'Decimal']
 
-/** Whether a check can be about a column of a kind at all: values of JSON and binary columns cannot be compared. */
-export const canBeChecked = (kind: DataKind) => kind !== 'JSON' && kind !== 'Binary'
+/** Whether a check can be about a column of a kind at all: JSON, binary values, and shapes cannot be compared. */
+export const canBeChecked = (kind: DataKind) => kind !== 'JSON' && kind !== 'Binary' && !isShape(kind)
 
 /** Whether values of a kind have an order, so that one can be smaller than another. */
 const isOrdered = (kind: DataKind) => canBeChecked(kind) && kind !== 'Boolean' && kind !== 'Uuid'

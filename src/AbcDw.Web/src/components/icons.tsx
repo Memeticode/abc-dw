@@ -162,6 +162,37 @@ export const KeyIcon = () => (
   </Icon>
 )
 
+export const ChatIcon = () => (
+  <Icon size={13}>
+    <path d="M2.5 3.5h11v7.5h-6l-3 2.5v-2.5h-2z" />
+    <path d="M5.5 6.25h5M5.5 8.5h3" />
+  </Icon>
+)
+
+/** The agent, in the navigation: something said, with a spark of its own. */
+export const AgentIcon = () => (
+  <Icon>
+    <path d="M2.5 3h8.5v7H7l-3 2.5V10H2.5z" />
+    <path d="M12.75 1.5v3M11.25 3h3" />
+  </Icon>
+)
+
+/** A page with a panel docked to its right. */
+export const DockRightIcon = () => (
+  <Icon size={14}>
+    <rect x="2" y="3" width="12" height="10" rx="1.5" />
+    <path d="M10 3v10" />
+  </Icon>
+)
+
+/** A page with a panel docked under it. */
+export const DockBottomIcon = () => (
+  <Icon size={14}>
+    <rect x="2" y="3" width="12" height="10" rx="1.5" />
+    <path d="M2 9.5h12" />
+  </Icon>
+)
+
 export const ArrowUpIcon = () => (
   <Icon size={12}>
     <path d="M8 13V3M4 7l4-4 4 4" />

@@ -20,6 +20,7 @@ namespace AbcDw.Server;
 /// <item><term>DateTime</term><description>a string such as "2026-03-31T13:45:00", with no time zone</description></item>
 /// <item><term>DateTimeOffset</term><description>a string such as "2026-03-31T13:45:00+00:00"</description></item>
 /// <item><term>JSON</term><description>a string that holds the JSON text</description></item>
+/// <item><term>Geography, Geometry</term><description>a string that holds the shape's well-known text, such as "POINT (4.47917 51.9225)"</description></item>
 /// </list>
 /// <para>
 /// Reading is more forgiving than writing: a number is also accepted as a string of digits,

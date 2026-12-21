@@ -72,7 +72,8 @@ GROUP BY ordered_on;
 
 -- The awkward cases.
 
--- A column of a type that has no AbcDw data kind (point).
+-- A column of a type PostgreSQL has by itself for a shape (point), which is read as a flat
+-- shape, a Geometry value, where the database has PostGIS, and is not read where it has none.
 CREATE TABLE landed.store_locations (
     store_id      integer PRIMARY KEY,
     name          varchar(60) NOT NULL,

@@ -83,10 +83,10 @@ public static class SqlForeignKeyRules
                     throw new ArgumentException($"{label} lists column '{name.Name}' more than once.");
                 }
 
-                if (column.DataKind is SqlDataKind.JSON)
+                if (column.DataKind is SqlDataKind.JSON || SqlShapeText.IsShape(column.DataKind))
                 {
                     throw new ArgumentException(
-                        $"{label} cannot use column '{name.Name}' because it holds JSON values.");
+                        $"{label} cannot use column '{name.Name}' because it holds {column.DataKind} values.");
                 }
             }
 

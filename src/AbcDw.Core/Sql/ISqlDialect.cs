@@ -45,6 +45,20 @@ public interface ISqlDialect
     string ColumnSql(SqlColumn column, bool isKey, bool isIndexed);
 
     /// <summary>
+    /// The term of a SELECT list that reads a column of a relation as a value of its data kind,
+    /// under the column's own name. It is what the view of a dataset reads each of its columns
+    /// with, so that whoever reads the view finds the type the engine has for the kind, also
+    /// where the relation keeps the column as another type that is read as that kind.
+    /// </summary>
+    /// <param name="column">The column as the dataset has it, with the name it has in the relation.</param>
+    /// <param name="reading">
+    /// The way the dataset reads the column when that is not as what the relation keeps it as,
+    /// which is one of the readings the relation's column offers. The column's kind is then
+    /// the kind the reading gives.
+    /// </param>
+    string ReadAs(SqlColumn column, SqlColumnReading? reading = null);
+
+    /// <summary>
     /// The statements that load a table from a relation, written as the body of a procedure
     /// that takes no parameters. Every row the relation returns is added to the table, or,
     /// when the table already has a row with the same key, that row is given the values the

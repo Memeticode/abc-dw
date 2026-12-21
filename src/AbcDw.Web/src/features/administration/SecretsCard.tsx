@@ -32,8 +32,8 @@ interface Asked {
 
 /**
  * The deployment's secrets: the passwords, keys, and whatever else lets AbcDw into another
- * system. They are listed by name, with where each comes from and which connections sign in
- * with it, and kept, given another value, and taken away here. A value is typed here and is
+ * system. They are listed by name, with where each comes from and what uses it (connections,
+ * sign-in methods, the agent), and kept, given another value, and taken away here. A value is typed here and is
  * never shown again, here or anywhere: it is encrypted before it is written.
  */
 export function SecretsCard() {
@@ -172,12 +172,19 @@ export function SecretsCard() {
                   </td>
                   <td>{secret.origin === 'Kept' ? 'Kept here, encrypted' : 'Given to the deployment'}</td>
                   <td className="wrap">
-                    {secret.usedBy.length + secret.usedBySignInMethods.length === 0 && <span className="muted">Nothing</span>}
+                    {secret.usedBy.length + secret.usedBySignInMethods.length === 0 && !secret.usedByAgent && (
+                      <span className="muted">Nothing</span>
+                    )}
                     {secret.usedBy.length > 0 && <span className="mono">{secret.usedBy.join(', ')}</span>}
                     {secret.usedBySignInMethods.length > 0 && (
                       <div>
                         Sign-in {secret.usedBySignInMethods.length === 1 ? 'method' : 'methods'}{' '}
                         <span className="mono">{secret.usedBySignInMethods.join(', ')}</span>
+                      </div>
+                    )}
+                    {secret.usedByAgent && (
+                      <div>
+                        The <Link to="/administration/agents">agent</Link>, as its provider's key
                       </div>
                     )}
                   </td>
@@ -213,9 +220,11 @@ export function SecretsCard() {
                               ? 'A connection still signs in with it'
                               : secret.usedBySignInMethods.length > 0
                                 ? 'A sign-in method is still let into its provider with it'
-                                : 'Delete'
+                                : secret.usedByAgent
+                                  ? "The agent's settings still name it as its provider's key"
+                                  : 'Delete'
                           }
-                          disabled={secret.usedBy.length + secret.usedBySignInMethods.length > 0}
+                          disabled={secret.usedBy.length + secret.usedBySignInMethods.length > 0 || secret.usedByAgent}
                           onClick={() => setDropping(secret)}
                         >
                           <TrashIcon />

@@ -4,7 +4,7 @@ using AbcDw.Server;
 
 // The host is the one runnable application: it reads the configuration, connects to the
 // deployment's database with the engine the configuration names, and serves the API and the
-// front end from the same address.
+// front end from the same address. It also says which providers the agent can be answered by.
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,10 +20,25 @@ builder.Services.AddAbcDwHttps(https);
 builder.Services.AddAbcDwApi();
 builder.Services.AddSingleton(_ => DatabaseSettings.CreateController(builder.Configuration, secrets.Provided));
 
+// The providers the agent can be answered by. Which of them answers, with which model and
+// which key, is the deployment's to say on the Administration page, and none is asked before.
+var agents = AgentProviderSettings.Read(builder.Configuration);
+foreach (var provider in agents.Providers)
+{
+    builder.Services.AddSingleton(provider);
+}
+
 var app = builder.Build();
 
 // A mistake in the configuration stops the host as it starts, not at the first request.
 app.Services.GetRequiredService<ISqlDbController>();
+if (agents.AreScripted)
+{
+    app.Logger.LogWarning(
+        "This host answers for the agent from the script in the setting '{Setting}', and asks no provider. " +
+        "Nothing it says for the agent was said by a model.",
+        AgentProviderSettings.ScriptSetting);
+}
 
 // Whether a request is answered at all comes first: one from another machine that did not
 // come over HTTPS is not. The front end is built into wwwroot. Any path that is not a file or

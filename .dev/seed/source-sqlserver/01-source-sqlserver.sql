@@ -12,8 +12,9 @@
 --   support    Sku            is the product a ticket is about, where there is one
 --
 -- The tables have keys, foreign keys, checks, indexes and descriptions, and their columns most of
--- SQL Server's types. A few things are there to show what a dataset cannot take:
---   inventory.dbo.Warehouses.Location   geography, which AbcDw cannot read
+-- SQL Server's types. A few things are there to show what a dataset can take with more than
+-- the usual, or cannot take:
+--   inventory.dbo.Warehouses.Location   geography, which AbcDw on PostgreSQL reads with PostGIS
 --   support.dbo.Tickets.OpenedAtLocal   datetimeoffset, which AbcDw on PostgreSQL cannot read
 --   support.dbo.AgentPay                can be seen, but not read, by the login below
 --

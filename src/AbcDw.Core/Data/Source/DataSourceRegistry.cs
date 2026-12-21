@@ -38,6 +38,7 @@ internal static class DataSourceRegistry
     private static readonly SqlColumnName MaxLength = new("max_length");
     private static readonly SqlColumnName Precision = new("precision");
     private static readonly SqlColumnName Scale = new("scale");
+    private static readonly SqlColumnName Reading = new("reading");
     private static readonly SqlColumnName Kind = new("kind");
     private static readonly SqlColumnName Server = new("server");
     private static readonly SqlColumnName Port = new("port");
@@ -167,6 +168,9 @@ internal static class DataSourceRegistry
                 new SqlColumn { Name = MaxLength, DataKind = SqlDataKind.Int32 },
                 new SqlColumn { Name = Precision, DataKind = SqlDataKind.Int32 },
                 new SqlColumn { Name = Scale, DataKind = SqlDataKind.Int32 },
+
+                // How the dataset reads the column, when that is not as what its relation keeps it as.
+                Text(Reading, 40, isNullable: true),
             ],
             KeyColumns = [SourceId, DatasetId, Name],
             ForeignKeys =
@@ -355,6 +359,7 @@ internal static class DataSourceRegistry
                 column.MaxLength,
                 column.Precision,
                 column.Scale,
+                dataset.Readings.TryGetValue(column.Name, out var reading) ? reading.ToString() : null,
             ])
             .ToArray();
 
@@ -363,7 +368,7 @@ internal static class DataSourceRegistry
         {
             yield return new InsertRowsCommand(
                 DatasetColumns,
-                [SourceId, DatasetId, Name, Position, DataKind, IsNullable, MaxLength, Precision, Scale],
+                [SourceId, DatasetId, Name, Position, DataKind, IsNullable, MaxLength, Precision, Scale, Reading],
                 chunk);
         }
     }
@@ -572,14 +577,23 @@ internal static class DataSourceRegistry
     /// <param name="columns">Its rows of the dataset column table.</param>
     /// <param name="descriptions">Its rows of the dataset description table, or none where its description is not wanted.</param>
     public static SourceDataset ToDataset(
-        RegistryRow row, IEnumerable<RegistryRow> columns, IEnumerable<RegistryRow> descriptions) => new()
+        RegistryRow row, IEnumerable<RegistryRow> columns, IEnumerable<RegistryRow> descriptions)
     {
-        SourceId = row.Text(SourceId),
-        Id = row.Text(Id),
-        BackingRelation = new SqlObjectName(row.Text(BackingSchema), row.Text(BackingName)),
-        Columns = columns.Select(ToColumn).ToArray(),
-        Description = DataSourceDescriptionRevision.CurrentOf(descriptions.Select(ToDatasetDescription)),
-    };
+        var read = columns.ToArray();
+        return new SourceDataset
+        {
+            SourceId = row.Text(SourceId),
+            Id = row.Text(Id),
+            BackingRelation = new SqlObjectName(row.Text(BackingSchema), row.Text(BackingName)),
+            Columns = read.Select(ToColumn).ToArray(),
+            Readings = read
+                .Where(column => column[Reading] is not null)
+                .ToDictionary(
+                    column => new SqlColumnName(column.Text(Name)),
+                    column => Enum.Parse<SqlColumnReading>(column.Text(Reading))),
+            Description = DataSourceDescriptionRevision.CurrentOf(descriptions.Select(ToDatasetDescription)),
+        };
+    }
 
     /// <summary>
     /// The dataset a row of the dataset table records, without its columns, with the

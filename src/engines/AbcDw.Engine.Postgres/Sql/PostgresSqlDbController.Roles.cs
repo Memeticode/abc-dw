@@ -152,14 +152,14 @@ public sealed partial class PostgresSqlDbController
     /// A statement as it is run through the routine of a role: each value it names is the
     /// element of the routine's arguments that holds it, read back as the kind of value it is.
     /// </summary>
-    private static string ThroughRoutine(string statement, IReadOnlyList<SqlParameterValue> values)
+    private string ThroughRoutine(string statement, IReadOnlyList<SqlParameterValue> values)
     {
         for (var at = values.Count - 1; at >= 0; at--)
         {
             // From the last to the first, so that the name of one is never the start of another's.
             statement = statement.Replace(
                 $"@{values[at].Name}",
-                $"($1)[{at + 1}]::{TypeName(values[at].Kind)}",
+                $"($1)[{at + 1}]::{_dialect.TypeName(values[at].Kind)}",
                 StringComparison.Ordinal);
         }
 

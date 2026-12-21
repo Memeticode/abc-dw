@@ -7,9 +7,9 @@ namespace AbcDw.Server;
 /// <summary>The endpoints for the deployment's secrets.</summary>
 /// <remarks>
 /// <list type="table">
-/// <item><term>GET /administration/secrets</term><description>Lists the secrets by name, with where each comes from and which connections and sign-in methods sign in with it, and says whether the deployment can keep any. Never a value.</description></item>
+/// <item><term>GET /administration/secrets</term><description>Lists the secrets by name, with where each comes from, which connections and sign-in methods sign in with it, and whether it holds the agent's key, and says whether the deployment can keep any. Never a value.</description></item>
 /// <item><term>PUT /administration/secrets/{name}</term><description>Keeps a secret under a name, encrypted, in place of the one kept under it, and hands the new value to the connections that sign in with it. <c>?preview=true</c> shows what that would do.</description></item>
-/// <item><term>DELETE /administration/secrets/{name}</term><description>Stops keeping a secret, which no connection and no sign-in method may still sign in with. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>DELETE /administration/secrets/{name}</term><description>Stops keeping a secret, which no connection and no sign-in method may still sign in with, and the agent's settings may not name. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /administration/secrets/seal-again</term><description>Encrypts with the current key every secret that an earlier key encrypted, so that the earlier key is no longer needed.</description></item>
 /// </list>
 /// <para>
@@ -36,11 +36,26 @@ internal static class SecretEndpoints
         var secrets = await store.ListAsync(context, cancellationToken);
         var connections = await new DataConnectionController(sql).ListAsync(context, cancellationToken);
         var methods = await SignInMethodsAsync(sql, context, cancellationToken);
+        var agent = await AgentSettingsAsync(sql, context, cancellationToken);
         return Results.Ok(new SecretsDto(
             store.CanKeep,
             store.KeyId,
             store.ProvidedDirectory,
-            secrets.Select(secret => SecretDto.From(secret, store.KeyId, connections, methods)).ToArray()));
+            secrets.Select(secret => SecretDto.From(secret, store.KeyId, connections, methods, agent)).ToArray()));
+    }
+
+    /// <summary>The settings of the agent, which can name a secret. None in a database that does not keep them yet.</summary>
+    private static async Task<AgentSettings> AgentSettingsAsync(
+        ISqlDbController sql, SqlContext context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await new AgentSettingsController(sql).GetAsync(context, cancellationToken);
+        }
+        catch (DatabaseNotSetUpException)
+        {
+            return AgentSettings.None;
+        }
     }
 
     /// <summary>The sign-in methods, each of which can name a secret. None in a database that does not keep methods yet.</summary>
@@ -87,7 +102,8 @@ internal static class SecretEndpoints
             kept,
             store.KeyId,
             await connections.ListAsync(context, cancellationToken),
-            await SignInMethodsAsync(sql, context, cancellationToken)));
+            await SignInMethodsAsync(sql, context, cancellationToken),
+            await AgentSettingsAsync(sql, context, cancellationToken)));
     }
 
     private static async Task<IResult> ForgetAsync(
@@ -129,6 +145,13 @@ internal static class SecretEndpoints
                 $"{string.Join(", ", methods)} {(methods.Length == 1 ? "is" : "are")} let into " +
                 $"{(methods.Length == 1 ? "its provider" : "their providers")} with. Give " +
                 $"{(methods.Length == 1 ? "it" : "them")} another secret first.");
+        }
+
+        if ((await AgentSettingsAsync(sql, context, cancellationToken)).Secret == name)
+        {
+            throw new InvalidOperationException(
+                $"Secret '{name}' holds the key the agent's provider lets the deployment in with. Give the agent " +
+                "another secret first, under Agents.");
         }
 
         var plan = await store.PlanForgetAsync(name, context, cancellationToken);

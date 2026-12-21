@@ -118,6 +118,8 @@ export interface Secret {
   usedBy: string[]
   /** The IDs of the sign-in methods that are let into their provider with it. */
   usedBySignInMethods: string[]
+  /** Whether it holds the key the agent's provider lets the deployment in with, as the agent's settings say. */
+  usedByAgent: boolean
 }
 
 /** The deployment's secrets, and whether it can keep any. */
@@ -137,12 +139,61 @@ export const maxSecretNameLength = 60
 /** The longest secret that is kept, in characters. */
 export const maxSecretLength = 8000
 
+/** A provider that can answer for the agent, by its name. */
+export type AgentProviderKind = 'Claude'
+
+/** The longest name of a model. */
+export const maxAgentModelLength = 100
+
+/**
+ * Whether the deployment offers its users an agent, and which provider answers for it. No
+ * key is part of it: the settings name the secret that holds the key.
+ */
+export interface AgentSettings {
+  /** Whether the agent is offered to the users. A deployment can keep the rest and not offer it. */
+  isEnabled: boolean
+  provider: AgentProviderKind | null
+  /** The model that answers, as its provider writes it, such as `claude-opus-5-5`. */
+  model: string | null
+  /** The name of the secret that holds the key the provider lets the deployment in with. */
+  secret: string | null
+}
+
+/** A provider the host can ask, with the model it suggests where none is named yet. */
+export interface AgentProvider {
+  kind: AgentProviderKind
+  suggestedModel: string
+}
+
+/** The settings of the agent, with who gave it them and when, and the providers the host can ask. */
+export interface Agent extends AgentSettings {
+  /** When they were last changed, or null when the deployment was never given any. */
+  changedAt: string | null
+  changedBy: string | null
+  providers: AgentProvider[]
+}
+
+/** What a provider answered when it was asked once. */
+export interface AgentTrial {
+  /** What it wrote, or null when it wrote nothing. */
+  text: string | null
+  /** Why the answer ended where it did. A trial calls no tools. */
+  end: 'Finished' | 'CallsTools' | 'CutOff' | 'Declined'
+  /** What the provider said of why it declined. */
+  explanation: string | null
+  /** The model that answered, as the provider names it. */
+  model: string
+  inputTokens: number | null
+  outputTokens: number | null
+}
+
 /** The keys under which answers are cached. What the settings say is kept apart from what the database answers. */
 export const administrationKeys = {
   database: ['administration', 'database'] as const,
   databaseState: ['administration', 'database', 'state'] as const,
   environment: ['administration', 'environment'] as const,
   secrets: ['administration', 'secrets'] as const,
+  agent: ['administration', 'agent'] as const,
 }
 
 const secretPath = (name: string) => `/administration/secrets/${encodeURIComponent(name)}`
@@ -174,6 +225,25 @@ export const getEnvironment = () => api.get<Environment>('/administration/enviro
  */
 export const setEnvironment = (environment: EnvironmentSettings) =>
   api.put<Environment>('/administration/environment', environment)
+
+export const getAgent = () => api.get<Agent>('/administration/agent')
+
+export const previewSetAgent = (settings: AgentSettings) =>
+  api.put<Preview>('/administration/agent?preview=true', settings)
+
+/**
+ * Gives the agent other settings, all of them at once: what is null is taken away. Answers
+ * with the settings as they are afterwards.
+ */
+export const setAgent = (settings: AgentSettings, why = '') =>
+  api.put<Agent>('/administration/agent', { ...settings, comment: why.trim() === '' ? undefined : why })
+
+/**
+ * Asks a provider once, with settings as they are typed, which need not be the ones that are
+ * kept. The provider gives a real answer, which the account of the key is charged for.
+ */
+export const tryAgent = ({ provider, model, secret }: Pick<AgentSettings, 'provider' | 'model' | 'secret'>) =>
+  api.post<AgentTrial>('/administration/agent/try', { provider, model, secret })
 
 export const getDatabase = () => api.get<Database>('/administration/database')
 

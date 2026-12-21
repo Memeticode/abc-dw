@@ -28,6 +28,7 @@ const views: View[] = [
   { path: '/administration/environment', says: () => ['Environment'] },
   { path: '/administration/users', says: () => ['Users'] },
   { path: '/administration/secrets', says: () => ['Secrets'] },
+  { path: '/administration/agents', says: () => ['Agents'] },
   { path: '/administration/connections', says: () => ['Connections'] },
   // The two addresses that lead on to the feature's own page.
   { path: '/data-sources/sources', says: () => [] },

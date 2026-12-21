@@ -109,7 +109,7 @@ public abstract class RowsContractTests(SqlEngineFixture engine) : SqlContractTe
     public async Task EveryDataKindReadsBackAsItsDocumentedType()
     {
         var name = new SqlObjectName("warehouse", Unique("all_kinds"));
-        var kinds = Enum.GetValues<SqlDataKind>();
+        var kinds = Kinds;
         await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
         {
             Name = name,
@@ -132,6 +132,8 @@ public abstract class RowsContractTests(SqlEngineFixture engine) : SqlContractTe
             [SqlDataKind.DateTime] = new DateTime(2026, 3, 4, 13, 45, 10),
             [SqlDataKind.DateTimeOffset] = new DateTimeOffset(2026, 3, 4, 13, 45, 10, TimeSpan.FromHours(2)),
             [SqlDataKind.JSON] = "[1, 2]",
+            [SqlDataKind.Geography] = "POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))",
+            [SqlDataKind.Geometry] = "POINT Z (155000 463000 12.5)",
         };
         await Engine.InsertRowsAsync(
             name,

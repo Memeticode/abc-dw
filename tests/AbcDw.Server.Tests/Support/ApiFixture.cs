@@ -84,7 +84,9 @@ public sealed class ApiFixture : IAsyncLifetime
         await Container.StartAsync();
         _api = await StartApiAsync(ConnectionString);
 
-        // The shared database is set up the way a deployment is, before any test uses it.
+        // The shared database is set up the way a deployment is, before any test uses it, and
+        // holds shapes, for which the image has PostGIS.
+        await ExecuteAsync("CREATE EXTENSION postgis");
         await new AbcDwDatabase(Sql).SetUpAsync();
     }
 
@@ -109,13 +111,18 @@ public sealed class ApiFixture : IAsyncLifetime
     /// What stands in the place of the network when the API asks the provider of a sign-in
     /// method, such as a <see cref="FakeProvider"/>. Left out, the API asks over the network.
     /// </param>
+    /// <param name="agent">
+    /// What answers for the agent, such as a <see cref="ScriptedAgentProvider"/>. Left out, the
+    /// host can ask no provider: no test asks one over the network.
+    /// </param>
     public async Task<TestApi> StartApiAsync(
         string connectionString,
         SecretStoreSettings? secrets = null,
         TimeProvider? clock = null,
         bool signedIn = true,
         HttpsSettings? https = null,
-        HttpMessageHandler? provider = null)
+        HttpMessageHandler? provider = null,
+        IAgentProvider? agent = null)
     {
         var controller = new PostgresSqlDbController(connectionString);
         var log = new RecordedLog();
@@ -140,6 +147,11 @@ public sealed class ApiFixture : IAsyncLifetime
         if (provider is not null)
         {
             builder.Services.AddHttpClient(TestApi.SignInClient).ConfigurePrimaryHttpMessageHandler(() => provider);
+        }
+
+        if (agent is not null)
+        {
+            builder.Services.AddSingleton(agent);
         }
 
         var app = builder.Build();

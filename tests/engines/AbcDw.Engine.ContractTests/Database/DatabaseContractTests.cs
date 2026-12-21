@@ -187,7 +187,7 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
         Assert.Equal(
             [
                 "transform", "warehouse", "reference", "validation", "data_source_registry", "transformation_registry",
-                "validation_registry", "reference_registry", "deployment_registry", "access_registry",
+                "validation_registry", "reference_registry", "deployment_registry", "access_registry", "agent_registry",
             ],
             Names(before.MissingSchemas));
         Assert.Equal(
@@ -204,6 +204,7 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
                 "reference_change", "reference_change_column", "reference_change_description", "reference_check",
                 "environment", "secret",
                 "user_account", "user_password", "user_session", "sign_in_method", "user_identity", "sign_in_rule",
+                "settings_revision", "chat", "chat_message",
             ],
             Names(before.MissingTables));
         Assert.True(after.IsSetUp);

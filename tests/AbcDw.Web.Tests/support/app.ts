@@ -37,6 +37,11 @@ export const signedIn = () => ({
 export const signedOut = { cookies: [], origins: [] }
 
 interface Fixtures {
+  /**
+   * Variables of the host's environment to set otherwise than a test's host has them, such as a
+   * script the agent answers from: `test.use({ hostSettings: { ... } })`.
+   */
+  hostSettings: Record<string, string>
   /** A host over a database that is set up, has an administrator, and holds nothing else, both the test's own. */
   app: App
   /** What went wrong in the page without being caught, which no test expects. */
@@ -51,13 +56,13 @@ let made = 0
  * go to that host.
  */
 export const test = base.extend<Fixtures>({
-  // Playwright reads what a fixture needs from the names in its first parameter, so one that needs nothing still has it.
-  // oxlint-disable-next-line no-empty-pattern
-  app: async ({}, provide, testInfo) => {
+  hostSettings: [{}, { option: true }],
+
+  app: async ({ hostSettings }, provide, testInfo) => {
     const environment = readEnvironment()
     const database = `t${testInfo.workerIndex}_${process.pid}_${Date.now().toString(36)}_${made++}`
     sql(environment, `CREATE DATABASE "${database}" TEMPLATE "${templateDatabase}"`)
-    const host = await startHost(environment, database)
+    const host = await startHost(environment, database, hostSettings)
     try {
       await provide({ url: host.url, database })
     } finally {

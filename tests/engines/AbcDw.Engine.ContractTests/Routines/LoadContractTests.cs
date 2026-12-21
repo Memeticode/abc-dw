@@ -228,30 +228,10 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
         Assert.Equal(new object?[][] { ["EUR"], ["GBP"], ["USD"] }, await LoadedAsync(load));
     }
 
-    /// <summary>One value of every data kind, in the order of <see cref="SqlDataKind"/>.</summary>
-    private static object[] OneOfEachKind(int seed) =>
-    [
-        seed % 2 == 0,
-        (short)(seed + 1),
-        seed + 2,
-        seed + 3L,
-        seed + 0.5f,
-        seed + 0.25,
-        seed + 12.34m,
-        $"text {seed}",
-        new Guid(seed, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
-        new byte[] { 1, 2, (byte)seed },
-        new DateOnly(2026, 1, 1).AddDays(seed),
-        new TimeOnly(12, 30, seed),
-        new DateTime(2026, 1, 5, 10, 0, seed),
-        new DateTimeOffset(2026, 1, 5, 10, 0, seed, TimeSpan.Zero),
-        $$"""{"seed": {{seed}}}""",
-    ];
-
     [Fact]
     public async Task AColumnOfEveryKindIsLoadedAndChangedWhenItsValueChanges()
     {
-        var kinds = Enum.GetValues<SqlDataKind>();
+        var kinds = Kinds;
         var load = await CreateLoadAsync(
             [
                 Column("id", SqlDataKind.Int64, isNullable: false),

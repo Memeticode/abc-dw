@@ -74,8 +74,9 @@ public sealed partial class SqlServerSqlDbController : SqlDbController
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    protected override DbParameter CreateParameter(SqlParameterValue value) =>
-        new SqlParameter($"@{value.Name}", DbType(value.Kind)) { Value = value.Value };
+    protected override DbParameter CreateParameter(SqlParameterValue value) => SqlShapeText.IsShape(value.Kind)
+        ? ShapeParameter(value)
+        : new SqlParameter($"@{value.Name}", DbType(value.Kind)) { Value = value.Value };
 
     private static SqlDbType DbType(SqlDataKind kind) => kind switch
     {

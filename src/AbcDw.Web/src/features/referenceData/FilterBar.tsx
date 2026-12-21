@@ -24,6 +24,8 @@ function operatorsFor(kind: DataKind): FilterOperator[] {
       return ['Contains', 'StartsWith', 'Equal', 'NotEqual', 'IsNull', 'IsNotNull']
     case 'JSON':
     case 'Binary':
+    case 'Geography':
+    case 'Geometry':
       return ['IsNull', 'IsNotNull']
     case 'Boolean':
     case 'Uuid':

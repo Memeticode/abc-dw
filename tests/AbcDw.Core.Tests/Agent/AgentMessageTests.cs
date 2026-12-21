@@ -1,0 +1,155 @@
+using AbcDw;
+using Xunit;
+
+namespace AbcDw.Core.Tests.Agent;
+
+/// <summary>What a message of a chat can be, by who says it, and the rules of each of its parts.</summary>
+public sealed class AgentMessageTests
+{
+    private static readonly AgentMessageOrigin Claude = new(AgentProviderKind.Claude, "claude-opus-5-5");
+
+    private static readonly AgentToolCall ReadColumns = new("call_1", "read_columns", """{"dataset": "orders"}""");
+
+    private static AgentMessage Answer(params AgentPart[] parts) =>
+        new() { Role = AgentMessageRole.Agent, Parts = parts, Origin = Claude };
+
+    private static AgentMessage Results(params AgentPart[] parts) => new() { Role = AgentMessageRole.Tool, Parts = parts };
+
+    [Fact]
+    public void WhatAUserWritesIsText()
+    {
+        var message = AgentMessage.OfUser("Which datasets hold orders?");
+
+        message.Check();
+        Assert.Equal(AgentMessageRole.User, message.Role);
+        Assert.Equal("Which datasets hold orders?", message.Text);
+        Assert.Null(message.Origin);
+        Assert.Empty(message.ToolCalls);
+
+        Assert.Equal(
+            "What a user writes is text.",
+            Assert.Throws<ArgumentException>(new AgentMessage { Role = AgentMessageRole.User, Parts = [ReadColumns] }.Check).Message);
+        Assert.Equal(
+            "Only an answer of the agent is written by a provider.",
+            Assert.Throws<ArgumentException>((message with { Origin = Claude }).Check).Message);
+    }
+
+    [Fact]
+    public void WhatAUserWritesHasAnEnd()
+    {
+        AgentMessage.OfUser(new string('a', AgentMessage.MaxUserTextLength)).Check();
+
+        var refusal = Assert.Throws<ArgumentException>(AgentMessage.OfUser(new string('a', AgentMessage.MaxUserTextLength + 1)).Check);
+
+        Assert.Equal("The message has 50001 characters. The most allowed is 50000.", refusal.Message);
+
+        // What the agent answers, and what a tool found, is as long as it is.
+        Answer(new AgentText(new string('a', AgentMessage.MaxUserTextLength + 1))).Check();
+    }
+
+    [Fact]
+    public void AnAnswerOfTheAgentIsTextAndCallsOfToolsInTheOrderTheyWereSaid()
+    {
+        var second = new AgentToolCall("call_2", "read_rows", "{}");
+        var answer = Answer(new AgentText("Let me look. "), ReadColumns, new AgentText("And the rows."), second);
+
+        answer.Check();
+        Assert.Equal("Let me look. And the rows.", answer.Text);
+        Assert.Equal([ReadColumns, second], answer.ToolCalls);
+
+        // Calls alone are an answer too.
+        Answer(ReadColumns).Check();
+    }
+
+    [Fact]
+    public void AnAnswerOfTheAgentSaysWhichProviderWroteIt()
+    {
+        var unsigned = new AgentMessage { Role = AgentMessageRole.Agent, Parts = [new AgentText("Three of them.")] };
+
+        Assert.Equal(
+            "An answer of the agent says which provider wrote it.", Assert.Throws<ArgumentException>(unsigned.Check).Message);
+
+        (unsigned with { Origin = Claude with { Original = """{"content":[]}""", InputTokens = 1200, OutputTokens = 0 } }).Check();
+        Assert.Throws<ArgumentException>((unsigned with { Origin = new AgentMessageOrigin((AgentProviderKind)42, "m") }).Check);
+        Assert.Throws<ArgumentException>((unsigned with { Origin = new AgentMessageOrigin(AgentProviderKind.Claude, " ") }).Check);
+        Assert.Throws<ArgumentException>((unsigned with { Origin = Claude with { OutputTokens = -1 } }).Check);
+    }
+
+    [Fact]
+    public void TheResultsOfCallsAreAMessageOfTheirOwn()
+    {
+        Results(new AgentToolResult("call_1", "id, placed_at, total"), new AgentToolResult("call_2", "", IsError: true)).Check();
+
+        Assert.Equal(
+            "A message of results holds the results of calls and nothing else.",
+            Assert.Throws<ArgumentException>(Results(new AgentToolResult("call_1", "ok"), new AgentText("Done.")).Check).Message);
+        Assert.Equal(
+            "An answer of the agent is text and calls of tools. The results of calls are a message of their own.",
+            Assert.Throws<ArgumentException>(Answer(ReadColumns, new AgentToolResult("call_1", "ok")).Check).Message);
+    }
+
+    [Fact]
+    public void EachCallAndEachResultOfAMessageHasAnIdOfItsOwn()
+    {
+        Assert.Equal(
+            "Two calls of the message have the ID 'call_1'. Each has an ID of its own.",
+            Assert.Throws<ArgumentException>(Answer(ReadColumns, ReadColumns with { Tool = "read_rows" }).Check).Message);
+        Assert.Equal(
+            "Two results of the message have the ID 'call_1'. Each has an ID of its own.",
+            Assert.Throws<ArgumentException>(
+                Results(new AgentToolResult("call_1", "one"), new AgentToolResult("call_1", "two")).Check).Message);
+    }
+
+    [Fact]
+    public void AMessageSaysSomething()
+    {
+        foreach (var empty in new[]
+        {
+            new AgentMessage { Role = AgentMessageRole.User, Parts = [] },
+            Answer(),
+            Results(),
+        })
+        {
+            Assert.Equal(
+                "A message says something: it has at least one part.", Assert.Throws<ArgumentException>(empty.Check).Message);
+        }
+
+        Assert.Throws<ArgumentException>(AgentMessage.OfUser("  \n ").Check);
+        Assert.Throws<ArgumentException>(new AgentMessage { Role = (AgentMessageRole)9, Parts = [new AgentText("Hello")] }.Check);
+    }
+
+    [Theory]
+    [InlineData("", "read_columns", "{}")]
+    [InlineData("call_1", "Read Columns", "{}")]
+    [InlineData("call_1", "read_columns", "")]
+    [InlineData("call_1", "read_columns", "[1, 2]")]
+    [InlineData("call_1", "read_columns", "\"orders\"")]
+    [InlineData("call_1", "read_columns", "{\"dataset\": ")]
+    public void ACallHasAnIdNamesAToolAndIsCalledWithAJsonObject(string id, string tool, string input)
+    {
+        Assert.Throws<ArgumentException>(Answer(new AgentToolCall(id, tool, input)).Check);
+    }
+
+    [Fact]
+    public void AResultNamesItsCallAndCanBeEmpty()
+    {
+        Results(new AgentToolResult("call_1", "")).Check();
+
+        Assert.Equal(
+            "The result of a call names the call by its ID.",
+            Assert.Throws<ArgumentException>(Results(new AgentToolResult(" ", "ok")).Check).Message);
+    }
+
+    [Fact]
+    public void TwoMessagesAreTheSameWhenTheySayTheSameInTheSameOrder()
+    {
+        var one = Answer(new AgentText("Let me look."), ReadColumns);
+        var same = Answer(new AgentText("Let me look."), ReadColumns with { });
+
+        Assert.Equal(one, same);
+        Assert.Equal(one.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(one, Answer(ReadColumns, new AgentText("Let me look.")));
+        Assert.NotEqual(one, one with { Origin = Claude with { Model = "claude-sonnet-5-5" } });
+        Assert.NotEqual(one, Answer(new AgentText("Let me look."), ReadColumns with { Input = "{}" }));
+    }
+}

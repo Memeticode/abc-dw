@@ -4,6 +4,7 @@ import { kindAndSize } from '../../api/dataKinds'
 import {
   dataSourceKeys,
   previewSetColumnComment,
+  readingText,
   setColumnComment,
   type Dataset,
   type DatasetColumn,
@@ -67,7 +68,10 @@ export function DatasetColumns({ dataset, view, backing }: DatasetColumnsProps) 
                     <ColumnComment origin="Source" text={column.sourceComment} />
                     <ColumnComment origin="User" text={column.comment} />
                   </td>
-                  <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
+                  <td>
+                    {kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}
+                    {column.reading && <span className="muted">, read as {readingText[column.reading]}</span>}
+                  </td>
                   <td>{column.isNullable ? 'Yes' : 'No'}</td>
                   <td className="actions">
                     <button

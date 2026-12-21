@@ -19,6 +19,8 @@ namespace AbcDw;
 /// <item><term><see cref="SqlDataKind.DateTime"/></term><description><see cref="System.DateTime"/> with an unspecified kind</description></item>
 /// <item><term><see cref="SqlDataKind.DateTimeOffset"/></term><description><see cref="System.DateTimeOffset"/> in UTC</description></item>
 /// <item><term><see cref="SqlDataKind.JSON"/></term><description><see cref="string"/> holding the JSON text</description></item>
+/// <item><term><see cref="SqlDataKind.Geography"/></term><description><see cref="string"/> holding the shape as <see cref="SqlShapeText"/> writes it</description></item>
+/// <item><term><see cref="SqlDataKind.Geometry"/></term><description><see cref="string"/> holding the shape as <see cref="SqlShapeText"/> writes it</description></item>
 /// </list>
 /// </remarks>
 public sealed class SqlRowSet

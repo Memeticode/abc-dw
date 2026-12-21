@@ -182,7 +182,7 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
         var source = await CreateSourceAsync();
         var schema = Unique("landed");
         await Api.Sql.ExecuteAsync(new CreateSchemaCommand(schema));
-        await Api.ExecuteAsync($"""CREATE TABLE "{schema}".shapes (id bigint, outline point, "Unit Price" numeric)""");
+        await Api.ExecuteAsync($"""CREATE TABLE "{schema}".shapes (id bigint, outline xml, "Unit Price" numeric)""");
 
         var columns = (await GetAsync($"/api/data-sources/{source}/relations/{schema}/shapes/columns")).AsArray();
 
@@ -190,9 +190,105 @@ public sealed class DataSourceApiTests(ApiFixture api) : ApiTests(api)
         Assert.Null(columns[1]!["dataKind"]);
         Assert.Null(columns[1]!["isNullable"]);
         Assert.Null(columns[1]!["maxLength"]);
-        Assert.Equal("No data kind represents its type, point.", columns[1]!["unusable"]!.GetValue<string>());
+        Assert.Equal("No data kind represents its type, xml.", columns[1]!["unusable"]!.GetValue<string>());
         Assert.Equal(
             "Its name has characters that a column name cannot have here.", columns[2]!["unusable"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ColumnsOfShapesAreRegisteredAndTheirShapesAreReadAsShapesAreWritten()
+    {
+        var source = await CreateSourceAsync();
+        var schema = Unique("landed");
+        await Api.Sql.ExecuteAsync(new CreateSchemaCommand(schema));
+        await Api.ExecuteAsync(
+            $"""
+            CREATE TABLE "{schema}".stores (store_id integer PRIMARY KEY, position point, area geography, plan geometry);
+            INSERT INTO "{schema}".stores VALUES
+                (1, point(-122.33, 47.61), 'POLYGON((4 51,5 51,5 52,4 52,4 51))', 'SRID=28992;LINESTRING(0 0,3 4)'),
+                (2, NULL, NULL, NULL);
+            """);
+
+        // One of PostgreSQL's own shapes is shown as the type it is and read as a flat shape.
+        var columns = (await GetAsync($"/api/data-sources/{source}/relations/{schema}/stores/columns")).AsArray();
+        Assert.Equal(
+            ["store_id:int4:Int32", "position:point:Geometry", "area:geography:Geography", "plan:geometry:Geometry"],
+            columns.Select(column => $"{column!["name"]}:{column["typeName"]}:{column["dataKind"]}"));
+
+        await ReadAsync(
+            await Client.PostAsJsonAsync(
+                $"/api/data-sources/{source}/datasets",
+                new
+                {
+                    id = "stores",
+                    backingRelation = new { schema, name = "stores" },
+                    columns = new[] { "store_id", "position", "area", "plan" },
+                }),
+            HttpStatusCode.Created);
+        var path = $"/api/data-sources/{source}/datasets/stores/rows";
+
+        var rows = await GetAsync(path);
+        Assert.Equal(["Int32", "Geometry", "Geography", "Geometry"], Texts(rows["columns"], "dataKind"));
+        Assert.Equal(
+            """[[1,"POINT (-122.33 47.61)","POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))","SRID=28992;LINESTRING (0 0, 3 4)"],[2,null,null,null]]""",
+            rows["rows"]!.ToJsonString());
+        Assert.Equal(rows["rows"]!.ToJsonString(), (await GetAsync($"/api/data-sources/{source}/relations/{schema}/stores/rows"))["rows"]!.ToJsonString());
+
+        // A shape is there or it is not, and that is all that can be asked of it.
+        Assert.Equal(1, (await GetAsync($"{path}?filter=area:IsNotNull"))["totalRowCount"]!.GetValue<long>());
+        await ReadAsync(await Client.GetAsync($"{path}?sort=area"), HttpStatusCode.BadRequest);
+        await ReadAsync(
+            await Client.GetAsync($"{path}?filter=position:Equal:{Uri.EscapeDataString("POINT (1 2)")}"), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task APointIsRegisteredAsAPlaceOnTheEarthWhenTheRequestSaysHowItIsRead()
+    {
+        var source = await CreateSourceAsync();
+        var schema = Unique("landed");
+        await Api.Sql.ExecuteAsync(new CreateSchemaCommand(schema));
+        await Api.ExecuteAsync(
+            $"""
+            CREATE TABLE "{schema}".stores (store_id integer PRIMARY KEY, position point);
+            INSERT INTO "{schema}".stores VALUES (1, point(51.9225, 4.47917));
+            """);
+        object Request(string id, object readings) => new
+        {
+            id,
+            backingRelation = new { schema, name = "stores" },
+            columns = new[] { "store_id", "position" },
+            readings,
+        };
+
+        // The column says in which other ways it can be read.
+        var columns = (await GetAsync($"/api/data-sources/{source}/relations/{schema}/stores/columns")).AsArray();
+        Assert.Equal("[]", columns[0]!["readings"]!.ToJsonString());
+        Assert.Equal("""["OnTheEarth","OnTheEarthLatitudeFirst"]""", columns[1]!["readings"]!.ToJsonString());
+
+        // A column that offers no other way is read as it is, and a way that is none is refused.
+        var asItIs = await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{source}/datasets", Request("stores", new { store_id = "OnTheEarth" })),
+            HttpStatusCode.BadRequest);
+        Assert.Equal(
+            $"Column 'store_id' of {schema}.stores cannot be read as a place on the earth, longitude first. It is read as " +
+            "what it is and in no other way.",
+            asItIs["detail"]!.GetValue<string>());
+        await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{source}/datasets", Request("stores", new { position = "Sideways" })),
+            HttpStatusCode.BadRequest);
+
+        var registered = await ReadAsync(
+            await Client.PostAsJsonAsync(
+                $"/api/data-sources/{source}/datasets", Request("stores", new { position = "OnTheEarthLatitudeFirst" })),
+            HttpStatusCode.Created);
+
+        Assert.Equal(["Int32", "Geography"], Texts(registered["columns"], "dataKind"));
+        Assert.Null(registered["columns"]![0]!["reading"]);
+        Assert.Equal("OnTheEarthLatitudeFirst", registered["columns"]![1]!["reading"]!.GetValue<string>());
+        Assert.Empty(registered["problems"]!.AsArray());
+        Assert.Equal(
+            """[[1,"POINT (4.47917 51.9225)"]]""",
+            (await GetAsync($"/api/data-sources/{source}/datasets/stores/rows"))["rows"]!.ToJsonString());
     }
 
     [Fact]

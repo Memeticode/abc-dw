@@ -417,6 +417,43 @@ fieldset.bare {
   outline-color: #ffffff;
 }
 
+/* What opens the panel of the agent, above who is signed in. It looks as the features do, and is marked while the panel is open. */
+.nav-agent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nav-agent:hover {
+  background: var(--nav-hover);
+  color: #ffffff;
+}
+
+.nav-agent[aria-pressed='true'] {
+  background: var(--nav-active);
+  color: #ffffff;
+}
+
+.nav-agent .icon {
+  flex: none;
+}
+
+.nav-agent + .nav-user {
+  margin-top: 0;
+}
+
 /* Who is signed in, at the foot of the navigation. Clicked, it opens the user menu. */
 .nav-user {
   display: grid;
@@ -572,6 +609,325 @@ fieldset.bare {
   min-width: 0;
   height: 100%;
   overflow: hidden;
+}
+
+/*
+ * The page with the panel of the agent docked to it. Without the panel the page has all of
+ * the room beside the navigation. With it, the two share that room: side by side when the
+ * panel is docked to the right, one over the other when it is docked at the bottom.
+ */
+.app-work {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.app-work.docked-bottom {
+  flex-direction: column;
+}
+
+.app-work > .app-main {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+/* While the edge is dragged, what it passes over is not selected. */
+.app-work.dragging {
+  user-select: none;
+}
+
+/* The edge between the page and the panel: a line that is wider to the pointer than to the eye. */
+.agent-edge {
+  position: relative;
+  flex: none;
+  background: var(--border);
+  touch-action: none;
+}
+
+.docked-right > .agent-edge {
+  width: 1px;
+  cursor: col-resize;
+}
+
+.docked-bottom > .agent-edge {
+  height: 1px;
+  cursor: row-resize;
+}
+
+.agent-edge::after {
+  position: absolute;
+  z-index: 2;
+  content: '';
+}
+
+.docked-right > .agent-edge::after {
+  inset: 0 -4px;
+}
+
+.docked-bottom > .agent-edge::after {
+  inset: -4px 0;
+}
+
+.agent-edge:hover,
+.agent-edge:focus-visible,
+.app-work.dragging > .agent-edge {
+  background: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+/* The panel of the agent: its head, the chat or the list of chats, and the box to write in. */
+.agent-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.docked-right > .agent-panel {
+  width: min(var(--agent-width, 400px), 60%);
+}
+
+.docked-bottom > .agent-panel {
+  height: min(var(--agent-height, 340px), 70%);
+}
+
+.agent-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 8px 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.agent-title {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-title h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.agent-title span {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-head .icon-button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* What scrolls: the chat, or the list of chats. */
+.agent-body {
+  flex: 1;
+  min-height: 0;
+  padding: 14px;
+  overflow-y: auto;
+}
+
+.agent-welcome {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+
+.agent-welcome p {
+  margin: 0;
+}
+
+.agent-messages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* What the user wrote stands to the right, as they wrote it. An answer has the width of the panel. */
+.agent-message.from-user {
+  justify-self: end;
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: 12px 12px 2px 12px;
+  background: var(--accent-soft);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.agent-message.from-agent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.agent-message .markdown pre {
+  overflow-x: auto;
+}
+
+/* A list of an answer is a list of its own, not one inside the list of messages: its first level has full dots. */
+.agent-message .markdown > ul {
+  list-style-type: disc;
+}
+
+.agent-message .note {
+  margin: 0;
+}
+
+.agent-writing,
+.agent-ended {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* That an answer is being written is said in words, which fade in and out while it is. */
+@keyframes agent-writing {
+  from {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0.35;
+  }
+}
+
+.agent-writing {
+  animation: agent-writing 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-writing {
+    animation: none;
+  }
+}
+
+.agent-body > .note,
+.agent-again {
+  margin: 12px 0 0;
+}
+
+.agent-again {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+/* The box to write in, at the foot of the panel. */
+.agent-write {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.agent-write .note {
+  margin: 0;
+}
+
+.agent-write textarea {
+  width: 100%;
+  resize: none;
+}
+
+.agent-write-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+/* The user's chats, each with what is done to it at the end of its line. */
+.agent-chats {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-chats li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius);
+}
+
+.agent-chats li.open {
+  background: var(--accent-soft);
+}
+
+.agent-chat-open {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-chat-open:hover {
+  background: rgb(127 127 127 / 0.14);
+}
+
+.agent-chat-open span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-chat-open .muted {
+  font-size: 12px;
+}
+
+.agent-chat-rename,
+.agent-chat-delete {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.agent-chat-rename input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.agent-chat-delete span {
+  flex: 1 1 100%;
 }
 
 /* The page of a feature: its header, and under it whatever the feature shows. */
@@ -785,6 +1141,55 @@ fieldset.bare {
   .environment-card {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* The agent's settings: one column of fields, as wide as is easy to read. */
+.agent-card {
+  max-width: 640px;
+  padding: 14px 16px;
+}
+
+.agent-card .check-field {
+  margin-bottom: 2px;
+}
+
+.agent-card .agent-offer-hint,
+.agent-card .field-error[role='alert'] {
+  margin: 0 0 14px;
+}
+
+.agent-card .agent-offer-hint:has(+ .field-error) {
+  margin-bottom: 4px;
+}
+
+.agent-card .field input[type='text'],
+.agent-card .field select {
+  width: 100%;
+}
+
+.agent-card .note {
+  margin: 4px 0 0;
+}
+
+.agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.agent-actions .field-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* What a provider said when it was tried, which can be a few lines. */
+.values.agent-trial {
+  margin-bottom: 12px;
 }
 
 .database-card-header,

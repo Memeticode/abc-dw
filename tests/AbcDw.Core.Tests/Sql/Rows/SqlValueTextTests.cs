@@ -215,4 +215,18 @@ public sealed class SqlValueTextTests
 
         Assert.StartsWith($"'{new string('x', 60)}…' is not a valid value", refusal.Message);
     }
+
+    [Fact]
+    public void AShapeIsItsWellKnownTextAndIsReturnedAsShapesAreWritten()
+    {
+        Assert.Equal("POINT (4.47917 51.9225)", Read(" point(4.47917 51.9225) ", SqlDataKind.Geography));
+        Assert.Equal("SRID=28992;LINESTRING (0 0, 3 4)", Read("SRID=28992;LINESTRING(0 0,3 4)", SqlDataKind.Geometry));
+
+        var refusal = Assert.Throws<ArgumentException>(() => Read("4.47917, 51.9225", SqlDataKind.Geography));
+
+        Assert.Equal(
+            "'4.47917, 51.9225' is not a valid value for column 'c', which holds Geography values, written like " +
+            "POINT (4.47917 51.9225). The name of a form is expected at character 1, such as POINT, LINESTRING, or POLYGON.",
+            refusal.Message);
+    }
 }

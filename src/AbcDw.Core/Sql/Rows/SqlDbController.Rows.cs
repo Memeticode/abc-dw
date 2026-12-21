@@ -255,7 +255,8 @@ public abstract partial class SqlDbController
         var sets = new List<string>();
         foreach (var assignment in assignments)
         {
-            sets.Add($"{Quote(assignment.Column)} = @{AddValue(values, columns[assignment.Column], assignment.Value)}");
+            var column = columns[assignment.Column];
+            sets.Add($"{Quote(assignment.Column)} = {StoredValueSql(AddValue(values, column, assignment.Value), column)}");
         }
 
         var sql = $"UPDATE {Quote(command.Table)} SET {string.Join(", ", sets)}{Where(table, command.Filters, values)}";
@@ -360,6 +361,16 @@ public abstract partial class SqlDbController
     }
 
     /// <summary>
+    /// The expression that is the value a parameter carries for a column, in a statement that
+    /// stores it. By default the parameter itself, with the engine's mark before its name. An
+    /// engine that is sent a value in another form than the column keeps says here how the
+    /// one is made of the other.
+    /// </summary>
+    /// <param name="parameter">The parameter's name, without a prefix.</param>
+    /// <param name="column">The column the value is stored in.</param>
+    protected virtual string StoredValueSql(string parameter, SqlColumn column) => $"@{parameter}";
+
+    /// <summary>
     /// The value lists for the rows, as "(…), (…)", split over as many statements as the
     /// engine's parameter and row limits ask for.
     /// </summary>
@@ -374,7 +385,7 @@ public abstract partial class SqlDbController
         {
             var values = new List<SqlParameterValue>();
             var lists = chunk
-                .Select(row => $"({string.Join(", ", row.Select((value, i) => $"@{AddValue(values, columns[i], value)}"))})")
+                .Select(row => $"({string.Join(", ", row.Select((value, i) => StoredValueSql(AddValue(values, columns[i], value), columns[i])))})")
                 .ToList();
             yield return (string.Join(", ", lists), values);
         }

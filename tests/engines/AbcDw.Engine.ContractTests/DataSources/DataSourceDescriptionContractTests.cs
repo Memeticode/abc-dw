@@ -117,7 +117,7 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
         await Sources.CreateAsync(source);
         var orders = await CreateOrdersAsync();
 
-        await Sources.RegisterAsync(source.Id, "orders", orders, [OrderId], "Every order rung up.", By("ada"));
+        await Sources.RegisterAsync(source.Id, "orders", orders, [OrderId], "Every order rung up.", context: By("ada"));
         await Sources.RegisterAsync(source.Id, "amounts", await CreateAmountsAsync(orders), [Amount]);
 
         Assert.Equal("Every order rung up.", (await Sources.GetDatasetAsync(source.Id, "orders"))!.Description);

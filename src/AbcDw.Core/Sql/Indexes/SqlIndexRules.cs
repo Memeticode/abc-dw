@@ -63,10 +63,11 @@ public static class SqlIndexRules
 
             foreach (var key in index.KeyColumns)
             {
-                if (columns[key.Column].DataKind is SqlDataKind.JSON)
+                var kind = columns[key.Column].DataKind;
+                if (kind is SqlDataKind.JSON || SqlShapeText.IsShape(kind))
                 {
                     throw new ArgumentException(
-                        $"{label} cannot be ordered by column '{key.Column.Name}' because it holds JSON values.");
+                        $"{label} cannot be ordered by column '{key.Column.Name}' because it holds {kind} values.");
                 }
             }
         }

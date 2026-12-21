@@ -498,6 +498,155 @@ public sealed class PostgresSqlServerLinkTests(PostgresFixture postgres) : IAsyn
         Assert.Equal("3", await postgres.ScalarAsAsync(reader, $"SELECT count(*) FROM \"{schema}\".kinds"));
     }
 
+    // Shapes
+
+    /// <summary>
+    /// A table <c>dbo.Places</c> on the SQL Server with a shape on the earth and a flat one in
+    /// each row, of the forms SQL Server has, and one row with neither.
+    /// </summary>
+    private Task CreatePlacesAsync() => postgres.SqlServerAsync(
+        $"""
+        USE [{_remote.Database}];
+        CREATE TABLE dbo.Places (Id int PRIMARY KEY, Name nvarchar(40), Spot geography, FloorPlan geometry);
+        INSERT INTO dbo.Places VALUES
+            (1, N'Rotterdam', geography::Point(51.9225, 4.47917, 4326), geometry::Point(10, 20, 0)),
+            (2, N'Area', geography::STGeomFromText('POLYGON((4 51, 5 51, 5 52, 4 52, 4 51))', 4326),
+                geometry::STGeomFromText('LINESTRING(0 0, 3 4)', 28992)),
+            (3, N'Nothing', NULL, NULL),
+            (4, N'High', geography::STGeomFromText('POINT(4.4 51.9 12.5)', 4326), geometry::STGeomFromText('POINT(1 2 NULL 4)', 0)),
+            (5, N'Precise', geography::Point(51.123456789012345, 4.000000000000001, 4269),
+                geometry::STGeomFromText('CIRCULARSTRING(0 0, 1 1, 2 0)', 0));
+        """);
+
+    private static readonly SqlObjectName Places = new("dbo", "Places");
+
+    [Fact]
+    public async Task ItsShapesAreReadAsShapesAreWrittenAndALinkedTableHandsThemOverAsPostGisKeepsThem()
+    {
+        await CreatePlacesAsync();
+        var link = await CreateLinkAsync();
+
+        var columns = (await Controller.QueryAsync(new GetLinkRelationColumnsQuery(link.Name, Places)))!;
+        Assert.Equal(
+            ["Id:int:Int32", "Name:nvarchar:String", "Spot:geography:Geography", "FloorPlan:geometry:Geometry"],
+            columns.Select(column => $"{column.Name}:{column.TypeName}:{column.Column?.DataKind}"));
+        Assert.All(columns, column => Assert.Null(column.Readings));
+
+        // A page of the table as it is, before anything is registered.
+        object?[][] expected =
+        [
+            [1, "Rotterdam", "POINT (4.47917 51.9225)", "POINT (10 20)"],
+            [2, "Area", "POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))", "SRID=28992;LINESTRING (0 0, 3 4)"],
+            [3, "Nothing", null, null],
+            [4, "High", "POINT Z (4.4 51.9 12.5)", "POINT M (1 2 4)"],
+            [5, "Precise", "SRID=4269;POINT (4.000000000000001 51.123456789012344)", "CIRCULARSTRING (0 0, 1 1, 2 0)"],
+        ];
+        var page = (await Controller.QueryAsync(new GetLinkRowsQuery(link.Name, Places, limit: 10)))!;
+        Assert.Equal(
+            [SqlDataKind.Int32, SqlDataKind.String, SqlDataKind.Geography, SqlDataKind.Geometry],
+            page.Columns.Select(column => column.DataKind));
+        Assert.Equal(expected, page.Rows.Select(row => row.ToArray()).ToArray());
+
+        // A linked table, and the view a dataset reads it through.
+        var schema = SqlEngineFixture.Unique("linked");
+        var table = new SqlObjectName(schema, "places");
+        var view = new SqlObjectName(schema, "v_places");
+        await Controller.ExecuteAsync(new CreateSchemaCommand(schema));
+        await Controller.ExecuteAsync(new CreateLinkedTableCommand(
+            table, link.Name, Places, [new("Id"), new("Name"), new("Spot"), new("FloorPlan")]));
+        var registered = columns
+            .Select(column => new SqlColumn { Name = new(column.Name), DataKind = column.Column!.DataKind })
+            .ToArray();
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = view,
+            Definition =
+                $"SELECT {string.Join(", ", registered.Select(column => Controller.Dialect.ReadAs(column)))} " +
+                $"FROM {Controller.Dialect.Quote(table)}",
+        }));
+
+        var read = await Controller.QueryAsync(new GetRowsQuery(view, 10) { Sorts = [new SqlSort(new("Id"))] });
+        Assert.Equal(
+            [SqlDataKind.Int32, SqlDataKind.String, SqlDataKind.Geography, SqlDataKind.Geometry],
+            read.Columns.Select(column => column.DataKind));
+        Assert.Equal(expected, read.Rows.Select(row => row.ToArray()).ToArray());
+
+        // What is asked of the other columns is still asked of the SQL Server, and a shape that
+        // is not there is not there.
+        var filtered = await Controller.QueryAsync(new GetRowsQuery(view, 10)
+        {
+            Columns = [new("Id")],
+            Filters = [new SqlFilter(new("Name"), SqlFilterOperator.Equal, "Area")],
+        });
+        Assert.Equal(2, Assert.Single(filtered.Rows)[0]);
+        var missing = await Controller.QueryAsync(new GetRowsQuery(view, 10)
+        {
+            Columns = [new("Id")],
+            Filters = [new SqlFilter(new("Spot"), SqlFilterOperator.IsNull, null)],
+        });
+        Assert.Equal(3, Assert.Single(missing.Rows)[0]);
+    }
+
+    [Fact]
+    public async Task AShapeThatPostgreSqlCannotHoldIsRefusedWithTheReasonAndALargeOneArrivesWhole()
+    {
+        // The corners of a ring of 6,000 points around the north of the earth, which is more
+        // text than FreeTDS hands over of a column unless it is told otherwise.
+        var ring = string.Join(", ", Enumerable.Range(0, 6000).Select(i => FormattableString.Invariant($"{i * 0.06 - 180:0.##} 60")));
+        await postgres.SqlServerAsync(
+            $"""
+            USE [{_remote.Database}];
+            CREATE TABLE dbo.Regions (Id int PRIMARY KEY, Area geography);
+            INSERT INTO dbo.Regions VALUES (1, geography::STGeomFromText('POLYGON((4 51, 5 51, 5 52, 4 52, 4 51))', 4326));
+            CREATE TABLE dbo.Halves (Id int PRIMARY KEY, Area geography);
+            INSERT INTO dbo.Halves VALUES (1, geography::STGeomFromText('POLYGON((4 51, 4 52, 5 52, 5 51, 4 51))', 4326));
+            CREATE TABLE dbo.Arcs (Id int PRIMARY KEY, Way geography);
+            INSERT INTO dbo.Arcs VALUES (1, geography::STGeomFromText('CIRCULARSTRING(4 51, 4.5 51.5, 5 51)', 4326));
+            CREATE TABLE dbo.Far (Id int PRIMARY KEY, Spot geography);
+            INSERT INTO dbo.Far VALUES (1, geography::STGeomFromText('POINT (200 51.9)', 4326));
+            CREATE TABLE dbo.Caps (Id int PRIMARY KEY, Area geography);
+            INSERT INTO dbo.Caps VALUES (1, geography::STGeomFromText('POLYGON(({ring}, -180 60))', 4326));
+            """);
+        var link = await CreateLinkAsync();
+        Task<SqlRowSet?> PageAsync(string table) =>
+            Controller.QueryAsync(new GetLinkRowsQuery(link.Name, new SqlObjectName("dbo", table), limit: 10));
+
+        // The same four corners the other way round are the whole earth but that area to SQL
+        // Server, and the small area to PostGIS, which would take the one for the other.
+        Assert.Equal("POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))", (await PageAsync("Regions"))!.Rows[0][1]);
+        var half = await Assert.ThrowsAsync<InvalidOperationException>(() => PageAsync("Halves"));
+        Assert.Equal(
+            $"Database {_remote.Database} on {_server.Address} could not be read. A shape of column Area covers more " +
+            "than half the earth, which PostgreSQL cannot hold.",
+            half.Message);
+
+        // SQL Server takes a longitude beyond 180, which PostGIS would move onto the earth without a word.
+        var far = await Assert.ThrowsAsync<InvalidOperationException>(() => PageAsync("Far"));
+        Assert.Equal(
+            $"Database {_remote.Database} on {_server.Address} could not be read. The shape POINT(200 51.9) of column " +
+            "'Spot' is not on the earth: a longitude is from -180 to 180 and a latitude from -90 to 90.",
+            far.Message);
+
+        // PostGIS itself refuses an arc on the earth.
+        var arc = await Assert.ThrowsAsync<InvalidOperationException>(() => PageAsync("Arcs"));
+        Assert.Contains("CircularString", arc.Message);
+
+        var cap = (string)(await PageAsync("Caps"))!.Rows[0][1]!;
+        Assert.StartsWith("POLYGON ((-180 60, -179.94 60, ", cap);
+        Assert.Equal(6001, cap.Split(',').Length);
+
+        // A dataset's rows are refused in the same words.
+        var schema = SqlEngineFixture.Unique("linked");
+        var table = new SqlObjectName(schema, "halves");
+        await Controller.ExecuteAsync(new CreateSchemaCommand(schema));
+        await Controller.ExecuteAsync(new CreateLinkedTableCommand(
+            table, link.Name, new SqlObjectName("dbo", "Halves"), [new("Id"), new("Area")]));
+        var refused = await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(
+            () => Controller.QueryAsync(new GetRowsQuery(table, 10)));
+        Assert.EndsWith(
+            "A shape of column Area covers more than half the earth, which PostgreSQL cannot hold.", refused.Message);
+    }
+
     [Fact]
     public async Task ALinkedTableOfAColumnThatCannotBeReadOrThatTheLoginMayNotReadIsRefused()
     {

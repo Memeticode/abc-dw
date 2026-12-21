@@ -18,6 +18,7 @@ namespace AbcDw;
 /// <item><term>DateTime</term><description><c>2026-03-31T13:45:00</c>, with a space in place of the T where that is wanted, with or without the seconds and their decimals, or the date alone for the start of that day</description></item>
 /// <item><term>DateTimeOffset</term><description>as DateTime, followed by how far it is from UTC, such as <c>+02:00</c>, or by <c>Z</c> for UTC itself. Without either it is taken as UTC.</description></item>
 /// <item><term>JSON</term><description>JSON text</description></item>
+/// <item><term>Geography, Geometry</term><description>the shape's well-known text, such as <c>POINT (4.47917 51.9225)</c>, as <see cref="SqlShapeText"/> describes it</description></item>
 /// </list>
 /// <para>
 /// A value is read in these ways and no others, so that text cannot be taken for something
@@ -50,7 +51,8 @@ public static class SqlValueText
     /// Reads text as a value for a column: a value of the .NET type listed for the column's
     /// data kind on <see cref="SqlRowSet"/>, except that a whole number is read as a
     /// <see cref="long"/> and a floating-point number as a <see cref="double"/>, whatever the
-    /// column holds. <see cref="SqlRowRules.CheckValue"/> takes it from there.
+    /// column holds. A shape is returned as it is written, whatever way the text wrote it.
+    /// <see cref="SqlRowRules.CheckValue"/> takes it from there.
     /// </summary>
     /// <param name="text">The text, which stands for a value: text that stands for no value is not for this method.</param>
     /// <param name="column">The column the value is for.</param>
@@ -74,6 +76,20 @@ public static class SqlValueText
             catch (JsonException)
             {
                 throw new ArgumentException($"The value for column '{column.Name.Name}' is not valid JSON.");
+            }
+        }
+
+        if (SqlShapeText.IsShape(kind))
+        {
+            try
+            {
+                return SqlShapeText.Read(text, kind);
+            }
+            catch (ArgumentException notAShape)
+            {
+                throw new ArgumentException(
+                    $"'{Shown(text)}' is not a valid value for column '{column.Name.Name}', which holds {kind} values, " +
+                    $"written like POINT (4.47917 51.9225). {notAShape.Message}");
             }
         }
 

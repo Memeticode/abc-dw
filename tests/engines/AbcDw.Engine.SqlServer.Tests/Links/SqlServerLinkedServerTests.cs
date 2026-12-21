@@ -34,7 +34,7 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
             USE [{_remote.Database}];
             CREATE TABLE dbo.Orders (
                 OrderId int PRIMARY KEY, Customer nvarchar(40) NOT NULL, Amount decimal(10, 2), PlacedAt datetimeoffset(7),
-                Flag bit, Notes nvarchar(max), Shape geography);
+                Flag bit, Notes nvarchar(max), Branch hierarchyid);
             INSERT INTO dbo.Orders (OrderId, Customer, Amount, PlacedAt, Flag) VALUES
                 (1, N'Müller', 12.50, '2026-11-02T09:15:00+01:00', 1), (2, N'Acme', 899.00, NULL, 0), (3, N'Zeta', NULL, NULL, NULL);
             GO
@@ -315,7 +315,7 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
         Assert.Contains(new SqlRelation(new SqlObjectName("dbo", "OrderNames"), SqlRelationKind.View), relations);
 
         var columns = (await Controller.QueryAsync(new GetLinkRelationColumnsQuery(link.Name, Orders)))!;
-        Assert.Equal(["OrderId", "Customer", "Amount", "PlacedAt", "Flag", "Notes", "Shape"], columns.Select(column => column.Name));
+        Assert.Equal(["OrderId", "Customer", "Amount", "PlacedAt", "Flag", "Notes", "Branch"], columns.Select(column => column.Name));
         Assert.Equal(
             [SqlDataKind.Int32, SqlDataKind.String, SqlDataKind.Decimal, SqlDataKind.DateTimeOffset, SqlDataKind.Boolean,
              SqlDataKind.String, null],
@@ -323,7 +323,7 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
         Assert.Equal(40, columns[1].Column!.MaxLength);
         Assert.Equal("Who ordered.", columns[1].Comment);
         Assert.Equal((10, 2), (columns[2].Column!.Precision, columns[2].Column!.Scale));
-        Assert.Equal("No data kind represents its type, geography.", columns[6].Unusable);
+        Assert.Equal("No data kind represents its type, hierarchyid.", columns[6].Unusable);
         Assert.Equal("Every order.", await Controller.QueryAsync(new GetLinkRelationCommentQuery(link.Name, Orders)));
 
         var page = (await Controller.QueryAsync(new GetLinkRowsQuery(link.Name, Orders, limit: 2)))!;
@@ -335,6 +335,63 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
         var last = (await Controller.QueryAsync(
             new GetLinkRowsQuery(link.Name, Orders, limit: 2, offset: 0) { Sorts = [new SqlSort(new("Customer"), Descending: true)] }))!;
         Assert.Equal([3, 1], last.Rows.Select(row => (int)row[0]!));
+    }
+
+    [Fact]
+    public async Task ItsShapesAreReadThereAndThroughADatasetAsThoseOfThisDatabaseAre()
+    {
+        await EnableAsync();
+        await sqlServer.SourceAsync(
+            $"""
+            USE [{_remote.Database}];
+            CREATE TABLE dbo.Places (Id int PRIMARY KEY, Name nvarchar(40), Spot geography, FloorPlan geometry);
+            INSERT INTO dbo.Places VALUES
+                (1, N'Rotterdam', geography::Point(51.9225, 4.47917, 4326), geometry::STGeomFromText('POINT (1 2 NULL 4)', 28992)),
+                (2, N'Arc', geography::STGeomFromText('CIRCULARSTRING(4 51, 4.5 51.5, 5 51)', 4326), NULL),
+                (3, N'Nothing', NULL, NULL);
+            CREATE TABLE dbo.Halves (Id int PRIMARY KEY, Area geography);
+            INSERT INTO dbo.Halves VALUES (1, geography::STGeomFromText('POLYGON((4 51, 4 52, 5 52, 5 51, 4 51))', 4326));
+            """);
+        var places = new SqlObjectName("dbo", "Places");
+        var connection = new DataConnection
+        {
+            Id = SqlEngineFixture.Unique("mssql"),
+            Kind = SqlLinkKind.SqlServer,
+            Server = SqlServerFixture.SourceName,
+            Port = 1433,
+            Database = _remote.Database,
+            Login = _remote.Login,
+            Encryption = SqlLinkEncryption.VerifyFull,
+        };
+        await new DataConnectionController(Controller).CreateAsync(connection, Password);
+        var source = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = connection.Id, Database = _remote.Database };
+        var sources = new DataSourceController(Controller);
+        await sources.CreateAsync(source);
+
+        var columns = (await sources.GetRelationColumnsAsync(source, places))!;
+        Assert.Equal(
+            ["Id:Int32", "Name:String", "Spot:Geography", "FloorPlan:Geometry"],
+            columns.Select(column => $"{column.Name}:{column.Column?.DataKind}"));
+        object?[][] expected =
+        [
+            [1, "Rotterdam", "POINT (4.47917 51.9225)", "SRID=28992;POINT M (1 2 4)"],
+            [2, "Arc", "CIRCULARSTRING (4 51, 4.5 51.5, 5 51)", null],
+            [3, "Nothing", null, null],
+        ];
+        Assert.Equal(expected, (await sources.GetRelationRowsAsync(source, places, 10))!.Rows.Select(row => row.ToArray()).ToArray());
+
+        await sources.RegisterAsync(source.Id, "places", places, [new("Id"), new("Name"), new("Spot"), new("FloorPlan")]);
+        var dataset = (await sources.GetDatasetAsync(source.Id, "places"))!;
+        Assert.Equal(expected, (await sources.GetRowsAsync(dataset, 10)).Rows.Select(row => row.ToArray()).ToArray());
+        Assert.Empty(await sources.GetProblemsAsync(dataset));
+
+        // An area that is the larger side of its ring there is refused, with the reason.
+        var half = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => sources.GetRelationRowsAsync(source, new SqlObjectName("dbo", "Halves"), 10));
+        Assert.EndsWith(
+            "A shape of column Area covers more than half the earth. An area on the earth is the smaller side of its ring " +
+            "here, whichever way round the ring is written.",
+            half.Message);
     }
 
     // The constraints and indexes of what is there

@@ -6,7 +6,9 @@ import {
   getRelationColumns,
   listDataSources,
   listRelations,
+  readingText,
   relationText,
+  type ColumnReading,
   type DataSource,
   type RegisterDatasetRequest,
   type Relation,
@@ -70,6 +72,8 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
   // Whether the dataset is to have each column, for the ones the user has ticked or unticked.
   // Left alone, it has every column that can be part of one.
   const [choices, setChoices] = useState<Record<string, boolean>>({})
+  // How each column is read that can be read in more than one way, for the ones the user has said. Left alone, as what it is.
+  const [readings, setReadings] = useState<Record<string, ColumnReading>>({})
 
   // What is in the database can change without AbcDw knowing, so both are asked for each time.
   const relations = useQuery({
@@ -108,7 +112,15 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
 
     setRelation(chosen)
     setChoices({})
+    setReadings({})
   }
+
+  const read = (column: RelationColumn, reading: ColumnReading | '') =>
+    setReadings((current) => {
+      const { [column.name]: _before, ...others } = current
+      return reading === '' ? others : { ...others, [column.name]: reading }
+    })
+  const offersReadings = (columns.data ?? []).some((column) => column.readings.length > 0)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -118,6 +130,9 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
         backingRelation: { schema: relation.schema, name: relation.name },
         columns: included.map((column) => column.name),
         description: commentToSend(description),
+        readings: Object.fromEntries(
+          included.filter((column) => readings[column.name] !== undefined).map((column) => [column.name, readings[column.name]]),
+        ),
       })
     }
   }
@@ -273,7 +288,24 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                         </td>
                         <td className="mono">{column.name}</td>
                         <td className="mono muted">{column.typeName}</td>
-                        <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
+                        <td>
+                          {column.readings.length > 0 ? (
+                            <select
+                              aria-label={`How the column ${column.name} is read`}
+                              value={readings[column.name] ?? ''}
+                              onChange={(event) => read(column, event.target.value as ColumnReading | '')}
+                            >
+                              <option value="">{column.dataKind}: a flat shape</option>
+                              {column.readings.map((reading) => (
+                                <option key={reading} value={reading}>
+                                  Geography: {readingText[reading]}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)
+                          )}
+                        </td>
                         <td>{column.isNullable ? 'Yes' : 'No'}</td>
                       </tr>
                     ) : (
@@ -302,6 +334,13 @@ export function RegisterDatasetDialog({ source, relation: picked, onClose, onRev
                 kind of value it has now. Those columns are what transformations can rely on: a later change
                 to the table or view is reported, and never taken over on its own.
               </p>
+              {offersReadings && (
+                <p className="field-hint">
+                  A shape that the database keeps as bare numbers does not say what they measure. It is read as a
+                  flat shape unless it is said here to be a place on the earth, and which of its two numbers is
+                  the longitude.
+                </p>
+              )}
             </fieldset>
           )}
         </div>

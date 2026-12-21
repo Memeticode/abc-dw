@@ -256,6 +256,11 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         var current = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
         SqlColumnRules.CheckAdded(current.Table, addColumns);
+        foreach (var added in addColumns)
+        {
+            ReferenceData.CheckKind(id, added);
+        }
+
         var historyChanges = HistoryChanges(current, changeColumns);
 
         // A column keeps its place when it is changed. A change that is listed twice is for
@@ -642,6 +647,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     {
         { DataKind: SqlDataKind.JSON } => "it holds JSON values, which have no order.",
         { DataKind: SqlDataKind.Binary } => "it holds binary values, which can be of any length.",
+        { DataKind: SqlDataKind.Geography or SqlDataKind.Geometry } => "it holds shapes, which have no order.",
         { DataKind: SqlDataKind.String, MaxLength: null } =>
             "it holds text of any length. Give the column a max length of at most " +
             $"{SqlColumnRules.MaxIndexedLength} first.",
@@ -927,6 +933,9 @@ public sealed class ReferenceDataController(ISqlDbController sql)
 
             case SqlDataKind.Binary:
                 return "it holds binary values, which can be of any length.";
+
+            case SqlDataKind.Geography or SqlDataKind.Geometry:
+                return "it holds shapes, which cannot be compared.";
 
             case SqlDataKind.String when column.MaxLength != keyColumn.MaxLength:
                 return (column.MaxLength, keyColumn.MaxLength) switch

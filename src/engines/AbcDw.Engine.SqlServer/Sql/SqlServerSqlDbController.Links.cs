@@ -723,7 +723,7 @@ public sealed partial class SqlServerSqlDbController
             }
         }
 
-        return Regex.Replace(text, " for linked server \"[^\"]*\"", "");
+        return RefusalIn(text) ?? Regex.Replace(text, " for linked server \"[^\"]*\"", "");
     }
 
     /// <summary>A relation of a database of the other server, as that server names it.</summary>
@@ -905,14 +905,14 @@ public sealed partial class SqlServerSqlDbController
 
         var sorts = query.Sorts.Count > 0
             ? query.Sorts
-            : usable.Where(column => column.DataKind is not (SqlDataKind.JSON or SqlDataKind.Binary))
+            : usable.Where(SqlRowRules.CanSort)
                 .Take(1)
                 .Select(column => new SqlSort(column.Name))
                 .ToArray();
         var order = sorts.Count > 0 ? string.Join(", ", sorts.Select(SortSql)) : "(SELECT NULL)";
         var relation = InDatabase(record.Database, query.Relation);
-        var selected = usable.Select(column => column.DataKind == SqlDataKind.JSON
-            ? $"CAST({Quote(column.Name)} AS nvarchar(max)) AS {Quote(column.Name)}"
+        var selected = usable.Select(column => column.DataKind is SqlDataKind.JSON || SqlShapeText.IsShape(column.DataKind)
+            ? $"{ReadSql(Quote(column.Name), column)} AS {Quote(column.Name)}"
             : Quote(column.Name));
 
         // Both questions are sent to the other server whole, which then counts, sorts, and

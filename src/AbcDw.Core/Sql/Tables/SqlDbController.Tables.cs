@@ -22,6 +22,11 @@ public abstract partial class SqlDbController
     /// other end of a link to another kind of server is mapped by the name this engine has for
     /// the type it is read as, and shown with the name the other server has for its own.
     /// </param>
+    /// <param name="WhyUnusable">
+    /// Why the column cannot be used, in a sentence, when the engine knows a better reason than
+    /// that no data kind represents its type: what the database lacks to read it, for one.
+    /// </param>
+    /// <param name="Readings">The other ways the column can be read, or null when there are none.</param>
     /// <remarks>
     /// Everything after <paramref name="IsNullable"/> is reported for the columns of tables
     /// only, and the three sizes for the columns of a query as well. Engines disagree on what
@@ -38,7 +43,9 @@ public abstract partial class SqlDbController
         int? Precision = null,
         int? Scale = null,
         string? Comment = null,
-        string? ShownTypeName = null);
+        string? ShownTypeName = null,
+        string? WhyUnusable = null,
+        IReadOnlyList<SqlColumnReading>? Readings = null);
 
     /// <summary>Maps one of the engine's type names, as its system catalog gives it, to a data kind.</summary>
     /// <param name="typeName">The type name, for example <c>int4</c> or <c>nvarchar</c>.</param>

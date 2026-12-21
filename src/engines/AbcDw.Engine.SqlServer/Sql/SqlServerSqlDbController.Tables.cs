@@ -319,6 +319,8 @@ public sealed partial class SqlServerSqlDbController
         SqlObjectName name, string[] types, CancellationToken cancellationToken)
     {
         // TYPE_NAME of the system type resolves alias types such as sysname to their base type.
+        // A type that is made in .NET, such as geography, has no name there, and is named by
+        // what the column itself says it is.
         // A view's column also says it is an identity, and has a size, when the table column
         // behind it does, so those are read for tables only. A seed or increment too large
         // for a whole number, which a decimal identity column can have, is left out.
@@ -326,7 +328,7 @@ public sealed partial class SqlServerSqlDbController
         // unbounded column. A comment is read for a table's column only, as its size is.
         return ReadAsync(
             $"""
-            SELECT c.name, TYPE_NAME(c.system_type_id), c.is_nullable,
+            SELECT c.name, COALESCE(TYPE_NAME(c.system_type_id), TYPE_NAME(c.user_type_id)), c.is_nullable,
                    CAST(CASE WHEN o.type = 'U' THEN c.is_identity ELSE 0 END AS bit),
                    CASE WHEN o.type = 'U' THEN TRY_CAST(ic.seed_value AS bigint) END,
                    CASE WHEN o.type = 'U' THEN TRY_CAST(ic.increment_value AS bigint) END,

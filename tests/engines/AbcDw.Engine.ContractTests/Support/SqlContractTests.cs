@@ -15,6 +15,35 @@ public abstract class SqlContractTests(SqlEngineFixture engine)
 
     protected static string Unique(string prefix) => SqlEngineFixture.Unique(prefix);
 
+    /// <summary>The data kinds the engine holds, in the order of <see cref="SqlDataKind"/>.</summary>
+    protected SqlDataKind[] Kinds => [.. Engine.DataKinds];
+
+    /// <summary>One value of each of <see cref="Kinds"/>, in their order, which another seed gives another value of.</summary>
+    protected object[] OneOfEachKind(int seed)
+    {
+        var values = new Dictionary<SqlDataKind, object>
+        {
+            [SqlDataKind.Boolean] = seed % 2 == 0,
+            [SqlDataKind.Int16] = (short)(seed + 1),
+            [SqlDataKind.Int32] = seed + 2,
+            [SqlDataKind.Int64] = seed + 3L,
+            [SqlDataKind.Float32] = seed + 0.5f,
+            [SqlDataKind.Float64] = seed + 0.25,
+            [SqlDataKind.Decimal] = seed + 12.34m,
+            [SqlDataKind.String] = $"text {seed}",
+            [SqlDataKind.Uuid] = new Guid(seed, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
+            [SqlDataKind.Binary] = new byte[] { 1, 2, (byte)seed },
+            [SqlDataKind.Date] = new DateOnly(2026, 1, 1).AddDays(seed),
+            [SqlDataKind.Time] = new TimeOnly(12, 30, seed),
+            [SqlDataKind.DateTime] = new DateTime(2026, 1, 5, 10, 0, seed),
+            [SqlDataKind.DateTimeOffset] = new DateTimeOffset(2026, 1, 5, 10, 0, seed, TimeSpan.Zero),
+            [SqlDataKind.JSON] = $$"""{"seed": {{seed}}}""",
+            [SqlDataKind.Geography] = $"POINT ({seed}.5 51.25)",
+            [SqlDataKind.Geometry] = $"SRID=28992;LINESTRING (0 0, {seed} 4.5)",
+        };
+        return Kinds.Select(kind => values[kind]).ToArray();
+    }
+
     /// <summary>An orders table keyed on <c>order_id</c>.</summary>
     protected static SqlTable OrdersTable(SqlObjectName name) => new()
     {

@@ -11,7 +11,7 @@ public sealed partial class PostgresSqlDbController
     // An added column allows null unless told otherwise.
     protected override string AddColumnsSql(SqlObjectName table, IReadOnlyList<SqlColumn> columns) =>
         $"ALTER TABLE {Quote(table)} " +
-        string.Join(", ", columns.Select(column => $"ADD COLUMN {Quote(column.Name)} {ColumnTypeName(column)}"));
+        string.Join(", ", columns.Select(column => $"ADD COLUMN {Quote(column.Name)} {_dialect.ColumnTypeName(column)}"));
 
     protected override string DropColumnsSql(SqlObjectName table, IReadOnlyList<SqlColumnName> columns) =>
         $"ALTER TABLE {Quote(table)} {string.Join(", ", columns.Select(column => $"DROP COLUMN {Quote(column)}"))}";
@@ -63,7 +63,7 @@ public sealed partial class PostgresSqlDbController
             var name = Quote(column.To.Name);
             if (column.ChangesKindOrSize)
             {
-                actions.Add($"ALTER COLUMN {name} TYPE {ColumnTypeName(column.To)}");
+                actions.Add($"ALTER COLUMN {name} TYPE {_dialect.ColumnTypeName(column.To)}");
             }
 
             if (column.AllowsNull != column.Current.IsNullable)
@@ -164,9 +164,14 @@ public sealed partial class PostgresSqlDbController
         // upper half and the scale in the lowest eleven bits, as a signed number.
         //
         // A comment is read for a table's column only, as the column's other details are.
+        //
+        // A point, a path, or a polygon of PostgreSQL's own is read as a flat shape, the type
+        // geometry of PostGIS, where the database has PostGIS, and shown as what it is.
         return ReadAsync(
-            """
-            SELECT a.attname::text, t.typname::text, a.attnotnull,
+            $"""
+            SELECT a.attname::text,
+                   CASE WHEN own_shape.is_one AND postgis.installed THEN 'geometry' ELSE t.typname::text END,
+                   a.attnotnull,
                    c.relkind IN ('r', 'p') AND a.attidentity::text <> '',
                    s.seqstart, s.seqincrement,
                    CASE WHEN c.relkind IN ('r', 'p') AND t.typname IN ('varchar', 'bpchar') AND a.atttypmod > 4
@@ -175,11 +180,15 @@ public sealed partial class PostgresSqlDbController
                         THEN ((a.atttypmod - 4) >> 16) & 65535 END,
                    CASE WHEN c.relkind IN ('r', 'p') AND t.typname = 'numeric' AND a.atttypmod >= 4
                         THEN (((a.atttypmod - 4) & 2047) # 1024) - 1024 END,
-                   CASE WHEN c.relkind IN ('r', 'p') THEN col_description(c.oid, a.attnum) END
+                   CASE WHEN c.relkind IN ('r', 'p') THEN col_description(c.oid, a.attnum) END,
+                   t.typname::text, own_shape.is_one AND NOT postgis.installed, own_shape.is_one AND postgis.installed
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_type t ON t.oid = a.atttypid
+            CROSS JOIN LATERAL (SELECT t.typnamespace = 'pg_catalog'::regnamespace
+                                       AND t.typname IN ({OwnShapeTypes}) AS is_one) own_shape
+            CROSS JOIN (SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgis') AS installed) postgis
             LEFT JOIN (pg_depend d JOIN pg_sequence s ON s.seqrelid = d.objid)
                    ON c.relkind IN ('r', 'p') AND a.attidentity::text <> ''
                   AND d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
@@ -198,7 +207,10 @@ public sealed partial class PostgresSqlDbController
                 reader.IsDBNull(6) ? null : reader.GetInt32(6),
                 reader.IsDBNull(7) ? null : reader.GetInt32(7),
                 reader.IsDBNull(8) ? null : reader.GetInt32(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9)),
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                ShownTypeName: reader.GetString(10),
+                WhyUnusable: reader.GetBoolean(11) ? ShapesNeedPostGis(reader.GetString(10)) : null,
+                Readings: reader.GetBoolean(12) ? ReadingsOfOwnShapes : null),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name),

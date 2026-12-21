@@ -95,7 +95,7 @@ public abstract class TableContractTests(SqlEngineFixture engine) : SqlContractT
     [Fact]
     public async Task EveryDataKindReadsBackAsTheSameKind()
     {
-        var kinds = Enum.GetValues<SqlDataKind>();
+        var kinds = Kinds;
         var name = new SqlObjectName("warehouse", Unique("all_kinds"));
 
         await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable

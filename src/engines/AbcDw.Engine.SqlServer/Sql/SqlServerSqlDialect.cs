@@ -42,6 +42,12 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
 
     public string Quote(SqlColumnName name) => Quote(name.Name);
 
+    // SQL Server keeps every column that has a data kind as the type of that kind, and none
+    // of its columns offers another way to be read.
+    public string ReadAs(SqlColumn column, SqlColumnReading? reading = null) => reading is null
+        ? Quote(column.Name)
+        : throw new NotSupportedException($"A column of a SQL Server database cannot be read {SqlColumnReadings.Words(reading.Value)}.");
+
     /// <summary>
     /// The type used for a value of the given kind where the size of a column of a table does
     /// not apply, such as a parameter of a routine.
@@ -69,6 +75,8 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         SqlDataKind.DateTime => "datetime2",
         SqlDataKind.DateTimeOffset => "datetimeoffset",
         SqlDataKind.JSON => "json",
+        SqlDataKind.Geography => "geography",
+        SqlDataKind.Geometry => "geometry",
         _ => throw new NotSupportedException($"SQL Server has no column type mapped for data kind '{kind}'."),
     };
 
@@ -219,7 +227,8 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
     /// SQL Server takes two texts for the same when they differ only in the spaces at their
     /// end, and, as most databases are set up, when they differ only in their capitals. Such a
     /// change is a change all the same, so text is compared by its bytes. JSON cannot be
-    /// compared at all, so its text is.
+    /// compared at all, so its text is, and neither can a shape, so what SQL Server keeps it
+    /// as is.
     /// </remarks>
     private string Comparable(string row, SqlColumn column)
     {
@@ -228,6 +237,7 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         {
             SqlDataKind.String => $"CAST({value} AS varbinary(max))",
             SqlDataKind.JSON => $"CAST(CAST({value} AS nvarchar(max)) AS varbinary(max))",
+            SqlDataKind.Geography or SqlDataKind.Geometry => $"CAST({value} AS varbinary(max))",
             _ => value,
         };
     }
@@ -260,6 +270,8 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         "datetime2" or "datetime" or "smalldatetime" => SqlDataKind.DateTime,
         "datetimeoffset" => SqlDataKind.DateTimeOffset,
         "json" => SqlDataKind.JSON,
+        "geography" => SqlDataKind.Geography,
+        "geometry" => SqlDataKind.Geometry,
         _ => throw new NotSupportedException(
             $"{owner} has SQL Server type '{typeName}', which has no matching data kind."),
     };

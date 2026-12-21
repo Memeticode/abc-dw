@@ -18,6 +18,10 @@ namespace AbcDw.Server;
 /// deployment's database. The API itself knows nothing about which database engine that is.
 /// </para>
 /// <para>
+/// It likewise registers an <see cref="IAgentProvider"/> for each provider the agent can be
+/// answered by. An application that registers none has an agent that nobody answers for.
+/// </para>
+/// <para>
 /// Every endpoint asks for someone who is signed in, and for the role <see cref="ApiAccess"/>
 /// says, but the few that are how someone comes to be signed in, and the one that says
 /// whether the database answers.
@@ -92,6 +96,11 @@ public static class AbcDwApi
         // What the host does by itself as it starts, beside answering requests.
         services.AddSingleton<HostedRefreshRuns>();
         services.AddHostedService(provider => provider.GetRequiredService<HostedRefreshRuns>());
+
+        // The answers of the agent, which the host has written to their end after the request
+        // that asked for one has been answered, and stops as it is stopped itself.
+        services.AddSingleton<AgentAnswers>();
+        services.AddHostedService(provider => provider.GetRequiredService<AgentAnswers>());
         return services;
     }
 
@@ -144,6 +153,8 @@ public static class AbcDwApi
         api.MapUserEndpoints();
         api.MapSignInMethodEndpoints();
         api.MapSecretEndpoints();
+        api.MapAgentSettingsEndpoints();
+        api.MapAgentEndpoints();
         api.MapReferenceEndpoints();
         api.MapConnectionEndpoints();
         api.MapDataSourceEndpoints();

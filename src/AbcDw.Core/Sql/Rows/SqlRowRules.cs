@@ -30,11 +30,10 @@ public static class SqlRowRules
 
         var supported = filter.Operator switch
         {
-            SqlFilterOperator.Equal or SqlFilterOperator.NotEqual =>
-                kind is not (SqlDataKind.JSON or SqlDataKind.Binary),
+            SqlFilterOperator.Equal or SqlFilterOperator.NotEqual => CanCompare(kind),
             SqlFilterOperator.LessThan or SqlFilterOperator.LessThanOrEqual
                 or SqlFilterOperator.GreaterThan or SqlFilterOperator.GreaterThanOrEqual =>
-                kind is not (SqlDataKind.JSON or SqlDataKind.Binary or SqlDataKind.Boolean or SqlDataKind.Uuid),
+                CanCompare(kind) && kind is not (SqlDataKind.Boolean or SqlDataKind.Uuid),
             SqlFilterOperator.Contains or SqlFilterOperator.StartsWith => kind is SqlDataKind.String,
             _ => throw new ArgumentException($"'{filter.Operator}' is not a known filter operator."),
         };
@@ -56,15 +55,23 @@ public static class SqlRowRules
         return ConvertValue(filter.Value, column);
     }
 
-    /// <summary>Whether rows can be sorted on the column: they can unless it holds JSON or binary values.</summary>
+    /// <summary>
+    /// Whether two values of a data kind can be compared, so that rows can be found by one and
+    /// sorted on it: they can unless they are JSON, binary values, or shapes. Not every engine
+    /// compares those, and a column of them is kept and shown and nothing more.
+    /// </summary>
+    public static bool CanCompare(SqlDataKind kind) =>
+        kind is not (SqlDataKind.JSON or SqlDataKind.Binary) && !SqlShapeText.IsShape(kind);
+
+    /// <summary>Whether rows can be sorted on the column: they can unless it holds JSON, binary values, or shapes.</summary>
     public static bool CanSort(SqlColumn column)
     {
         ArgumentNullException.ThrowIfNull(column);
-        return column.DataKind is not (SqlDataKind.JSON or SqlDataKind.Binary);
+        return CanCompare(column.DataKind);
     }
 
     /// <summary>Checks that rows can be sorted on the column.</summary>
-    /// <exception cref="ArgumentException">The column holds JSON or binary values.</exception>
+    /// <exception cref="ArgumentException">The column holds JSON, binary values, or shapes.</exception>
     public static void CheckSort(SqlColumn column)
     {
         if (!CanSort(column))
@@ -82,7 +89,8 @@ public static class SqlRowRules
     /// The value is null and the column does not allow null, the value has the wrong type or
     /// does not fit, text is longer than the column's <see cref="SqlColumn.MaxLength"/>, or a
     /// decimal number has more digits before or after the decimal point than the column's
-    /// <see cref="SqlColumn.Precision"/> and <see cref="SqlColumn.Scale"/> leave room for.
+    /// <see cref="SqlColumn.Precision"/> and <see cref="SqlColumn.Scale"/> leave room for, or
+    /// text for a column of shapes is not a shape as <see cref="SqlShapeText"/> reads one.
     /// </exception>
     /// <remarks>
     /// The database would refuse text that is too long, and would round a number with too
@@ -401,9 +409,12 @@ public static class SqlRowRules
                 SqlDataKind.DateTime when value is DateTime dateTime =>
                     DateTime.SpecifyKind(dateTime, DateTimeKind.Unspecified),
                 SqlDataKind.DateTimeOffset when value is DateTimeOffset instant => instant.ToUniversalTime(),
-                // Binary and JSON values can be stored but not compared, so a filter never gets here with one.
+                // Binary values, JSON, and shapes can be stored but not compared, so a filter never
+                // gets here with one. A shape is stored as it is written, whatever way it was given.
                 SqlDataKind.Binary when forStorage => value as byte[],
                 SqlDataKind.JSON when forStorage => value as string,
+                SqlDataKind.Geography or SqlDataKind.Geometry when forStorage && value is string shape =>
+                    SqlValueText.Read(shape, column),
                 _ => null,
             };
 

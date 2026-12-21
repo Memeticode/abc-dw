@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
-import { DatabaseIcon, KeyIcon, ServerIcon, TagIcon, UserIcon } from '../../components/icons'
+import { ChatIcon, DatabaseIcon, KeyIcon, ServerIcon, TagIcon, UserIcon } from '../../components/icons'
 
 /** A section of the Administration page, which the list leads to. */
 interface Section {
@@ -16,6 +16,7 @@ const sections: Section[] = [
   { to: '/administration/environment', title: 'Environment', icon: <TagIcon /> },
   { to: '/administration/users', title: 'Users', icon: <UserIcon /> },
   { to: '/administration/secrets', title: 'Secrets', icon: <KeyIcon /> },
+  { to: '/administration/agents', title: 'Agents', icon: <ChatIcon /> },
   { to: '/administration/connections', title: 'Connections', icon: <ServerIcon /> },
 ]
 

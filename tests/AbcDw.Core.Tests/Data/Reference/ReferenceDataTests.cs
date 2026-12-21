@@ -398,4 +398,27 @@ public sealed class ReferenceDataTests
         Assert.Throws<ArgumentException>(
             () => With(new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, MaxLength = 451 }).Check());
     }
+
+    [Theory]
+    [InlineData(SqlDataKind.Geography)]
+    [InlineData(SqlDataKind.Geometry)]
+    public void AReferenceDoesNotHoldShapesYet(SqlDataKind kind)
+    {
+        var places = new ReferenceData
+        {
+            Id = "places",
+            Columns =
+            [
+                new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, MaxLength = 10 },
+                new SqlColumn { Name = new("place"), DataKind = kind },
+            ],
+            KeyColumns = [new("code")],
+        };
+
+        var refusal = Assert.Throws<ArgumentException>(places.Check);
+
+        Assert.Equal(
+            $"Column 'place' of reference 'places' cannot hold {kind} values. A reference does not hold shapes yet.",
+            refusal.Message);
+    }
 }

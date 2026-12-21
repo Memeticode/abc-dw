@@ -55,6 +55,9 @@ public sealed class AbcDwDatabase
             "Who may sign in: the users and the role of each, what a user signs in with, kept as a hash that " +
             "cannot be signed in with, the sessions of those who are signed in, the ways of signing in besides " +
             "a password, who a user is to the provider of one, and the rules that hold for signing in as a whole."),
+        new(AgentRegistry.Schema, AbcDwSchemaGroup.Deployment,
+            "The agent users chat with: every revision of whether it is offered and which provider answers for " +
+            "it, and the chats of each user with their messages."),
     ];
 
     /// <summary>
@@ -70,6 +73,7 @@ public sealed class AbcDwDatabase
         .. ReferenceDataRegistry.Tables,
         .. DeploymentRegistry.Tables,
         .. AccessRegistry.Tables,
+        .. AgentRegistry.Tables,
     ];
 
     private readonly ISqlDbController _sql;

@@ -128,8 +128,8 @@ public sealed class UserController(ISqlDbController sql)
     }
 
     /// <summary>
-    /// Takes a user away, with what they sign in with and the sessions they have. What they
-    /// did stays recorded under their name.
+    /// Takes a user away, with what they sign in with, the sessions they have, and the chats
+    /// they had with the agent. What they did stays recorded under their name.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// There is no user of that name, or they are the only administrator who may sign in.
@@ -155,11 +155,17 @@ public sealed class UserController(ISqlDbController sql)
         // Who they are to a provider goes with them, in a database that keeps that.
         var identitiesAreKept = await sql.QueryAsync(
             new ObjectExistsQuery(AccessRegistry.Identities, SqlObjectKind.Table), context, cancellationToken);
+
+        // So do the chats they had with the agent, which are theirs alone: a user who is added
+        // under the same name later starts with none.
+        var chatsAreKept = await sql.QueryAsync(
+            new ObjectExistsQuery(AgentRegistry.Chats, SqlObjectKind.Table), context, cancellationToken);
         return new BatchCommand(
         [
             AccessRegistry.EndAllOf(name),
             AccessRegistry.ForgetPassword(name),
             .. identitiesAreKept ? [AccessRegistry.ForgetIdentitiesOf(name)] : Array.Empty<ISqlCommand>(),
+            .. chatsAreKept ? [AgentRegistry.RemoveAllOf(name)] : Array.Empty<ISqlCommand>(),
             AccessRegistry.Remove(name),
         ]);
     }

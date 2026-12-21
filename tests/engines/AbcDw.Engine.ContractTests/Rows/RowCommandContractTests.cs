@@ -28,28 +28,6 @@ public abstract class RowCommandContractTests(SqlEngineFixture engine) : SqlCont
 
     private Task<object?[][]> OrdersAsync(SqlObjectName orders) => RowsAsync(orders, "order_id", "customer", "amount");
 
-    /// <summary>One value of every data kind, in the order of <see cref="SqlDataKind"/>.</summary>
-    private static object[] OneOfEachKind(int seed) =>
-    [
-        seed % 2 == 0,
-        (short)(seed + 1),
-        seed + 2,
-        seed + 3L,
-        seed + 0.5f,
-        seed + 0.25,
-        seed + 12.34m,
-        $"text {seed}",
-        new Guid(seed, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
-        new byte[] { 1, 2, (byte)seed },
-        new DateOnly(2026, 1, 1).AddDays(seed),
-        new TimeOnly(12, 30, seed),
-        new DateTime(2026, 1, 5, 10, 0, seed),
-        new DateTimeOffset(2026, 1, 5, 10, 0, seed, TimeSpan.Zero),
-        $$"""{"seed": {{seed}}}""",
-    ];
-
-    private static readonly SqlDataKind[] Kinds = Enum.GetValues<SqlDataKind>();
-
     private async Task<SqlObjectName> CreateAllKindsAsync()
     {
         var name = new SqlObjectName("warehouse", Unique("all_kinds"));
@@ -65,10 +43,10 @@ public abstract class RowCommandContractTests(SqlEngineFixture engine) : SqlCont
         return name;
     }
 
-    private static readonly string[] KindColumns = Kinds.Select(kind => $"c_{kind}").ToArray();
+    private string[] KindColumns => Kinds.Select(kind => $"c_{kind}").ToArray();
 
     /// <summary>Checks one stored row of the all-kinds table against the values it was given.</summary>
-    private static void AssertSameValues(object[] expected, object?[] actual)
+    private void AssertSameValues(object[] expected, object?[] actual)
     {
         var json = Array.IndexOf(Kinds, SqlDataKind.JSON);
         for (var i = 0; i < expected.Length; i++)

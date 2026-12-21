@@ -11,7 +11,7 @@ public sealed partial class PostgresSqlDbController
     private const string InvalidFunctionDefinition = "42P13";
 
     private string ParameterList(IReadOnlyList<SqlRoutineParameter> parameters) =>
-        string.Join(", ", parameters.Select(parameter => $"{Quote(parameter.Name)} {TypeName(parameter.DataKind)}"));
+        string.Join(", ", parameters.Select(parameter => $"{Quote(parameter.Name)} {_dialect.TypeName(parameter.DataKind)}"));
 
     protected override async Task CreateOrReplaceProcedureAsync(SqlProcedure procedure, CancellationToken cancellationToken)
     {
@@ -34,7 +34,7 @@ public sealed partial class PostgresSqlDbController
         }
 
         var signature =
-            $"{Quote(procedure.Name)}({string.Join(", ", procedure.Parameters.Select(parameter => TypeName(parameter.DataKind)))})";
+            $"{Quote(procedure.Name)}({string.Join(", ", procedure.Parameters.Select(parameter => _dialect.TypeName(parameter.DataKind)))})";
         await RunInTransactionAsync(
         [
             $"{create} {RunsAsOwner} AS {tag}{wrapped}{tag}",
@@ -52,12 +52,12 @@ public sealed partial class PostgresSqlDbController
         if (function.ReturnColumns.Count > 0)
         {
             var columns = function.ReturnColumns
-                .Select(column => $"{Quote(column.Name)} {TypeName(column.DataKind)}");
+                .Select(column => $"{Quote(column.Name)} {_dialect.TypeName(column.DataKind)}");
             returns = $"TABLE ({string.Join(", ", columns)})";
         }
         else if (function.ReturnKind is { } kind)
         {
-            returns = TypeName(kind);
+            returns = _dialect.TypeName(kind);
         }
         else
         {

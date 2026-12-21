@@ -135,7 +135,9 @@ GROUP BY o.order_id, o.ordered_on, c.name, c.country;
 
 -- The awkward cases.
 
--- A table name with capitals, and a column of a type that has no AbcDw data kind (point).
+-- A table name with capitals, and a column of a type PostgreSQL has by itself for a shape
+-- (point), longitude first. It is read as a flat shape, or as a place on the earth when a
+-- dataset is registered so.
 CREATE TABLE sales."Warehouses" (
     warehouse_id  integer PRIMARY KEY,
     name          varchar(60) NOT NULL,

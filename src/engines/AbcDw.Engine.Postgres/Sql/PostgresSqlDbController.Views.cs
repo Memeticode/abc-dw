@@ -1,5 +1,7 @@
 using System.Data;
+using System.Globalization;
 using Npgsql;
+using Npgsql.PostgresTypes;
 
 namespace AbcDw.Engine.Postgres;
 
@@ -205,26 +207,54 @@ public sealed partial class PostgresSqlDbController
 
         try
         {
-            await using var batch = new NpgsqlBatch(
+            var columns = new List<SqlCatalogColumn>();
+            var unknown = new Dictionary<int, uint>();
+            await using (var batch = new NpgsqlBatch(
                 (NpgsqlConnection?)BatchConnection ?? connection, (NpgsqlTransaction?)BatchTransaction)
             {
                 BatchCommands = { new NpgsqlBatchCommand(probe) },
-            };
-            await using var reader = await batch.ExecuteReaderAsync(CommandBehavior.SchemaOnly, cancellationToken);
-            var described = await reader.GetColumnSchemaAsync(cancellationToken);
-
-            var columns = new List<SqlCatalogColumn>();
-            for (var i = 0; i < described.Count; i++)
+            })
             {
-                var type = reader.GetPostgresType(i).InternalName;
-                var column = described[i];
-                columns.Add(new SqlCatalogColumn(
-                    column.ColumnName,
-                    type,
-                    IsNullable: true,
-                    MaxLength: type is "varchar" or "bpchar" && column.ColumnSize > 0 ? column.ColumnSize : null,
-                    Precision: type is "numeric" && column.NumericPrecision > 0 ? column.NumericPrecision : null,
-                    Scale: type is "numeric" && column.NumericPrecision > 0 ? column.NumericScale : null));
+                await using var reader = await batch.ExecuteReaderAsync(CommandBehavior.SchemaOnly, cancellationToken);
+                var described = await reader.GetColumnSchemaAsync(cancellationToken);
+                for (var i = 0; i < described.Count; i++)
+                {
+                    var postgresType = reader.GetPostgresType(i);
+                    if (postgresType is UnknownBackendType)
+                    {
+                        unknown[i] = reader.GetDataTypeOID(i);
+                    }
+
+                    var type = postgresType.InternalName;
+                    var column = described[i];
+                    columns.Add(new SqlCatalogColumn(
+                        column.ColumnName,
+                        type,
+                        IsNullable: true,
+                        MaxLength: type is "varchar" or "bpchar" && column.ColumnSize > 0 ? column.ColumnSize : null,
+                        Precision: type is "numeric" && column.NumericPrecision > 0 ? column.NumericPrecision : null,
+                        Scale: type is "numeric" && column.NumericPrecision > 0 ? column.NumericScale : null));
+                }
+            }
+
+            // The driver learns the types of a database when it first connects to it. A type
+            // that was made since, such as those of an extension that was installed while the
+            // host ran, it knows by number alone, so the database is asked for its name.
+            if (unknown.Count > 0)
+            {
+                var numbers = string.Join(", ", unknown.Values.Distinct().Select(oid => oid.ToString(CultureInfo.InvariantCulture)));
+                var names = (await ReadAsync(
+                        $"SELECT oid::bigint, typname::text FROM pg_type WHERE oid IN ({numbers})",
+                        reader => (Oid: (uint)reader.GetInt64(0), Name: reader.GetString(1)),
+                        cancellationToken))
+                    .ToDictionary(type => type.Oid, type => type.Name);
+                foreach (var (index, oid) in unknown)
+                {
+                    if (names.TryGetValue(oid, out var name))
+                    {
+                        columns[index] = columns[index] with { TypeName = name };
+                    }
+                }
             }
 
             return columns;

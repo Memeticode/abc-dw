@@ -1,5 +1,8 @@
 import { useState, useSyncExternalStore } from 'react'
 import { NavLink } from 'react-router'
+import { AgentIcon } from '../components/icons'
+import { useAgentAvailability } from '../features/agent/availability'
+import { setAgentPanel, useAgentPanel } from '../features/agent/panelState'
 import { Brand } from './Brand'
 import { colorClassOf, nameOf, shownTagOf, useEnvironment } from './environment'
 import { features } from './features'
@@ -43,6 +46,8 @@ export function FeatureNav() {
   const [choice, setChoice] = useState(readChoice)
   const collapsed = choice ?? isNarrow
   const environment = useEnvironment()
+  const agent = useAgentAvailability()
+  const agentPanel = useAgentPanel()
 
   // Collapsed, only the mark is seen, and a long name is cut short, so pointing at it says all of it.
   const calledInFull = [nameOf(environment), shownTagOf(environment)].filter((part) => part !== null).join(' · ')
@@ -84,6 +89,19 @@ export function FeatureNav() {
             </li>
           ))}
       </ul>
+      {/* The agent is offered only while it can be chatted with. Its panel opens beside the page, or under it. */}
+      {agent.isAvailable && (
+        <button
+          type="button"
+          className="nav-agent"
+          aria-pressed={agentPanel.isOpen}
+          title={agentPanel.isOpen ? 'Close the agent' : 'Chat with the agent'}
+          onClick={() => setAgentPanel({ isOpen: !agentPanel.isOpen })}
+        >
+          <AgentIcon />
+          <span>Agent</span>
+        </button>
+      )}
       <UserMenu />
     </nav>
   )

@@ -489,7 +489,7 @@ public sealed class DataSourceController(ISqlDbController sql)
             Sorts = sorts is { Count: > 0 }
                 ? sorts
                 : usable
-                    .Where(column => column.DataKind is not (SqlDataKind.JSON or SqlDataKind.Binary))
+                    .Where(SqlRowRules.CanSort)
                     .Take(1)
                     .Select(column => new SqlSort(column.Name))
                     .ToArray(),
@@ -593,12 +593,18 @@ public sealed class DataSourceController(ISqlDbController sql)
     /// What the dataset holds and what it is for, which becomes the first revision of its
     /// description, or null to register it without one.
     /// </param>
+    /// <param name="readings">
+    /// How the dataset is to read each column that it is not to read as what the relation keeps
+    /// it as, by the column's name: one of the readings the relation's column offers. A column
+    /// gets the data kind its reading gives. Null when every column is read as it is.
+    /// </param>
     /// <param name="context">Who is registering the dataset and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the change.</param>
     /// <exception cref="ArgumentException">
     /// An ID is not valid, the description breaks a rule of <see cref="DescriptionRules"/>, no
     /// columns are given, one is given twice, the relation is in a schema AbcDw keeps for
-    /// itself, or a column is not in the relation or cannot be used.
+    /// itself, a column is not in the relation or cannot be used, or a reading is of a column
+    /// that is not among the columns given or that cannot be read that way.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The data source does not exist, the dataset is registered already, there is no such
@@ -614,10 +620,11 @@ public sealed class DataSourceController(ISqlDbController sql)
         SqlObjectName backingRelation,
         IReadOnlyList<SqlColumnName> columns,
         string? description = null,
+        IReadOnlyDictionary<SqlColumnName, SqlColumnReading>? readings = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(
-            await PlanRegisterAsync(sourceId, id, backingRelation, columns, description, context, cancellationToken),
+            await PlanRegisterAsync(sourceId, id, backingRelation, columns, description, readings, context, cancellationToken),
             context,
             cancellationToken);
 
@@ -628,10 +635,12 @@ public sealed class DataSourceController(ISqlDbController sql)
         SqlObjectName backingRelation,
         IReadOnlyList<SqlColumnName> columns,
         string? description = null,
+        IReadOnlyDictionary<SqlColumnName, SqlColumnReading>? readings = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
         SourceDataset.CheckId(id);
+        readings ??= new Dictionary<SqlColumnName, SqlColumnReading>();
         var source = await GetAsync(sourceId, context, cancellationToken)
             ?? throw new InvalidOperationException($"Data source '{sourceId}' does not exist.");
         if (await GetDatasetAsync(sourceId, id, context, cancellationToken) is not null)
@@ -655,8 +664,13 @@ public sealed class DataSourceController(ISqlDbController sql)
             Id = id,
             BackingRelation = backingRelation,
             Columns = columns
-                .Select(column => Registered(column, Backing(source, backingRelation), available))
+                .Select(column => Registered(
+                    column,
+                    Backing(source, backingRelation),
+                    available,
+                    readings.TryGetValue(column, out var reading) ? reading : null))
                 .ToArray(),
+            Readings = readings,
             Description = description,
         };
         dataset.Check();
@@ -810,7 +824,7 @@ public sealed class DataSourceController(ISqlDbController sql)
             }
 
             commands.AddRange(
-                (await PlanRegisterAsync(sourceId, id, relation, columns, null, context, cancellationToken)).Commands);
+                (await PlanRegisterAsync(sourceId, id, relation, columns, null, null, context, cancellationToken)).Commands);
         }
 
         return new BatchCommand(commands);
@@ -915,7 +929,7 @@ public sealed class DataSourceController(ISqlDbController sql)
             Sorts = sorts is { Count: > 0 }
                 ? sorts
                 : columns
-                    .Where(column => column.DataKind is not (SqlDataKind.JSON or SqlDataKind.Binary))
+                    .Where(SqlRowRules.CanSort)
                     .Take(1)
                     .Select(column => new SqlSort(column.Name))
                     .ToArray(),
@@ -983,6 +997,16 @@ public sealed class DataSourceController(ISqlDbController sql)
             else if (now.Column is null)
             {
                 problems.Add($"Column '{column.Name.Name}' of {backing} can no longer be used. {now.Unusable}");
+            }
+            else if (dataset.Readings.TryGetValue(column.Name, out var reading))
+            {
+                // The relation keeps the column as what it was, and offers the reading still.
+                if (now.Readings?.Contains(reading) != true)
+                {
+                    problems.Add(
+                        $"Column '{column.Name.Name}' of {backing} can no longer be read " +
+                        $"{SqlColumnReadings.Words(reading)}. It now holds {now.Column.DataKind} values.");
+                }
             }
             else if (now.Column.DataKind != column.DataKind)
             {
@@ -1380,9 +1404,11 @@ public sealed class DataSourceController(ISqlDbController sql)
 
     /// <summary>
     /// The column of a relation that a dataset is to have, as it is registered: under the
-    /// name it has in the relation, with the data kind and the size the relation gives it.
+    /// name it has in the relation, with the data kind and the size the relation gives it, or
+    /// with the kind the way it is to be read gives it.
     /// </summary>
-    private static SqlColumn Registered(SqlColumnName name, string relation, IReadOnlyList<SqlRelationColumn> available)
+    private static SqlColumn Registered(
+        SqlColumnName name, string relation, IReadOnlyList<SqlRelationColumn> available, SqlColumnReading? reading)
     {
         var backing = available.FirstOrDefault(column => column.Name == name.Name)
             ?? throw new ArgumentException($"{relation} has no column named '{name.Name}'.");
@@ -1392,10 +1418,19 @@ public sealed class DataSourceController(ISqlDbController sql)
                 $"Column '{backing.Name}' of {relation} cannot be part of a dataset. {backing.Unusable}");
         }
 
+        if (reading is { } way && backing.Readings?.Contains(way) != true)
+        {
+            throw new ArgumentException(
+                $"Column '{backing.Name}' of {relation} cannot be read {SqlColumnReadings.Words(way)}. " +
+                (backing.Readings is null
+                    ? "It is read as what it is and in no other way."
+                    : $"It can be read {string.Join(" or ", backing.Readings.Select(SqlColumnReadings.Words))}."));
+        }
+
         return new SqlColumn
         {
             Name = name,
-            DataKind = backing.Column.DataKind,
+            DataKind = reading is { } given ? SqlColumnReadings.KindOf(given) : backing.Column.DataKind,
             IsNullable = backing.Column.IsNullable,
             MaxLength = backing.Column.MaxLength,
             Precision = backing.Column.Precision,
@@ -1405,7 +1440,7 @@ public sealed class DataSourceController(ISqlDbController sql)
 
     /// <summary>
     /// The SELECT statement of a dataset's view: the columns of the dataset, read from the
-    /// relation under the names they have there. Every engine understands it as it is written.
+    /// relation under the names they have there, each as a value of its data kind.
     /// </summary>
     /// <param name="dataset">The dataset.</param>
     /// <param name="from">
@@ -1415,7 +1450,8 @@ public sealed class DataSourceController(ISqlDbController sql)
     private string ViewDefinition(SourceDataset dataset, SqlObjectName from)
     {
         var dialect = sql.Dialect;
-        var columns = dataset.Columns.Select(column => dialect.Quote(column.Name));
+        var columns = dataset.Columns.Select(column => dialect.ReadAs(
+            column, dataset.Readings.TryGetValue(column.Name, out var reading) ? reading : null));
         return $"SELECT {string.Join(", ", columns)} FROM {dialect.Quote(from)}";
     }
 

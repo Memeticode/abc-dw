@@ -66,13 +66,14 @@ public sealed class SecretApiTests(ApiFixture api) : ApiTests(api), IDisposable
 
         var secret = await ReadAsync(kept, HttpStatusCode.OK);
         Assert.Equal(
-            ["name", "origin", "description", "changedAt", "changedBy", "isUnderCurrentKey", "usedBy", "usedBySignInMethods"],
+            ["name", "origin", "description", "changedAt", "changedBy", "isUnderCurrentKey", "usedBy", "usedBySignInMethods", "usedByAgent"],
             secret.AsObject().Select(property => property.Key));
         Assert.Equal("erp_reader", secret["name"]!.GetValue<string>());
         Assert.Equal("Kept", secret["origin"]!.GetValue<string>());
         Assert.Equal("The login the ERP is read with.", secret["description"]!.GetValue<string>());
         Assert.True(secret["isUnderCurrentKey"]!.GetValue<bool>());
         Assert.Empty(secret["usedBy"]!.AsArray());
+        Assert.False(secret["usedByAgent"]!.GetValue<bool>());
         Assert.Equal(["erp_reader"], Names(await ReadAsync(listed, HttpStatusCode.OK)));
 
         // No answer holds the value: not the preview, the answer to keeping it, the list, or a refusal.
@@ -254,6 +255,52 @@ public sealed class SecretApiTests(ApiFixture api) : ApiTests(api), IDisposable
         await AssertProblemAsync(await own.Client.GetAsync("/api/connections/erp"), HttpStatusCode.NotFound);
         await AssertProblemAsync(
             await own.Client.PostAsync("/api/connections/erp/apply-secret", null), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task TheSecretTheAgentNamesSaysSoAndIsNotTakenAwayWhileItDoes()
+    {
+        const string agent = "/api/administration/agent";
+        var connectionString = await Api.CreateDatabaseAsync();
+        await using var own = await Api.StartApiAsync(
+            connectionString, WithKey(), agent: new ScriptedAgentProvider(AgentProviderKind.Claude));
+        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
+        foreach (var name in new[] { "claude_key", "other_key" })
+        {
+            await ReadAsync(await own.Client.PutAsJsonAsync($"{Path}/{name}", new { value = "sk-ant-s3cret" }), HttpStatusCode.OK);
+        }
+
+        object Naming(string secret) => new { provider = "Claude", model = "claude-opus-5-5", secret };
+        bool[] UsedByAgent(JsonNode listing) =>
+            listing["secrets"]!.AsArray().Select(secret => secret!["usedByAgent"]!.GetValue<bool>()).ToArray();
+
+        // Named by the agent's settings, offered or not, the secret says so and stays.
+        await ReadAsync(await own.Client.PutAsJsonAsync(agent, Naming("claude_key")), HttpStatusCode.OK);
+        Assert.Equal(new[] { true, false }, UsedByAgent(await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK)));
+        foreach (var path in new[] { $"{Path}/claude_key?preview=true", $"{Path}/claude_key" })
+        {
+            await AssertProblemAsync(
+                await own.Client.DeleteAsync(path),
+                HttpStatusCode.Conflict,
+                "Secret 'claude_key' holds the key the agent's provider lets the deployment in with. Give the agent " +
+                "another secret first, under Agents.");
+        }
+
+        // Given another value, it is the key of the next request: nothing else holds a copy.
+        var changed = await ReadAsync(
+            await own.Client.PutAsJsonAsync($"{Path}/claude_key", new { value = "sk-ant-another" }), HttpStatusCode.OK);
+        Assert.True(changed["usedByAgent"]!.GetValue<bool>());
+
+        // The agent names another, and the first can go.
+        await ReadAsync(await own.Client.PutAsJsonAsync(agent, Naming("other_key")), HttpStatusCode.OK);
+        Assert.Equal(new[] { false, true }, UsedByAgent(await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK)));
+        Assert.Equal(HttpStatusCode.NoContent, (await own.Client.DeleteAsync($"{Path}/claude_key")).StatusCode);
+
+        // A database that was set up before the agent's settings were kept lists its secrets as it did, and lets them go.
+        await Api.ExecuteAsync(
+            "DROP SCHEMA agent_registry CASCADE", new NpgsqlConnectionStringBuilder(connectionString).Database);
+        Assert.Equal(new[] { false }, UsedByAgent(await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK)));
+        Assert.Equal(HttpStatusCode.NoContent, (await own.Client.DeleteAsync($"{Path}/other_key")).StatusCode);
     }
 
     [Fact]

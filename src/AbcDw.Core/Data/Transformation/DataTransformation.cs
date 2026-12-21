@@ -219,10 +219,11 @@ public sealed class DataTransformation
                 throw new ArgumentException($"{label} lists merge key column '{id.Name}' more than once.");
             }
 
-            if (column.DataKind is SqlDataKind.JSON)
+            if (column.DataKind is SqlDataKind.JSON || SqlShapeText.IsShape(column.DataKind))
             {
                 throw new ArgumentException(
-                    $"Column '{id.Name}' of transformation '{Id}' cannot be a merge key column because it holds JSON values.");
+                    $"Column '{id.Name}' of transformation '{Id}' cannot be a merge key column because it holds " +
+                    $"{column.DataKind} values.");
             }
         }
 

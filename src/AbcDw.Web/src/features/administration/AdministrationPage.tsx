@@ -7,6 +7,7 @@ import { Split } from '../../components/Split'
 import { FeatureHeader } from '../../shell/FeatureHeader'
 import { useAllowed } from '../../shell/session'
 import { AdministrationList } from './AdministrationList'
+import { AgentCard } from './AgentCard'
 import { ConnectionKindsCard } from './ConnectionKindsCard'
 import { ConnectionsCard } from './ConnectionsCard'
 import { DatabaseCard } from './DatabaseCard'
@@ -110,6 +111,18 @@ export function SecretsSection() {
       intro="The passwords, keys, and whatever else lets AbcDw into another system. A secret has a name, by which a connection says what it signs in with, and a value, which is never shown and never kept as it was typed."
     >
       <SecretsCard />
+    </Section>
+  )
+}
+
+export function AgentsSection() {
+  return (
+    <Section
+      id="agents"
+      title="Agents"
+      intro="An agent is something a user chats with, which reads what the warehouse holds and proposes changes for them, with the access that user has and no more. Whether this deployment offers one, and which provider answers for it, is said here. Where one is offered, everyone who is signed in finds it at the foot of the navigation, and chats with it in a panel beside the page. So far the agent can talk and cannot look: it has no tools yet to read what the deployment holds."
+    >
+      <AgentCard />
     </Section>
   )
 }

@@ -50,4 +50,17 @@ public enum SqlDataKind
 
     /// <summary>A JSON document.</summary>
     JSON,
+
+    /// <summary>
+    /// A shape on the earth: a point, a line, an area, or several of them, whose coordinates are
+    /// a longitude and a latitude in degrees. <see cref="SqlShapeText"/> says how one is written.
+    /// </summary>
+    Geography,
+
+    /// <summary>
+    /// A shape on a flat plane: a point, a line, an area, or several of them, whose coordinates
+    /// are an x and a y in the unit of its coordinate system. <see cref="SqlShapeText"/> says
+    /// how one is written.
+    /// </summary>
+    Geometry,
 }

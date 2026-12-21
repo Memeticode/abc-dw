@@ -360,15 +360,17 @@ internal static class DataSourceEndpoints
         var backing = request.BackingRelation.ToName();
         var columns = (request.Columns ?? []).Select(column => new SqlColumnName(column ?? "")).ToArray();
         var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description;
+        var readings = (request.Readings ?? new Dictionary<string, SqlColumnReading>())
+            .ToDictionary(reading => new SqlColumnName(reading.Key), reading => reading.Value);
 
         if (preview == true)
         {
             var plan = await sources.PlanRegisterAsync(
-                id, datasetId, backing, columns, description, context, cancellationToken);
+                id, datasetId, backing, columns, description, readings, context, cancellationToken);
             return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
         }
 
-        await sources.RegisterAsync(id, datasetId, backing, columns, description, context, cancellationToken);
+        await sources.RegisterAsync(id, datasetId, backing, columns, description, readings, context, cancellationToken);
         var registered = await sources.GetDatasetAsync(id, datasetId, context, cancellationToken);
         return Results.Created(
             $"{AbcDwApi.BasePath}/data-sources/{id}/datasets/{datasetId}",

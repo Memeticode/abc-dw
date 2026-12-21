@@ -335,7 +335,47 @@ public sealed partial class PostgresSqlDbController
     /// A column of a relation on a SQL Server, how its type is written in this database, and
     /// whether SQL Server can sort by it.
     /// </summary>
-    private sealed record SqlServerColumn(SqlCatalogColumn Column, string TypeSql, bool Sortable);
+    private sealed record SqlServerColumn(SqlCatalogColumn Column, string TypeSql, bool Sortable)
+    {
+        /// <summary>Whether the column is one of SQL Server's two types of shapes, and is read here as a shape.</summary>
+        public bool IsShape => Column.TypeName is "geography" or "geometry";
+    }
+
+    /// <summary>
+    /// The term of a SELECT list that asks a SQL Server for a column as this database takes it,
+    /// under the column's own name.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A shape is asked for as text that PostGIS reads as one: the number of its coordinate
+    /// system, then its well-known binary in hexadecimal, with the heights and measures it
+    /// has. The shape itself, as SQL Server keeps it, is never asked for: FreeTDS cannot read
+    /// it, and the server of this database stops when it tries.
+    /// </para>
+    /// <para>
+    /// A shape on the earth that covers more than half of it is refused there, by a failure
+    /// that carries the reason, since SQL has no other way to refuse a row in an expression.
+    /// SQL Server tells such an area from the small one inside the same ring by the way round
+    /// the ring is written. PostGIS does not, and would take it for the small one.
+    /// </para>
+    /// </remarks>
+    private static string TsqlRead(SqlServerColumn column)
+    {
+        var name = TsqlName(column.Column.Name);
+        if (!column.IsShape)
+        {
+            return name;
+        }
+
+        var refuse = column.Column.TypeName == "geography"
+            ? $" + CASE WHEN {name}.EnvelopeAngle() > 90 THEN CAST(CAST('{PostgresSqlDialect.RefusalMark}A shape of column " +
+              $"{column.Column.Name} covers more than half the earth, which PostgreSQL cannot hold.' AS int) AS varchar(1)) " +
+              "ELSE '' END"
+            : "";
+        return
+            $"CASE WHEN {name} IS NOT NULL THEN 'SRID=' + CAST({name}.STSrid AS varchar(11)) + ';' + " +
+            $"CONVERT(varchar(max), {name}.AsBinaryZM(), 2){refuse} END AS {name}";
+    }
 
     /// <summary>
     /// The columns of a relation on a SQL Server, in order, or none when there is no such table
@@ -348,6 +388,7 @@ public sealed partial class PostgresSqlDbController
     private async Task<List<SqlServerColumn>> ReadSqlServerColumnsAsync(
         SqlLink link, SqlObjectName relation, CancellationToken cancellationToken)
     {
+        var shapes = FindShapeSchema();
         return await ReadSqlServerAsync(
             link,
             $"""
@@ -376,7 +417,8 @@ public sealed partial class PostgresSqlDbController
                 reader.GetInt32(4),
                 reader.GetInt32(5),
                 reader.IsDBNull(6) ? null : reader.GetString(6),
-                reader.GetInt32(7) == 1),
+                reader.GetInt32(7) == 1,
+                shapes),
             cancellationToken);
     }
 
@@ -385,11 +427,27 @@ public sealed partial class PostgresSqlDbController
     /// is gets a name that no data kind is mapped from, so that it is reported and left out.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// A datetimeoffset is among those: FreeTDS hands it over without its offset, which would
     /// make it another moment.
+    /// </para>
+    /// <para>
+    /// A geography and a geometry are read as shapes where this database has PostGIS. Either
+    /// arrives as a flat shape, the type geometry of PostGIS, which takes every form SQL
+    /// Server has, and what reads it turns a shape on the earth into one.
+    /// </para>
     /// </remarks>
+    /// <param name="shapes">The schema PostGIS is installed in here, quoted, or null when this database has none.</param>
     private static SqlServerColumn SqlServerColumnOf(
-        string name, string type, bool nullable, int maxLength, int precision, int scale, string? comment, bool isTable)
+        string name,
+        string type,
+        bool nullable,
+        int maxLength,
+        int precision,
+        int scale,
+        string? comment,
+        bool isTable,
+        string? shapes)
     {
         // nchar and nvarchar are measured in bytes, two to a character. A size of -1 is max.
         int? Characters(bool national) => maxLength < 0 ? null : national ? maxLength / 2 : maxLength;
@@ -420,6 +478,7 @@ public sealed partial class PostgresSqlDbController
             "uniqueidentifier" => ("uuid", "uuid", null, null, null, true),
             "binary" or "varbinary" => ("bytea", "bytea", null, null, null, true),
             "image" => ("bytea", "bytea", null, null, null, false),
+            "geography" or "geometry" when shapes is not null => (type, $"{shapes}.geometry", null, null, null, false),
             _ => ("sqlserver." + type, "", null, null, null, false),
         };
 
@@ -432,7 +491,8 @@ public sealed partial class PostgresSqlDbController
                 Precision: isTable ? mapped.Precision : null,
                 Scale: isTable ? mapped.Scale : null,
                 Comment: comment,
-                ShownTypeName: type),
+                ShownTypeName: type,
+                WhyUnusable: shapes is null && type is "geography" or "geometry" ? ShapesNeedPostGis(type) : null),
             mapped.TypeSql,
             mapped.Sortable);
     }
@@ -502,11 +562,25 @@ public sealed partial class PostgresSqlDbController
                 var page = await MakeSqlServerQueryTableAsync(
                     link,
                     $"""
-                    SELECT {string.Join(", ", usable.Select(column => TsqlName(column.Column.Name)))} FROM {from}
+                    SELECT {string.Join(", ", usable.Select(TsqlRead))} FROM {from}
                     ORDER BY {order} OFFSET {query.Offset} ROWS FETCH NEXT {query.Limit} ROWS ONLY
                     """,
                     string.Join(", ", usable.Select(column => $"{Quote(column.Column.Name)} {column.TypeSql}")),
                     cancellationToken);
+                if (usable.Any(column => column.IsShape))
+                {
+                    // A shape arrives flat, and is read as its kind through a view, as the view
+                    // of a dataset reads it. The view is undone with the table it reads.
+                    var read = new SqlObjectName(page.Schema, $"{page.Name}_read");
+                    var terms = usable.Select(column => _dialect.ReadAs(ToColumn(query.Relation, column.Column)));
+                    await using var create = CreateCommand(
+                        BatchConnection!,
+                        BatchTransaction,
+                        $"CREATE VIEW pg_temp.{Quote(read.Name)} AS SELECT {string.Join(", ", terms)} FROM {Quote(page)}");
+                    await create.ExecuteNonQueryAsync(cancellationToken);
+                    page = read;
+                }
+
                 var rows = await GetRowsAsync(new GetRowsQuery(page, query.Limit), cancellationToken);
                 return (SqlRowSet?)new SqlRowSet { Columns = rows.Columns, Rows = rows.Rows, TotalRowCount = total };
             },
@@ -526,6 +600,7 @@ public sealed partial class PostgresSqlDbController
         }
 
         var definitions = new List<string>();
+        var read = new List<SqlServerColumn>();
         foreach (var column in command.Columns)
         {
             var found = remote.FirstOrDefault(each => each.Column.Name == column.Name)
@@ -533,21 +608,31 @@ public sealed partial class PostgresSqlDbController
             if (!HasDataKind(found))
             {
                 throw new InvalidOperationException(
-                    $"Column '{column.Name}' of {there} cannot be read here. No data kind represents its type, " +
-                    $"{found.Column.ShownTypeName}.");
+                    $"Column '{column.Name}' of {there} cannot be read here. " +
+                    (found.Column.WhyUnusable ?? $"No data kind represents its type, {found.Column.ShownTypeName}."));
             }
 
             definitions.Add($"{Quote(column)} {found.TypeSql}");
+            read.Add(found);
         }
 
-        // The names passed the rules for identifiers, so none holds a quote.
+        // The names passed the rules for identifiers, so none holds a quote. A table that is
+        // read with a shape is named to tds_fdw as a question of its own, which asks for each
+        // shape as text. tds_fdw writes such a name into what it sends as it is, and still
+        // sends the conditions of whoever reads on to the SQL Server.
+        var from = read.Any(column => column.IsShape)
+            ? "table_name '" +
+              $"(SELECT {string.Join(", ", read.Select(TsqlRead))} FROM {TsqlName(command.Relation.Schema)}.{TsqlName(command.Relation.Name)}) AS abcdw_there"
+                  .Replace("'", "''", StringComparison.Ordinal) +
+              "'"
+            : $"schema_name '{command.Relation.Schema}', table_name '{command.Relation.Name}'";
         try
         {
             await RunAsync(
                 $"""
                 CREATE FOREIGN TABLE {Quote(command.Name)} ({string.Join(", ", definitions)})
                 SERVER {Quote(link.Name)}
-                OPTIONS (schema_name '{command.Relation.Schema}', table_name '{command.Relation.Name}')
+                OPTIONS ({from})
                 """,
                 cancellationToken);
         }
@@ -696,9 +781,17 @@ public sealed partial class PostgresSqlDbController
             notice,
             @"^DB-Library notice: Msg #: \d+, Msg state: \d+, Msg: (?<message>.*), Server: [^,]*, Process: .*, Level: (?<level>\d+)\s*$",
             RegexOptions.Singleline);
-        return match.Success && int.Parse(match.Groups["level"].Value, CultureInfo.InvariantCulture) > 10
-            ? AsSentence(OnOneLine(match.Groups["message"].Value))
-            : null;
+        if (!match.Success || int.Parse(match.Groups["level"].Value, CultureInfo.InvariantCulture) <= 10)
+        {
+            return null;
+        }
+
+        // A refusal of AbcDw's own, which the question carried in what it made SQL Server fail on.
+        var message = OnOneLine(match.Groups["message"].Value);
+        var carried = Regex.Match(
+            message,
+            $"^Conversion failed when converting the varchar value '{Regex.Escape(PostgresSqlDialect.RefusalMark)}(?<said>.*)' to data type int\\.$");
+        return AsSentence(carried.Success ? carried.Groups["said"].Value : message);
     }
 
     /// <summary>

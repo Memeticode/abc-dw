@@ -107,12 +107,12 @@ public abstract class IndexContractTests(SqlEngineFixture engine) : SqlContractT
     }
 
     [Fact]
-    public async Task EveryDataKindButJsonCanBeAKeyColumnAndEveryKindCanBeIncluded()
+    public async Task EveryDataKindButJsonAndShapesCanBeAKeyColumnAndEveryKindCanBeIncluded()
     {
-        var kinds = Enum.GetValues<SqlDataKind>();
+        var kinds = Kinds;
         var name = new SqlObjectName("warehouse", Unique("all_kinds"));
         var indexes = kinds
-            .Where(kind => kind is not SqlDataKind.JSON)
+            .Where(kind => kind is not SqlDataKind.JSON && !SqlShapeText.IsShape(kind))
             .Select(kind => Index(Unique($"ix_{kind}"), $"c_{kind}"))
             .Append(new SqlIndex
             {

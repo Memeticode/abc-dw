@@ -79,12 +79,17 @@ public abstract partial class SqlDbController
             // The comment is the relation column's, whatever kind of relation it is, so the
             // column itself is described without it.
             return new SqlRelationColumn(
-                column.Name, shown, ToColumn(relation, column with { Comment = null }), null, comment);
+                column.Name,
+                shown,
+                ToColumn(relation, column with { Comment = null }),
+                null,
+                comment,
+                column.Readings is { Count: > 0 } readings ? readings : null);
         }
         catch (NotSupportedException)
         {
             return new SqlRelationColumn(
-                column.Name, shown, null, $"No data kind represents its type, {shown}.", comment);
+                column.Name, shown, null, column.WhyUnusable ?? $"No data kind represents its type, {shown}.", comment);
         }
     }
 

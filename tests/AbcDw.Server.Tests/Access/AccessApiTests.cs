@@ -34,8 +34,11 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
     private static readonly string[] ForEngineersToRead =
         [
             "/api/administration/database", "/api/administration/secrets", "/api/administration/users",
-            "/api/administration/sign-in-methods", "/api/administration/password-sign-in",
+            "/api/administration/sign-in-methods", "/api/administration/password-sign-in", "/api/administration/agent",
         ];
+
+    /// <summary>What is a user's own, which whoever is signed in changes, whatever their role: their chats with the agent.</summary>
+    private static readonly string[] ForEveryoneToChange = ["/api/agent"];
 
     /// <summary>The parts of the API that only an administrator changes.</summary>
     private static readonly string[] ForAdministratorsToChange = ["/api/administration/", "/api/connections"];
@@ -86,7 +89,8 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
         {
             var answer = await SendAsync(consumer, endpoint);
             var body = await answer.Content.ReadAsStringAsync();
-            var refused = endpoint.Method != "GET" || StartsWithAny(endpoint.Path, ForEngineersToRead);
+            var refused = (endpoint.Method != "GET" && !StartsWithAny(endpoint.Path, ForEveryoneToChange))
+                || StartsWithAny(endpoint.Path, ForEngineersToRead);
             if (refused)
             {
                 Assert.True(

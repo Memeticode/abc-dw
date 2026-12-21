@@ -99,4 +99,33 @@ public sealed class SourceDatasetTests
 
         Assert.Equal("ORDERS_V2", orders.BackingRelation.Name);
     }
+
+    [Fact]
+    public void AReadingIsOfAColumnOfTheDatasetAndGivesTheKindTheColumnHas()
+    {
+        SourceDataset Stores(SqlDataKind kind, string read) => new()
+        {
+            SourceId = "erp",
+            Id = "stores",
+            BackingRelation = new SqlObjectName("landed", "stores"),
+            Columns =
+            [
+                new SqlColumn { Name = new("id"), DataKind = SqlDataKind.Int64 },
+                new SqlColumn { Name = new("position"), DataKind = kind },
+            ],
+            Readings = new Dictionary<SqlColumnName, SqlColumnReading> { [new(read)] = SqlColumnReading.OnTheEarthLatitudeFirst },
+        };
+
+        Stores(SqlDataKind.Geography, "position").Check();
+
+        Assert.Equal(
+            "Dataset 'stores' of data source 'erp' says how to read column 'place', which is not one of its columns.",
+            Assert.Throws<ArgumentException>(Stores(SqlDataKind.Geography, "place").Check).Message);
+        Assert.Equal(
+            "Dataset 'stores' of data source 'erp' reads column 'position' as a place on the earth, latitude first, which " +
+            "makes it Geography and not Geometry.",
+            Assert.Throws<ArgumentException>(Stores(SqlDataKind.Geometry, "position").Check).Message);
+        Assert.Empty(Orders().Readings);
+        Assert.All(Enum.GetValues<SqlColumnReading>(), reading => Assert.Equal(SqlDataKind.Geography, SqlColumnReadings.KindOf(reading)));
+    }
 }
