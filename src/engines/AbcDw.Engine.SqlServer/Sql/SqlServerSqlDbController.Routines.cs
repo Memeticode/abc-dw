@@ -29,6 +29,9 @@ public sealed partial class SqlServerSqlDbController
         [
             $"{header} WITH EXECUTE AS N'{Unquoted(RunAsUser(role))}'{body}",
 
+            // Making it took away a signature it had, which reading through a linked server needs.
+            SignSql(procedure.Name),
+
             // Calling it is doing what the role may do, so it is for those who have the role.
             $"GRANT EXECUTE ON OBJECT::{name} TO {Quote(role)}",
         ],

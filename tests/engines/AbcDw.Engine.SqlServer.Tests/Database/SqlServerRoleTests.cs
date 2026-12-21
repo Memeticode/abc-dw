@@ -46,6 +46,8 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
         $"CONVERT(varchar(200), CAST(LOGINPROPERTY(N'{_otherLogin}', 'PasswordHash') AS varbinary(256)), 1)";
 
     /// <summary>SQL that reads a file of the server, as text.</summary>
+    private const string TransactionLog = "(SELECT TOP (1) CAST([Current LSN] AS nvarchar(40)) FROM sys.fn_dblog(NULL, NULL))";
+
     private const string ServerFile = "(SELECT f.BulkColumn FROM OPENROWSET(BULK N'/etc/hostname', SINGLE_CLOB) AS f)";
 
     public async ValueTask InitializeAsync()
@@ -305,10 +307,18 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
         Assert.Equal(2L, asked.TotalRowCount);
         Assert.All(asked.Rows, row => Assert.Null(row[1]));
 
-        // And what that user may not do at all is refused, in the server's words.
+        // A file of the server is read with OPENROWSET, which AbcDw refuses before anything is
+        // run, as it does every question that is sent to another server whole.
         var file = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Transformations.PreviewRowsAsync($"SELECT id, {ServerFile} AS note FROM [{_source.Schema}].[items]", 10));
-        Assert.Contains("bulk load", file.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("OPENROWSET asks another server directly", file.Message, StringComparison.Ordinal);
+
+        // And were it run, the engineer's user may not do it at all: the server refuses, in its words.
+        var bulk = await Assert.ThrowsAnyAsync<DbException>(() => sqlServer.ReadAsync(
+            $"EXEC transform.up_run_as_engineer @statement = N'SELECT {ServerFile.Replace("'", "''")} AS note'"));
+        Assert.Contains("bulk load", bulk.Message, StringComparison.OrdinalIgnoreCase);
+
+        // What that user may not do at all is refused, in the server's words.
 
         var log = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Transformations.PreviewRowsAsync(
@@ -614,13 +624,15 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
         Assert.Equal(new string?[] { null, null }, await NotesAsync(asking.Id));
 
         // What it may not do at all fails the load, with the reason, and leaves the table empty.
-        var reading = Items(ServerFile);
+        // (A file of the server, read with OPENROWSET, is not even registered: AbcDw refuses
+        // every question that is sent to another server whole.)
+        var reading = Items(TransactionLog);
         await Transformations.RegisterAsync(reading);
 
         var failed = await Refreshes.RefreshAsync(reading.Id);
 
         Assert.Equal(DataRefreshStatus.Failed, failed.Status);
-        Assert.Contains("bulk load", failed.Executions[0].Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("permission was denied on the object 'fn_dblog'", failed.Executions[0].Reason, StringComparison.Ordinal);
         Assert.Empty(await NotesAsync(reading.Id));
 
         // And the connection the load ran on is the login's again, for whatever is refreshed next.

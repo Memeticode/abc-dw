@@ -1,8 +1,14 @@
+using System.Text.RegularExpressions;
+
 namespace AbcDw.Engine.SqlServer;
 
 // Views, and describing queries.
 public sealed partial class SqlServerSqlDbController
 {
+    /// <summary>A call that sends a query to another server, and the function's name.</summary>
+    [GeneratedRegex(@"\b(OPENQUERY|OPENROWSET|OPENDATASOURCE)\s*\(", RegexOptions.IgnoreCase)]
+    private static partial Regex OtherServerFunction();
+
     protected override Task CreateOrReplaceViewAsync(SqlView view, CancellationToken cancellationToken)
     {
         var create = $"CREATE OR ALTER VIEW {Quote(view.Name)}{BodyStart}{view.Definition}";
@@ -107,6 +113,20 @@ public sealed partial class SqlServerSqlDbController
         {
             throw new NotSupportedException(
                 $"{bare.Name} is named without its schema, so which object a view means by it cannot be told.");
+        }
+
+        // A query that is sent to another server whole names nothing SQL Server keeps track of,
+        // so it is looked for in the view's text.
+        var definition = (await ReadAsync(
+            "SELECT OBJECT_DEFINITION(OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name)))",
+            reader => reader.IsDBNull(0) ? "" : reader.GetString(0),
+            cancellationToken,
+            ("schema", view.Schema),
+            ("name", view.Name)))[0];
+        if (OtherServerFunction().Match(definition) is { Success: true } sent)
+        {
+            throw new NotSupportedException(
+                $"{sent.Groups[1].Value.ToUpperInvariant()} asks another server directly, so what a view reads there cannot be told.");
         }
 
         return named.Select(each => new SqlObjectName(each.Schema!, each.Name)).ToList();
@@ -223,7 +243,7 @@ public sealed partial class SqlServerSqlDbController
             if (column.Error is not null)
             {
                 throw SqlStatementException.Near(
-                    $"The query is not valid: {column.Error}",
+                    $"The query is not valid: {ThroughLinkedServer(column.Error)}",
                     sql,
                     await FaultyLineAsync(sql, statement, cancellationToken),
                     column.Error);

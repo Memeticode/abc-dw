@@ -17,7 +17,96 @@ public abstract partial class SqlDbController
         public DbTransaction Transaction { get; } = transaction;
         public List<string> Statements { get; } = [];
         public int? StatementSeconds { get; } = statementSeconds;
+
+        /// <summary>What is to be done outside the transaction once it has been kept, in order.</summary>
+        public List<Func<Task>> WhenKept { get; } = [];
+
+        /// <summary>What is to be undone outside the transaction once it has been rolled back, the last first.</summary>
+        public List<Func<Task>> WhenUndone { get; } = [];
+
+        /// <summary>
+        /// Does what was to be done once the transaction was kept, and forgets what was to be
+        /// undone. The first failure is passed on, after the rest has been tried.
+        /// </summary>
+        public async Task KeptAsync()
+        {
+            WhenUndone.Clear();
+            var work = WhenKept.ToArray();
+            WhenKept.Clear();
+            Exception? first = null;
+            foreach (var step in work)
+            {
+                try
+                {
+                    await step();
+                }
+                catch (Exception failure)
+                {
+                    first ??= failure;
+                }
+            }
+
+            if (first is not null)
+            {
+                throw first;
+            }
+        }
+
+        /// <summary>
+        /// Undoes, the last first, what was done outside the transaction before it was rolled
+        /// back, and forgets what was to be done once it was kept. What cannot be undone is
+        /// left as it is: the transaction is gone either way.
+        /// </summary>
+        public async Task UndoneAsync()
+        {
+            WhenKept.Clear();
+            var work = WhenUndone.ToArray();
+            WhenUndone.Clear();
+            foreach (var step in work.Reverse())
+            {
+                try
+                {
+                    await step();
+                }
+                catch (Exception)
+                {
+                    // Nothing more can be done about it here. What it left behind is the
+                    // engine's to report when it is next asked.
+                }
+            }
+        }
     }
+
+    /// <summary>
+    /// Has work done outside the current batch's transaction once that transaction has been
+    /// kept, for what a database does not let a transaction do. Outside a batch it is done at once.
+    /// </summary>
+    /// <remarks>
+    /// A preview is never kept, so what is handed to this is not done for one. The work is
+    /// done in the order it was handed over.
+    /// </remarks>
+    protected async Task WhenKeptAsync(Func<Task> work)
+    {
+        if (_session.Value is { } session)
+        {
+            session.WhenKept.Add(work);
+            return;
+        }
+
+        await work();
+    }
+
+    /// <summary>
+    /// Has work that was done outside the current batch's transaction undone when that
+    /// transaction is rolled back, a preview's included. Outside a batch nothing is to be undone.
+    /// </summary>
+    protected void WhenUndone(Func<Task> undo) => _session.Value?.WhenUndone.Add(undo);
+
+    /// <summary>
+    /// Lists a statement that was run outside the current batch's transaction among the
+    /// statements of the batch, as what a preview shows of it. It never holds a secret.
+    /// </summary>
+    protected void Record(string statement) => _session.Value?.Statements.Add(statement);
 
     /// <summary>
     /// The batch the current call is part of, if any. While it is set, every statement the
@@ -87,6 +176,7 @@ public abstract partial class SqlDbController
             CheckOpen();
             _ended = "it has been committed";
             await session.Transaction.CommitAsync(cancellationToken);
+            await session.KeptAsync();
         }
 
         public async ValueTask DisposeAsync()
@@ -159,6 +249,8 @@ public abstract partial class SqlDbController
                 // Some engines roll the transaction back themselves after a severe error, and
                 // a connection that was lost took its transaction with it.
             }
+
+            await session.UndoneAsync();
         }
     }
 
@@ -180,16 +272,25 @@ public abstract partial class SqlDbController
 
         // Disposing a transaction that was not committed undoes it.
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        _session.Value = new Session(connection, transaction);
+        var session = new Session(connection, transaction);
+        _session.Value = session;
+        var kept = false;
         try
         {
             await work();
             await transaction.CommitAsync(cancellationToken);
+            kept = true;
         }
         finally
         {
             _session.Value = null;
+            if (!kept)
+            {
+                await session.UndoneAsync();
+            }
         }
+
+        await session.KeptAsync();
     }
 
     private async Task ExecuteBatchAsync(BatchCommand batch, CancellationToken cancellationToken)
@@ -221,12 +322,15 @@ public abstract partial class SqlDbController
         var session = new Session(connection, transaction);
         _session.Value = session;
 
+        var kept = false;
+        (SqlBatchPreview Preview, Exception? Error) result;
         try
         {
-            var result = await RunCommandsAsync(flat, session, cancellationToken);
+            result = await RunCommandsAsync(flat, session, cancellationToken);
             if (result.Preview.Failure is null && commit)
             {
                 await transaction.CommitAsync(cancellationToken);
+                kept = true;
             }
             else
             {
@@ -234,18 +338,23 @@ public abstract partial class SqlDbController
                 {
                     await transaction.RollbackAsync(CancellationToken.None);
                 }
-                catch (InvalidOperationException)
+                catch (Exception gone) when (gone is InvalidOperationException or DbException)
                 {
                     // Some engines roll the transaction back themselves after a severe error.
                 }
             }
-
-            return result;
         }
         finally
         {
             _session.Value = null;
+            if (!kept)
+            {
+                await session.UndoneAsync();
+            }
         }
+
+        await session.KeptAsync();
+        return result;
     }
 
     /// <summary>

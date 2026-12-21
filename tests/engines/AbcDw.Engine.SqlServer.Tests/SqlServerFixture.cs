@@ -1,5 +1,7 @@
 using AbcDw.Engine.ContractTests;
 using AbcDw.Engine.SqlServer.Tests;
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Networks;
 using Microsoft.Data.SqlClient;
 using Testcontainers.MsSql;
 using Xunit;
@@ -12,25 +14,136 @@ namespace AbcDw.Engine.SqlServer.Tests;
 /// <summary>Runs the contract tests against SQL Server in a throwaway container.</summary>
 public sealed class SqlServerFixture : SqlEngineFixture
 {
-    private readonly MsSqlContainer _container =
-        new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
+    /// <summary>
+    /// The image both servers are made from: SQL Server, with a test authority that its system
+    /// trusts and a certificate that authority issued for <see cref="SourceName"/>. It is built
+    /// from Links/Image the first time and kept by Docker from then on.
+    /// </summary>
+    public const string Image = "abcdw-test-mssql:2025";
 
+    /// <summary>The name the second server is reached by, which its certificate is issued for.</summary>
+    public const string SourceName = "abcdw-source-sqlserver";
+
+    private readonly INetwork _network = new NetworkBuilder().Build();
+    private MsSqlContainer? _server;
     private SqlServerSqlDbController? _controller;
+
+    private MsSqlContainer Container =>
+        _server ?? throw new InvalidOperationException("The fixture has not been initialized.");
 
     public override ISqlDbController Controller =>
         _controller ?? throw new InvalidOperationException("The fixture has not been initialized.");
 
     public override async ValueTask InitializeAsync()
     {
-        await _container.StartAsync();
-        _controller = new SqlServerSqlDbController(_container.GetConnectionString());
+        await new ImageFromDockerfileBuilder()
+            .WithDockerfileDirectory(
+                CommonDirectoryPath.GetGitDirectory(),
+                Path.Combine("tests", "engines", "AbcDw.Engine.SqlServer.Tests", "Links", "Image"))
+            .WithDockerfile("Dockerfile")
+            .WithName(Image)
+            .WithCleanUp(false)
+            .Build()
+            .CreateAsync();
+        await _network.CreateAsync();
+        _server = new MsSqlBuilder(Image).WithNetwork(_network).Build();
+        await Container.StartAsync();
+        _controller = new SqlServerSqlDbController(Container.GetConnectionString());
         await new AbcDwDatabase(_controller).SetUpAsync();
+    }
+
+    // A second server, for links to reach. It is started when a test first asks for it.
+    private readonly Lazy<Task<MsSqlContainer>> _source;
+
+    // SQL Server now and then stops while it starts for the first time, more often on a
+    // machine that a whole run keeps busy, so it is given three tries.
+    public SqlServerFixture() =>
+        _source = new(async () =>
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                var container = new MsSqlBuilder(Image).WithNetwork(_network).WithNetworkAliases(SourceName).Build();
+                try
+                {
+                    await container.StartAsync();
+                    return container;
+                }
+                catch (Exception) when (attempt < 3)
+                {
+                    await container.DisposeAsync();
+                }
+            }
+        });
+
+    /// <summary>Runs T-SQL on the second server as its administrator, sa, and fails when it does.</summary>
+    /// <param name="sql">The statements, with GO between batches where SQL Server needs them.</param>
+    public async Task SourceAsync(string sql)
+    {
+        var result = await (await _source.Value).ExecScriptAsync(sql);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"The second server refused the script: {result.Stderr}{result.Stdout}");
+        }
+    }
+
+    /// <summary>
+    /// Creates a database of its own on the second server, and a login that may read it, and
+    /// returns their names and the login's password. The database has no tables yet.
+    /// </summary>
+    public async Task<(string Database, string Login, string Password)> CreateSourceDatabaseAsync()
+    {
+        var made = (Database: Unique("source"), Login: Unique("reader"), Password: $"Pw-{Guid.NewGuid():N}!");
+        await SourceAsync(
+            $"""
+            CREATE LOGIN [{made.Login}] WITH PASSWORD = '{made.Password}', CHECK_POLICY = OFF;
+            CREATE DATABASE [{made.Database}];
+            GO
+            USE [{made.Database}];
+            CREATE USER [{made.Login}] FOR LOGIN [{made.Login}];
+            ALTER ROLE db_datareader ADD MEMBER [{made.Login}];
+            """);
+        return made;
+    }
+
+    /// <summary>
+    /// Creates a database of its own with AbcDw set up in it, and a login that owns nothing
+    /// on the server and may make linked servers and logins, as a deployment's login that
+    /// reaches other SQL Servers may, and returns a controller signed in as that login. The
+    /// caller disposes it.
+    /// </summary>
+    public async Task<SqlServerSqlDbController> CreateLinkingDatabaseAsync()
+    {
+        var name = Unique("linking");
+        var login = Unique("login");
+        var password = $"Pw-{Guid.NewGuid():N}!";
+        await ExecuteAsync(
+            $"CREATE DATABASE [{name}]; CREATE LOGIN [{login}] WITH PASSWORD = '{password}'; " +
+            $"GRANT ALTER ANY LINKED SERVER TO [{login}]; GRANT ALTER ANY LOGIN TO [{login}];");
+        await ExecuteAsync($"CREATE USER [{login}] FOR LOGIN [{login}]; ALTER ROLE db_owner ADD MEMBER [{login}];", name);
+        var controller = new SqlServerSqlDbController(
+            new SqlConnectionStringBuilder(Container.GetConnectionString())
+            {
+                InitialCatalog = name, UserID = login, Password = password,
+            }.ConnectionString);
+        await new AbcDwDatabase(controller).SetUpAsync();
+        return controller;
     }
 
     public override async ValueTask DisposeAsync()
     {
         await DisposeOwnDatabasesAsync();
-        await _container.DisposeAsync();
+        // A second server that never started has nothing to dispose.
+        if (_source.IsValueCreated && _source.Value.IsCompletedSuccessfully)
+        {
+            await _source.Value.Result.DisposeAsync();
+        }
+
+        if (_server is not null)
+        {
+            await _server.DisposeAsync();
+        }
+
+        await _network.DisposeAsync();
     }
 
     public override async Task<ISqlDbController> CreateEmptyDatabaseAsync()
@@ -38,7 +151,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
         var name = Unique("empty");
         await ExecuteAsync($"CREATE DATABASE [{name}]");
         return new SqlServerSqlDbController(
-            new SqlConnectionStringBuilder(_container.GetConnectionString()) { InitialCatalog = name }.ConnectionString);
+            new SqlConnectionStringBuilder(Container.GetConnectionString()) { InitialCatalog = name }.ConnectionString);
     }
 
     // Nothing listens on port 1, so the connection is refused.
@@ -59,7 +172,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
         var password = $"Pw-{Guid.NewGuid():N}!";
         await ExecuteAsync($"CREATE LOGIN [{login}] WITH PASSWORD = '{password}'; CREATE USER [{login}] FOR LOGIN [{login}];");
         return new SqlServerSqlDbController(
-            new SqlConnectionStringBuilder(_container.GetConnectionString()) { UserID = login, Password = password }
+            new SqlConnectionStringBuilder(Container.GetConnectionString()) { UserID = login, Password = password }
                 .ConnectionString);
     }
 
@@ -114,7 +227,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
         await ExecuteAsync($"CREATE DATABASE [{name}]; CREATE LOGIN [{login}] WITH PASSWORD = '{password}';");
         await ExecuteAsync($"CREATE USER [{login}] FOR LOGIN [{login}]; ALTER ROLE db_owner ADD MEMBER [{login}];", name);
         return new SqlServerSqlDbController(
-            new SqlConnectionStringBuilder(_container.GetConnectionString())
+            new SqlConnectionStringBuilder(Container.GetConnectionString())
             {
                 InitialCatalog = name, UserID = login, Password = password,
             }.ConnectionString);
@@ -128,7 +241,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
     /// </param>
     private string ConnectionString(string? database, bool isPooled = true)
     {
-        var settings = new SqlConnectionStringBuilder(_container.GetConnectionString()) { Pooling = isPooled };
+        var settings = new SqlConnectionStringBuilder(Container.GetConnectionString()) { Pooling = isPooled };
         if (database is not null)
         {
             settings.InitialCatalog = database;

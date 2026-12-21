@@ -73,11 +73,23 @@ public sealed class PostgresFixture : SqlEngineFixture
     }
 
     // A SQL Server, for links of that kind. It is started when a test first asks for it.
+    // SQL Server now and then stops while it starts for the first time, more often on a
+    // machine that a whole run keeps busy, so it is given three tries.
     private readonly Lazy<Task<MsSqlContainer>> _sqlServer = new(async () =>
     {
-        var container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
-        await container.StartAsync();
-        return container;
+        for (var attempt = 1; ; attempt++)
+        {
+            var container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
+            try
+            {
+                await container.StartAsync();
+                return container;
+            }
+            catch (Exception) when (attempt < 3)
+            {
+                await container.DisposeAsync();
+            }
+        }
     });
 
     /// <summary>
@@ -127,9 +139,10 @@ public sealed class PostgresFixture : SqlEngineFixture
             await (await _encrypted.Value).DisposeAsync();
         }
 
-        if (_sqlServer.IsValueCreated)
+        // A SQL Server that never started has nothing to dispose.
+        if (_sqlServer.IsValueCreated && _sqlServer.Value.IsCompletedSuccessfully)
         {
-            await (await _sqlServer.Value).DisposeAsync();
+            await _sqlServer.Value.Result.DisposeAsync();
         }
 
         await DisposeOwnDatabasesAsync();

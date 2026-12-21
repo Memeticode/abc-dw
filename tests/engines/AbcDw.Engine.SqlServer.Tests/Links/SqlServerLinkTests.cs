@@ -4,7 +4,7 @@ using Xunit;
 namespace AbcDw.Engine.SqlServer.Tests;
 
 /// <summary>
-/// A database on SQL Server can make none of the kinds of link the model knows so far, and
+/// A database on SQL Server can make no link to a PostgreSQL server, and
 /// says so wherever one is asked for.
 /// </summary>
 public sealed class SqlServerLinkTests(SqlServerFixture sqlServer)
@@ -26,13 +26,7 @@ public sealed class SqlServerLinkTests(SqlServerFixture sqlServer)
     [Fact]
     public async Task ALinkToAPostgreSqlServerIsNotAvailableAndSaysWhy()
     {
-        var kinds = await Controller.QueryAsync(new GetLinkKindsQuery());
-        var kind = Assert.Single(kinds, each => each.Kind == SqlLinkKind.Postgres);
-
-        // Nor a link to a SQL Server, for now.
-        var sqlServer = Assert.Single(kinds, each => each.Kind == SqlLinkKind.SqlServer);
-        Assert.Equal(SqlLinkAvailability.NotAvailable, sqlServer.Availability);
-        Assert.Equal("A database on SQL Server cannot make a link to a SQL Server.", sqlServer.Reason);
+        var kind = Assert.Single(await Controller.QueryAsync(new GetLinkKindsQuery()), each => each.Kind == SqlLinkKind.Postgres);
 
         Assert.Equal(SqlLinkKind.Postgres, kind.Kind);
         Assert.Equal(SqlLinkAvailability.NotAvailable, kind.Availability);

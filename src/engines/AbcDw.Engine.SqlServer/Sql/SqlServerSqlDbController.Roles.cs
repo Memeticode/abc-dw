@@ -88,16 +88,25 @@ public sealed partial class SqlServerSqlDbController
         };
     }
 
-    protected override Task CreateRunAsRoutineAsync(SqlRunAs runAs, CancellationToken cancellationToken)
+    protected override async Task CreateRunAsRoutineAsync(SqlRunAs runAs, CancellationToken cancellationToken)
     {
         var user = RunAsUser(runAs.Role);
         var routine = Quote(runAs.Routine);
-        return RunInTransactionAsync(
+
+        // Once links to a SQL Server are enabled, the user is tied to a login nobody signs in
+        // with, which a user made anew is too: see SqlServerSqlDbController.Links.
+        var login = LoginOf(await DatabaseNameAsync(cancellationToken), runAs.Role);
+        await RunInTransactionAsync(
         [
-            $"IF DATABASE_PRINCIPAL_ID(N'{Unquoted(user)}') IS NULL CREATE USER {Quote(user)} WITHOUT LOGIN",
+            $"""
+            IF DATABASE_PRINCIPAL_ID(N'{Unquoted(user)}') IS NULL
+                IF SUSER_ID({Literal(login)}) IS NULL CREATE USER {Quote(user)} WITHOUT LOGIN
+                ELSE CREATE USER {Quote(user)} FOR LOGIN {Bracketed(login)}
+            """,
             $"ALTER ROLE {Quote(runAs.Role)} ADD MEMBER {Quote(user)}",
             $"CREATE OR ALTER PROCEDURE {routine} @statement nvarchar(max) WITH EXECUTE AS N'{Unquoted(user)}'" +
             $"{BodyStart}EXEC sys.sp_executesql @statement;",
+            SignSql(runAs.Routine),
 
             // Using it is doing what the role may do, so it is for those who have the role.
             $"GRANT EXECUTE ON OBJECT::{routine} TO {Quote(runAs.Role)}",
