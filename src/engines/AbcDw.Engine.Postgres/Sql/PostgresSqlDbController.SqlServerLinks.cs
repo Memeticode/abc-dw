@@ -18,7 +18,8 @@ namespace AbcDw.Engine.Postgres;
 //   owner of the link reads its options back, and nobody who may not use the server can make
 //   anything that reads through it, so the password stays where it was.
 // - The other server's catalog is asked in its own SQL, through foreign tables made from a
-//   query, which last no longer than the question.
+//   query, which last no longer than the question. Its constraints and indexes are read so
+//   too, where those of a PostgreSQL server are asked for with dblink.
 // - What SQL Server says when it refuses, such as "Login failed for user", reaches this
 //   database only as a notice. AbcDw's links are told to pass those on, and they are gathered
 //   while AbcDw asks, so that the reason is the server's own.
@@ -69,12 +70,10 @@ public sealed partial class PostgresSqlDbController
             $"The extension tds_fdw is not on this database's server. It does not come with PostgreSQL: an " +
             $"administrator of the server installs it, as the package postgresql-{facts.Major}-tds-fdw, with FreeTDS " +
             "set up as AbcDw's README says.");
-        return new SqlLinkKindState(
-            SqlLinkKind.SqlServer,
-            availability,
-            reason,
-            SqlLinkAvailability.NotAvailable,
-            "AbcDw does not read the constraints and indexes of tables on a SQL Server yet.")
+
+        // The constraints and indexes of what is there are read through the same extension as
+        // everything else, so they can be read wherever a link can be made.
+        return new SqlLinkKindState(SqlLinkKind.SqlServer, availability, reason, availability, reason)
         {
             Encryptions = [SqlLinkEncryption.Require],
             EncryptionNote =

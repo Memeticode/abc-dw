@@ -37,7 +37,9 @@ public sealed record GetRelationConstraintsQuery(SqlObjectName Relation) : ISqlQ
 /// The whole rule in the engine's own SQL, such as <c>CHECK (amount > 0)</c> or
 /// <c>FOREIGN KEY (customer_id) REFERENCES sales.customers(customer_id) ON DELETE CASCADE</c>.
 /// PostgreSQL writes it. For SQL Server, which does not, it is written the way the constraint
-/// would be declared.
+/// would be declared. SQL Server shows the condition of a check only to a login that may see
+/// definitions: for any other, the rule says in place of the condition that there is one the
+/// login may not see.
 /// </param>
 /// <param name="IsValidated">
 /// Whether the database vouches that every row keeps the rule. False when the constraint was

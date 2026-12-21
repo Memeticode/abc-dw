@@ -225,9 +225,10 @@ public sealed class ApiFixture : IAsyncLifetime
     });
 
     /// <summary>
-    /// Creates a database on a SQL Server, with a table <c>dbo.Orders</c> of two rows, and a
-    /// login that may read it, and returns the server's address as the PostgreSQL server reaches
-    /// it, the database, and the login with its password.
+    /// Creates a database on a SQL Server, with a table <c>dbo.Orders</c> of two rows and a table
+    /// <c>dbo.OrderLines</c> that refers to it, and a login that may read them, and returns the
+    /// server's address as the PostgreSQL server reaches it, the database, and the login with
+    /// its password.
     /// </summary>
     public async Task<(string Address, string Database, string Login, string Password)> CreateSqlServerToConnectToAsync()
     {
@@ -241,8 +242,17 @@ public sealed class ApiFixture : IAsyncLifetime
             CREATE DATABASE [{database}];
             GO
             USE [{database}];
-            CREATE TABLE dbo.Orders (OrderId int PRIMARY KEY, Customer nvarchar(40) NOT NULL, Total decimal(10, 2), PlacedAt datetime2);
+            CREATE TABLE dbo.Orders (
+                OrderId int CONSTRAINT PK_Orders PRIMARY KEY, Customer nvarchar(40) NOT NULL, Total decimal(10, 2), PlacedAt datetime2);
             INSERT INTO dbo.Orders VALUES (1, N'Müller', 12.50, '2026-11-02T09:15:00'), (2, N'Acme', 899.00, NULL);
+            CREATE TABLE dbo.OrderLines (
+                OrderId int NOT NULL CONSTRAINT FK_OrderLines_Orders REFERENCES dbo.Orders (OrderId),
+                Line smallint NOT NULL,
+                Product nvarchar(40) NOT NULL,
+                Quantity int NOT NULL CONSTRAINT CK_OrderLines_Quantity CHECK (Quantity > 0),
+                CONSTRAINT PK_OrderLines PRIMARY KEY (OrderId, Line));
+            CREATE INDEX IX_OrderLines_Product ON dbo.OrderLines (Product) INCLUDE (Quantity);
+            INSERT INTO dbo.OrderLines VALUES (1, 1, N'Oak planks', 40), (1, 2, N'Screws', 3), (2, 1, N'Anvil', 1);
             CREATE USER [{login}] FOR LOGIN [{login}];
             ALTER ROLE db_datareader ADD MEMBER [{login}];
             """);

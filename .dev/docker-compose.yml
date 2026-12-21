@@ -27,10 +27,13 @@
 #
 #   server    source-sqlserver
 #   port      1433
-#   database  master (sales and hr are the databases to add as sources)
-#   login     sales_reader, password Sales_reader_dev_only1         reads sales and hr
+#   database  master (inventory and support are the databases to add as sources)
+#   login     ops_reader, password Ops_reader_dev_only1             reads inventory and support,
+#             all but the table support.dbo.AgentPay
+#   encryption  "Always": the certificate the server makes for itself cannot be checked.
 #
-# What it holds is in seed/source-sqlserver. The AbcDw database's server is built from postgres/,
+# What it holds is in seed/source-sqlserver: a warehouse system and a help desk, which share
+# product SKUs and customer numbers with erp on the PostgreSQL server. The AbcDw database's server is built from postgres/,
 # which adds what reading a SQL Server needs, so the first start builds it. A volume made before
 # that has no tds_fdw in the AbcDw database yet. Its superuser installs it once, with
 #
@@ -183,7 +186,7 @@ services:
       timeout: 5s
       retries: 40
 
-  # Fills the SQL Server from seed/source-sqlserver when it has no database named sales, then exits.
+  # Fills the SQL Server from seed/source-sqlserver when it has no database named inventory, then exits.
   source-sqlserver-seed:
     image: mcr.microsoft.com/mssql/server:2025-latest
     depends_on:
@@ -197,7 +200,7 @@ services:
       - >-
         tool=/opt/mssql-tools18/bin/sqlcmd;
         found=$$($$tool -C -S source-sqlserver -U sa -P Source_sa_dev_only1 -b -h -1
-        -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name = N'sales'" | tr -cd 0-9);
+        -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name = N'inventory'" | tr -cd 0-9);
         if [ "$$found" = "0" ]; then
         exec $$tool -C -S source-sqlserver -U sa -P Source_sa_dev_only1 -b -i /seed/01-source-sqlserver.sql;
         fi

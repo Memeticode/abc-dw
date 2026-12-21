@@ -43,8 +43,15 @@ test.beforeAll(async () => {
   sqlcmd(
     '-d', 'sales',
     '-Q',
-    `CREATE TABLE dbo.Orders (OrderId int PRIMARY KEY, Customer nvarchar(40) NOT NULL, PlacedAt datetimeoffset NULL);
+    `CREATE TABLE dbo.Orders (
+       OrderId int CONSTRAINT PK_Orders PRIMARY KEY, Customer nvarchar(40) NOT NULL, PlacedAt datetimeoffset NULL);
      INSERT INTO dbo.Orders VALUES (1, N'Müller & Söhne', NULL), (2, N'Acme', NULL);
+     CREATE TABLE dbo.OrderLines (
+       OrderId int NOT NULL CONSTRAINT FK_OrderLines_Orders REFERENCES dbo.Orders (OrderId) ON DELETE CASCADE,
+       Line smallint NOT NULL,
+       Quantity int NOT NULL CONSTRAINT CK_OrderLines_Quantity CHECK (Quantity > 0),
+       CONSTRAINT PK_OrderLines PRIMARY KEY (OrderId, Line));
+     CREATE INDEX IX_OrderLines_Quantity ON dbo.OrderLines (Quantity DESC);
      CREATE USER ${reader.login} FOR LOGIN ${reader.login};
      ALTER ROLE db_datareader ADD MEMBER ${reader.login};`,
   )
@@ -126,4 +133,76 @@ test('a SQL Server is connected to, a database of it becomes a source, and a tab
   await page.getByRole('navigation', { name: 'Views of the dataset' }).getByRole('link', { name: 'Rows' }).click()
   await expect(page.getByRole('cell', { name: 'Müller & Söhne' })).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('cell', { name: 'Acme' })).toBeVisible()
+})
+
+test('the definition of a table on a SQL Server has its constraints and indexes, and the diagram its keys', async ({
+  page,
+  request,
+}) => {
+  test.slow()
+
+  // The connection, the source, and a dataset for each of the two tables, made through the API.
+  const posted = async (path: string, data?: object) => {
+    const answer = await request.post(path, { data })
+    expect([200, 201], `${path}: ${await answer.text()}`).toContain(answer.status())
+  }
+  await posted('/api/administration/database/connection-kinds/SqlServer/enable')
+  await posted('/api/connections', {
+    id: 'sales_server',
+    kind: 'SqlServer',
+    server: address,
+    port: 1433,
+    database: 'master',
+    login: reader.login,
+    password: reader.password,
+    encryption: 'Require',
+  })
+  await posted('/api/data-sources', { id: 'sales', connectionId: 'sales_server', database: 'sales' })
+  await posted('/api/data-sources/sales/datasets', {
+    id: 'orders',
+    backingRelation: { schema: 'dbo', name: 'Orders' },
+    columns: ['OrderId', 'Customer'],
+  })
+  await posted('/api/data-sources/sales/datasets', {
+    id: 'order_lines',
+    backingRelation: { schema: 'dbo', name: 'OrderLines' },
+    columns: ['OrderId', 'Line', 'Quantity'],
+  })
+
+  // Read where the table is, and written as SQL Server declares them. The login only reads
+  // rows there, so the condition of the check is said to be there and is not shown.
+  await page.goto('/data-sources/sources/sales/datasets/order_lines')
+  const constraints = page.locator('details.section', { hasText: 'Constraints' }).locator('tbody tr')
+  await expect(constraints).toHaveText(
+    [
+      /CK_OrderLines_Quantity\s*Check\s*Quantity\s*CHECK \(a condition the login sales_reader may not see\)/,
+      /FK_OrderLines_Orders\s*Foreign key\s*OrderId\s*refers to\s*dbo\.Orders\s*\(OrderId\)\s*FOREIGN KEY \(\[OrderId\]\) REFERENCES \[dbo\]\.\[Orders\] \(\[OrderId\]\) ON DELETE CASCADE/,
+      /PK_OrderLines\s*Primary key\s*OrderId, Line\s*PRIMARY KEY CLUSTERED \(\[OrderId\], \[Line\]\)/,
+    ],
+    { timeout: 30_000 },
+  )
+  const indexes = page.locator('details.section', { hasText: 'Indexes' }).locator('tbody tr')
+  await expect(indexes).toHaveText([
+    /IX_OrderLines_Quantity\s*Quantity DESC\s*No\s*nonclustered/,
+    /PK_OrderLines\s*OrderId, Line\s*Yes\s*clustered\s*enforces\s*PK_OrderLines/,
+  ])
+
+  // The table a foreign key refers to leads to the dataset that reads it.
+  await constraints.nth(1).getByRole('link', { name: 'dbo.Orders' }).click()
+  await expect(page).toHaveURL(/\/data-sources\/sources\/sales\/datasets\/orders$/)
+  await expect(page.locator('details.section', { hasText: 'Constraints' }).locator('tbody tr')).toHaveText(
+    [/PK_Orders\s*Primary key\s*OrderId\s*PRIMARY KEY CLUSTERED \(\[OrderId\]\)/],
+    { timeout: 30_000 },
+  )
+
+  // The diagram of the source draws the two with their keys and the line between them.
+  await page.goto('/data-sources/sources/sales?tab=diagram')
+  const drawing = page.getByRole('group', { name: 'The datasets of sales and the foreign keys between them' })
+  const box = (title: string) => drawing.locator('.er-box', { has: page.locator('.er-title', { hasText: title }) })
+  await expect(drawing.locator('.er-box .er-title')).toHaveCount(2, { timeout: 30_000 })
+  await expect(box('order_lines').locator('.er-mark')).toHaveText(['PK FK', 'PK', ''])
+  await expect(box('orders').locator('.er-mark')).toHaveText(['PK', ''])
+  await expect(drawing.locator('.dependency-line-reach title')).toHaveText([
+    'order_lines.OrderId refers to orders.OrderId (FK_OrderLines_Orders)',
+  ])
 })

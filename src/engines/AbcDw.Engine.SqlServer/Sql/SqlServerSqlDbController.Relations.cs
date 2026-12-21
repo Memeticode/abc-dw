@@ -1,3 +1,5 @@
+using System.Data.Common;
+
 namespace AbcDw.Engine.SqlServer;
 
 // Everything rows can be read from.
@@ -76,6 +78,11 @@ public sealed partial class SqlServerSqlDbController
     // rows are put in order here. Asked to find them another way, or to sort, it reads every
     // constraint or index in the database, and then waits for any that another connection has
     // created and not yet committed. A synonym has none of its own, whatever it names.
+    //
+    // A database on another server is asked the same through a link, word for word. So each
+    // question is written for a catalog, this database's own or that of a database that is
+    // named, and for the numbers of the relations it is about, and it names every column of its
+    // answer, since no two columns of an answer that comes through a linked server may share one.
 
     /// <summary>The number SQL Server knows the relation named by <c>@schema</c> and <c>@name</c> by.</summary>
     private const string RelationId = "OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))";
@@ -89,8 +96,10 @@ public sealed partial class SqlServerSqlDbController
         }
 
         var parameters = new (string, object)[] { ("schema", relation.Schema), ("name", relation.Name) };
-        var keys = await ReadKeyColumnsAsync($"= {RelationId}", primaryOnly: false, cancellationToken, parameters);
-        var foreignKeys = await ReadForeignKeyColumnsAsync($"= {RelationId}", cancellationToken, parameters);
+        var keys = await ReadAsync(
+            KeyColumnsSql("", $"= {RelationId}", primaryOnly: false), ReadKeyColumn, cancellationToken, parameters);
+        var foreignKeys = await ReadAsync(
+            ForeignKeyColumnsSql("", $"= {RelationId}"), ReadForeignKeyColumn, cancellationToken, parameters);
 
         // The columns a condition names are what SQL Server recorded that it depends on. The
         // condition itself is shown only to a login that may see definitions.
@@ -104,39 +113,16 @@ public sealed partial class SqlServerSqlDbController
             LEFT JOIN sys.columns c ON c.object_id = cc.parent_object_id AND c.column_id = d.referenced_minor_id
             WHERE cc.parent_object_id = {RelationId}
             """,
-            reader => (
-                Name: reader.GetString(0),
-                Condition: reader.IsDBNull(1) ? null : reader.GetString(1),
-                IsDisabled: reader.GetBoolean(2),
-                IsNotTrusted: reader.GetBoolean(3),
-                Column: reader.IsDBNull(4) ? null : reader.GetString(4),
-                ColumnId: reader.IsDBNull(5) ? 0 : reader.GetInt32(5)),
+            ReadCheckColumn,
             cancellationToken,
-            ("schema", relation.Schema),
-            ("name", relation.Name));
+            parameters);
 
-        var constraints = new List<SqlRelationConstraint>();
-        constraints.AddRange(KeysOf(keys).Select(key => key.Constraint));
-        constraints.AddRange(ForeignKeysOf(foreignKeys).Select(foreignKey => foreignKey.Constraint));
-
-        foreach (var check in checks.GroupBy(row => row.Name))
-        {
-            var first = check.First();
-            constraints.Add(new SqlRelationConstraint(
-                check.Key,
-                SqlRelationConstraintKind.Check,
-                check.Where(row => row.Column is not null)
-                    .OrderBy(row => row.ColumnId)
-                    .Select(row => row.Column!)
-                    .Distinct()
-                    .ToArray(),
-                null,
-                [],
-                first.Condition is null ? "CHECK" : $"CHECK {first.Condition}",
-                !first.IsDisabled && !first.IsNotTrusted));
-        }
-
-        return constraints;
+        return
+        [
+            .. KeysOf(keys).Select(key => key.Constraint),
+            .. ForeignKeysOf(foreignKeys).Select(foreignKey => foreignKey.Constraint),
+            .. ChecksOf(checks, HiddenCondition(null)),
+        ];
     }
 
     protected override async Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadRelationKeysAsync(
@@ -170,8 +156,8 @@ public sealed partial class SqlServerSqlDbController
 
             // The numbers are the database's own, so they can be written into the statement.
             var owners = $"IN ({string.Join(", ", relationOf.Keys)})";
-            var keys = await ReadKeyColumnsAsync(owners, primaryOnly: true, cancellationToken);
-            var foreignKeys = await ReadForeignKeyColumnsAsync(owners, cancellationToken);
+            var keys = await ReadAsync(KeyColumnsSql("", owners, primaryOnly: true), ReadKeyColumn, cancellationToken);
+            var foreignKeys = await ReadAsync(ForeignKeyColumnsSql("", owners), ReadForeignKeyColumn, cancellationToken);
             found.AddRange(KeysOf(keys).Select(key => (relationOf[key.Owner], key.Constraint)));
             found.AddRange(ForeignKeysOf(foreignKeys).Select(foreignKey => (relationOf[foreignKey.Owner], foreignKey.Constraint)));
         }
@@ -196,65 +182,137 @@ public sealed partial class SqlServerSqlDbController
         bool IsNotTrusted,
         int Position);
 
-    /// <summary>
-    /// The columns of the primary keys, and of the unique constraints unless only primary keys
-    /// are wanted, of the relations whose numbers <paramref name="owners"/> picks. A primary key
-    /// and a unique constraint are each kept as an index, which holds their columns.
-    /// </summary>
-    /// <param name="owners">What a relation's number is to be, such as <c>= OBJECT_ID(…)</c> or <c>IN (…)</c>.</param>
-    private Task<List<KeyColumn>> ReadKeyColumnsAsync(
-        string owners, bool primaryOnly, CancellationToken cancellationToken, params (string, object)[] parameters) =>
-        ReadAsync(
-            $"""
-            SELECT ic.object_id, kc.name, RTRIM(kc.type), i.type_desc, i.is_disabled, c.name, ic.is_descending_key,
-                   ic.key_ordinal
-            FROM sys.index_columns ic
-            JOIN sys.indexes i ON i.object_id = ic.object_id AND i.index_id = ic.index_id
-            JOIN sys.key_constraints kc ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id
-            JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-            WHERE ic.object_id {owners} AND ic.key_ordinal > 0{(primaryOnly ? " AND kc.type = 'PK'" : "")}
-            """,
-            reader => new KeyColumn(
-                reader.GetInt32(0),
-                reader.GetString(1),
-                reader.GetString(2) == "PK",
-                reader.GetString(3),
-                reader.GetBoolean(4),
-                reader.GetString(5),
-                reader.GetBoolean(6),
-                reader.GetByte(7)),
-            cancellationToken,
-            parameters);
+    /// <summary>A column that the condition of a check names, or the check alone when none is told.</summary>
+    private sealed record CheckColumn(
+        string Name, string? Condition, bool IsDisabled, bool IsNotTrusted, string? Column, int ColumnId);
 
-    /// <summary>The columns of the foreign keys of the relations whose numbers <paramref name="owners"/> picks.</summary>
+    /// <summary>One thing an index holds, or the index alone when it holds nothing that is told.</summary>
+    private sealed record IndexColumn(
+        string Index,
+        string Method,
+        bool IsUnique,
+        bool HasFilter,
+        string? Filter,
+        string? Constraint,
+        string? Column,
+        int KeyPosition,
+        bool IsDescending,
+        bool IsIncluded,
+        int Position);
+
+    /// <summary>
+    /// Asks for the columns of the primary keys, and of the unique constraints unless only
+    /// primary keys are wanted, of the relations whose numbers <paramref name="owners"/> picks.
+    /// A primary key and a unique constraint are each kept as an index, which holds their columns.
+    /// </summary>
+    /// <param name="catalog">Where the catalog is: nothing for this database's own, or the name of a database and a full stop.</param>
     /// <param name="owners">What a relation's number is to be, such as <c>= OBJECT_ID(…)</c> or <c>IN (…)</c>.</param>
-    private Task<List<ForeignKeyColumn>> ReadForeignKeyColumnsAsync(
-        string owners, CancellationToken cancellationToken, params (string, object)[] parameters) =>
-        ReadAsync(
-            $"""
-            SELECT fkc.parent_object_id, fk.name, c.name, rs.name, ro.name, rc.name, fk.delete_referential_action_desc,
-                   fk.update_referential_action_desc, fk.is_disabled, fk.is_not_trusted, fkc.constraint_column_id
-            FROM sys.foreign_key_columns fkc
-            JOIN sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
-            JOIN sys.objects ro ON ro.object_id = fkc.referenced_object_id
-            JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
-            JOIN sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
-            JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
-            WHERE fkc.parent_object_id {owners}
-            """,
-            reader => new ForeignKeyColumn(
-                reader.GetInt32(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                new SqlObjectName(reader.GetString(3), reader.GetString(4)),
-                reader.GetString(5),
-                reader.GetString(6),
-                reader.GetString(7),
-                reader.GetBoolean(8),
-                reader.GetBoolean(9),
-                reader.GetInt32(10)),
-            cancellationToken,
-            parameters);
+    /// <param name="primaryOnly">Whether the unique constraints are left out.</param>
+    private static string KeyColumnsSql(string catalog, string owners, bool primaryOnly) =>
+        $"""
+        SELECT ic.object_id AS owner_id, kc.name AS constraint_name, RTRIM(kc.type) AS kind, i.type_desc AS built,
+               i.is_disabled AS is_disabled, c.name AS column_name, ic.is_descending_key AS is_descending,
+               ic.key_ordinal AS ordinal
+        FROM {catalog}sys.index_columns ic
+        JOIN {catalog}sys.indexes i ON i.object_id = ic.object_id AND i.index_id = ic.index_id
+        JOIN {catalog}sys.key_constraints kc ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id
+        JOIN {catalog}sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+        WHERE ic.object_id {owners} AND ic.key_ordinal > 0{(primaryOnly ? " AND kc.type = 'PK'" : "")}
+        """;
+
+    /// <summary>A row of what <see cref="KeyColumnsSql"/> asks for.</summary>
+    private static KeyColumn ReadKeyColumn(DbDataReader reader) => new(
+        reader.GetInt32(0),
+        reader.GetString(1),
+        reader.GetString(2) == "PK",
+        reader.GetString(3),
+        reader.GetBoolean(4),
+        reader.GetString(5),
+        reader.GetBoolean(6),
+        reader.GetByte(7));
+
+    /// <summary>Asks for the columns of the foreign keys of the relations whose numbers <paramref name="owners"/> picks.</summary>
+    /// <param name="catalog">Where the catalog is, as for <see cref="KeyColumnsSql"/>.</param>
+    /// <param name="owners">What a relation's number is to be, such as <c>= OBJECT_ID(…)</c> or <c>IN (…)</c>.</param>
+    private static string ForeignKeyColumnsSql(string catalog, string owners) =>
+        $"""
+        SELECT fkc.parent_object_id AS owner_id, fk.name AS constraint_name, c.name AS column_name,
+               rs.name AS referenced_schema, ro.name AS referenced_name, rc.name AS referenced_column,
+               fk.delete_referential_action_desc AS on_delete, fk.update_referential_action_desc AS on_update,
+               fk.is_disabled AS is_disabled, fk.is_not_trusted AS is_not_trusted, fkc.constraint_column_id AS ordinal
+        FROM {catalog}sys.foreign_key_columns fkc
+        JOIN {catalog}sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
+        JOIN {catalog}sys.objects ro ON ro.object_id = fkc.referenced_object_id
+        JOIN {catalog}sys.schemas rs ON rs.schema_id = ro.schema_id
+        JOIN {catalog}sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
+        JOIN {catalog}sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+        WHERE fkc.parent_object_id {owners}
+        """;
+
+    /// <summary>A row of what <see cref="ForeignKeyColumnsSql"/> asks for.</summary>
+    private static ForeignKeyColumn ReadForeignKeyColumn(DbDataReader reader) => new(
+        reader.GetInt32(0),
+        reader.GetString(1),
+        reader.GetString(2),
+        new SqlObjectName(reader.GetString(3), reader.GetString(4)),
+        reader.GetString(5),
+        reader.GetString(6),
+        reader.GetString(7),
+        reader.GetBoolean(8),
+        reader.GetBoolean(9),
+        reader.GetInt32(10));
+
+    /// <summary>A row of a question about checks: the check, and one column its condition names when one is told.</summary>
+    private static CheckColumn ReadCheckColumn(DbDataReader reader) => new(
+        reader.GetString(0),
+        reader.IsDBNull(1) ? null : reader.GetString(1),
+        reader.GetBoolean(2),
+        reader.GetBoolean(3),
+        reader.IsDBNull(4) ? null : reader.GetString(4),
+        reader.IsDBNull(5) ? 0 : reader.GetInt32(5));
+
+    /// <summary>
+    /// Asks for what the indexes of the relations whose numbers <paramref name="owners"/> picks
+    /// hold. Left out: the heap, which is the table itself and no index, an index SQL Server
+    /// only imagines, and one that is switched off.
+    /// </summary>
+    /// <param name="catalog">Where the catalog is, as for <see cref="KeyColumnsSql"/>.</param>
+    /// <param name="owners">What a relation's number is to be, such as <c>= OBJECT_ID(…)</c>.</param>
+    private static string IndexColumnsSql(string catalog, string owners) =>
+        $"""
+        SELECT i.name AS index_name, i.type_desc AS built, i.is_unique AS is_unique, i.has_filter AS has_filter,
+               i.filter_definition AS filter_sql, kc.name AS constraint_name, c.name AS column_name,
+               ic.key_ordinal AS key_ordinal, ic.is_descending_key AS is_descending,
+               ic.is_included_column AS is_included, ic.index_column_id AS ordinal
+        FROM {catalog}sys.indexes i
+        LEFT JOIN {catalog}sys.key_constraints kc ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id
+        LEFT JOIN {catalog}sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+        LEFT JOIN {catalog}sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+        WHERE i.object_id {owners} AND i.index_id > 0 AND i.is_hypothetical = 0 AND i.is_disabled = 0
+        """;
+
+    /// <summary>A row of what <see cref="IndexColumnsSql"/> asks for.</summary>
+    private static IndexColumn ReadIndexColumn(DbDataReader reader) => new(
+        reader.GetString(0),
+        reader.GetString(1).ToLowerInvariant(),
+        reader.GetBoolean(2),
+        reader.GetBoolean(3),
+        reader.IsDBNull(4) ? null : reader.GetString(4),
+        reader.IsDBNull(5) ? null : reader.GetString(5),
+        reader.IsDBNull(6) ? null : reader.GetString(6),
+        reader.IsDBNull(7) ? 0 : reader.GetByte(7),
+        !reader.IsDBNull(8) && reader.GetBoolean(8),
+        !reader.IsDBNull(9) && reader.GetBoolean(9),
+        reader.IsDBNull(10) ? 0 : reader.GetInt32(10));
+
+    /// <summary>
+    /// What is written in place of a condition that SQL Server does not show: that of a check,
+    /// or of an index that holds only some of the rows. It shows them only to a login that may
+    /// see definitions.
+    /// </summary>
+    /// <param name="login">The login that asked, when it is not the one this database is reached with.</param>
+    private static string HiddenCondition(string? login) =>
+        login is null ? "(a condition the login may not see)" : $"(a condition the login {login} may not see)";
 
     /// <summary>The primary keys and unique constraints the columns make up, each with the number of its relation.</summary>
     private static IEnumerable<(int Owner, SqlRelationConstraint Constraint)> KeysOf(IEnumerable<KeyColumn> keyColumns) =>
@@ -293,6 +351,52 @@ public sealed partial class SqlServerSqlDbController
                 !first.IsDisabled && !first.IsNotTrusted));
         });
 
+    /// <summary>The checks the rows tell of, each with the columns its condition names, in the order the relation has them.</summary>
+    /// <param name="checkColumns">The rows.</param>
+    /// <param name="hidden">What is written in place of a condition that is not shown.</param>
+    private static IEnumerable<SqlRelationConstraint> ChecksOf(IEnumerable<CheckColumn> checkColumns, string hidden) =>
+        checkColumns.GroupBy(row => row.Name).Select(check =>
+        {
+            var first = check.First();
+            return new SqlRelationConstraint(
+                check.Key,
+                SqlRelationConstraintKind.Check,
+                check.Where(row => row.Column is not null)
+                    .OrderBy(row => row.ColumnId)
+                    .Select(row => row.Column!)
+                    .Distinct()
+                    .ToArray(),
+                null,
+                [],
+                $"CHECK {first.Condition ?? hidden}",
+                !first.IsDisabled && !first.IsNotTrusted);
+        });
+
+    /// <summary>
+    /// The indexes the rows tell of. A columnstore index is ordered by nothing, so all it holds
+    /// counts as kept in it.
+    /// </summary>
+    /// <param name="indexColumns">The rows.</param>
+    /// <param name="hidden">What is written in place of a condition that is not shown.</param>
+    private static List<SqlRelationIndex> IndexesOf(IEnumerable<IndexColumn> indexColumns, string hidden) =>
+        indexColumns
+            .GroupBy(column => column.Index)
+            .Select(index => new SqlRelationIndex(
+                index.Key,
+                index.First().Method,
+                index.First().IsUnique,
+                index.Where(column => column.Column is not null && column.KeyPosition > 0)
+                    .OrderBy(column => column.KeyPosition)
+                    .Select(column => new SqlRelationIndexColumn(column.Column!, column.IsDescending))
+                    .ToArray(),
+                index.Where(column => column.Column is not null && column.IsIncluded)
+                    .OrderBy(column => column.Position)
+                    .Select(column => column.Column!)
+                    .ToArray(),
+                index.First().Filter ?? (index.First().HasFilter ? hidden : null),
+                index.First().Constraint))
+            .ToList();
+
     /// <summary>What a foreign key does when a row it refers to is deleted or changed, as it is declared. Refusing is not written.</summary>
     private static string ActionSql(string on, string action) =>
         action == "NO_ACTION" ? "" : $" ON {on} {action.Replace('_', ' ')}";
@@ -308,51 +412,14 @@ public sealed partial class SqlServerSqlDbController
             return null;
         }
 
-        // Left out: the heap, which is the table itself and no index, an index SQL Server only
-        // imagines, and one that is switched off. A columnstore index is ordered by nothing,
-        // so all it holds counts as kept in it.
-        var columns = await ReadAsync(
-            $"""
-            SELECT i.name, i.type_desc, i.is_unique, i.filter_definition, kc.name,
-                   c.name, ic.key_ordinal, ic.is_descending_key, ic.is_included_column, ic.index_column_id
-            FROM sys.indexes i
-            LEFT JOIN sys.key_constraints kc ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id
-            LEFT JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-            LEFT JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-            WHERE i.object_id = {RelationId} AND i.index_id > 0 AND i.is_hypothetical = 0 AND i.is_disabled = 0
-            """,
-            reader => (
-                Index: reader.GetString(0),
-                Method: reader.GetString(1).ToLowerInvariant(),
-                IsUnique: reader.GetBoolean(2),
-                Filter: reader.IsDBNull(3) ? null : reader.GetString(3),
-                Constraint: reader.IsDBNull(4) ? null : reader.GetString(4),
-                Column: reader.IsDBNull(5) ? null : reader.GetString(5),
-                KeyPosition: reader.IsDBNull(6) ? 0 : (int)reader.GetByte(6),
-                IsDescending: !reader.IsDBNull(7) && reader.GetBoolean(7),
-                IsIncluded: !reader.IsDBNull(8) && reader.GetBoolean(8),
-                Position: reader.IsDBNull(9) ? 0 : reader.GetInt32(9)),
-            cancellationToken,
-            ("schema", relation.Schema),
-            ("name", relation.Name));
-
-        return columns
-            .GroupBy(column => column.Index)
-            .Select(index => new SqlRelationIndex(
-                index.Key,
-                index.First().Method,
-                index.First().IsUnique,
-                index.Where(column => column.Column is not null && column.KeyPosition > 0)
-                    .OrderBy(column => column.KeyPosition)
-                    .Select(column => new SqlRelationIndexColumn(column.Column!, column.IsDescending))
-                    .ToArray(),
-                index.Where(column => column.Column is not null && column.IsIncluded)
-                    .OrderBy(column => column.Position)
-                    .Select(column => column.Column!)
-                    .ToArray(),
-                index.First().Filter,
-                index.First().Constraint))
-            .ToList();
+        return IndexesOf(
+            await ReadAsync(
+                IndexColumnsSql("", $"= {RelationId}"),
+                ReadIndexColumn,
+                cancellationToken,
+                ("schema", relation.Schema),
+                ("name", relation.Name)),
+            HiddenCondition(null));
     }
 
     /// <summary>

@@ -6,7 +6,8 @@ namespace AbcDw.Engine.SqlServer.Tests;
 /// <summary>
 /// Links from a database on SQL Server to another SQL Server, through linked servers: enabling
 /// them, making, trying, changing, copying, and dropping one, what is outside a batch's
-/// transaction and undone with it, reading the other server, and reading it as the engineer.
+/// transaction and undone with it, reading the other server, the constraints and indexes of
+/// what it holds, and reading it as the engineer.
 /// </summary>
 /// <remarks>
 /// Each test has a database of its own, set up by a login that owns nothing on the server and
@@ -61,7 +62,8 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
         var state = await KindAsync();
         const string with = "An administrator of the server can trust it with: ";
         Assert.Equal(SqlLinkAvailability.NotAvailable, state.Availability);
-        await sqlServer.ExecuteAsync(state.Reason![(state.Reason.IndexOf(with, StringComparison.Ordinal) + with.Length)..]);
+        var reason = state.Reason!;
+        await sqlServer.ExecuteAsync(reason[(reason.IndexOf(with, StringComparison.Ordinal) + with.Length)..]);
         Assert.Equal(SqlLinkAvailability.Available, (await KindAsync()).Availability);
     }
 
@@ -100,7 +102,11 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
         Assert.StartsWith("This database does not run the SQL of transformations as a login of its own yet", before.Reason);
         Assert.Equal([SqlLinkEncryption.VerifyFull], before.Encryptions);
         Assert.StartsWith("SQL Server lets only a system administrator use a linked server", before.EncryptionNote);
-        Assert.Equal(SqlLinkAvailability.NotAvailable, before.Definitions);
+
+        // The constraints and indexes of what is there are read through the same linked server,
+        // so they can be read when a link can be made.
+        Assert.Equal(SqlLinkAvailability.CanBeEnabled, before.Definitions);
+        Assert.Equal(before.Reason, before.DefinitionsReason);
 
         await Controller.ExecuteAsync(new EnableLinkKindCommand(SqlLinkKind.SqlServer));
 
@@ -125,10 +131,13 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
             $"with: USE [{_database}]; DECLARE @certificate",
             waiting.Reason);
 
-        await sqlServer.ExecuteAsync(waiting.Reason![(waiting.Reason.IndexOf("with: ", StringComparison.Ordinal) + 6)..]);
+        var statement = waiting.Reason!;
+        await sqlServer.ExecuteAsync(statement[(statement.IndexOf("with: ", StringComparison.Ordinal) + 6)..]);
         var after = await KindAsync();
         Assert.Equal(SqlLinkAvailability.Available, after.Availability);
         Assert.Null(after.Reason);
+        Assert.Equal(SqlLinkAvailability.Available, after.Definitions);
+        Assert.Null(after.DefinitionsReason);
     }
 
     [Fact]
@@ -326,6 +335,168 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
         var last = (await Controller.QueryAsync(
             new GetLinkRowsQuery(link.Name, Orders, limit: 2, offset: 0) { Sorts = [new SqlSort(new("Customer"), Descending: true)] }))!;
         Assert.Equal([3, 1], last.Rows.Select(row => (int)row[0]!));
+    }
+
+    // The constraints and indexes of what is there
+
+    /// <summary>
+    /// Gives the database on the other server the schema <see cref="SqlServerSales"/> describes.
+    /// The login of the links reads it, and may not see definitions.
+    /// </summary>
+    private Task CreateSalesAsync() => sqlServer.SourceAsync(SqlServerSales.Script(_remote.Database));
+
+    private Task LetTheLoginSeeDefinitionsAsync() =>
+        sqlServer.SourceAsync(SqlServerSales.LetSeeDefinitions(_remote.Database, _remote.Login));
+
+    private async Task<IEnumerable<string>> ConstraintsAsync(SqlLink link, SqlObjectName relation) =>
+        (await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, relation)))!.Select(RelationText.Of);
+
+    private async Task<IEnumerable<string>> IndexesAsync(SqlLink link, SqlObjectName relation) =>
+        (await Controller.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, relation)))!.Select(RelationText.Of);
+
+    [Fact]
+    public async Task ItsConstraintsAndIndexesAreReadThereAsThisDatabaseWritesItsOwn()
+    {
+        await EnableAsync();
+        Assert.Equal(SqlLinkAvailability.Available, (await KindAsync()).Definitions);
+        await CreateSalesAsync();
+        await LetTheLoginSeeDefinitionsAsync();
+        var link = await CreateLinkAsync();
+
+        Assert.Equal(SqlServerSales.ConstraintsOfCustomers(), await ConstraintsAsync(link, SqlServerSales.Customers));
+        Assert.Equal(SqlServerSales.ConstraintsOfOrders, await ConstraintsAsync(link, SqlServerSales.Orders));
+        Assert.Equal(SqlServerSales.IndexesOfCustomers, await IndexesAsync(link, SqlServerSales.Customers));
+        Assert.Equal(SqlServerSales.IndexesOfOrders(), await IndexesAsync(link, SqlServerSales.Orders));
+
+        // A source reads another database of the server through the linked server of its
+        // connection, and is told what that database holds, not what the connection's does.
+        var other = await sqlServer.CreateSourceDatabaseAsync();
+        await sqlServer.SourceAsync(
+            $"""
+            USE [{other.Database}];
+            CREATE USER [{_remote.Login}] FOR LOGIN [{_remote.Login}];
+            ALTER ROLE db_datareader ADD MEMBER [{_remote.Login}];
+            GO
+            CREATE SCHEMA sales;
+            GO
+            CREATE TABLE sales.Orders (OrderId int NOT NULL CONSTRAINT PK_Elsewhere PRIMARY KEY);
+            """);
+        var copy = SqlEngineFixture.Unique("link");
+        await Controller.ExecuteAsync(new CopyLinkCommand(link.Name, copy, other.Database));
+        Assert.Equal(
+            ["PK_Elsewhere | PrimaryKey | OrderId | - | PRIMARY KEY CLUSTERED ([OrderId]) | validated"],
+            (await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(copy, SqlServerSales.Orders)))!.Select(RelationText.Of));
+        Assert.Null(await Controller.QueryAsync(new GetLinkRelationIndexesQuery(copy, SqlServerSales.Customers)));
+    }
+
+    [Fact]
+    public async Task AConditionIsShownOnlyToALoginThatMaySeeDefinitionsThereAndIsSaidToBeThereOtherwise()
+    {
+        await EnableAsync();
+        await CreateSalesAsync();
+        var link = await CreateLinkAsync();
+        var hidden = SqlServerSales.Hidden(_remote.Login);
+
+        // A login that only reads the rows is told that there is a check, and which columns it
+        // is about, and that an index holds only some of the rows, but not the condition.
+        Assert.Equal(SqlServerSales.ConstraintsOfCustomers(hidden), await ConstraintsAsync(link, SqlServerSales.Customers));
+        Assert.Equal(SqlServerSales.IndexesOfOrders(hidden), await IndexesAsync(link, SqlServerSales.Orders));
+
+        await LetTheLoginSeeDefinitionsAsync();
+
+        Assert.Equal(SqlServerSales.ConstraintsOfCustomers(), await ConstraintsAsync(link, SqlServerSales.Customers));
+        Assert.Equal(SqlServerSales.IndexesOfOrders(), await IndexesAsync(link, SqlServerSales.Orders));
+    }
+
+    [Fact]
+    public async Task TheKeysOfManyRelationsAreReadTogetherInAsManyQuestionsAsTheyNeed()
+    {
+        await EnableAsync();
+        await CreateSalesAsync();
+        var link = await CreateLinkAsync();
+
+        // More names than one question to the other server has room for, most of which are not
+        // there, and the customers after all of them.
+        var missing = Enumerable.Range(0, 150)
+            .Select(i => new SqlObjectName("sales", $"Missing_{i}_{new string('x', 60)}"))
+            .ToArray();
+        var keys = await Controller.QueryAsync(new GetLinkRelationKeysQuery(
+            link.Name, [SqlServerSales.Orders, SqlServerSales.OpenOrders, .. missing, SqlServerSales.Customers]));
+
+        // The keys, and only those: the checks and the unique constraint are left out, and the view has none.
+        Assert.Equal([SqlServerSales.Customers, SqlServerSales.Orders], keys.Select(relation => relation.Relation));
+        Assert.Equal([SqlServerSales.ConstraintsOfCustomers()[1]], keys[0].Keys.Select(RelationText.Of));
+        Assert.Equal(SqlServerSales.KeysOfOrders, keys[1].Keys.Select(RelationText.Of));
+    }
+
+    [Fact]
+    public async Task AViewHasNoneAndARelationThatIsNotThereHasNothingToRead()
+    {
+        await EnableAsync();
+        await CreateSalesAsync();
+        var link = await CreateLinkAsync();
+        var missing = new SqlObjectName("sales", "Nothing");
+
+        Assert.Empty(await ConstraintsAsync(link, SqlServerSales.OpenOrders));
+        Assert.Empty(await IndexesAsync(link, SqlServerSales.OpenOrders));
+        Assert.Null(await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, missing)));
+        Assert.Null(await Controller.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, missing)));
+        Assert.Empty(await Controller.QueryAsync(new GetLinkRelationKeysQuery(link.Name, [SqlServerSales.OpenOrders, missing])));
+
+        // A table of that name in this database is not what is asked about.
+        Assert.Null(await Controller.QueryAsync(
+            new GetLinkRelationConstraintsQuery(link.Name, new SqlObjectName("data_source_registry", "dataset"))));
+    }
+
+    [Fact]
+    public async Task TheOtherServerIsAskedInsideABatchWhichGoesOn()
+    {
+        await EnableAsync();
+        await CreateSalesAsync();
+        var link = await CreateLinkAsync();
+        var schema = SqlEngineFixture.Unique("after");
+
+        await using (var batch = await Controller.BeginBatchAsync())
+        {
+            await batch.ExecuteAsync(new CreateSchemaCommand(schema));
+            var constraints = await batch.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, SqlServerSales.Orders));
+            var indexes = await batch.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, SqlServerSales.Orders));
+            var keys = await batch.QueryAsync(new GetLinkRelationKeysQuery(link.Name, [SqlServerSales.Orders]));
+            await batch.CommitAsync();
+
+            Assert.Equal(4, constraints!.Count);
+            Assert.Equal(3, indexes!.Count);
+            Assert.Equal(SqlServerSales.KeysOfOrders, Assert.Single(keys).Keys.Select(RelationText.Of));
+        }
+
+        // The other server was asked on a connection of its own, and what the batch made is kept.
+        Assert.Equal(["1"], await sqlServer.ReadAsync($"SELECT COUNT(*) FROM sys.schemas WHERE name = N'{schema}'", _database));
+    }
+
+    [Fact]
+    public async Task AServerThatDoesNotAnswerSaysSoWhenItsConstraintsAndIndexesAreAskedFor()
+    {
+        await EnableAsync();
+        var link = LinkTo(port: 1);
+        await Controller.ExecuteAsync(new CreateLinkCommand(link, Password));
+        var start = $"Database {_remote.Database} on {SqlServerFixture.SourceName} could not be read. ";
+
+        var constraints = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, Orders)));
+        var indexes = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, Orders)));
+        var keys = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationKeysQuery(link.Name, [Orders])));
+
+        // Each says why in the other server's words, without the name of the linked server AbcDw made.
+        Assert.All([constraints, indexes, keys], refused =>
+        {
+            Assert.StartsWith(start, refused.Message);
+            Assert.True(refused.Message.Length > start.Length, refused.Message);
+            Assert.DoesNotContain("linked server \"", refused.Message, StringComparison.Ordinal);
+        });
+        Assert.Equal(constraints.Message, indexes.Message);
+        Assert.Equal(constraints.Message, keys.Message);
     }
 
     // Reading it from transformations

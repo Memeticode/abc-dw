@@ -592,7 +592,9 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
                 $"A read that was given one second was stopped only after {timing.Elapsed.TotalSeconds:0} seconds.");
 
             timing.Restart();
-            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+            // Stopped as well when the test itself has run out of time.
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            stop.CancelAfter(TimeSpan.FromMilliseconds(500));
             await Assert.ThrowsAnyAsync<Exception>(
                 () => Controller.QueryAsync(
                     new GetRowsQuery(slowView.Name, 1) { RunAs = AbcDwRoles.UserSql }, cancellationToken: stop.Token));

@@ -6,7 +6,8 @@ namespace AbcDw.Engine.Postgres.Tests;
 /// <summary>
 /// Links to a SQL Server, through the extension tds_fdw: enabling them, making, trying,
 /// changing, copying, and dropping one, reading the other server's tables, their columns and
-/// rows, and a linked table that a role without a login of its own reads.
+/// rows, their constraints and indexes, and a linked table that a role without a login of its
+/// own reads.
 /// </summary>
 /// <remarks>
 /// The SQL Server is a container of its own, which the PostgreSQL container reaches at its
@@ -80,19 +81,23 @@ public sealed class PostgresSqlServerLinkTests(PostgresFixture postgres) : IAsyn
         var empty = await postgres.CreateEmptyDatabaseAsync();
         await using var disposal = empty as IAsyncDisposable;
 
+        // The constraints and indexes of its tables are read through the same extension, so
+        // they can be read when a link can be made, and need nothing more.
         var before = await KindAsync(empty);
         Assert.Equal(SqlLinkAvailability.CanBeEnabled, before.Availability);
         Assert.Equal("The extension tds_fdw is not installed in this database.", before.Reason);
+        Assert.Equal(SqlLinkAvailability.CanBeEnabled, before.Definitions);
+        Assert.Equal(before.Reason, before.DefinitionsReason);
 
         await empty.ExecuteAsync(new EnableLinkKindCommand(SqlLinkKind.SqlServer));
 
         var after = await KindAsync(empty);
         Assert.Equal(SqlLinkAvailability.Available, after.Availability);
         Assert.Null(after.Reason);
+        Assert.Equal(SqlLinkAvailability.Available, after.Definitions);
+        Assert.Null(after.DefinitionsReason);
 
-        // Its constraints and indexes are not read yet, and it is encrypted as FreeTDS is set up, always.
-        Assert.Equal(SqlLinkAvailability.NotAvailable, after.Definitions);
-        Assert.Equal("AbcDw does not read the constraints and indexes of tables on a SQL Server yet.", after.DefinitionsReason);
+        // It is encrypted as FreeTDS is set up, always.
         Assert.Equal([SqlLinkEncryption.Require], after.Encryptions);
         Assert.StartsWith("This database reaches a SQL Server through FreeTDS", after.EncryptionNote);
     }
@@ -335,6 +340,140 @@ public sealed class PostgresSqlServerLinkTests(PostgresFixture postgres) : IAsyn
         var byName = (await Controller.QueryAsync(
             new GetLinkRowsQuery(link.Name, Kinds, limit: 3) { Sorts = [new SqlSort(new SqlColumnName("Id"), Descending: true)] }))!;
         Assert.Equal([3, 2, 1], byName.Rows.Select(each => (int)each[0]!));
+    }
+
+    // The constraints and indexes of what is there
+
+    /// <summary>
+    /// Gives the database on the SQL Server the schema <see cref="SqlServerSales"/> describes.
+    /// The login of the links reads it, and may not see definitions.
+    /// </summary>
+    private Task CreateSalesAsync() => postgres.SqlServerAsync(SqlServerSales.Script(_remote.Database));
+
+    private Task LetTheLoginSeeDefinitionsAsync() =>
+        postgres.SqlServerAsync(SqlServerSales.LetSeeDefinitions(_remote.Database, _remote.Login));
+
+    private async Task<IEnumerable<string>> ConstraintsAsync(SqlLink link, SqlObjectName relation) =>
+        (await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, relation)))!.Select(RelationText.Of);
+
+    private async Task<IEnumerable<string>> IndexesAsync(SqlLink link, SqlObjectName relation) =>
+        (await Controller.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, relation)))!.Select(RelationText.Of);
+
+    [Fact]
+    public async Task ItsConstraintsAreReadAndWrittenAsSqlServerDeclaresThem()
+    {
+        await CreateSalesAsync();
+        await LetTheLoginSeeDefinitionsAsync();
+        var link = await CreateLinkAsync();
+
+        Assert.Equal(SqlServerSales.ConstraintsOfCustomers(), await ConstraintsAsync(link, SqlServerSales.Customers));
+        Assert.Equal(SqlServerSales.ConstraintsOfOrders, await ConstraintsAsync(link, SqlServerSales.Orders));
+    }
+
+    [Fact]
+    public async Task ItsIndexesAreReadWithWhatTheyAreOrderedByHoldAndEnforce()
+    {
+        await CreateSalesAsync();
+        await LetTheLoginSeeDefinitionsAsync();
+        var link = await CreateLinkAsync();
+
+        Assert.Equal(SqlServerSales.IndexesOfCustomers, await IndexesAsync(link, SqlServerSales.Customers));
+        Assert.Equal(SqlServerSales.IndexesOfOrders(), await IndexesAsync(link, SqlServerSales.Orders));
+    }
+
+    [Fact]
+    public async Task AConditionIsShownOnlyToALoginThatMaySeeDefinitionsThereAndIsSaidToBeThereOtherwise()
+    {
+        await CreateSalesAsync();
+        var link = await CreateLinkAsync();
+        var hidden = SqlServerSales.Hidden(_remote.Login);
+
+        // A login that only reads the rows is told that there is a check, and which columns it
+        // is about, and that an index holds only some of the rows, but not the condition.
+        Assert.Equal(SqlServerSales.ConstraintsOfCustomers(hidden), await ConstraintsAsync(link, SqlServerSales.Customers));
+        Assert.Equal(SqlServerSales.IndexesOfOrders(hidden), await IndexesAsync(link, SqlServerSales.Orders));
+
+        await LetTheLoginSeeDefinitionsAsync();
+
+        Assert.Equal(SqlServerSales.ConstraintsOfCustomers(), await ConstraintsAsync(link, SqlServerSales.Customers));
+        Assert.Equal(SqlServerSales.IndexesOfOrders(), await IndexesAsync(link, SqlServerSales.Orders));
+    }
+
+    [Fact]
+    public async Task TheKeysOfSeveralRelationsAreReadTogether()
+    {
+        await CreateSalesAsync();
+        var link = await CreateLinkAsync();
+
+        var keys = await Controller.QueryAsync(new GetLinkRelationKeysQuery(
+            link.Name,
+            [SqlServerSales.Orders, SqlServerSales.OpenOrders, new SqlObjectName("sales", "Missing"), SqlServerSales.Customers]));
+
+        // The keys, and only those: the checks and the unique constraint are left out, and the view has none.
+        Assert.Equal([SqlServerSales.Customers, SqlServerSales.Orders], keys.Select(relation => relation.Relation));
+        Assert.Equal([SqlServerSales.ConstraintsOfCustomers()[1]], keys[0].Keys.Select(RelationText.Of));
+        Assert.Equal(SqlServerSales.KeysOfOrders, keys[1].Keys.Select(RelationText.Of));
+    }
+
+    [Fact]
+    public async Task AViewHasNoneAndARelationThatIsNotThereHasNothingToRead()
+    {
+        await CreateSalesAsync();
+        var link = await CreateLinkAsync();
+        var missing = new SqlObjectName("sales", "Nothing");
+
+        Assert.Empty(await ConstraintsAsync(link, SqlServerSales.OpenOrders));
+        Assert.Empty(await IndexesAsync(link, SqlServerSales.OpenOrders));
+        Assert.Null(await Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, missing)));
+        Assert.Null(await Controller.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, missing)));
+        Assert.Empty(await Controller.QueryAsync(new GetLinkRelationKeysQuery(link.Name, [SqlServerSales.OpenOrders, missing])));
+
+        // A table of that name in this database is not what is asked about.
+        Assert.Null(await Controller.QueryAsync(
+            new GetLinkRelationConstraintsQuery(link.Name, new SqlObjectName("data_source_registry", "dataset"))));
+    }
+
+    [Fact]
+    public async Task TheSqlServerIsAskedInsideABatchWhichGoesOnAndKeepsNothingOfTheQuestion()
+    {
+        await CreateSalesAsync();
+        var link = await CreateLinkAsync();
+        var schema = SqlEngineFixture.Unique("after");
+
+        await using (var batch = await Controller.BeginBatchAsync())
+        {
+            var constraints = await batch.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, SqlServerSales.Orders));
+            var indexes = await batch.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, SqlServerSales.Orders));
+            await batch.ExecuteAsync(new CreateSchemaCommand(schema));
+            await batch.CommitAsync();
+
+            Assert.Equal(4, constraints!.Count);
+            Assert.Equal(3, indexes!.Count);
+        }
+
+        // What the batch made after asking is kept. The tables an answer was read through are not.
+        Assert.Equal("1", await postgres.ScalarAsync($"SELECT count(*) FROM pg_namespace WHERE nspname = '{schema}'"));
+        Assert.Equal("0", await postgres.ScalarAsync("SELECT count(*) FROM pg_class WHERE relname LIKE 'abcdw\\_ask\\_%'"));
+    }
+
+    [Fact]
+    public async Task ASqlServerThatRefusesSaysWhyWhenItsConstraintsAndIndexesAreAskedFor()
+    {
+        var link = LinkTo();
+        await Controller.ExecuteAsync(new CreateLinkCommand(link, new SqlSecret($"wrong-{Guid.NewGuid():N}")));
+        var reason =
+            $"Database {_remote.Database} on {_server.Address} could not be read. Login failed for user '{_remote.Login}'.";
+
+        var constraints = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationConstraintsQuery(link.Name, Kinds)));
+        var indexes = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationIndexesQuery(link.Name, Kinds)));
+        var keys = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.QueryAsync(new GetLinkRelationKeysQuery(link.Name, [Kinds])));
+
+        Assert.Equal(reason, constraints.Message);
+        Assert.Equal(reason, indexes.Message);
+        Assert.Equal(reason, keys.Message);
     }
 
     // Linked tables

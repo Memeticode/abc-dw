@@ -34,7 +34,8 @@ public sealed record GetRelationIndexesQuery(SqlObjectName Relation) : ISqlQuery
 /// <param name="IncludedColumns">The columns kept in the index without being part of its order.</param>
 /// <param name="Filter">
 /// The condition a row meets to be in the index, in the engine's own SQL, or null when every
-/// row is in it.
+/// row is in it. SQL Server shows the condition only to a login that may see definitions: for
+/// any other, this says that there is one the login may not see.
 /// </param>
 /// <param name="Constraint">
 /// The name of the constraint the index is there to enforce, such as the primary key, or null

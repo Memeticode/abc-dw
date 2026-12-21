@@ -505,20 +505,29 @@ public sealed partial class PostgresSqlDbController
     // function runs here, where the thing is not. So these questions are sent to the other
     // database whole, with the extension dblink, which signs in with the login and password
     // the link keeps and closes its connection when it has the answer.
+    //
+    // A SQL Server writes neither out. It is asked what they are made of through its own link,
+    // which needs nothing more than the link does, and they are written here as it declares them.
 
     protected override async Task<List<SqlRelationConstraint>?> ReadLinkRelationConstraintsAsync(
         SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
-        ToConstraints(await AskThroughLinkAsync(
-            link, About(ConstraintsSql, relation), ConstraintsColumns, ReadConstraint, cancellationToken));
+        link.Kind == SqlLinkKind.SqlServer
+            ? await ReadSqlServerConstraintsAsync(link, relation, cancellationToken)
+            : ToConstraints(await AskThroughLinkAsync(
+                link, About(ConstraintsSql, relation), ConstraintsColumns, ReadConstraint, cancellationToken));
 
     protected override Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadLinkRelationKeysAsync(
         SqlLink link, IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken) =>
-        AskThroughLinkAsync(link, KeysSql(relations), KeysColumns, ReadKey, cancellationToken);
+        link.Kind == SqlLinkKind.SqlServer
+            ? ReadSqlServerKeysAsync(link, relations, cancellationToken)
+            : AskThroughLinkAsync(link, KeysSql(relations), KeysColumns, ReadKey, cancellationToken);
 
     protected override async Task<List<SqlRelationIndex>?> ReadLinkRelationIndexesAsync(
         SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
-        ToIndexes(await AskThroughLinkAsync(
-            link, About(IndexesSql, relation), IndexesColumns, ReadIndexColumn, cancellationToken));
+        link.Kind == SqlLinkKind.SqlServer
+            ? await ReadSqlServerIndexesAsync(link, relation, cancellationToken)
+            : ToIndexes(await AskThroughLinkAsync(
+                link, About(IndexesSql, relation), IndexesColumns, ReadIndexColumn, cancellationToken));
 
     /// <summary>
     /// A question about a relation, as it is sent to another database: with the schema and

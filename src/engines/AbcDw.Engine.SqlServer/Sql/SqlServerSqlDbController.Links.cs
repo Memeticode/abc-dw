@@ -77,13 +77,10 @@ public sealed partial class SqlServerSqlDbController
             return new SqlLinkKindState(kind, SqlLinkAvailability.NotAvailable, reason, SqlLinkAvailability.NotAvailable, reason);
         }
 
+        // The constraints and indexes of what is there are read through the same linked server
+        // as everything else, so they can be read wherever a link can be made.
         var (availability, why) = await SqlServerLinkStateAsync(cancellationToken);
-        return new SqlLinkKindState(
-            kind,
-            availability,
-            why,
-            SqlLinkAvailability.NotAvailable,
-            "AbcDw does not read the constraints and indexes of tables on another SQL Server yet.")
+        return new SqlLinkKindState(kind, availability, why, availability, why)
         {
             Encryptions = [SqlLinkEncryption.VerifyFull],
             EncryptionNote =
@@ -1009,21 +1006,210 @@ public sealed partial class SqlServerSqlDbController
     protected override Task RemoveLinkedTableAsync(SqlObjectName name, CancellationToken cancellationToken) =>
         RunAsync($"DROP VIEW IF EXISTS {Quote(name)}", cancellationToken);
 
-    // The constraints and indexes of a table there are not read yet, which the state of the
-    // kind says, so the model asks for none of them.
+    // The constraints and indexes of what is there
+    //
+    // The other server is asked what this database is asked about its own relations, in the
+    // same words, with the catalog of the link's database named. Each question is sent to it
+    // whole, so that it finds a relation by its number and joins there, and only the answer
+    // comes back. A question that is sent whole takes no values, so the names are written
+    // into it: they passed the rules for identifiers, and so hold no quote.
 
-    protected override Task<List<SqlRelationConstraint>?> ReadLinkRelationConstraintsAsync(
-        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
-        throw NotRead();
+    /// <summary>
+    /// The most characters of a question that what it lists may take. A question that is sent
+    /// to another server whole can be 8,000 characters long, and the rest of one needs its share.
+    /// </summary>
+    private const int MaxListLength = 5000;
 
-    protected override Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadLinkRelationKeysAsync(
-        SqlLink link, IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken) =>
-        throw NotRead();
+    /// <summary>The catalog of the database a link goes to, as a question that is sent there names it.</summary>
+    private static string CatalogThere(LinkRecord record) => $"{Bracketed(record.Database)}.";
 
-    protected override Task<List<SqlRelationIndex>?> ReadLinkRelationIndexesAsync(
-        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken) =>
-        throw NotRead();
+    /// <summary>The number the other server knows a relation by, as a question that is sent there asks for it.</summary>
+    private static string NumberThere(LinkRecord record, SqlObjectName relation) =>
+        $"OBJECT_ID({Literal(InDatabase(record.Database, relation))})";
 
-    private static NotSupportedException NotRead() =>
-        new("AbcDw does not read the constraints and indexes of tables on another SQL Server yet.");
+    /// <summary>Asks whether a table or view has the number <paramref name="owner"/> picks.</summary>
+    private static string ExistsThereSql(string catalog, string owner) =>
+        $"SELECT 1 AS found FROM {catalog}sys.objects o WHERE o.object_id {owner} AND o.type IN ('U', 'V')";
+
+    /// <summary>
+    /// Asks for the checks of the relations whose numbers <paramref name="owners"/> picks, one
+    /// row for each column a condition names.
+    /// </summary>
+    /// <remarks>
+    /// Which columns a condition names is read as SQL Server's own INFORMATION_SCHEMA reads it,
+    /// from what every login that sees a check is shown. Where this database asks itself, it
+    /// reads a view that shows them to the owner of a database alone, which the login of a
+    /// link seldom is. The condition is shown only to a login that may see definitions there.
+    /// </remarks>
+    private static string CheckColumnsThereSql(string catalog, string owners) =>
+        $"""
+        SELECT cc.name AS constraint_name, cc.definition AS condition_sql, cc.is_disabled AS is_disabled,
+               cc.is_not_trusted AS is_not_trusted, c.name AS column_name, c.column_id AS ordinal
+        FROM {catalog}sys.check_constraints cc
+        LEFT JOIN {catalog}sys.sql_dependencies d
+               ON d.class = 1 AND d.object_id = cc.object_id AND d.column_id = 0
+              AND d.referenced_major_id = cc.parent_object_id AND d.referenced_minor_id > 0
+        LEFT JOIN {catalog}sys.columns c ON c.object_id = cc.parent_object_id AND c.column_id = d.referenced_minor_id
+        WHERE cc.parent_object_id {owners}
+        """;
+
+    /// <summary>
+    /// Cuts what a question lists into runs that each fit into one question, so that a question
+    /// about many relations is sent as several.
+    /// </summary>
+    private static IEnumerable<List<string>> InQuestions(IEnumerable<string> listed)
+    {
+        var some = new List<string>();
+        var length = 0;
+        foreach (var each in listed)
+        {
+            // A quote is written twice in a question that is sent whole.
+            var needed = each.Length + each.Count(character => character == '\'') + 2;
+            if (some.Count > 0 && length + needed > MaxListLength)
+            {
+                yield return some;
+                some = [];
+                length = 0;
+            }
+
+            some.Add(each);
+            length += needed;
+        }
+
+        if (some.Count > 0)
+        {
+            yield return some;
+        }
+    }
+
+    /// <summary>
+    /// Asks the other server several questions at once, and hands the rows of each answer, in
+    /// the order of the questions, to what reads that answer.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The other server could not be reached or refused, with the reason.</exception>
+    private async Task ReadAnswersThereAsync(
+        SqlLink link, string sql, CancellationToken cancellationToken, params Action<DbDataReader>[] answers)
+    {
+        var refused = await TryThereAsync(
+            sql,
+            async reader =>
+            {
+                foreach (var answer in answers)
+                {
+                    while (await reader.ReadAsync(cancellationToken))
+                    {
+                        answer(reader);
+                    }
+
+                    await reader.NextResultAsync(cancellationToken);
+                }
+            },
+            cancellationToken);
+        if (refused is not null)
+        {
+            throw new InvalidOperationException($"Database {link.Database} on {link.Server} could not be read. {refused}");
+        }
+    }
+
+    protected override async Task<List<SqlRelationConstraint>?> ReadLinkRelationConstraintsAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        var record = await RequireLinkRecordAsync(link, cancellationToken);
+        var catalog = CatalogThere(record);
+        var owner = $"= {NumberThere(record, relation)}";
+        var found = false;
+        var keys = new List<KeyColumn>();
+        var foreignKeys = new List<ForeignKeyColumn>();
+        var checks = new List<CheckColumn>();
+        await ReadAnswersThereAsync(
+            link,
+            $"""
+            SELECT * FROM {Sent(record, ExistsThereSql(catalog, owner))};
+            SELECT * FROM {Sent(record, KeyColumnsSql(catalog, owner, primaryOnly: false))};
+            SELECT * FROM {Sent(record, ForeignKeyColumnsSql(catalog, owner))};
+            SELECT * FROM {Sent(record, CheckColumnsThereSql(catalog, owner))};
+            """,
+            cancellationToken,
+            _ => found = true,
+            reader => keys.Add(ReadKeyColumn(reader)),
+            reader => foreignKeys.Add(ReadForeignKeyColumn(reader)),
+            reader => checks.Add(ReadCheckColumn(reader)));
+        if (!found)
+        {
+            return null;
+        }
+
+        return
+        [
+            .. KeysOf(keys).Select(key => key.Constraint),
+            .. ForeignKeysOf(foreignKeys).Select(foreignKey => foreignKey.Constraint),
+            .. ChecksOf(checks, HiddenCondition(link.User)),
+        ];
+    }
+
+    protected override async Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadLinkRelationKeysAsync(
+        SqlLink link, IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken)
+    {
+        var record = await RequireLinkRecordAsync(link, cancellationToken);
+        var catalog = CatalogThere(record);
+
+        // Each relation is found by its own number there, as one of this database is here. Two
+        // names can be one relation to the other server, which tells them apart as it is set up to.
+        var numbered = new List<(int Asked, int Number)>();
+        foreach (var some in InQuestions(relations.Select((relation, i) => $"({i}, {NumberThere(record, relation)})")))
+        {
+            var numbers =
+                $"SELECT asked.ordinal AS ordinal, asked.number AS number FROM (VALUES {string.Join(", ", some)}) " +
+                "AS asked (ordinal, number) WHERE asked.number IS NOT NULL";
+            numbered.AddRange(await ReadThereAsync(
+                link,
+                $"SELECT * FROM {Sent(record, numbers)}",
+                reader => (reader.GetInt32(0), reader.GetInt32(1)),
+                cancellationToken));
+        }
+
+        var relationsOf = numbered.ToLookup(each => each.Number, each => relations[each.Asked]);
+        var found = new List<(SqlObjectName Relation, SqlRelationConstraint Key)>();
+        foreach (var some in InQuestions(relationsOf.Select(each => each.Key.ToString(CultureInfo.InvariantCulture))))
+        {
+            var owners = $"IN ({string.Join(", ", some)})";
+            var keys = new List<KeyColumn>();
+            var foreignKeys = new List<ForeignKeyColumn>();
+            await ReadAnswersThereAsync(
+                link,
+                $"""
+                SELECT * FROM {Sent(record, KeyColumnsSql(catalog, owners, primaryOnly: true))};
+                SELECT * FROM {Sent(record, ForeignKeyColumnsSql(catalog, owners))};
+                """,
+                cancellationToken,
+                reader => keys.Add(ReadKeyColumn(reader)),
+                reader => foreignKeys.Add(ReadForeignKeyColumn(reader)));
+            foreach (var (owner, key) in KeysOf(keys).Concat(ForeignKeysOf(foreignKeys)))
+            {
+                found.AddRange(relationsOf[owner].Select(relation => (relation, key)));
+            }
+        }
+
+        return found;
+    }
+
+    protected override async Task<List<SqlRelationIndex>?> ReadLinkRelationIndexesAsync(
+        SqlLink link, SqlObjectName relation, CancellationToken cancellationToken)
+    {
+        var record = await RequireLinkRecordAsync(link, cancellationToken);
+        var catalog = CatalogThere(record);
+        var owner = $"= {NumberThere(record, relation)}";
+        var found = false;
+        var columns = new List<IndexColumn>();
+        await ReadAnswersThereAsync(
+            link,
+            $"""
+            SELECT * FROM {Sent(record, ExistsThereSql(catalog, owner))};
+            SELECT * FROM {Sent(record, IndexColumnsSql(catalog, owner))};
+            """,
+            cancellationToken,
+            _ => found = true,
+            reader => columns.Add(ReadIndexColumn(reader)));
+        return found ? IndexesOf(columns, HiddenCondition(link.User)) : null;
+    }
 }

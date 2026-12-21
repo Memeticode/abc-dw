@@ -15,7 +15,7 @@ namespace AbcDw;
 /// each time, in its own SQL, and what it writes of a rule comes back as it wrote it.
 /// </para>
 /// <para>
-/// Asking needs more of this database than making a link does, as
+/// Asking can need more of this database than making a link does, as
 /// <see cref="SqlLinkKindState.Definitions"/> tells. The query fails with
 /// <see cref="InvalidOperationException"/> when that is missing, with the reason given there,
 /// when there is no link of that name, and when the other server cannot be reached or

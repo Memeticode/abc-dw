@@ -8,7 +8,8 @@ namespace AbcDw.Server.Tests;
 /// <summary>
 /// The whole way from a connection to a SQL Server to SQL that reads one of its tables,
 /// through the API: the connection and its try, a source on one of its databases, a dataset,
-/// its rows, and the SQL of a transformation over it, which runs as the engineer's role.
+/// its rows, the SQL of a transformation over it, which runs as the engineer's role, and the
+/// constraints, indexes, and keys of its tables, for the Definition tab and the diagram.
 /// </summary>
 public sealed class SqlServerSourceApiTests(ApiFixture api) : ApiTests(api), IAsyncLifetime
 {
@@ -31,6 +32,9 @@ public sealed class SqlServerSourceApiTests(ApiFixture api) : ApiTests(api), IAs
         answer["rows"]!.AsArray()
             .Select(row => string.Join("|", row!.AsArray().Select(value => value?.GetValue<object>().ToString())))
             .ToArray();
+
+    private static string[] Texts(JsonNode? array, string property) =>
+        array!.AsArray().Select(each => each![property]!.GetValue<string>()).ToArray();
 
     private object Connection(string encryption = "Require") => new
     {
@@ -90,6 +94,69 @@ public sealed class SqlServerSourceApiTests(ApiFixture api) : ApiTests(api), IAs
             }),
             HttpStatusCode.OK);
         Assert.Equal(["Müller|25"], Values(read));
+    }
+
+    [Fact]
+    public async Task TheConstraintsIndexesAndKeysOfItsTablesAreReadForTheDefinitionAndTheDiagram()
+    {
+        await ReadAsync(await Client.PostAsJsonAsync("/api/connections", Connection()), HttpStatusCode.Created);
+        var source = Unique("sales");
+        await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/data-sources", new { id = source, connectionId = _connection, database = _server.Database }),
+            HttpStatusCode.Created);
+
+        // What the page asks first: whether this database can read them. It can wherever it can connect.
+        var kind = (await GetAsync("/api/administration/database/connection-kinds")).AsArray()
+            .Single(each => each!["kind"]!.GetValue<string>() == "SqlServer")!;
+        Assert.Equal("Available", kind["definitions"]!.GetValue<string>());
+        Assert.Null(kind["definitionsReason"]);
+
+        // Of a table that is not registered yet, as SQL Server would declare them. The login only
+        // reads the rows, so the condition of the check is said to be there and not shown.
+        var constraints = await GetAsync($"/api/data-sources/{source}/relations/dbo/OrderLines/constraints");
+        Assert.Equal(["CK_OrderLines_Quantity", "FK_OrderLines_Orders", "PK_OrderLines"], Texts(constraints, "name"));
+        Assert.Equal(["Check", "ForeignKey", "PrimaryKey"], Texts(constraints, "kind"));
+        Assert.Equal(
+            [
+                $"CHECK (a condition the login {_server.Login} may not see)",
+                "FOREIGN KEY ([OrderId]) REFERENCES [dbo].[Orders] ([OrderId])",
+                "PRIMARY KEY CLUSTERED ([OrderId], [Line])",
+            ],
+            Texts(constraints, "definition"));
+        Assert.Equal("Orders", constraints[1]!["referencedRelation"]!["name"]!.GetValue<string>());
+        Assert.Equal(["Quantity"], constraints[0]!["columns"]!.AsArray().Select(column => column!.GetValue<string>()));
+
+        var indexes = await GetAsync($"/api/data-sources/{source}/relations/dbo/OrderLines/indexes");
+        Assert.Equal(["IX_OrderLines_Product", "PK_OrderLines"], Texts(indexes, "name"));
+        Assert.Equal(["nonclustered", "clustered"], Texts(indexes, "method"));
+        Assert.Equal(["Quantity"], indexes[0]!["includedColumns"]!.AsArray().Select(column => column!.GetValue<string>()));
+        Assert.Equal("PK_OrderLines", indexes[1]!["constraint"]!.GetValue<string>());
+
+        // A table that is not there has none to read.
+        await ReadAsync(
+            await Client.GetAsync($"/api/data-sources/{source}/relations/dbo/Nothing/constraints"), HttpStatusCode.NotFound);
+
+        // The diagram of the source: the dataset, the table its foreign key refers to, which no
+        // dataset reads, with its columns, and the keys of both.
+        await ReadAsync(
+            await Client.PostAsJsonAsync($"/api/data-sources/{source}/datasets", new
+            {
+                id = "order_lines",
+                backingRelation = new { schema = "dbo", name = "OrderLines" },
+                columns = new[] { "OrderId", "Line", "Product", "Quantity" },
+            }),
+            HttpStatusCode.Created);
+        var diagram = await GetAsync($"/api/data-sources/{source}/diagram");
+        Assert.Null(diagram["keysError"]);
+        Assert.Equal(["order_lines"], Texts(diagram["datasets"], "id"));
+        var other = Assert.Single(diagram["otherRelations"]!.AsArray())!;
+        Assert.Equal("Orders", other["relation"]!["name"]!.GetValue<string>());
+        Assert.Equal(["OrderId", "Customer", "Total", "PlacedAt"], Texts(other["columns"], "name"));
+        var keys = diagram["keys"]!.AsArray();
+        Assert.Equal(["OrderLines", "Orders"], keys.Select(relation => relation!["relation"]!["name"]!.GetValue<string>()));
+        Assert.Equal(["FK_OrderLines_Orders", "PK_OrderLines"], Texts(keys[0]!["keys"], "name"));
+        Assert.Equal(["PK_Orders"], Texts(keys[1]!["keys"], "name"));
     }
 
     [Fact]
