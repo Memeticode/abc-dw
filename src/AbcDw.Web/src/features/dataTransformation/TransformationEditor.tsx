@@ -23,6 +23,7 @@ import {
 } from '../../api/transformations'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
+import { FormatSqlButton } from '../../components/FormatSqlButton'
 import type { SqlEditorTable } from '../../components/SqlEditor'
 import { ChevronLeftIcon } from '../../components/icons'
 import { ColumnSizeFields } from '../referenceData/ColumnSizeFields'
@@ -289,6 +290,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
             >
               {look.isPending ? 'Previewing…' : 'Preview'}
             </button>
+            <FormatSqlButton sql={sql} engine={database.data?.engine} onFormatted={setSql} />
             <span className="field-hint">
               The database says what the SQL returns and reads, and runs it for its first rows. Nothing is kept.
             </span>

@@ -187,7 +187,7 @@ internal static class ValidationAgentTools
         {
             Details =
                 "Try the statement with validation_try_sql first, to see that it can be a validation and what it would " +
-                "find now. " + SqlNote,
+                "find now. " + SqlNote + " " + SqlLayoutNote,
         },
 
         Changes(
@@ -199,7 +199,7 @@ internal static class ValidationAgentTools
         {
             Details =
                 "Read the validation with validation_get first and give everything it has that is to stay: name, " +
-                "description, severity, and SQL. " + SqlNote,
+                "description, severity, and SQL. " + SqlNote + " " + SqlLayoutNote,
         },
 
         Changes(

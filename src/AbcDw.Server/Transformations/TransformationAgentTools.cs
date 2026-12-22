@@ -235,7 +235,7 @@ internal static class TransformationAgentTools
                 "Go in this order: transformation_readable for what there is to read, transformation_try_sql until the " +
                 "SQL returns what is wanted, transformation_inspect_sql for its columns, then this. The merge key has to " +
                 "be unique in what the SQL returns, or the refresh fails. The table has no rows until it is refreshed, " +
-                "which refresh_start proposes.",
+                "which refresh_start proposes. " + SqlLayoutNote,
         },
 
         Changes(
@@ -251,7 +251,7 @@ internal static class TransformationAgentTools
                 "description, SQL, columns, merge key, and identity key. A change its table cannot take with its rows in " +
                 "it, such as another merge key or a column of another kind, clears the table, and the tables whose rows " +
                 "refer to its rows, until they are refreshed. The answer then has 'warnings' that say which: tell the " +
-                "person. Whether to clear is theirs to accept when they confirm.",
+                "person. Whether to clear is theirs to accept when they confirm. " + SqlLayoutNote,
         },
 
         Changes(

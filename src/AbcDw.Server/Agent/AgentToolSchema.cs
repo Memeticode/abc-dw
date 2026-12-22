@@ -12,6 +12,16 @@ internal static class AgentToolSchema
     /// <summary>The most rows one call of a tool reads.</summary>
     public const int MaxRows = 100;
 
+    /// <summary>
+    /// How the agent is to write SQL that it gives a tool: over lines, as the page lays SQL out
+    /// when it is asked to, since what is registered is kept as it was written and read by people.
+    /// </summary>
+    public const string SqlLayoutNote =
+        "Write the SQL laid out over lines, never as one long line: each clause keyword (SELECT, FROM, WHERE, GROUP BY, " +
+        "HAVING, ORDER BY) on a line of its own, what belongs to it on the lines under it, indented by two spaces, one " +
+        "column or condition to a line, each JOIN on a line of its own under FROM, and keywords in capitals. It is " +
+        "kept as you write it, and people read and edit it afterwards.";
+
     public static JsonObject Text(string description) => new() { ["type"] = "string", ["description"] = description };
 
     public static JsonObject Flag(string description) => new() { ["type"] = "boolean", ["description"] = description };

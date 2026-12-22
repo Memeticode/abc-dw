@@ -14,28 +14,10 @@ import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import type { AgentProposalShown } from './proposals'
-
-/** What a tool was given, laid out to be read. */
-function laidOut(input: string) {
-  try {
-    return JSON.stringify(JSON.parse(input), null, 2)
-  } catch {
-    return input
-  }
-}
+import { idOf, laidOut } from './toolInput'
 
 /** The tools whose change takes a table with its rows away for good, which is confirmed by typing the ID of what goes. */
 const typedToConfirm = ['reference_drop', 'transformation_remove']
-
-/** The ID a tool was given of what it is about, when it was given one. */
-function idOf(input: string): string | undefined {
-  try {
-    const id = (JSON.parse(input) as { id?: unknown }).id
-    return typeof id === 'string' ? id : undefined
-  } catch {
-    return undefined
-  }
-}
 
 /** Whether an answer that is kept is one of the pages', which a change can have made stale: not the agent's own, and not a preview. */
 const isOfThePages = (query: { queryKey: readonly unknown[] }) =>

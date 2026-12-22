@@ -92,6 +92,9 @@ public sealed class AgentInstructionsTests
         // Nor is it to make up the application: it is told to say when it is not sure of a screen or a feature.
         Assert.Contains("do not describe one as if it were there", told);
 
+        // SQL it writes is laid out over lines, in an answer as in what it gives a tool: people read it afterwards.
+        Assert.Contains("lay it out over lines and never as one long line", told);
+
         // It is the same every time, so that what a provider remembers of one request serves the next.
         Assert.Equal(told, AgentInstructions.For(UserRole.Engineer, "SQL Server"));
         Assert.DoesNotContain("{", told);

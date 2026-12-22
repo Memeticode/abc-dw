@@ -84,6 +84,11 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
         var changes = inFull.Single(tool => tool!["name"]!.GetValue<string>() == "transformation_change")!["input"]!["properties"]!.AsObject();
         Assert.Equal(["id", "name", "description", "sql", "columns", "mergeKeyColumns", "identityColumn"], changes.Select(property => property.Key));
 
+        // SQL that is kept is to be written over lines, which the tools that keep it say.
+        Assert.All(
+            inFull.Where(tool => tool!["name"]!.GetValue<string>() is "transformation_register" or "transformation_change"),
+            tool => Assert.Contains("Write the SQL laid out over lines, never as one long line", tool!["how"]!.GetValue<string>()));
+
         // What a tool reads is what the API answers the same user for the same request, to the letter.
         var read = Results(script.Requests[first + 2]);
         string[] paths =

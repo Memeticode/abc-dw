@@ -29,6 +29,7 @@ import {
 } from '../../api/validations'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
+import { FormatSqlButton } from '../../components/FormatSqlButton'
 import type { SqlEditorTable } from '../../components/SqlEditor'
 import { ChevronLeftIcon } from '../../components/icons'
 import { ValueCell } from '../referenceData/ValueField'
@@ -295,6 +296,7 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
             >
               {look.isPending ? 'Previewing…' : 'Preview'}
             </button>
+            <FormatSqlButton sql={sql} engine={database.data?.engine} onFormatted={setSql} />
             <span className="field-hint">
               The database says what the SQL returns and reads, and runs it for {text.returns} now. Nothing is kept.
             </span>

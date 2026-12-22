@@ -37,6 +37,7 @@ import { formatMoment } from '../referenceData/values'
 import { AgentProposalCard } from './AgentProposal'
 import { setAgentPanel, useAgentPanel, type AgentDockSide } from './panelState'
 import { proposalsOf, type AgentProposalShown } from './proposals'
+import { sqlOf } from './toolInput'
 
 /** Whose a provider is, for the sentence that says where what is written goes. */
 const providerCompanies: Record<AgentProviderKind, string> = { Claude: 'Anthropic' }
@@ -588,6 +589,8 @@ function Message({ chatId, message, results, proposals, isAnswering }: MessagePr
                     </span>
                   </summary>
                   {call.does !== null && <p className="muted">{call.does}</p>}
+                  {/* SQL the agent tried is shown as it wrote it, which the line above cuts short and has on one line. */}
+                  {sqlOf(call.input) !== null && <pre>{sqlOf(call.input)}</pre>}
                   {result !== undefined && (
                     <>
                       <pre>{result.content}</pre>

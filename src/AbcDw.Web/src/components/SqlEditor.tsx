@@ -21,6 +21,7 @@ import {
 import { tags } from '@lezer/highlight'
 import { useEffect, useRef } from 'react'
 import { editorLook } from './editorLook'
+import { layOutSql } from './sqlFormat'
 
 // A box to write SQL in: numbered lines, coloured SQL, a list of words and names to choose from while typing,
 // and a mark under the part the database could not read.
@@ -111,7 +112,9 @@ interface SqlEditorProps {
 
 /**
  * A box to write SQL in. Ctrl+Space opens the list of words, which also opens by itself while typing.
- * Tab moves on to the next field, as it does everywhere else on the page.
+ * Shift+Alt+F lays the SQL out over lines, with its keywords in capitals, as one change that Ctrl+Z
+ * takes back. SQL that cannot be laid out is left as it is. Tab moves on to the next field, as it
+ * does everywhere else on the page.
  */
 export function SqlEditor({
   value,
@@ -126,10 +129,15 @@ export function SqlEditor({
   const view = useRef<EditorView | null>(null)
   const changed = useRef(onChange)
   const languagePart = useRef(new Compartment())
+  const engineNow = useRef(engine)
 
   useEffect(() => {
     changed.current = onChange
   }, [onChange])
+
+  useEffect(() => {
+    engineNow.current = engine
+  }, [engine])
 
   // The editor is made once. What changes afterwards is passed to it by the effects below.
   useEffect(() => {
@@ -149,7 +157,24 @@ export function SqlEditor({
           autocompletion(),
           syntaxHighlighting(colours),
           languagePart.current.of(language(engine, tables)),
-          keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...completionKeymap]),
+          keymap.of([
+            {
+              key: 'Shift-Alt-f',
+              run: (editor) => {
+                const written = editor.state.doc.toString()
+                void layOutSql(written, engineNow.current).then((laidOut) => {
+                  // What was written meanwhile is not written over.
+                  if (laidOut.sql === undefined || laidOut.sql === written || editor.state.doc.toString() !== written) return
+                  editor.dispatch({ changes: { from: 0, to: written.length, insert: laidOut.sql }, userEvent: 'input.format' })
+                })
+                return true
+              },
+            },
+            ...closeBracketsKeymap,
+            ...defaultKeymap,
+            ...historyKeymap,
+            ...completionKeymap,
+          ]),
           EditorView.contentAttributes.of({ 'aria-labelledby': labelledBy, spellcheck: 'false' }),
           placeholderText(placeholder ?? ''),
           editorLook,
