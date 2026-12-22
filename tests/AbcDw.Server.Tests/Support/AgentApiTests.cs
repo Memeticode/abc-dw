@@ -121,10 +121,9 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
     {
         File.WriteAllText(Path.Combine(_folder, "claude_key"), "sk-ant-not-for-showing");
         var own = await Api.StartApiAsync(
-            await Api.CreateDatabaseAsync(),
+            await Api.CreateSetUpDatabaseAsync(),
             new SecretStoreSettings { Key = SecretKey.Create(), Provided = new ProvidedSecrets(_folder) },
             agent: agent);
-        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
         await ReadAsync(
             await own.Client.PutAsJsonAsync(
                 "/api/administration/agent",

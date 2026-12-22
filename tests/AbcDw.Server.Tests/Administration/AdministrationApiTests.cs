@@ -42,6 +42,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         "transformation_constraint", "transformation_constraint_column", "transformation_constraint_target",
         "transformation_change_clearing",
         "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
+        "refresh_schedule", "refresh_schedule_change", "refresh_schedule_occurrence",
     ];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of validations.</summary>

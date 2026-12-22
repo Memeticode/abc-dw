@@ -61,7 +61,7 @@ The enterprise model and the semantic mappings that bind it to warehouse data ar
 
 The `data_source_registry` schema records the connections, the sources, the database each linked source reads, their datasets, the columns of each dataset, every revision of the comments users gave those columns, and every revision of the descriptions of the sources and the datasets. A connection's password is not recorded there: the database keeps it with the connection's link.
 
-The `transformation_registry` schema records the transformations: what each is called, the SQL of each revision of its definition, the columns of its table, what its input reads, and every time one was registered or changed, with what it was called from then on. It also records what refreshing them did: each run, the execution of each transformation in a run, and what the table of each transformation holds now.
+The `transformation_registry` schema records the transformations: what each is called, the SQL of each revision of its definition, the columns of its table, what its input reads, and every time one was registered or changed, with what it was called from then on. It also records what refreshing them did: each run, the execution of each transformation in a run, and what the table of each transformation holds now. And it records the schedules of refreshes: each schedule, what was done to it, and what came of each moment it was due.
 
 The `validation_registry` schema records the validations: what each one checks the data of, its number, its level, how much it matters when it fails, and its SQL, and every time one was added, changed, or removed, with the validation as it was from then on. It also records what checking them found: the check of each validation that holds now, and every check that was made.
 
@@ -441,6 +441,24 @@ One statement of a refresh is given an hour unless the caller says otherwise, wh
 A separate ingestion engine is not an initial requirement: a transformation reading a federated source can already materialize the result into a warehouse table. When ingestion is needed, its refresh operations should participate in the same execution graph and failure model.
 
 Source freshness should be reported as live access or as of the most recent successful copy, as applicable. Published transformation freshness is tracked separately. No stronger cross-source consistency or historical reproducibility guarantees are assumed at this stage.
+
+#### Schedules
+
+A refresh can be scheduled: a schedule says what to refresh, which is what a refresh that is asked for by hand can be, and when it is due, again and again, as a cron expression in the time of a time zone. So far this is built in the core, on both engines: a schedule can be kept, changed, and removed, and says when it is next due. Nothing starts a run for a schedule yet, and the API and the page have no schedules yet.
+
+The cron expression is the one of a Unix system: five fields for the minute, the hour, the day of the month, the month, and the day of the week, each `*`, a value, a range such as `8-17`, a step such as `*/15`, or a list of those. Months and days of the week can be named, as `JAN` and `MON`, and Sunday is 0 or 7. There are no seconds, no words such as `@daily`, and none of the letters other schedulers add. An expression that names days of the month and days of the week both is due on a day that is either, as cron has always had it. An expression is said in words wherever it is shown:
+
+| Expression | In words |
+| --- | --- |
+| `0 6 * * *` | Every day at 06:00 |
+| `0 6,13 * * MON-FRI` | Monday to Friday at 06:00 and 13:00 |
+| `*/30 8-17 * * *` | Every 30 minutes from 08:00 to 17:59 |
+| `0 2 1 * *` | On the 1st of every month at 02:00 |
+| `0 6 1 * MON` | On the 1st of every month, and also on every Monday, at 06:00 |
+
+A schedule names its time zone as the tz database does, such as `Europe/Oslo`, or `UTC`, so that six in the morning stays six in the morning when the clocks are changed. A time of day the clocks skip is due at the first moment after the gap, and one they show twice is due the first time only.
+
+A schedule has an owner: whoever saved it last. A run it starts is to be started as theirs, and to say that it was scheduled. Saving a schedule as it already is changes nothing, and nobody's ownership. What was done to a schedule is kept with who did it, when, and why, and the schedule as it was from then on. What came of each moment a schedule was due is kept as well, once for each moment, which is also what will keep two hosts from both starting a run for it. A schedule names transformations that are registered when it is saved, and does not keep one from being removed afterwards.
 
 ### Validations
 

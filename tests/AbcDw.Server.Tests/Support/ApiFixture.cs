@@ -176,6 +176,38 @@ public sealed class ApiFixture : IAsyncLifetime
     }
 
     /// <summary>
+    /// Creates a database that is set up already and holds nothing else, and returns the
+    /// settings that connect to it. It is a copy of one that was set up once, when the first
+    /// such database was asked for: setting a database up creates every table of AbcDw's own,
+    /// and the many tests that only need one that is set up would otherwise each have the
+    /// server do that work again, which, taken together, is more than it does in time.
+    /// </summary>
+    public async Task<string> CreateSetUpDatabaseAsync()
+    {
+        var template = await _setUpTemplate.Value;
+        var name = $"db_{Guid.NewGuid():N}";
+        await ExecuteAsync($"CREATE DATABASE \"{name}\" TEMPLATE \"{template}\"");
+        return new NpgsqlConnectionStringBuilder(ConnectionString) { Database = name }.ConnectionString;
+    }
+
+    // Asked for by several classes at once, it is still made once: one of them makes it, and the others wait for that.
+    private Lazy<Task<string>> _setUpTemplate =>
+        LazyInitializer.EnsureInitialized(ref _template, () => new Lazy<Task<string>>(CreateSetUpTemplateAsync));
+
+    private Lazy<Task<string>>? _template;
+
+    /// <summary>The database the ones that are set up already are copies of. Nothing stays connected to it, or it could not be copied.</summary>
+    private async Task<string> CreateSetUpTemplateAsync()
+    {
+        const string name = "set_up_template";
+        await ExecuteAsync($"CREATE DATABASE \"{name}\"");
+        var settings = new NpgsqlConnectionStringBuilder(ConnectionString) { Database = name, Pooling = false };
+        await using var controller = new PostgresSqlDbController(settings.ConnectionString);
+        await new AbcDwDatabase(controller).SetUpAsync();
+        return name;
+    }
+
+    /// <summary>
     /// Runs a statement in PostgreSQL's own words, for setup that the SQL model has no command
     /// for, such as a column of a type it does not know.
     /// </summary>

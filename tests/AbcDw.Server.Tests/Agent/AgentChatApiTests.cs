@@ -46,10 +46,9 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
     private async Task<(TestApi Api, string ConnectionString)> StartAsync(IAgentProvider? agent, bool offered = true)
     {
         File.WriteAllText(System.IO.Path.Combine(_folder, "claude_key"), Key);
-        var connectionString = await Api.CreateDatabaseAsync();
+        var connectionString = await Api.CreateSetUpDatabaseAsync();
         var own = await Api.StartApiAsync(
             connectionString, new SecretStoreSettings { Key = SecretKey.Create(), Provided = new ProvidedSecrets(_folder) }, agent: agent);
-        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
         if (offered)
         {
             await ReadAsync(await own.Client.PutAsJsonAsync(Settings, Offered), HttpStatusCode.OK);

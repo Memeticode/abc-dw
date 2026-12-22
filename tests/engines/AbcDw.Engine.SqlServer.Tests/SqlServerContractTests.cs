@@ -125,6 +125,8 @@ public sealed class SqlServerDataTransformationRebuildTests(SqlServerFixture sql
 
 public sealed class SqlServerDataRefreshRunTests(SqlServerFixture sqlServer) : DataRefreshRunContractTests(sqlServer);
 
+public sealed class SqlServerDataRefreshScheduleTests(SqlServerFixture sqlServer) : DataRefreshScheduleContractTests(sqlServer);
+
 public sealed class SqlServerDataValidationTests(SqlServerFixture sqlServer) : DataValidationContractTests(sqlServer);
 
 public sealed class SqlServerDataValidationRefreshTests(SqlServerFixture sqlServer) : DataValidationRefreshContractTests(sqlServer);

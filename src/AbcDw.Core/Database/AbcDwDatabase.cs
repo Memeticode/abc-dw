@@ -69,6 +69,7 @@ public sealed class AbcDwDatabase
         .. DataSourceRegistry.Tables,
         .. DataTransformationRegistry.Tables,
         .. DataRefreshRegistry.Tables,
+        .. DataRefreshScheduleRegistry.Tables,
         .. DataValidationRegistry.Tables,
         .. ReferenceDataRegistry.Tables,
         .. DeploymentRegistry.Tables,

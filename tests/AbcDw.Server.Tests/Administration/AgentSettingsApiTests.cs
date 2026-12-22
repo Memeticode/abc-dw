@@ -35,10 +35,9 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
     private async Task<TestApi> StartAsync(IAgentProvider? agent, bool keeps = true)
     {
         var own = await Api.StartApiAsync(
-            await Api.CreateDatabaseAsync(),
+            await Api.CreateSetUpDatabaseAsync(),
             new SecretStoreSettings { Key = SecretKey.Create(), Provided = new ProvidedSecrets(_folder) },
             agent: agent);
-        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
         if (keeps)
         {
             await ReadAsync(await own.Client.PutAsJsonAsync($"{Secrets}/claude_key", new { value = Key }), HttpStatusCode.OK);

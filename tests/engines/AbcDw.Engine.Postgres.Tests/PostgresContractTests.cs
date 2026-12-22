@@ -125,6 +125,8 @@ public sealed class PostgresDataTransformationRebuildTests(PostgresFixture postg
 
 public sealed class PostgresDataRefreshRunTests(PostgresFixture postgres) : DataRefreshRunContractTests(postgres);
 
+public sealed class PostgresDataRefreshScheduleTests(PostgresFixture postgres) : DataRefreshScheduleContractTests(postgres);
+
 public sealed class PostgresDataValidationTests(PostgresFixture postgres) : DataValidationContractTests(postgres);
 
 public sealed class PostgresDataValidationRefreshTests(PostgresFixture postgres) : DataValidationRefreshContractTests(postgres);
