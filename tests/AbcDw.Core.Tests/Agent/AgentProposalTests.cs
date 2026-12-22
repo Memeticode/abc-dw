@@ -83,6 +83,49 @@ public sealed class AgentProposalTests
     }
 
     [Fact]
+    public void AProposalIsFoundByItsCallAndDecidedOnlyWhileItIsOpen()
+    {
+        AgentMessage[] proposed =
+        [
+            AgentMessage.OfUser("Add Finland, Iceland, Estonia, and Latvia."),
+            Agent("I will.", Use("c1"), Use("c2"), Use("c3"), Use("c4"), Use("c5")),
+            Found(Proposed("c1"), Proposed("c2"), Proposed("c3"), Proposed("c4"), Proposed("c5")),
+        ];
+        var open = AgentProposal.Find(Chat(proposed), Catalog, "c2")!;
+        Assert.Equal(("c2", AgentProposalState.Open), (open.CallId, open.State));
+        Assert.Same(open, open.RequireOpen());
+        Assert.Null(AgentProposal.Find(Chat(proposed), Catalog, "c9"));
+
+        // What its user decides is a message of theirs that holds the decision, and nothing they wrote.
+        var made = open.Decided(AgentProposalDecision.Confirmed, """{"rows":1}""");
+        Assert.Equal((AgentMessageRole.User, true, ""), (made.Role, made.IsDecision, made.Text));
+        Assert.Equal(
+            new AgentProposalOutcome("c2", "reference_add_rows", AgentProposalDecision.Confirmed, """{"rows":1}"""), Assert.Single(made.Parts));
+        var first = AgentProposal.Find(Chat(proposed), Catalog, "c1")!;
+        var third = AgentProposal.Find(Chat(proposed), Catalog, "c3")!;
+
+        // Once decided, or once its user wrote something else, a proposal is decided no more, and says what became of it.
+        var later = Chat(
+        [
+            .. proposed,
+            first.Decided(AgentProposalDecision.Confirmed, "Done."),
+            open.Decided(AgentProposalDecision.Confirmed, "It is there already.", isError: true),
+            third.Decided(AgentProposalDecision.Dismissed),
+            AgentMessage.OfUser("Leave the rest."),
+        ]);
+        string WhyNot(string call) =>
+            Assert.Throws<InvalidOperationException>(() => AgentProposal.Find(later, Catalog, call)!.RequireOpen()).Message;
+
+        Assert.Equal("This change was confirmed already, and made.", WhyNot("c1"));
+        Assert.Equal(
+            "This change was confirmed already, and the deployment refused to make it. Ask the agent to propose it again.", WhyNot("c2"));
+        Assert.Equal("This proposal was dismissed. Ask the agent to propose the change again.", WhyNot("c3"));
+        Assert.Equal(
+            "This proposal has lapsed, since something else was written in the chat after it. Ask the agent to propose the change again.",
+            WhyNot("c4"));
+    }
+
+    [Fact]
     public void AProposalItsUserWritesPastHasLapsedAndOneMadeAfterwardsIsOpen()
     {
         Assert.Equal(

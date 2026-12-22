@@ -86,6 +86,44 @@ public sealed record AgentProposal(
 
         return proposals;
     }
+
+    /// <summary>The proposal a call of the agent made in a chat, or null when the chat holds no proposal of that call.</summary>
+    /// <param name="messages">The messages of the chat, in order.</param>
+    /// <param name="tools">The tools there are, by which a call is read.</param>
+    /// <param name="callId">The call that proposed the change.</param>
+    public static AgentProposal? Find(IReadOnlyList<AgentChatMessage> messages, AgentToolCatalog tools, string callId) =>
+        Of(messages, tools).FirstOrDefault(proposal => proposal.CallId == callId);
+
+    /// <summary>
+    /// Holds the proposal to being open: one that was decided, or that lapsed, is decided no
+    /// more, whoever asks and however.
+    /// </summary>
+    /// <returns>The proposal, which is open.</returns>
+    /// <exception cref="InvalidOperationException">The proposal is not open. The message says what became of it, for its user to read.</exception>
+    public AgentProposal RequireOpen() => State switch
+    {
+        AgentProposalState.Open => this,
+        AgentProposalState.Made => throw new InvalidOperationException("This change was confirmed already, and made."),
+        AgentProposalState.Refused => throw new InvalidOperationException(
+            "This change was confirmed already, and the deployment refused to make it. Ask the agent to propose it again."),
+        AgentProposalState.Dismissed => throw new InvalidOperationException(
+            "This proposal was dismissed. Ask the agent to propose the change again."),
+        _ => throw new InvalidOperationException(
+            "This proposal has lapsed, since something else was written in the chat after it. Ask the agent to propose the change again."),
+    };
+
+    /// <summary>
+    /// What its user decided of the proposal, as the message that keeps it in the chat: a
+    /// message of the user that is nothing they wrote.
+    /// </summary>
+    /// <param name="decision">What they decided.</param>
+    /// <param name="content">What the deployment answered when the change was made, or why it refused. Nothing for a proposal that was dismissed.</param>
+    /// <param name="isError">Whether the change was confirmed and the deployment refused to make it.</param>
+    public AgentMessage Decided(AgentProposalDecision decision, string content = "", bool isError = false) => new()
+    {
+        Role = AgentMessageRole.User,
+        Parts = [new AgentProposalOutcome(CallId, Use.Name, decision, content, isError)],
+    };
 }
 
 /// <summary>What has become of a change the agent proposed.</summary>

@@ -179,10 +179,14 @@ export const previewAgentImport = (id: string, callId: string) =>
 /**
  * Confirms a change the agent proposed: it is made as the user's own request, and the agent
  * goes on with what came of it. Answers with what was decided, as the chat holds it, which
- * says so when the deployment refused to make the change.
+ * says so when the deployment refused to make the change. `acceptWarnings` says that what the
+ * preview warned of, such as tables that are cleared, was shown to the user and accepted.
  */
-export const confirmAgentProposal = (id: string, callId: string, why = '') =>
-  api.post<AgentChatMessage>(proposalPath(id, callId), { comment: why.trim() === '' ? undefined : why })
+export const confirmAgentProposal = (id: string, callId: string, why = '', acceptWarnings = false) =>
+  api.post<AgentChatMessage>(proposalPath(id, callId), {
+    comment: why.trim() === '' ? undefined : why,
+    acceptWarnings: acceptWarnings ? true : undefined,
+  })
 
 /** Dismisses a change the agent proposed. Nothing is changed, and the agent goes on knowing that. */
 export const dismissAgentProposal = (id: string, callId: string) =>

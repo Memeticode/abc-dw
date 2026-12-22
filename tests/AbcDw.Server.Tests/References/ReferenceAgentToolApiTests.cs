@@ -13,6 +13,7 @@ namespace AbcDw.Server.Tests;
 /// deployment has one agent, so each test runs an API over a database of its own. What
 /// answers is a script, which makes the calls a model would: nobody is asked over the network.
 /// </summary>
+[Collection(AgentToolTests.Name)]
 public sealed class ReferenceAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
 {
     [Fact]
@@ -45,7 +46,7 @@ public sealed class ReferenceAgentToolApiTests(ApiFixture api) : AgentApiTests(a
 
         // Asked what it can do, the agent is listed the tools for reference data, and then what each takes.
         var listed = JsonNode.Parse(Assert.Single(Results(script.Requests[1])).Content)!;
-        Assert.Equal(["reference_data", "data_sources"], listed["areas"]!.AsArray().Select(each => each!["area"]!.GetValue<string>()));
+        Assert.Equal(Areas, listed["areas"]!.AsArray().Select(each => each!["area"]!.GetValue<string>()));
         var area = listed["areas"]![0]!;
         Assert.Equal([.. ReadingTools, .. ChangingTools], area["tools"]!.AsArray().Select(tool => tool!["name"]!.GetValue<string>()));
         var inFull = JsonNode.Parse(Assert.Single(Results(script.Requests[2])).Content)!;

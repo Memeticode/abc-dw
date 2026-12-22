@@ -10,6 +10,7 @@ namespace AbcDw.Server.Tests;
 /// nothing and leaves a proposal, that the change is made when the chat's user confirms it, as
 /// their own request, and that the agent then goes on with what came of it.
 /// </summary>
+[Collection(AgentToolTests.Name)]
 public sealed class ReferenceAgentChangeApiTests(ApiFixture api) : AgentApiTests(api)
 {
     private static Task<HttpResponseMessage> ConfirmAsync(HttpClient client, JsonNode chat, string call, string? comment = null) =>

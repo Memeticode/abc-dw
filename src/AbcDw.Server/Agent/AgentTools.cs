@@ -32,6 +32,13 @@ namespace AbcDw.Server;
 /// answered as a proposal. The change is made when the user confirms the proposal, by the
 /// same endpoint, as their own request.
 /// </para>
+/// <para>
+/// Whether a tool changes something is told by the method of its endpoint: a GET reads, and
+/// anything else changes, unless the tool says that its endpoint changes nothing. That is so
+/// for the endpoints that are no GET only because they carry SQL to look at or to try, which
+/// the deployment holds to one statement that reads, run in a transaction that is undone.
+/// Such a tool is run when the agent uses it, for a user of the role its endpoint asks.
+/// </para>
 /// </remarks>
 internal sealed class AgentTools(
     EndpointDataSource endpoints, IServiceScopeFactory scopes, ISqlDbController sql, ILogger<AgentTools> log)
@@ -48,10 +55,16 @@ internal sealed class AgentTools(
         "it. Say briefly what you proposed and end your answer: you will be told what they decided.";
 
     /// <summary>The areas the tools fall into, in the order they are listed.</summary>
-    private static readonly AgentToolArea[] Areas = [ReferenceAgentTools.Area, DataSourceAgentTools.Area];
+    private static readonly AgentToolArea[] Areas =
+    [
+        ReferenceAgentTools.Area, DataSourceAgentTools.Area, TransformationAgentTools.Area, ValidationAgentTools.Area,
+    ];
 
     /// <summary>The tools, each bound to its endpoint, in the order they are listed.</summary>
-    private static readonly AgentToolBinding[] Bindings = [.. ReferenceAgentTools.Tools, .. DataSourceAgentTools.Tools];
+    private static readonly AgentToolBinding[] Bindings =
+    [
+        .. ReferenceAgentTools.Tools, .. DataSourceAgentTools.Tools, .. TransformationAgentTools.Tools, .. ValidationAgentTools.Tools,
+    ];
 
     private readonly Lazy<Bound> _bound = new(() => Bind(endpoints));
 
@@ -77,11 +90,21 @@ internal sealed class AgentTools(
     /// <param name="user">The user as whom the endpoint is asked.</param>
     /// <param name="preview">Whether the endpoint is asked what the change would do, and not to make it.</param>
     /// <param name="comment">Why the change is made, in the words of whoever confirmed it, or null.</param>
+    /// <param name="acceptWarnings">
+    /// Whether whoever confirmed the change accepted what its preview warned of, such as that
+    /// tables are cleared. It is passed on where the endpoint asks to be told so.
+    /// </param>
     /// <param name="cancellationToken">Stops the request.</param>
     /// <exception cref="ArgumentException">The input is not what the tool takes, or the endpoint could not read the request.</exception>
     /// <exception cref="InvalidOperationException">There is no such tool, or the user's role may not use it.</exception>
     public async Task<AgentToolAnswer> SendAsync(
-        string tool, string input, User user, bool preview = false, string? comment = null, CancellationToken cancellationToken = default)
+        string tool,
+        string input,
+        User user,
+        bool preview = false,
+        string? comment = null,
+        bool acceptWarnings = false,
+        CancellationToken cancellationToken = default)
     {
         if (!_bound.Value.Tools.TryGetValue(tool, out var bound))
         {
@@ -142,7 +165,7 @@ internal sealed class AgentTools(
                 continue;
             }
 
-            if (body is not null)
+            if (body is not null && !binding.InQuery.Contains(name))
             {
                 body[binding.InBodyAs.GetValueOrDefault(name, name)] = value?.DeepClone();
                 continue;
@@ -172,6 +195,11 @@ internal sealed class AgentTools(
             {
                 query = query.Add("comment", comment);
             }
+        }
+
+        if (!preview && acceptWarnings && body is not null && binding.WarningsAcceptedAs is { } accepted)
+        {
+            body[accepted] = true;
         }
 
         await using var scope = scopes.CreateAsyncScope();
@@ -424,8 +452,29 @@ internal sealed record AgentToolBinding(string Name, string Area, string Method,
     /// <summary>The most rows the tool reads in one call, for a tool that reads a page of rows with <c>limit</c>. Null for any other.</summary>
     public int? MaxLimit { get; init; }
 
-    /// <summary>Whether the tool changes something: its endpoint is asked with any method but GET. Such a tool is proposed, and not run for the agent.</summary>
-    public bool Changes => !HttpMethods.IsGet(Method);
+    /// <summary>
+    /// Whether the tool changes something: its endpoint is asked with any method but GET, and
+    /// is not said to change nothing. Such a tool is proposed, and not run for the agent.
+    /// </summary>
+    public bool Changes => !HttpMethods.IsGet(Method) && !ChangesNothing;
+
+    /// <summary>
+    /// Whether the endpoint changes nothing although it is no GET: it is one only because the
+    /// request carries SQL, to be looked at or tried. Such a tool is run when the agent uses
+    /// it, and takes the role the endpoint asks of whoever changes something.
+    /// </summary>
+    public bool ChangesNothing { get; init; }
+
+    /// <summary>The properties of the input that are sent in the query although the request has a body, such as how many rows to read.</summary>
+    public IReadOnlySet<string> InQuery { get; init; } = new HashSet<string>();
+
+    /// <summary>
+    /// The property of the body by which the endpoint is told that what its preview warned of
+    /// is accepted, such as that tables are cleared. It is not the agent's to set: it is set
+    /// when whoever confirms the change accepted the warnings they were shown. Null for an
+    /// endpoint that asks no such thing.
+    /// </summary>
+    public string? WarningsAcceptedAs { get; init; }
 
     /// <summary>Whether the request the tool stands for has a body.</summary>
     public bool HasBody => HttpMethods.IsPost(Method) || HttpMethods.IsPut(Method) || HttpMethods.IsPatch(Method);

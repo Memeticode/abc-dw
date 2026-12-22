@@ -12,6 +12,7 @@ namespace AbcDw.Server.Tests;
 /// it. What answers is a script, which makes the calls a model would: nobody is asked over
 /// the network.
 /// </summary>
+[Collection(AgentToolTests.Name)]
 public sealed class DataSourceAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
 {
     private const string Orders = """{"id":"erp","datasetId":"orders"}""";
@@ -74,9 +75,7 @@ public sealed class DataSourceAgentToolApiTests(ApiFixture api) : AgentApiTests(
         Assert.Contains("- Data sources: where the data that transformations read comes from.", script.Requests[0].Instructions);
         Assert.Contains("such as source_erp.orders", script.Requests[0].Instructions);
         var listed = Results(script.Requests[1]);
-        Assert.Equal(
-            ["reference_data", "data_sources"],
-            JsonNode.Parse(listed[0].Content)!["areas"]!.AsArray().Select(area => area!["area"]!.GetValue<string>()));
+        Assert.Equal(Areas, JsonNode.Parse(listed[0].Content)!["areas"]!.AsArray().Select(area => area!["area"]!.GetValue<string>()));
         Assert.Equal([.. SourceReadingTools, .. SourceChangingTools], Listed(listed[0].Content, "data_sources"));
         var inFull = JsonNode.Parse(listed[1].Content)!["tools"]!.AsArray();
         Assert.Equal([.. SourceReadingTools, .. SourceChangingTools], inFull.Select(tool => tool!["name"]!.GetValue<string>()));

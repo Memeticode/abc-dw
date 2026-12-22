@@ -24,7 +24,10 @@ function laidOut(input: string) {
   }
 }
 
-/** The ID of the reference a tool was given, when it was given one. */
+/** The tools whose change takes a table with its rows away for good, which is confirmed by typing the ID of what goes. */
+const typedToConfirm = ['reference_drop', 'transformation_remove']
+
+/** The ID a tool was given of what it is about, when it was given one. */
 function idOf(input: string): string | undefined {
   try {
     const id = (JSON.parse(input) as { id?: unknown }).id
@@ -124,11 +127,12 @@ export function AgentProposalCard({ chatId, call, proposal, isAnswering }: Agent
         <ConfirmChangeDialog
           title={`Confirm: ${call.tool}`}
           confirmLabel="Confirm and make the change"
+          confirmWithWarningsLabel="Confirm, accept what it costs, and make the change"
           danger={isDangerous}
-          typeToConfirm={call.tool === 'reference_drop' ? idOf(call.input) : undefined}
+          typeToConfirm={typedToConfirm.includes(call.tool) ? idOf(call.input) : undefined}
           whyIsKeptIn={call.keepsWhy ? 'the history of what is changed' : undefined}
           preview={() => previewAgentProposal(chatId, call.id)}
-          apply={(_, why) => confirmAgentProposal(chatId, call.id, why)}
+          apply={(plan, why) => confirmAgentProposal(chatId, call.id, why, plan.warnings.length > 0)}
           onClose={() => setReviewing(false)}
           onDone={() => {
             setReviewing(false)

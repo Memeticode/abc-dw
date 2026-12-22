@@ -61,14 +61,14 @@ internal static class ReferenceAgentTools
         "name",
         "dataKind");
 
-    private static JsonObject IndexColumns() => ListOf(
+    internal static JsonObject IndexColumns() => ListOf(
         Thing(
             null,
             [("name", Text("The column's name.")), ("isDescending", Flag("Whether the index runs from the largest value to the smallest in this column."))],
             "name"),
         "The columns the index is ordered by, most significant first.");
 
-    private static JsonObject Condition() => Thing(
+    internal static JsonObject Condition() => Thing(
         "What a check asks of every row. A row that holds no value in a column the check reads meets it.",
         [
             ("kind", OneOf(

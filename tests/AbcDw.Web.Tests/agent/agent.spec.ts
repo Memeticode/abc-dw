@@ -1,5 +1,6 @@
 import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from '../support/app.ts'
+import { readEnvironment, sql } from '../support/environment.ts'
 
 // The agent: the button at the foot of the navigation that is there only while the agent is
 // available, its panel docked to the right of the page or under it, and a chat in the panel,
@@ -62,7 +63,7 @@ test('the agent is in the navigation only while it is available, and its panel d
   await agentButton(page).click()
   await expect(panel(page)).toBeVisible()
   await expect(agentButton(page)).toHaveAttribute('aria-pressed', 'true')
-  await expect(panel(page)).toContainText('It can look at the reference data and the data sources of this deployment for you')
+  await expect(panel(page)).toContainText('It can look at the reference data, data sources, transformations, and validations of this deployment')
   await expect(panel(page)).toContainText('What you write is sent to Anthropic')
   let beside = (await panel(page).boundingBox())!
   let page_ = (await main.boundingBox())!
@@ -480,6 +481,105 @@ test.describe('a change the agent proposes to data sources', () => {
     await expect(chat(page)).toContainText('It is described.')
     const revisions = await (await request.get('/api/data-sources/erp/descriptions')).json()
     expect(revisions[0]).toMatchObject({ description: 'Orders and customers.', changedBy: 'e2e_admin', comment: 'It holds more than orders' })
+  })
+})
+
+test.describe('a change the agent proposes to a transformation', () => {
+  const narrowed = {
+    id: 'sales',
+    name: 'Sales',
+    sql: 'SELECT order_id FROM source_erp.orders',
+    columns: [{ name: 'order_id', dataKind: 'Int64' }],
+    mergeKeyColumns: ['order_id'],
+  }
+  test.use(
+    answering(
+      { calls: [{ tool: 'use_tool', input: { tool: 'transformation_try_sql', input: { sql: narrowed.sql, limit: 5 } } }] },
+      { says: 'It returns two orders.', calls: [{ tool: 'use_tool', input: { tool: 'transformation_change', input: narrowed } }] },
+      { says: 'I have proposed the change. It clears the table.' },
+      { says: 'The transformation is changed.' },
+      { calls: [{ tool: 'use_tool', input: { tool: 'transformation_remove', input: { id: 'sales' } } }] },
+      { says: 'I have proposed removing it.' },
+      { says: 'It is removed.' },
+    ),
+  )
+
+  test('says what it costs, which its user accepts by confirming, and asks for the ID of what is removed for good', async ({
+    app,
+    page,
+    request,
+  }) => {
+    test.slow()
+    await offer(request)
+    sql(
+      readEnvironment(),
+      `CREATE SCHEMA landed;
+       CREATE TABLE landed.orders (order_id bigint PRIMARY KEY, amount numeric(12, 2));
+       INSERT INTO landed.orders VALUES (1, 10.50), (2, 20.00);`,
+      app.database,
+    )
+    expect((await request.post('/api/data-sources', { data: { id: 'erp' } })).status()).toBe(201)
+    const registered = await request.post('/api/data-sources/erp/datasets', {
+      data: { id: 'orders', backingRelation: { schema: 'landed', name: 'orders' }, columns: ['order_id', 'amount'] },
+    })
+    expect(registered.status(), await registered.text()).toBe(201)
+    const made = await request.post('/api/transformations', {
+      data: {
+        id: 'sales',
+        name: 'Sales',
+        sql: 'SELECT order_id, amount FROM source_erp.orders',
+        columns: [
+          { name: 'order_id', dataKind: 'Int64' },
+          { name: 'amount', dataKind: 'Decimal', precision: 12, scale: 2 },
+        ],
+        mergeKeyColumns: ['order_id'],
+      },
+    })
+    expect(made.status(), await made.text()).toBe(201)
+    const run = (await (await request.post('/api/refreshes', { data: { all: true } })).json()) as { id: string }
+    await expect.poll(async () => (await (await request.get(`/api/refreshes/${run.id}`)).json()).status).toBe('Succeeded')
+
+    await page.goto('/data-transformation')
+    await agentButton(page).click()
+    await draft(page).fill('Sales only needs the order IDs.')
+    await draft(page).press('Enter')
+
+    // Trying SQL changes nothing, so it is shown as a tool the agent used, and nothing is asked of its user.
+    const used = chat(page).getByRole('list', { name: 'What the agent used' }).first().locator('details')
+    await expect(used.locator('summary')).toHaveText(/transformation_try_sql/)
+    await expect(used.locator('summary')).toHaveText(/done/)
+
+    // The change would clear the table. The dialog says so, and confirming there accepts it.
+    const changing = chat(page).getByRole('group', { name: 'Proposed change: transformation_change' })
+    await expect(chat(page)).toContainText('I have proposed the change. It clears the table.')
+    await changing.getByRole('button', { name: 'Review and confirm' }).click()
+    const confirming = page.getByRole('dialog', { name: 'Confirm: transformation_change' })
+    await expect(confirming.getByRole('alert')).toContainText('This change costs more than was asked for.')
+    await expect(confirming.getByRole('alert')).toContainText('Its table is cleared')
+    await confirming.getByLabel('Why').fill('The amounts are kept elsewhere')
+    await confirming.getByRole('button', { name: 'Confirm, accept what it costs, and make the change' }).click()
+    await expect(confirming).toBeHidden()
+    await expect(changing.getByRole('status')).toHaveText('You confirmed this, and it was made.')
+    await expect(chat(page)).toContainText('The transformation is changed.')
+    const sales = await (await request.get('/api/transformations/sales')).json()
+    expect(sales.columns.map((column: { name: string }) => column.name)).toEqual(['order_id'])
+    expect(sales.cleared).toMatchObject({ by: 'e2e_admin' })
+
+    // Removing a transformation takes its table away for good, so its ID is typed to confirm it.
+    await draft(page).fill('Remove it altogether.')
+    await draft(page).press('Enter')
+    const removing = chat(page).getByRole('group', { name: 'Proposed change: transformation_remove' })
+    await expect(chat(page)).toContainText('I have proposed removing it.')
+    await removing.getByRole('button', { name: 'Review and confirm' }).click()
+    const sure = page.getByRole('dialog', { name: 'Confirm: transformation_remove' })
+    const confirm = sure.getByRole('button', { name: 'Confirm and make the change' })
+    await expect(sure.getByLabel('Why')).toHaveCount(0)
+    await expect(confirm).toBeDisabled()
+    await sure.getByLabel(/Type sales to confirm/).fill('sales')
+    await confirm.click()
+    await expect(sure).toBeHidden()
+    await expect(chat(page)).toContainText('It is removed.')
+    expect((await request.get('/api/transformations/sales')).status()).toBe(404)
   })
 })
 

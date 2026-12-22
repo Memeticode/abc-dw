@@ -179,7 +179,11 @@ public sealed record SendAgentMessageRequest(string? Text = null);
 
 /// <summary>The request to make a change the agent proposed, which the user confirms with it.</summary>
 /// <param name="Comment">Why the change is made, in the user's words. Recorded where the change keeps a reason.</param>
-public sealed record ConfirmAgentProposalRequest(string? Comment = null);
+/// <param name="AcceptWarnings">
+/// True when the user accepts what the preview of the change warned of, such as that tables
+/// are cleared. A change that comes with such a cost is refused without it.
+/// </param>
+public sealed record ConfirmAgentProposalRequest(string? Comment = null, bool? AcceptWarnings = null);
 
 /// <summary>A piece of an answer that is being written, as the events of a chat tell it.</summary>
 /// <param name="Text">The piece, which follows what was told before.</param>

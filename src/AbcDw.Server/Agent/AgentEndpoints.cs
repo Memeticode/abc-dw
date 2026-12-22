@@ -19,7 +19,7 @@ namespace AbcDw.Server;
 /// <item><term>POST /agent/chats/{id}/messages</term><description>Adds what the user wrote to a chat and has the agent answer it. Answers 202 at once: the answer is written after.</description></item>
 /// <item><term>POST /agent/chats/{id}/answer</term><description>Asks again for an answer of a chat that waits for one, without anything more being written. Answers 202 at once.</description></item>
 /// <item><term>POST /agent/chats/{id}/stop</term><description>Stops the answer that is being written in a chat, and answers once what there was of it has been kept.</description></item>
-/// <item><term>POST /agent/chats/{id}/proposals/{callId}</term><description>Makes a change the agent proposed, as a request of the user who confirms it with this, and has the agent go on with what came of it. <c>?preview=true</c> shows what the change would do and makes nothing. <c>comment</c> in the body says why.</description></item>
+/// <item><term>POST /agent/chats/{id}/proposals/{callId}</term><description>Makes a change the agent proposed, as a request of the user who confirms it with this, and has the agent go on with what came of it. <c>?preview=true</c> shows what the change would do and makes nothing. <c>comment</c> in the body says why, and <c>acceptWarnings</c> that what the preview warned of, such as tables that are cleared, is accepted.</description></item>
 /// <item><term>POST /agent/chats/{id}/proposals/{callId}/dismiss</term><description>Dismisses a change the agent proposed, and has the agent go on knowing that.</description></item>
 /// <item><term>GET /agent/chats/{id}/events</term><description>Tells the answer that is being written in a chat as it comes, as server-sent events: <c>text</c> for each piece of what the agent is saying, <c>message</c> for each message as it is kept, which is what the agent said or what its tools came to, and last <c>done</c> with the last message as the chat holds it.</description></item>
 /// </list>
@@ -460,18 +460,13 @@ internal static class AgentEndpoints
             return NoSuchChat();
         }
 
-        var proposal = AgentProposal.Of(await chats.GetMessagesAsync(id, userName, cancellationToken), tools.Catalog)
-            .FirstOrDefault(each => each.CallId == callId);
+        var proposal = AgentProposal.Find(await chats.GetMessagesAsync(id, userName, cancellationToken), tools.Catalog, callId);
         if (proposal?.Use.Tool is null)
         {
             return ApiErrors.NotFound("The chat holds no such proposal.");
         }
 
-        if (proposal.State != AgentProposalState.Open)
-        {
-            throw new InvalidOperationException(WhyNotOpen(proposal.State));
-        }
-
+        proposal.RequireOpen();
         var user = await new UserController(sql).GetAsync(userName, cancellationToken: cancellationToken);
         if (preview == true)
         {
@@ -492,23 +487,19 @@ internal static class AgentEndpoints
         {
             // The change is made as the user's own request. Whatever the endpoint answers, the chat says so.
             var made = await tools.SendAsync(
-                proposal.Use.Name, proposal.Use.Input, user, comment: request?.Comment, cancellationToken: cancellationToken);
+                proposal.Use.Name,
+                proposal.Use.Input,
+                user,
+                comment: request?.Comment,
+                acceptWarnings: request?.AcceptWarnings == true,
+                cancellationToken: cancellationToken);
             decided = await chats.AddAsync(
                 id,
                 userName,
-                new AgentMessage
-                {
-                    Role = AgentMessageRole.User,
-                    Parts =
-                    [
-                        new AgentProposalOutcome(
-                            callId,
-                            proposal.Use.Name,
-                            AgentProposalDecision.Confirmed,
-                            made.IsDone ? AgentTools.Cut(made.Said.Length == 0 ? "Done." : made.Said) : made.Why,
-                            IsError: !made.IsDone),
-                    ],
-                },
+                proposal.Decided(
+                    AgentProposalDecision.Confirmed,
+                    made.IsDone ? AgentTools.Cut(made.Said.Length == 0 ? "Done." : made.Said) : made.Why,
+                    isError: !made.IsDone),
                 cancellationToken: CancellationToken.None);
         }
         catch
@@ -545,18 +536,13 @@ internal static class AgentEndpoints
             return NoSuchChat();
         }
 
-        var proposal = AgentProposal.Of(await chats.GetMessagesAsync(id, userName, cancellationToken), tools.Catalog)
-            .FirstOrDefault(each => each.CallId == callId);
+        var proposal = AgentProposal.Find(await chats.GetMessagesAsync(id, userName, cancellationToken), tools.Catalog, callId);
         if (proposal is null)
         {
             return ApiErrors.NotFound("The chat holds no such proposal.");
         }
 
-        if (proposal.State != AgentProposalState.Open)
-        {
-            throw new InvalidOperationException(WhyNotOpen(proposal.State));
-        }
-
+        proposal.RequireOpen();
         var key = await offer.GetKeyAsync(cancellationToken);
         if (answers.TryHold(id) is not { } hold)
         {
@@ -567,14 +553,7 @@ internal static class AgentEndpoints
         try
         {
             decided = await chats.AddAsync(
-                id,
-                userName,
-                new AgentMessage
-                {
-                    Role = AgentMessageRole.User,
-                    Parts = [new AgentProposalOutcome(callId, proposal.Use.Name, AgentProposalDecision.Dismissed)],
-                },
-                cancellationToken: CancellationToken.None);
+                id, userName, proposal.Decided(AgentProposalDecision.Dismissed), cancellationToken: CancellationToken.None);
         }
         catch
         {
@@ -585,14 +564,6 @@ internal static class AgentEndpoints
         hold.Start(userName, offer.Provider, offer.Settings.Model!, key);
         return Results.Accepted($"{AbcDwApi.BasePath}/agent/chats/{id}/events", AgentChatMessageDto.From(decided, tools));
     }
-
-    private static string WhyNotOpen(AgentProposalState state) => state switch
-    {
-        AgentProposalState.Made => "This change was confirmed already, and made.",
-        AgentProposalState.Refused => "This change was confirmed already, and the deployment refused to make it. Ask the agent to propose it again.",
-        AgentProposalState.Dismissed => "This proposal was dismissed. Ask the agent to propose the change again.",
-        _ => "This proposal has lapsed, since something else was written in the chat after it. Ask the agent to propose the change again.",
-    };
 
     private static async Task WriteEventAsync<T>(
         HttpResponse response, string name, T data, JsonSerializerOptions format, CancellationToken cancellationToken)

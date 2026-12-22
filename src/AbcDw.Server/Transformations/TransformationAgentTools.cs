@@ -1,0 +1,371 @@
+using System.Text.Json.Nodes;
+using static AbcDw.Server.AgentToolSchema;
+
+namespace AbcDw.Server;
+
+/// <summary>
+/// The agent's tools for transformations and for refreshing them: every endpoint under
+/// <c>/transformations</c> that is not about a validation, <c>/transformation-graph</c>, and
+/// those under <c>/refreshes</c>, each under a name, with what it does and what it takes.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The words here are what the agent reads to choose a tool and to call it rightly, so they
+/// say what a transformation is made of and in which order one is written: looked at, tried,
+/// registered, and refreshed, as <see cref="TransformationEndpoints"/> does each.
+/// </para>
+/// <para>
+/// Two tools carry SQL and change nothing: one says what a statement returns and reads, the
+/// other runs it and answers with its first rows. The deployment holds such a statement to
+/// one SELECT over what is registered, and undoes the transaction it runs in, so they are run
+/// when the agent uses them, for an engineer, as the page runs them while SQL is written.
+/// </para>
+/// <para>
+/// A tool that changes something takes what the endpoint's request takes, but for two things
+/// that are the person's to say when they confirm: why the change is made, and that tables
+/// may be cleared by it.
+/// </para>
+/// </remarks>
+internal static class TransformationAgentTools
+{
+    private const string AreaName = "transformations";
+
+    private static readonly string Table = DataTransformationInternalDefinition.OutputSchema;
+
+    public static AgentToolArea Area { get; } = new(
+        AreaName,
+        "Transformations: each one SELECT statement whose result is kept as a table of the warehouse, with its columns, " +
+        "merge key, indexes, and constraints, the history of its definition, the rows its table holds, and the refresh " +
+        "runs that load those tables in the order they read each other. A transformation reads datasets, references, " +
+        $"and the tables of other transformations, and nothing else. In SQL, its table is its ID in the schema {Table}, " +
+        $"such as {Table}.customer_orders.");
+
+    private const string RowSetNote =
+        "The answer has 'columns' (each with its name and data kind), 'rows' (each a list of values in the order of " +
+        "the columns), and 'totalRowCount', which counts every row that matches, not only those of this page.";
+
+    private const string SqlNote =
+        "The SQL is one SELECT statement, in the SQL of the deployment's database. It names " +
+        "what it reads with the schema, as transformation_readable gives each: a dataset, a reference, or the table of " +
+        "another transformation.";
+
+    private const string NamesNote =
+        "The index or constraint gets its name from AbcDw. transformation_get reports that name afterwards, and it is " +
+        "what the index or constraint is dropped by.";
+
+    // What the tools take, piece by piece.
+
+    private static (string, JsonObject) Id => ("id", Text("The ID of the transformation, as transformation_list gives it."));
+
+    private static (string, JsonObject) RunId => ("id", Text("The ID of the refresh run, as refresh_list and refresh_start give it."));
+
+    private static (string, JsonObject) Sql => ("sql", Text("One SELECT statement that returns the rows the table is to hold."));
+
+    private static (string, JsonObject) PageLimit => ("limit", Whole("How many to read at most. 50 when left out.", 1, MaxRows));
+
+    private static JsonObject Column() => Thing(
+        "A column of a transformation's table.",
+        [
+            ("name", Text("The column's name, which is the one the SQL returns it under.")),
+            ("dataKind", OneOf("The kind of value the column holds, as the SQL returns it.", Enum.GetNames<SqlDataKind>())),
+            ("isNullable", Flag("Whether a row may hold no value in the column. Left out, it may. A merge key column may not.")),
+            ("maxLength", Whole("The most characters a String column holds. Left out, text of any length.")),
+            ("precision", Whole("How many digits a Decimal column holds in all. Given with scale, or not at all.")),
+            ("scale", Whole("How many of a Decimal column's digits are after the decimal point.")),
+        ],
+        "name",
+        "dataKind");
+
+    /// <summary>What a transformation is made of, which registering one and changing one both take whole.</summary>
+    private static (string, JsonObject)[] Definition =>
+    [
+        ("name", Text($"What the transformation is called where it is shown to people, when that is not its ID. At most {DataTransformation.MaxNameLength} characters.")),
+        ("description", Text($"What it is for, in plain text. At most {DataTransformation.MaxDescriptionLength:N0} characters.")),
+        Sql,
+        ("columns", ListOf(Column(), "The columns the SQL returns, under the same names and in the same order, as transformation_inspect_sql answers them for the SQL.")),
+        ("mergeKeyColumns", Texts("The columns that together tell one row from another, by which a refresh matches the rows the SQL returns with the rows of the table. At least one.")),
+        ("identityColumn", Text("The name of an identity key to give the table: a column the database numbers, which is the table's primary key and which the SQL does not return. Left out, the table has none.")),
+    ];
+
+    private static AgentToolBinding Reads(string name, string route, string summary, string takes) =>
+        new(name, AreaName, "GET", route, summary, takes);
+
+    /// <summary>A tool that carries SQL to an endpoint that changes nothing, and so is run when the agent uses it.</summary>
+    private static AgentToolBinding Tries(string name, string route, string summary, string takes) =>
+        new(name, AreaName, "POST", route, summary, takes) { ChangesNothing = true };
+
+    /// <summary>A tool whose endpoint says what the change would do before it is made, and keeps why it was made.</summary>
+    private static AgentToolBinding Changes(string name, string method, string route, string summary, string takes) =>
+        new(name, AreaName, method, route, summary, takes)
+        {
+            Preview = AgentToolPreview.Plan,
+            CommentIn = method == "DELETE" ? AgentToolComment.Query : AgentToolComment.Body,
+        };
+
+    public static IReadOnlyList<AgentToolBinding> Tools { get; } =
+    [
+        // Reading the transformations
+
+        Reads(
+            "transformation_list",
+            "/transformations",
+            "Lists the transformations there are, each with its description, what its table holds since when, how its latest execution went, and how its validations stand.",
+            Takes([])) with
+        {
+            Details = "'publication' is null for a table that was never loaded, and 'cleared' says that a change emptied the table and it has not been refreshed since.",
+        },
+
+        Reads(
+            "transformation_get",
+            "/transformations/{id}",
+            "Reads one transformation: its SQL, columns, merge key, identity key, indexes, and constraints, what it reads and what reads it, how it stands, and what no longer agrees with the database.",
+            Takes([Id], "id")) with
+        {
+            Details = "'table' is the table its rows are in, 'reads' what its SQL reads, and 'readBy' the transformations built on it.",
+        },
+
+        Reads(
+            "transformation_readable",
+            "/transformations/inspect/readable",
+            "Lists everything the SQL of a transformation may read, each with the schema and name the SQL names it by and its columns: the datasets, the references, and the tables of the transformations.",
+            Takes([])) with
+        {
+            Details = "Read it before writing SQL, for the names and the columns there are.",
+        },
+
+        Reads(
+            "transformation_graph",
+            "/transformations/{id}/graph",
+            "Reads the chains one transformation is part of: everything it is built on, every transformation built on it, and which reads which.",
+            Takes([Id], "id")),
+
+        Reads(
+            "transformation_graph_all",
+            "/transformation-graph",
+            "Reads every transformation with everything any of them reads, and which reads which.",
+            Takes([])),
+
+        Reads(
+            "transformation_revisions",
+            "/transformations/{id}/revisions",
+            "Lists the revisions of a transformation's definition, the newest first: the SQL of each with its columns and merge key, who made it, when, and why.",
+            Takes([Id], "id")),
+
+        Reads(
+            "transformation_changes",
+            "/transformations/{id}/changes",
+            "Lists what was done to a transformation, the latest first: that it was registered, each change to it, and each index and constraint added or dropped, with who, when, and why.",
+            Takes([Id], "id")),
+
+        Reads(
+            "transformation_rows",
+            "/transformations/{id}/rows",
+            "Reads a page of the rows a transformation's table holds, sorted and filtered as asked, and counts the rows that match.",
+            Takes(
+                [
+                    Id, Limit, Offset,
+                    ("sort", Text("Column names separated by commas, each with a leading - to sort from largest to smallest, such as customer,-amount.")),
+                    ("filter", Texts(
+                        "Conditions every row is to meet, each written column:operator:value, such as customer:Contains:acme, or " +
+                        "column:operator for IsNull and IsNotNull.")),
+                ],
+                "id")) with
+        {
+            MaxLimit = MaxRows,
+            Details =
+                "These are the rows of the last refresh that succeeded, not what the SQL would return now: for that, " +
+                "transformation_try_sql. The operators of a filter are Equal, NotEqual, LessThan, LessThanOrEqual, " +
+                "GreaterThan, GreaterThanOrEqual, Contains, StartsWith, IsNull, and IsNotNull. A value is written as it is " +
+                "shown: a date as 2026-03-31, a number with a point before its decimals. To count rows, read with limit 1 " +
+                "and look at totalRowCount. " + RowSetNote,
+        },
+
+        Reads(
+            "transformation_executions",
+            "/transformations/{id}/executions",
+            "Reads a page of the times a transformation was refreshed, the newest first: how each went, why it failed when it did, and how many rows it read, added, changed, and deleted.",
+            Takes([Id, Limit, Offset], "id")) with
+        {
+            MaxLimit = MaxRows,
+        },
+
+        // Looking at SQL and trying it
+
+        Tries(
+            "transformation_inspect_sql",
+            "/transformations/inspect",
+            "Says what a SELECT statement returns and reads, without running it or registering anything: its columns, each with the data kind it would have, and the datasets, references, and transformations it reads. A statement that cannot be a transformation is refused with why.",
+            Takes([Sql], "sql")) with
+        {
+            Details = SqlNote + " Its 'columns' are what a transformation with this SQL is registered with.",
+        },
+
+        Tries(
+            "transformation_try_sql",
+            "/transformations/inspect/rows",
+            "Runs a SELECT statement that could be a transformation and answers with the first rows it returns and how many it returns in all. Nothing is registered or kept.",
+            Takes([Sql, PageLimit], "sql")) with
+        {
+            MaxLimit = MaxRows,
+            InQuery = new HashSet<string> { "limit" },
+            Details =
+                SqlNote + " The statement does run: one that reads a source on another server reads that server now, and it " +
+                "is given a limited time. So try what the task needs, and filter or aggregate in the SQL where the whole " +
+                "would be large. " + RowSetNote,
+        },
+
+        // Changing the transformations
+
+        Changes(
+            "transformation_register",
+            "POST",
+            "/transformations",
+            "Registers a transformation: its definition is recorded and its table is created, empty until it is refreshed. It starts with one validation, that its table has rows.",
+            Takes(
+                [
+                    ("id", Text($"The ID of the new transformation, which is also the name of its table and cannot be changed later: up to {DataTransformation.MaxIdLength} lower-case letters, digits, and underscores, after a letter or an underscore.")),
+                    .. Definition,
+                ],
+                "id",
+                "sql",
+                "columns",
+                "mergeKeyColumns")) with
+        {
+            Details =
+                "Go in this order: transformation_readable for what there is to read, transformation_try_sql until the " +
+                "SQL returns what is wanted, transformation_inspect_sql for its columns, then this. The merge key has to " +
+                "be unique in what the SQL returns, or the refresh fails. The table has no rows until it is refreshed, " +
+                "which refresh_start proposes.",
+        },
+
+        Changes(
+            "transformation_change",
+            "PUT",
+            "/transformations/{id}",
+            "Changes a transformation: it becomes what is given, whole. What is left out is taken away, not kept.",
+            Takes([Id, .. Definition], "id", "sql", "columns", "mergeKeyColumns")) with
+        {
+            WarningsAcceptedAs = "clearTable",
+            Details =
+                "Read the transformation with transformation_get first and give everything it has that is to stay: name, " +
+                "description, SQL, columns, merge key, and identity key. A change its table cannot take with its rows in " +
+                "it, such as another merge key or a column of another kind, clears the table, and the tables whose rows " +
+                "refer to its rows, until they are refreshed. The answer then has 'warnings' that say which: tell the " +
+                "person. Whether to clear is theirs to accept when they confirm.",
+        },
+
+        Changes(
+            "transformation_remove",
+            "DELETE",
+            "/transformations/{id}",
+            "Removes a transformation: its table with every row, its validations, and the record of it. It cannot be undone.",
+            Takes([Id], "id")) with
+        {
+            CommentIn = AgentToolComment.None,
+            Details = "It is refused while something still reads its table: another transformation, a validation of another one, or a foreign key.",
+        },
+
+        Changes(
+            "transformation_add_index",
+            "POST",
+            "/transformations/{id}/indexes",
+            "Gives the table of a transformation an index, ordered by the columns given.",
+            Takes([Id, ("columns", ReferenceAgentTools.IndexColumns())], "id", "columns")) with
+        {
+            Details = NamesNote,
+        },
+
+        Changes(
+            "transformation_drop_index",
+            "DELETE",
+            "/transformations/{id}/indexes/{index}",
+            "Takes an index of a transformation's table away.",
+            Takes([Id, ("index", Text("The name of the index, as transformation_get reports it."))], "id", "index")),
+
+        Changes(
+            "transformation_add_constraint",
+            "POST",
+            "/transformations/{id}/constraints",
+            "Gives the table of a transformation a constraint, which a refresh that would break it fails on: columns that are unique together, a check every row meets, or a foreign key to a reference or to another transformation.",
+            Takes(
+                [
+                    Id,
+                    ("kind", OneOf(
+                        "Unique for columns that are unique together, Check for a condition every row meets, or ForeignKey for columns that refer to another table.",
+                        Enum.GetNames<DataTransformationConstraintKind>())),
+                    ("columns", Texts("The columns that are to be unique together, for Unique, or that are to refer to the other table, for ForeignKey.")),
+                    ("condition", ReferenceAgentTools.Condition()),
+                    ("target", Thing(
+                        "What a foreign key refers to.",
+                        [
+                            ("kind", OneOf("Reference or Transformation.", [nameof(DataTransformationDependencyKind.Reference), nameof(DataTransformationDependencyKind.Transformation)])),
+                            ("id", Text("The ID of the reference, or of the transformation.")),
+                            ("columns", Texts("The columns of its key that the columns refer to, in the same order. Left out, the key of the reference, or of the transformation's table.")),
+                        ],
+                        "kind",
+                        "id")),
+                ],
+                "id",
+                "kind")) with
+        {
+            Details =
+                "Give 'columns' for Unique, 'condition' for Check, and 'columns' with 'target' for ForeignKey. It is refused " +
+                "while rows of the table break it. " + NamesNote,
+        },
+
+        Changes(
+            "transformation_drop_constraint",
+            "DELETE",
+            "/transformations/{id}/constraints/{constraint}",
+            "Takes a constraint of a transformation's table away.",
+            Takes([Id, ("constraint", Text("The name of the constraint, as transformation_get reports it."))], "id", "constraint")),
+
+        // Refreshing
+
+        Reads(
+            "refresh_list",
+            "/refreshes",
+            "Reads a page of the refresh runs, the newest first: what each was asked to refresh, by whom and why, how it stands, and what came of it for each transformation it covered.",
+            Takes([Limit, Offset])) with
+        {
+            MaxLimit = MaxRows,
+        },
+
+        Reads(
+            "refresh_get",
+            "/refreshes/{id:guid}",
+            "Reads one refresh run as it stands now, with what came of it so far for each transformation it covers.",
+            Takes([RunId], "id")) with
+        {
+            Details = "A run goes on after it was started. Read it again to see how it went: its 'status', and that of each of its 'executions', with the 'reason' of one that failed.",
+        },
+
+        new(
+            "refresh_start",
+            AreaName,
+            "POST",
+            "/refreshes",
+            "Starts a refresh run, which loads the tables of the transformations it covers with what their SQL returns now, in the order they read each other, and checks their validations: of every transformation, or of the ones named.",
+            Takes(
+                [
+                    ("all", Flag("True to refresh every transformation. Given, or transformationIds, never both.")),
+                    ("transformationIds", Texts("The IDs of the transformations to refresh, when not all of them.")),
+                    ("withUpstream", Flag("True to refresh, before the ones named, every transformation they read.")),
+                    ("withDownstream", Flag("True to refresh, after the ones named, every transformation that reads them.")),
+                ]))
+        {
+            CommentIn = AgentToolComment.Body,
+            Details =
+                "It reads the sources, replaces what the tables hold, and can take long. Confirmed, the run is started and " +
+                "goes on by itself: you are told its ID, and refresh_get says how it went. Only one run goes on at a time.",
+        },
+
+        new(
+            "refresh_cancel",
+            AreaName,
+            "POST",
+            "/refreshes/{id:guid}/cancel",
+            "Asks for a refresh run that is going on to be cancelled: the load it is at is undone, and the transformations whose turn had not come are not loaded.",
+            Takes([RunId], "id")),
+    ];
+}

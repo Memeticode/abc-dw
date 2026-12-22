@@ -6,6 +6,19 @@ using Xunit;
 namespace AbcDw.Server.Tests;
 
 /// <summary>
+/// The classes that test the agent's tools area by area. Every test of theirs starts a
+/// database and a host of its own, and several register sources and refresh transformations in
+/// them. Run all at once, beside the rest of the project, they ask more of the one PostgreSQL
+/// server the tests share than it answers in time, and tests of other classes time out. So
+/// these classes run one after another.
+/// </summary>
+[CollectionDefinition(Name)]
+public sealed class AgentToolTests
+{
+    public const string Name = "The agent's tools";
+}
+
+/// <summary>
 /// Shared helpers for tests of the agent's tools through the API. A deployment has one agent,
 /// so each test runs an API over a database of its own, and what answers is a script, which
 /// makes the calls a model would: nobody is asked over the network.
@@ -47,6 +60,51 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
         "data_source_create", "data_source_set_description", "data_source_drop", "dataset_register", "dataset_register_many",
         "dataset_set_description", "dataset_set_column_comment", "dataset_remove",
     ];
+
+    /// <summary>The areas the tools fall into, in the order they are listed.</summary>
+    protected static readonly string[] Areas = ["reference_data", "data_sources", "transformations", "validations"];
+
+    /// <summary>The tools for transformations and refreshes that read, which every role has.</summary>
+    protected static readonly string[] TransformationReadingTools =
+    [
+        "transformation_list", "transformation_get", "transformation_readable", "transformation_graph", "transformation_graph_all",
+        "transformation_revisions", "transformation_changes", "transformation_rows", "transformation_executions",
+        "refresh_list", "refresh_get",
+    ];
+
+    /// <summary>The tools that carry SQL to look at or to try, which change nothing and take an engineer.</summary>
+    protected static readonly string[] TransformationSqlTools = ["transformation_inspect_sql", "transformation_try_sql"];
+
+    /// <summary>The tools for transformations and refreshes that change something, which take an engineer.</summary>
+    protected static readonly string[] TransformationChangingTools =
+    [
+        "transformation_register", "transformation_change", "transformation_remove", "transformation_add_index",
+        "transformation_drop_index", "transformation_add_constraint", "transformation_drop_constraint", "refresh_start",
+        "refresh_cancel",
+    ];
+
+    /// <summary>The tools for validations that read, which every role has.</summary>
+    protected static readonly string[] ValidationReadingTools =
+    [
+        "validation_list", "validation_get", "validation_rows", "validation_checks", "validation_changes",
+        "validation_checks_of_execution",
+    ];
+
+    /// <summary>The tools that carry the SQL of a validation to look at or to try, which change nothing and take an engineer.</summary>
+    protected static readonly string[] ValidationSqlTools = ["validation_inspect_sql", "validation_try_sql"];
+
+    /// <summary>The tools for validations that change something, which take an engineer.</summary>
+    protected static readonly string[] ValidationChangingTools =
+    [
+        "validation_add", "validation_change", "validation_remove", "validation_check", "validation_check_all",
+    ];
+
+    /// <summary>The SQL of the transformation the tests register: every order, as the dataset has it.</summary>
+    protected const string SalesSql = "SELECT order_id, customer, amount FROM source_erp.orders";
+
+    /// <summary>The columns that SQL returns, as a transformation is registered with them.</summary>
+    protected const string SalesColumns =
+        """[{"name":"order_id","dataKind":"Int64"},{"name":"customer","dataKind":"String","maxLength":40},{"name":"amount","dataKind":"Decimal","precision":12,"scale":2}]""";
 
     private readonly string _folder = Directory.CreateTempSubdirectory("abcdw-agent-tools-").FullName;
 
@@ -124,6 +182,62 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
             KeyColumns = [new("customer")],
         }));
         await own.Sql.ExecuteAsync(new InsertRowsCommand(customers, [new("customer"), new("city")], [["acme", "Oslo"]]));
+    }
+
+    /// <summary>The two tables of an outside system, and a source <c>erp</c> that reads this database with the orders registered as a dataset.</summary>
+    protected static async Task CreateOrdersDatasetAsync(TestApi own)
+    {
+        await CreateLandedTablesAsync(own);
+        await ReadAsync(await own.Client.PostAsJsonAsync("/api/data-sources", new { id = "erp" }), HttpStatusCode.Created);
+        await ReadAsync(
+            await own.Client.PostAsJsonAsync(
+                "/api/data-sources/erp/datasets",
+                new
+                {
+                    id = "orders",
+                    backingRelation = new { schema = "landed", name = "orders" },
+                    columns = new[] { "order_id", "customer", "amount" },
+                }),
+            HttpStatusCode.Created);
+    }
+
+    /// <summary>
+    /// That dataset, a transformation <c>sales</c> that holds its rows, and a refresh of it
+    /// that has ended. Answers with the run as it ended.
+    /// </summary>
+    protected static async Task<JsonNode> CreateSalesAsync(TestApi own)
+    {
+        await CreateOrdersDatasetAsync(own);
+        return await RegisterSalesAsync(own);
+    }
+
+    /// <summary>A transformation <c>sales</c> that holds the rows of the dataset, and a refresh of it that has ended. Answers with the run as it ended.</summary>
+    protected static async Task<JsonNode> RegisterSalesAsync(TestApi own)
+    {
+        await ReadAsync(
+            await own.Client.PostAsJsonAsync(
+                "/api/transformations",
+                JsonNode.Parse($$"""{"id":"sales","name":"Sales","sql":"{{SalesSql}}","columns":{{SalesColumns}},"mergeKeyColumns":["order_id"]}""")),
+            HttpStatusCode.Created);
+        var started = await ReadAsync(await own.Client.PostAsJsonAsync("/api/refreshes", new { all = true }), HttpStatusCode.Accepted);
+        var run = await ReadRunOnceEndedAsync(own.Client, started["id"]!.GetValue<string>());
+        Assert.Equal("Succeeded", run["status"]!.GetValue<string>());
+        return run;
+    }
+
+    /// <summary>Reads a refresh run again and again until it is no longer running, which the host sees to after it has answered.</summary>
+    protected static async Task<JsonNode> ReadRunOnceEndedAsync(HttpClient client, string runId)
+    {
+        for (var started = DateTime.UtcNow; ; await Task.Delay(100))
+        {
+            var run = await ReadAsync(await client.GetAsync($"/api/refreshes/{runId}"), HttpStatusCode.OK);
+            if (run["status"]!.GetValue<string>() != "Running")
+            {
+                return run;
+            }
+
+            Assert.True(DateTime.UtcNow - started < Patience, "The run was still running after half a minute.");
+        }
     }
 
     protected static AgentToolCall List(string id, string? area = null) =>
