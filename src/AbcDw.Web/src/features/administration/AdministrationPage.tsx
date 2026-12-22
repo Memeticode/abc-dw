@@ -15,6 +15,7 @@ import { DatabaseCard } from './DatabaseCard'
 import { EnvironmentCard } from './EnvironmentCard'
 import { SecretsCard } from './SecretsCard'
 import { SignInMethodsCard } from './SignInMethodsCard'
+import { ApiUsersCard } from './ApiUsersCard'
 import { UsersCard } from './UsersCard'
 
 /**
@@ -97,9 +98,10 @@ export function UsersSection() {
     <Section
       id="users"
       title="Users"
-      intro="Who may sign in to this deployment, what each may do, and how they sign in. A consumer sees what the warehouse holds, an engineer also changes it, and an administrator also changes what is under Administration. What someone changes is recorded under their name. A user signs in with a password, or with one of the sign-in methods: an identity provider or an Active Directory domain the organisation already has, which says who someone is."
+      intro="Who may sign in to this deployment, what each may do, and how they sign in. A consumer sees what the warehouse holds, an engineer also changes it, and an administrator also changes what is under Administration. What someone changes is recorded under their name. A user signs in with a password, or with one of the sign-in methods: an identity provider or an Active Directory domain the organisation already has, which says who someone is. A system that is no browser, such as what starts a refresh from outside, is an API user, which signs in with a token."
     >
       <UsersCard />
+      <ApiUsersCard />
       <SignInMethodsCard />
     </Section>
   )

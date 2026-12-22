@@ -8,7 +8,8 @@ namespace AbcDw.Server;
 
 /// <summary>
 /// Tells who a request is made by: the user whose session the request's cookie is the token
-/// of. And answers a request that nobody may make as it was made.
+/// of, or the user a system signs in as with the token its request carries. And answers a
+/// request that nobody may make as it was made.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,6 +21,13 @@ namespace AbcDw.Server;
 /// <para>
 /// A session is looked up for every request, so one that ended, by its user signing out or
 /// by a change to what the user may do, is refused from that moment on.
+/// </para>
+/// <para>
+/// A system that is no browser has no session. It sends a token of <see cref="UserTokens"/>
+/// with each request, as <c>Authorization: Bearer</c> and the token, and is the user the
+/// token was made for, with the role that user has at that moment. A request that carries
+/// such a header is told by it alone: a cookie that came with it is not looked at, so a
+/// token that is refused lets nobody in.
 /// </para>
 /// </remarks>
 internal sealed class SessionAuthentication(
@@ -56,6 +64,21 @@ internal sealed class SessionAuthentication(
     /// <summary>Takes the token of a session from the browser.</summary>
     public static void Forget(HttpContext http) => http.Response.Cookies.Delete(CookieName, Cookie(http));
 
+    /// <summary>The <c>code</c> of the problem that says the token of a request was not taken.</summary>
+    public const string TokenNotTakenCode = "token-not-taken";
+
+    private const string Bearer = "Bearer ";
+
+    /// <summary>
+    /// The token a system sent with a request to sign in with, or null when the request
+    /// carries none. A request that carries one was not started by a page of another site:
+    /// a browser sends this header for no site by itself.
+    /// </summary>
+    public static string? BearerTokenOf(HttpContext http) =>
+        http.Request.Headers.Authorization.ToString() is { } header && header.StartsWith(Bearer, StringComparison.OrdinalIgnoreCase)
+            ? header[Bearer.Length..].Trim()
+            : null;
+
     /// <summary>The token the browser sent, or null when it sent none.</summary>
     public static string? TokenOf(HttpContext http) =>
         http.Request.Cookies.TryGetValue(CookieName, out var token) && !string.IsNullOrEmpty(token) ? token : null;
@@ -81,6 +104,11 @@ internal sealed class SessionAuthentication(
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        if (BearerTokenOf(Context) is { } carried)
+        {
+            return await AuthenticateSystemAsync(carried);
+        }
+
         if (TokenOf(Context) is not { } token)
         {
             return AuthenticateResult.NoResult();
@@ -104,9 +132,41 @@ internal sealed class SessionAuthentication(
             : AuthenticateResult.Success(new AuthenticationTicket(ApiUser.PrincipalOf(session), SchemeName));
     }
 
+    /// <summary>Tells which user a system that sent a token signs in as, when the token is one that is taken.</summary>
+    private async Task<AuthenticateResult> AuthenticateSystemAsync(string token)
+    {
+        User? user;
+        try
+        {
+            user = await new UserTokens(sql, clock).FindUserAsync(token, Context.RequestAborted);
+        }
+        catch (Exception unanswered) when (unanswered is not OperationCanceledException)
+        {
+            Logger.LogError(unanswered, "A token could not be looked up, because the database did not answer.");
+            Context.Items[DatabaseDidNotAnswerKey] = true;
+            return AuthenticateResult.NoResult();
+        }
+
+        return user is null
+            ? AuthenticateResult.NoResult()
+            : AuthenticateResult.Success(new AuthenticationTicket(ApiUser.PrincipalOf(user.Name, user.Role), SchemeName));
+    }
+
     /// <summary>Answers a request that takes someone who is signed in, and was made by nobody who is.</summary>
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
     {
+        // Why a token was not taken is not said: whoever holds one that was never made learns nothing from the answer.
+        if (BearerTokenOf(Context) is not null && !DatabaseDidNotAnswer(Context))
+        {
+            Context.Response.Headers.WWWAuthenticate = "Bearer";
+            return Results.Problem(
+                statusCode: StatusCodes.Status401Unauthorized,
+                title: "The token was not taken",
+                detail: "The token of this request signs in as nobody: it is none that was made here, it has expired or " +
+                        "been taken away, or its user may not sign in. An administrator can make another under Users.",
+                extensions: new Dictionary<string, object?> { ["code"] = TokenNotTakenCode }).ExecuteAsync(Context);
+        }
+
         var answer = DatabaseDidNotAnswer(Context)
             ? DatabaseUnreachable()
             : Results.Problem(

@@ -56,6 +56,13 @@ public sealed record DataRefreshRun(
     public DataRefreshType Type => Scope is DataRefreshScope.All
         ? DataRefreshType.Full
         : Executions.Count > 1 ? DataRefreshType.Partial : DataRefreshType.Single;
+
+    /// <summary>
+    /// What the run came to, at a glance: how many transformations ended in which way, how
+    /// their validations went taken together, and which there is something to say about. Of
+    /// a run that is still going on, what has come of it so far.
+    /// </summary>
+    public DataRefreshSummary Summary => DataRefreshSummary.Of(Executions);
 }
 
 /// <summary>What one transformation did in a refresh run.</summary>

@@ -7,8 +7,8 @@ namespace AbcDw;
 /// The tables that record who may sign in to the deployment, in the <see cref="Schema"/>
 /// schema: the users with the role of each, the hash of the password a user signs in with,
 /// the sessions of those who are signed in, the ways of signing in besides a password, who a
-/// user is to the provider of one, and the rules that hold for signing in as a whole. And how
-/// a row of each is written and read.
+/// user is to the provider of one, the rules that hold for signing in as a whole, and the
+/// tokens a system signs in with. And how a row of each is written and read.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,8 +20,9 @@ namespace AbcDw;
 /// <para>
 /// Nothing here can be signed in with as it is kept. A password is here as its
 /// <see cref="PasswordHash"/>, and a session as the hash of the token the browser holds, so
-/// someone who reads these tables has neither. A way of signing in names the secret it is
-/// let into its provider with, and holds no secret.
+/// someone who reads these tables has neither. A token a system signs in with is here as its
+/// hash as well. A way of signing in names the secret it is let into its provider with, and
+/// holds no secret.
 /// </para>
 /// </remarks>
 internal static class AccessRegistry
@@ -34,6 +35,7 @@ internal static class AccessRegistry
     public static readonly SqlObjectName SignInMethods = new(Schema, "sign_in_method");
     public static readonly SqlObjectName Identities = new(Schema, "user_identity");
     public static readonly SqlObjectName Rules = new(Schema, "sign_in_rule");
+    public static readonly SqlObjectName Tokens = new(Schema, "user_token");
 
     private static readonly SqlColumnName Name = new("name");
     private static readonly SqlColumnName Role = new("role");
@@ -58,6 +60,9 @@ internal static class AccessRegistry
     private static readonly SqlColumnName Subject = new("subject");
     private static readonly SqlColumnName LinkedAt = new("linked_at");
     private static readonly SqlColumnName Value = new("value");
+    private static readonly SqlColumnName Label = new("label");
+    private static readonly SqlColumnName ExpiresAt = new("expires_at");
+    private static readonly SqlColumnName LastUsedAt = new("last_used_at");
 
     /// <summary>The longest name of a role that is kept, which leaves room for roles to come.</summary>
     private const int MaxRoleLength = 20;
@@ -221,6 +226,36 @@ internal static class AccessRegistry
                 Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
             ],
             KeyColumns = [Name],
+        },
+
+        // The tokens a system signs in with, each under its hash, as a session is, with the
+        // user it signs in as, what it was made for, and until when it is taken. A token has
+        // an ID to be told by, since its hash is nothing to show.
+        new SqlTable
+        {
+            Name = Tokens,
+            Columns =
+            [
+                Text(TokenHash, TokenHashLength),
+                new SqlColumn { Name = Id, DataKind = SqlDataKind.Uuid, IsNullable = false },
+                Text(UserName, UserRules.MaxNameLength),
+                Text(Label, UserToken.MaxLabelLength),
+                new SqlColumn { Name = CreatedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(CreatedBy, SqlContext.MaxUserLength, isNullable: true),
+                new SqlColumn { Name = ExpiresAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                new SqlColumn { Name = LastUsedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = true },
+            ],
+            KeyColumns = [TokenHash],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_user_token_user_account",
+                    Columns = [UserName],
+                    ReferencedTable = Users,
+                    ReferencedColumns = [Name],
+                },
+            ],
         },
     ];
 
@@ -636,6 +671,53 @@ internal static class AccessRegistry
 
     /// <summary>What a row of the table sets its rule to.</summary>
     public static string ToRuleValue(RegistryRow row) => row.Text(Value);
+
+    // Tokens.
+
+    /// <summary>
+    /// The order tokens are listed in: by user, and the ones of a user as they were made. Two
+    /// that were made at the same moment are in the order of their labels, of which a user has
+    /// each once.
+    /// </summary>
+    public static SqlSort[] ByUserAndAge { get; } = [new(UserName), new(CreatedAt), new(Label)];
+
+    /// <summary>The filter that finds the token of one hash.</summary>
+    public static SqlFilter[] TokenIs(string tokenHash) => [new(TokenHash, SqlFilterOperator.Equal, tokenHash)];
+
+    /// <summary>The filter that finds the tokens of one user.</summary>
+    public static SqlFilter[] TokensOf(string userName) => [new(UserName, SqlFilterOperator.Equal, userName)];
+
+    /// <summary>The command that keeps a token that was made, under its hash.</summary>
+    public static InsertRowsCommand Add(string tokenHash, UserToken token) => new(
+        Tokens,
+        [TokenHash, Id, UserName, Label, CreatedAt, CreatedBy, ExpiresAt, LastUsedAt],
+        [[tokenHash, token.Id, token.UserName, token.Label, token.CreatedAt, token.CreatedBy, token.ExpiresAt, token.LastUsedAt]]);
+
+    /// <summary>The command that records that a token was used. It does nothing to one that was taken away.</summary>
+    public static UpdateRowsCommand Used(string tokenHash, DateTimeOffset at) => new(Tokens, [new(LastUsedAt, at)])
+    {
+        Filters = TokenIs(tokenHash),
+    };
+
+    /// <summary>The command that takes one token of a user away. It fails when the user has none of that ID.</summary>
+    public static DeleteRowsCommand Revoke(string userName, Guid id) => new(Tokens)
+    {
+        Filters = [.. TokensOf(userName), new(Id, SqlFilterOperator.Equal, id)],
+        ExpectedRowCount = 1,
+    };
+
+    /// <summary>The command that takes every token of a user away, when they have any.</summary>
+    public static DeleteRowsCommand RevokeAllOf(string userName) => new(Tokens) { Filters = TokensOf(userName) };
+
+    /// <summary>The token a row of the table records. Its hash stays where it is.</summary>
+    public static UserToken ToToken(RegistryRow row) => new(
+        (Guid)row[Id]!,
+        row.Text(UserName),
+        row.Text(Label),
+        (DateTimeOffset)row[CreatedAt]!,
+        (string?)row[CreatedBy],
+        (DateTimeOffset)row[ExpiresAt]!,
+        (DateTimeOffset?)row[LastUsedAt]);
 }
 
 /// <summary>What is kept of a user's password: its hash, and how signing in with it has gone.</summary>

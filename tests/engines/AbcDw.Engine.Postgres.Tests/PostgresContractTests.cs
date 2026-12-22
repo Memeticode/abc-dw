@@ -85,6 +85,8 @@ public sealed class PostgresSecretStoreTests(PostgresFixture postgres) : SecretS
 
 public sealed class PostgresUserAccessTests(PostgresFixture postgres) : UserAccessContractTests(postgres);
 
+public sealed class PostgresUserTokenTests(PostgresFixture postgres) : UserTokenContractTests(postgres);
+
 public sealed class PostgresSignInMethodTests(PostgresFixture postgres) : SignInMethodContractTests(postgres);
 
 public sealed class PostgresAgentSettingsTests(PostgresFixture postgres) : AgentSettingsContractTests(postgres);
@@ -126,6 +128,8 @@ public sealed class PostgresDataTransformationRebuildTests(PostgresFixture postg
 public sealed class PostgresDataRefreshRunTests(PostgresFixture postgres) : DataRefreshRunContractTests(postgres);
 
 public sealed class PostgresDataRefreshScheduleTests(PostgresFixture postgres) : DataRefreshScheduleContractTests(postgres);
+
+public sealed class PostgresDataRefreshSchedulerTests(PostgresFixture postgres) : DataRefreshSchedulerContractTests(postgres);
 
 public sealed class PostgresDataValidationTests(PostgresFixture postgres) : DataValidationContractTests(postgres);
 

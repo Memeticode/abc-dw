@@ -337,7 +337,11 @@ internal static class TransformationAgentTools
             "Reads one refresh run as it stands now, with what came of it so far for each transformation it covers.",
             Takes([RunId], "id")) with
         {
-            Details = "A run goes on after it was started. Read it again to see how it went: its 'status', and that of each of its 'executions', with the 'reason' of one that failed.",
+            Details =
+                "A run goes on after it was started. Read it again to see how it went: its 'status', which says whether " +
+                "everything was loaded, and its 'summary', which counts how the transformations ended, names the ones " +
+                "that published nothing with the reason, and says how the validations went. A validation that did not " +
+                "pass leaves the run succeeded. Each of its 'executions' has the rest.",
         },
 
         new(

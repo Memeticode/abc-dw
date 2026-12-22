@@ -153,6 +153,9 @@ internal static class DataRefreshScheduleRegistry
     /// <summary>The order the schedules are listed in: that of their IDs.</summary>
     public static SqlSort[] ById { get; } = [new(Id)];
 
+    /// <summary>When the schedule a row of the table records was last saved: created, or changed.</summary>
+    public static DateTimeOffset SavedAt(RegistryRow row) => (DateTimeOffset)row[ChangedAt]!;
+
     /// <summary>The schedule a row of the table records.</summary>
     /// <exception cref="InvalidOperationException">What the row says it refreshes cannot be read by this version.</exception>
     public static DataRefreshSchedule ToSchedule(RegistryRow row)
@@ -255,7 +258,11 @@ internal static class DataRefreshScheduleRegistry
             occurrence.RecordedAt,
         ]]);
 
-    /// <summary>The command that makes what is recorded of a moment what came of it since.</summary>
+    /// <summary>
+    /// The command that makes what is recorded of a moment that waits what came of it since. It
+    /// fails when the moment no longer waits, which is what keeps two hosts from both starting
+    /// a run for it, and one from undoing what the other made of it.
+    /// </summary>
     public static UpdateRowsCommand Change(DataRefreshScheduleOccurrence occurrence) => new(
         Occurrences,
         [
@@ -263,8 +270,19 @@ internal static class DataRefreshScheduleRegistry
             new(RecordedAt, occurrence.RecordedAt),
         ])
     {
-        Filters = [.. Of(occurrence.ScheduleId), new(DueAt, SqlFilterOperator.Equal, occurrence.DueAt)],
+        Filters =
+        [
+            .. Of(occurrence.ScheduleId),
+            new(DueAt, SqlFilterOperator.Equal, occurrence.DueAt),
+            new(Outcome, SqlFilterOperator.Equal, DataRefreshScheduleOutcome.Waiting.ToString()),
+        ],
         ExpectedRowCount = 1,
+    };
+
+    /// <summary>The command that forgets the moments of a schedule that were due at or before one of them.</summary>
+    public static DeleteRowsCommand Forget(string scheduleId, DateTimeOffset upTo) => new(Occurrences)
+    {
+        Filters = [.. Of(scheduleId), new(DueAt, SqlFilterOperator.LessThanOrEqual, upTo)],
     };
 
     /// <summary>The order the moments of a schedule are listed in: the latest first.</summary>

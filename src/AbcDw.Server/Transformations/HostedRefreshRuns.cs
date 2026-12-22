@@ -30,9 +30,16 @@ internal sealed class HostedRefreshRuns(ISqlDbController sql, ILogger<HostedRefr
     /// run goes on after this has returned.
     /// </summary>
     /// <param name="start">Starts the run, and throws when it cannot start.</param>
-    public async Task<DataRefreshRun> StartAsync(Func<DataRefreshController, Task<StartedDataRefresh>> start)
+    public async Task<DataRefreshRun> StartAsync(Func<DataRefreshController, Task<StartedDataRefresh>> start) =>
+        Complete(await start(new DataRefreshController(sql)));
+
+    /// <summary>
+    /// Brings a run that was started to its end, in its own time, and returns it as it was
+    /// recorded when it started. It is how a run that a schedule started is the host's like
+    /// one that a request asked for.
+    /// </summary>
+    public DataRefreshRun Complete(StartedDataRefresh started)
     {
-        var started = await start(new DataRefreshController(sql));
         var id = started.Run.Id;
         _running[id] = Task.Run(async () =>
         {

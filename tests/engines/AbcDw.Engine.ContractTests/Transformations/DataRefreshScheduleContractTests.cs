@@ -143,6 +143,11 @@ public abstract class DataRefreshScheduleContractTests(SqlEngineFixture engine) 
             came);
         Assert.Equal(monday.AddDays(7), Assert.Single(await Schedules.ListOccurrencesAsync("weekly", limit: 1)).DueAt);
 
+        // What no longer waits is what it is: nothing more is made of it.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Schedules.ChangeAsync(new DataRefreshScheduleOccurrence(
+            "weekly", monday, DataRefreshScheduleOutcome.Skipped, null, "Too late.", recorded.AddMinutes(9))));
+        Assert.Equal(came, await Schedules.ListOccurrencesAsync("weekly"));
+
         // A moment is recorded once: whoever records it second is refused, and what is recorded stays.
         await Assert.ThrowsAnyAsync<Exception>(() => Schedules.RecordAsync(new DataRefreshScheduleOccurrence(
             "weekly", monday, DataRefreshScheduleOutcome.Started, Guid.NewGuid(), null, recorded)));

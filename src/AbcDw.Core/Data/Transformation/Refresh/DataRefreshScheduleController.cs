@@ -16,8 +16,8 @@ namespace AbcDw;
 /// until it is changed.
 /// </para>
 /// <para>
-/// This keeps schedules and starts no run. What starts the runs that are due reads the
-/// schedules here, and records here what came of each moment.
+/// This keeps schedules and starts no run. <see cref="DataRefreshScheduler"/> starts the runs
+/// that are due, and records what came of each moment.
 /// </para>
 /// </remarks>
 /// <param name="sql">The controller that reaches the deployment's database.</param>
@@ -194,7 +194,11 @@ public sealed class DataRefreshScheduleController(ISqlDbController sql, TimeProv
         await sql.ExecuteAsync(DataRefreshScheduleRegistry.Record(occurrence), context, cancellationToken);
     }
 
-    /// <summary>Makes what is recorded of a moment a schedule was due what came of it since, such as that the run it waited for was started.</summary>
+    /// <summary>
+    /// Makes what is recorded of a moment that waits what came of it since, such as that it was
+    /// skipped because its next moment came. A moment that is recorded as anything else stays that.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The moment is not recorded, or no longer waits.</exception>
     /// <exception cref="DatabaseNotSetUpException">A table that keeps the schedules is missing.</exception>
     public async Task ChangeAsync(
         DataRefreshScheduleOccurrence occurrence, SqlContext? context = null, CancellationToken cancellationToken = default)

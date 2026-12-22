@@ -94,8 +94,9 @@ public sealed class UserController(ISqlDbController sql)
     /// <param name="context">Who is making the change, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the change.</param>
     /// <exception cref="InvalidOperationException">
-    /// There is no user of that name, or the change would leave the deployment without an
-    /// administrator who may sign in.
+    /// There is no user of that name, the change would leave the deployment without an
+    /// administrator who may sign in, or it would make an administrator of a user who signs in
+    /// with a token.
     /// </exception>
     /// <exception cref="DatabaseNotSetUpException">The table that keeps users is missing.</exception>
     public async Task ChangeAsync(
@@ -116,6 +117,12 @@ public sealed class UserController(ISqlDbController sql)
             return new BatchCommand([]);
         }
 
+        // No token is taken for an administrator, so a user a system signs in as is not made one.
+        if (role == UserRole.Administrator && user.Role != role)
+        {
+            await new UserTokens(sql).RequireNoneAsync(name, "made an administrator", context, cancellationToken);
+        }
+
         var changed = user with { Role = role, IsEnabled = isEnabled, ChangedAt = DateTimeOffset.UtcNow, ChangedBy = context?.User };
         if (IsActingAdministrator(user) && !IsActingAdministrator(changed) && IsTheOnlyOne(user, users))
         {
@@ -128,8 +135,9 @@ public sealed class UserController(ISqlDbController sql)
     }
 
     /// <summary>
-    /// Takes a user away, with what they sign in with, the sessions they have, and the chats
-    /// they had with the agent. What they did stays recorded under their name.
+    /// Takes a user away, with what they sign in with, the tokens of one a system signs in
+    /// as, the sessions they have, and the chats they had with the agent. What they did stays
+    /// recorded under their name.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// There is no user of that name, or they are the only administrator who may sign in.
@@ -156,6 +164,10 @@ public sealed class UserController(ISqlDbController sql)
         var identitiesAreKept = await sql.QueryAsync(
             new ObjectExistsQuery(AccessRegistry.Identities, SqlObjectKind.Table), context, cancellationToken);
 
+        // So do the tokens a system signed in with as them.
+        var tokensAreKept = await sql.QueryAsync(
+            new ObjectExistsQuery(AccessRegistry.Tokens, SqlObjectKind.Table), context, cancellationToken);
+
         // So do the chats they had with the agent, which are theirs alone: a user who is added
         // under the same name later starts with none.
         var chatsAreKept = await sql.QueryAsync(
@@ -165,6 +177,7 @@ public sealed class UserController(ISqlDbController sql)
             AccessRegistry.EndAllOf(name),
             AccessRegistry.ForgetPassword(name),
             .. identitiesAreKept ? [AccessRegistry.ForgetIdentitiesOf(name)] : Array.Empty<ISqlCommand>(),
+            .. tokensAreKept ? [AccessRegistry.RevokeAllOf(name)] : Array.Empty<ISqlCommand>(),
             .. chatsAreKept ? [AgentRegistry.RemoveAllOf(name)] : Array.Empty<ISqlCommand>(),
             AccessRegistry.Remove(name),
         ]);

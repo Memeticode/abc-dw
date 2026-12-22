@@ -369,6 +369,67 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task ARunSumsUpWhatWasNotPublishedAndWhatTheValidationsFound()
+    {
+        await using var own = await StartApiWithSalesAsync(loaded: false);
+        var client = own.Client;
+        await AddAsync(client, "Every order has an amount", NoAmount);
+        await AddAsync(client, "No order over 15", "SELECT order_id FROM warehouse.sales WHERE amount > 15", "Warning");
+        await AddAsync(client, "No order of a negative amount", "SELECT order_id FROM warehouse.sales WHERE amount < 0");
+
+        // One transformation whose load is refused, since two orders are of one customer, and one that reads it.
+        await ReadAsync(
+            await client.PostAsJsonAsync("/api/transformations", new
+            {
+                id = "customers",
+                sql = "SELECT customer FROM warehouse.sales",
+                columns = new object[] { new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 } },
+                mergeKeyColumns = new[] { "customer" },
+            }),
+            HttpStatusCode.Created);
+        await ReadAsync(
+            await client.PostAsJsonAsync("/api/transformations", new
+            {
+                id = "customer_names",
+                sql = "SELECT customer FROM warehouse.customers",
+                columns = new object[] { new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 } },
+                mergeKeyColumns = new[] { "customer" },
+            }),
+            HttpStatusCode.Created);
+
+        var started = await ReadAsync(await client.PostAsJsonAsync("/api/refreshes", new { all = true }), HttpStatusCode.Accepted);
+        var run = await ReadOnceEndedAsync(client, Text(started["id"]));
+
+        // As it starts, everything is still to come, and nothing is said of validations.
+        Assert.Equal(
+            """{"total":3,"succeeded":0,"failed":0,"skipped":0,"cancelled":0,"interrupted":0,"waiting":3}""",
+            started["summary"]!["transformations"]!.ToJsonString());
+        Assert.Null(started["summary"]!["validations"]!["status"]);
+
+        // Ended, the run failed, and its summary says which transformations published nothing and what the validations found.
+        Assert.Equal("Failed", Text(run["status"]));
+        var summary = run["summary"]!;
+        Assert.Equal(
+            """{"total":3,"succeeded":1,"failed":1,"skipped":1,"cancelled":0,"interrupted":0,"waiting":0}""",
+            summary["transformations"]!.ToJsonString());
+        Assert.Equal(
+            """{"status":"Invalid","checked":3,"passed":1,"warnings":1,"errors":1,"transformationsNotChecked":0}""",
+            summary["validations"]!.ToJsonString());
+        var notPublished = summary["notPublished"]!.AsArray();
+        Assert.Equal(
+            [("customers", "Failed"), ("customer_names", "Skipped")],
+            notPublished.Select(each => (Text(each!["transformationId"]), Text(each["status"]))));
+        Assert.StartsWith("Its input was refused.", Text(notPublished[0]!["reason"]));
+        Assert.Equal("customers, which it reads, failed in this run.", Text(notPublished[1]!["reason"]));
+        Assert.Equal(
+            """[{"transformationId":"sales","warnings":1,"errors":1}]""", summary["validationProblems"]!.ToJsonString());
+
+        // The list of runs says the same of it.
+        var listed = (await GetAsync(client, "/api/refreshes"))["items"]!.AsArray().Single(each => Text(each!["id"]) == Text(run["id"]))!;
+        Assert.Equal(summary.ToJsonString(), listed["summary"]!.ToJsonString());
+    }
+
+    [Fact]
     public async Task ARefreshChecksTheValidationsAndItsRunSaysHowTheyWent()
     {
         await using var own = await StartApiWithSalesAsync(loaded: false);

@@ -1412,6 +1412,30 @@ pre.agent-proposal-input {
   font-size: 13px;
 }
 
+/* The tokens of an API user, in their dialog: the list, what is asked before one is taken
+   away, one that was just made, and under those what makes another. */
+.tokens-dialog {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+
+.tokens-dialog h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.issued-token .field-row {
+  margin: 8px 0;
+}
+
+.token-choice {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .grid.connections td {
   vertical-align: top;
 }

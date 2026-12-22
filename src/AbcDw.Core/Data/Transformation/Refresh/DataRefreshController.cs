@@ -212,18 +212,21 @@ public sealed class DataRefreshController(ISqlDbController sql)
         }
 
         return StartAsync(
-            (withUpstream, withDownstream) switch
-            {
-                (true, true) => DataRefreshScope.SelectedWithUpstreamAndDownstream,
-                (true, false) => DataRefreshScope.SelectedWithUpstream,
-                (false, true) => DataRefreshScope.SelectedWithDownstream,
-                _ => DataRefreshScope.Selected,
-            },
+            ScopeOf(withUpstream, withDownstream),
             requested,
             statementTimeout ?? DefaultStatementTimeout,
             context,
             cancellationToken);
     }
+
+    /// <summary>What a refresh of transformations that are named covers, going by what it takes along.</summary>
+    internal static DataRefreshScope ScopeOf(bool withUpstream, bool withDownstream) => (withUpstream, withDownstream) switch
+    {
+        (true, true) => DataRefreshScope.SelectedWithUpstreamAndDownstream,
+        (true, false) => DataRefreshScope.SelectedWithUpstream,
+        (false, true) => DataRefreshScope.SelectedWithDownstream,
+        _ => DataRefreshScope.Selected,
+    };
 
     /// <summary>Starts a refresh of every registered transformation, as <see cref="RefreshAllAsync"/> does, and returns once the run is recorded.</summary>
     public Task<StartedDataRefresh> StartAllAsync(
@@ -327,6 +330,31 @@ public sealed class DataRefreshController(ISqlDbController sql)
         IReadOnlyList<string> requested,
         TimeSpan statementTimeout,
         SqlContext? context,
+        CancellationToken cancellationToken) =>
+        await TryStartAsync(scope, requested, statementTimeout, context, null, cancellationToken)
+        ?? throw await RefusalAsync(context, cancellationToken);
+
+    /// <summary>
+    /// Starts a refresh as <see cref="StartAsync(DataRefreshScope, IReadOnlyList{string}, TimeSpan, SqlContext?, CancellationToken)"/>
+    /// does, unless the lock of refresh runs is held, as it is while another run is going on:
+    /// then it starts nothing and returns null.
+    /// </summary>
+    /// <param name="scope">What is refreshed beside what was asked for.</param>
+    /// <param name="requested">The transformations that were asked for. None when all are refreshed.</param>
+    /// <param name="statementTimeout">How long the database is given for one statement.</param>
+    /// <param name="context">Who asked for the refresh and why.</param>
+    /// <param name="alongside">
+    /// A command that is run with the ones that record the run, all of them or none, or null
+    /// for none. When it fails no run is recorded, and the failure is passed on. It is how
+    /// what a schedule records of a moment and the run it starts for it come to be together.
+    /// </param>
+    /// <param name="cancellationToken">Cancels starting. Nothing is recorded then.</param>
+    internal async Task<StartedDataRefresh?> TryStartAsync(
+        DataRefreshScope scope,
+        IReadOnlyList<string> requested,
+        TimeSpan statementTimeout,
+        SqlContext? context,
+        Func<DataRefreshRun, ISqlCommand>? alongside,
         CancellationToken cancellationToken)
     {
         await DataTransformationRegistry.RequireAsync(sql, context, cancellationToken);
@@ -337,8 +365,12 @@ public sealed class DataRefreshController(ISqlDbController sql)
         await AbcDwRoles.RequireAsync(sql, context, cancellationToken);
 
         // Held until the run has been recorded as ended, or until this host stops.
-        var held = await sql.TryLockAsync(DataRefreshRegistry.Lock, cancellationToken)
-            ?? throw await RefusalAsync(context, cancellationToken);
+        var held = await sql.TryLockAsync(DataRefreshRegistry.Lock, cancellationToken);
+        if (held is null)
+        {
+            return null;
+        }
+
         try
         {
             await EndInterruptedRunsAsLockHolderAsync(context, cancellationToken);
@@ -415,7 +447,8 @@ public sealed class DataRefreshController(ISqlDbController sql)
                 CompletedAt: null,
                 CancelRequestedAt: null,
                 executions);
-            await sql.ExecuteAsync(new BatchCommand([.. DataRefreshRegistry.Start(run)]), context, cancellationToken);
+            ISqlCommand[] with = alongside is null ? [] : [alongside(run)];
+            await sql.ExecuteAsync(new BatchCommand([.. DataRefreshRegistry.Start(run), .. with]), context, cancellationToken);
             return new StartedDataRefresh(
                 (await GetRunAsync(runId, context, CancellationToken.None))!,
                 held,

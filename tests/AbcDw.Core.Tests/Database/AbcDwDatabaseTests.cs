@@ -118,6 +118,7 @@ public sealed class AbcDwDatabaseTests
                 "access_registry.sign_in_method",
                 "access_registry.user_identity",
                 "access_registry.sign_in_rule",
+                "access_registry.user_token",
                 "agent_registry.settings_revision",
                 "agent_registry.chat",
                 "agent_registry.chat_message",
@@ -379,6 +380,9 @@ public sealed class AbcDwDatabaseTests
                 // The name of the secret a sign-in method is let into its provider with, which is no secret.
                 "sign_in_method.secret: String",
 
+                // The hash of a token a system signs in with, which is not the token.
+                "user_token.token_hash: String",
+
                 // The name of the secret that holds the key the agent's provider lets the deployment in with, which is no secret.
                 "settings_revision.secret: String",
 
@@ -394,6 +398,7 @@ public sealed class AbcDwDatabaseTests
         Assert.Equal(SecretKey.Create().Id.Length, MaxLength("secret", "key_id"));
         Assert.True(PasswordHash.Of(new SqlSecret("a password of some length")).Length <= MaxLength("user_password", "password_hash"));
         Assert.Equal(64, MaxLength("user_session", "token_hash"));
+        Assert.Equal(64, MaxLength("user_token", "token_hash"));
 
         // And the table of secrets keeps what a secret is now, with no place for what it was.
         Assert.Equal(

@@ -85,6 +85,8 @@ public sealed class SqlServerSecretStoreTests(SqlServerFixture sqlServer) : Secr
 
 public sealed class SqlServerUserAccessTests(SqlServerFixture sqlServer) : UserAccessContractTests(sqlServer);
 
+public sealed class SqlServerUserTokenTests(SqlServerFixture sqlServer) : UserTokenContractTests(sqlServer);
+
 public sealed class SqlServerSignInMethodTests(SqlServerFixture sqlServer) : SignInMethodContractTests(sqlServer);
 
 public sealed class SqlServerAgentSettingsTests(SqlServerFixture sqlServer) : AgentSettingsContractTests(sqlServer);
@@ -126,6 +128,8 @@ public sealed class SqlServerDataTransformationRebuildTests(SqlServerFixture sql
 public sealed class SqlServerDataRefreshRunTests(SqlServerFixture sqlServer) : DataRefreshRunContractTests(sqlServer);
 
 public sealed class SqlServerDataRefreshScheduleTests(SqlServerFixture sqlServer) : DataRefreshScheduleContractTests(sqlServer);
+
+public sealed class SqlServerDataRefreshSchedulerTests(SqlServerFixture sqlServer) : DataRefreshSchedulerContractTests(sqlServer);
 
 public sealed class SqlServerDataValidationTests(SqlServerFixture sqlServer) : DataValidationContractTests(sqlServer);
 

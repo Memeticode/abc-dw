@@ -145,6 +145,13 @@ public sealed record DataRefreshSchedule
     /// </summary>
     public DateTimeOffset? NextAfter(DateTimeOffset after) => CronExpression.Parse(Cron).NextAfter(after, ZoneOf(TimeZone));
 
+    /// <summary>
+    /// The last moment at or before another at which it was due, whether or not it is switched
+    /// on. Null when its expression was not due within years before.
+    /// </summary>
+    public DateTimeOffset? LastAtOrBefore(DateTimeOffset moment) =>
+        CronExpression.Parse(Cron).LastAtOrBefore(moment, ZoneOf(TimeZone));
+
     /// <summary>Whether another says the same as this one, whoever owns either.</summary>
     public bool SaysWhat(DataRefreshSchedule other) =>
         other is not null

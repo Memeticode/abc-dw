@@ -204,7 +204,7 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
                 "validation", "validation_change", "validation_result", "validation_check",
                 "reference_change", "reference_change_column", "reference_change_description", "reference_check",
                 "environment", "secret",
-                "user_account", "user_password", "user_session", "sign_in_method", "user_identity", "sign_in_rule",
+                "user_account", "user_password", "user_session", "sign_in_method", "user_identity", "sign_in_rule", "user_token",
                 "settings_revision", "chat", "chat_message",
             ],
             Names(before.MissingTables));

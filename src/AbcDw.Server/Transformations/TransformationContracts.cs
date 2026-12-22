@@ -428,7 +428,8 @@ public sealed record StartRefreshRequest(
 
 /// <summary>
 /// A refresh run with its executions: what was asked, and what came of it for each
-/// transformation the run covered.
+/// transformation the run covered, with a summary of that for whoever wants to know how the
+/// run went without reading every execution.
 /// </summary>
 public sealed record RefreshRunDto(
     Guid Id,
@@ -440,6 +441,7 @@ public sealed record RefreshRunDto(
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
     DateTimeOffset? CancelRequestedAt,
+    RefreshSummaryDto Summary,
     IReadOnlyList<RefreshExecutionDto> Executions)
 {
     public static RefreshRunDto From(DataRefreshRun run) => new(
@@ -452,8 +454,47 @@ public sealed record RefreshRunDto(
         run.StartedAt,
         run.CompletedAt,
         run.CancelRequestedAt,
+        RefreshSummaryDto.From(run.Summary),
         run.Executions.Select(execution => RefreshExecutionDto.From(execution)!).ToArray());
 }
+
+/// <summary>
+/// What a refresh run came to, at a glance. Whether everything was loaded is the run's own
+/// status. Whether what was loaded is what it should be is told here: a validation that did
+/// not pass leaves the run succeeded and is counted under <c>validations</c>. Of a run that is
+/// still running, it is what has come of it so far.
+/// </summary>
+/// <param name="Transformations">How many of the run's transformations ended in which way. <c>waiting</c> are the ones that have not ended.</param>
+/// <param name="Validations">
+/// How the validations of what the run published went, taken together: how many were checked,
+/// passed, and did not pass as warnings and as errors, what that comes to, and how many
+/// transformations published without all their validations having been checked.
+/// </param>
+/// <param name="NotPublished">The transformations that ended without publishing, in the order of the run, each with how it ended and why.</param>
+/// <param name="ValidationProblems">The transformations that published rows that a validation did not pass, each with how many warnings and errors.</param>
+public sealed record RefreshSummaryDto(
+    DataRefreshTransformationCounts Transformations,
+    DataRefreshValidationCounts Validations,
+    IReadOnlyList<RefreshNotPublishedDto> NotPublished,
+    IReadOnlyList<RefreshValidationProblemDto> ValidationProblems)
+{
+    public static RefreshSummaryDto From(DataRefreshSummary summary) => new(
+        summary.Transformations,
+        summary.Validations,
+        summary.NotPublished
+            .Select(execution => new RefreshNotPublishedDto(execution.TransformationId, execution.Status, execution.Reason))
+            .ToArray(),
+        summary.ValidationProblems
+            .Select(execution => new RefreshValidationProblemDto(
+                execution.TransformationId, execution.ValidationWarnings ?? 0, execution.ValidationErrors ?? 0))
+            .ToArray());
+}
+
+/// <summary>A transformation that ended a refresh run without publishing: how it ended, and why.</summary>
+public sealed record RefreshNotPublishedDto(string TransformationId, DataRefreshStatus Status, string? Reason);
+
+/// <summary>A transformation that published rows in a refresh run that a validation did not pass, with how many of each severity did not.</summary>
+public sealed record RefreshValidationProblemDto(string TransformationId, int Warnings, int Errors);
 
 /// <summary>
 /// What one transformation did in a refresh run. The rows its table held before and after

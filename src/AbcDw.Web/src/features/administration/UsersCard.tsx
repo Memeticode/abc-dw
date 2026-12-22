@@ -12,6 +12,7 @@ import {
   addUser,
   changeUser,
   getUsers,
+  isApiUser,
   removeUser,
   setUserPassword,
   setUserSignInMethod,
@@ -30,7 +31,8 @@ import { formatMoment } from '../referenceData/values'
  * with, keeps them from signing in, and takes them away. Nobody does any of that to
  * themselves, so there is always an administrator left. Some users come by themselves: a
  * sign-in method that lets in more than those who were added makes someone a user the first
- * time they sign in, and one that goes by the provider's groups gives them their role.
+ * time they sign in, and one that goes by the provider's groups gives them their role. The
+ * API users, which systems sign in as with a token, are listed apart, by `ApiUsersCard`.
  */
 export function UsersCard() {
   const queryClient = useQueryClient()
@@ -101,7 +103,7 @@ export function UsersCard() {
             </tr>
           </thead>
           <tbody>
-            {users.data.map((user) => (
+            {users.data.filter((user) => !isApiUser(user)).map((user) => (
               <tr key={user.name}>
                 <td className="wrap">
                   <span className="mono">{user.name}</span>
@@ -261,7 +263,7 @@ function SigningIn({ user }: { user: User }) {
   }
 
   if (!user.hasPassword) {
-    return <span className="badge warn">Has no password</span>
+    return <span className="badge warn">Has nothing to sign in with</span>
   }
 
   if (user.passwordIsNotTaken) {
@@ -332,12 +334,23 @@ function GivenPasswordField({ id, value, onChange }: { id: string; value: string
   )
 }
 
-function RoleField({ id, value, onChange }: { id: string; value: UserRole; onChange: (value: UserRole) => void }) {
+/** The field for a role: any of them, or the ones that are given, as an API user is no administrator. */
+export function RoleField({
+  id,
+  value,
+  onChange,
+  roles = userRoles,
+}: {
+  id: string
+  value: UserRole
+  onChange: (value: UserRole) => void
+  roles?: readonly UserRole[]
+}) {
   return (
     <div className="field">
       <label htmlFor={id}>Role</label>
       <select id={id} value={value} aria-describedby={`${id}-hint`} onChange={(event) => onChange(event.target.value as UserRole)}>
-        {userRoles.map((role) => (
+        {roles.map((role) => (
           <option key={role} value={role}>
             {role}
           </option>
@@ -517,7 +530,15 @@ function NewUserDialog({ taken, methods, passwordsAreForAdministrators, onClose,
   )
 }
 
-function ChangeUserDialog({ user, onClose, onDone }: { user: User; onClose: () => void; onDone: () => void }) {
+interface ChangeUserDialogProps {
+  user: User
+  /** The roles the user can be given, when not any: an API user is no administrator. */
+  roles?: readonly UserRole[]
+  onClose: () => void
+  onDone: () => void
+}
+
+export function ChangeUserDialog({ user, roles, onClose, onDone }: ChangeUserDialogProps) {
   const formId = useId()
   const [role, setRole] = useState<UserRole>(user.role)
   const [isEnabled, setIsEnabled] = useState(user.isEnabled)
@@ -547,7 +568,7 @@ function ChangeUserDialog({ user, onClose, onDone }: { user: User; onClose: () =
               </p>
             </div>
           ) : (
-            <RoleField id={`${formId}-role`} value={role} onChange={setRole} />
+            <RoleField id={`${formId}-role`} value={role} onChange={setRole} roles={roles} />
           )}
           <div className="field">
             <label className="check-field" htmlFor={`${formId}-enabled`}>
@@ -732,7 +753,7 @@ interface RemoveUserDialogProps {
   onDone: () => void
 }
 
-function RemoveUserDialog({ user, method, onClose, onDone }: RemoveUserDialogProps) {
+export function RemoveUserDialog({ user, method, onClose, onDone }: RemoveUserDialogProps) {
   const removing = useMutation({ mutationFn: () => removeUser(user.name), onSuccess: onDone })
 
   // A method that lets in more than those who were added makes them a user again when they next come.

@@ -34,7 +34,8 @@ public static class AbcDwApi
 
     /// <summary>
     /// Registers what the API needs to read requests and write answers, and what the host
-    /// does with refresh runs beside that, as <see cref="HostedRefreshRuns"/> describes.
+    /// does with refresh runs beside that, as <see cref="HostedRefreshRuns"/> describes, and
+    /// with the schedules of refreshes, as <see cref="HostedRefreshSchedules"/> does.
     /// </summary>
     public static IServiceCollection AddAbcDwApi(this IServiceCollection services)
     {
@@ -97,6 +98,10 @@ public static class AbcDwApi
         services.AddSingleton<HostedRefreshRuns>();
         services.AddHostedService(provider => provider.GetRequiredService<HostedRefreshRuns>());
 
+        // The refreshes that schedules say are due, which a host starts unless it was told not to.
+        services.TryAddSingleton(RefreshScheduleSettings.Default);
+        services.AddHostedService<HostedRefreshSchedules>();
+
         // The answers of the agent, which the host has written to their end after the request
         // that asked for one has been answered, and stops as it is stopped itself.
         services.AddSingleton<AgentTools>();
@@ -122,14 +127,18 @@ public static class AbcDwApi
             }));
 
         // A request that changes something says that it comes from a client of the API, which
-        // a page of another site cannot make a browser say for it.
+        // a page of another site cannot make a browser say for it. One that carries a token to
+        // sign in with has said so: a browser sends that for no site by itself, and such a
+        // request is told by its token and never by a cookie.
         app.UseWhen(
             context => context.Request.Path.StartsWithSegments(BasePath),
             api => api.Use(async (context, next) =>
             {
                 var method = context.Request.Method;
                 var reads = HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method);
-                if (reads || context.Request.Headers.ContainsKey(ApiAccess.RequestHeader))
+                if (reads
+                    || context.Request.Headers.ContainsKey(ApiAccess.RequestHeader)
+                    || SessionAuthentication.BearerTokenOf(context) is not null)
                 {
                     await next(context);
                     return;

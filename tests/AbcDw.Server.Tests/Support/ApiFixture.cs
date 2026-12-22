@@ -115,6 +115,10 @@ public sealed class ApiFixture : IAsyncLifetime
     /// What answers for the agent, such as a <see cref="ScriptedAgentProvider"/>. Left out, the
     /// host can ask no provider: no test asks one over the network.
     /// </param>
+    /// <param name="schedules">
+    /// Whether the host starts the refreshes that schedules say are due, and how often it
+    /// looks. Left out, it starts none, so that no test has a host look through its database.
+    /// </param>
     public async Task<TestApi> StartApiAsync(
         string connectionString,
         SecretStoreSettings? secrets = null,
@@ -122,7 +126,8 @@ public sealed class ApiFixture : IAsyncLifetime
         bool signedIn = true,
         HttpsSettings? https = null,
         HttpMessageHandler? provider = null,
-        IAgentProvider? agent = null)
+        IAgentProvider? agent = null,
+        RefreshScheduleSettings? schedules = null)
     {
         var controller = new PostgresSqlDbController(connectionString);
         var log = new RecordedLog();
@@ -141,6 +146,7 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.Services.AddSingleton(clock);
         }
 
+        builder.Services.AddSingleton(schedules ?? RefreshScheduleSettings.Off);
         builder.Services.AddAbcDwHttps(https ?? new HttpsSettings());
         builder.Services.AddAbcDwApi();
         builder.Services.AddSingleton<ISqlDbController>(controller);

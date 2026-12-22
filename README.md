@@ -71,7 +71,7 @@ The `reference_registry` schema records what was done to the definition of each 
 
 The `deployment_registry` schema records what the deployment itself is set to, which is about no data in particular. That is what the deployment calls itself, every revision of its name, its environment tag, whether the tag is shown, and its colour, with who made it and when, and the secrets the deployment keeps, each as its key encrypted it and in no other form, with what was said of it and who gave it its value last.
 
-The `access_registry` schema records who may sign in: the users with the role of each, the password a user signs in with as a hash that the password cannot be had back from, with how often it was got wrong in a row, and the sessions of those who are signed in, each under the hash of its token. It also records the sign-in methods, each with what it says of its provider, who it lets in, and the name of the secret it is let into the provider with; who a user is to the provider of the method they sign in with: what the provider calls them, and the ID it knows them by; and the rules that hold for signing in as a whole, which so far is whom a password is taken from. Nothing in it can be signed in with as it is kept.
+The `access_registry` schema records who may sign in: the users with the role of each, the password a user signs in with as a hash that the password cannot be had back from, with how often it was got wrong in a row, and the sessions of those who are signed in, each under the hash of its token. It also records the sign-in methods, each with what it says of its provider, who it lets in, and the name of the secret it is let into the provider with; who a user is to the provider of the method they sign in with: what the provider calls them, and the ID it knows them by; the rules that hold for signing in as a whole, which so far is whom a password is taken from; and the tokens a system signs in with, each under its hash, with the user it signs in as, what it is for, and until when it is taken. Nothing in it can be signed in with as it is kept.
 
 The `agent_registry` schema records the agent that users chat with: every revision of whether it is offered, which provider answers for it, with which model, and the name of the secret that holds the key the provider lets the deployment in with, with who made it and when; and the chats of each user, each with its messages in the order they were said. An answer of the agent is kept with which provider wrote it, as that provider gave it, and with how it ended: whole, cut off, declined, stopped, or failed, with what was said of why. A chat is its user's alone and goes when its user is taken away, and the database roles are given nothing in this schema, so SQL that a user wrote reads no chat. The core keeps and reads these, and `src/agents` holds what asks Claude for an answer, through Anthropic's API with the key a secret holds. [The agent](#the-agent) says how one is set up, and what of it is built.
 
@@ -436,7 +436,27 @@ One run runs at a time in a database, whichever host asks for it. A run holds a 
 
 For each transformation it is recorded which revision of its definition and which execution produced what its table holds, when, and how many rows that is. Its executions, whatever came of them, are its history, and each says how many rows it read, added, changed, and deleted. Each also says how many rows the table held before anything was done to it and how many when its rows were published, both counted in the transaction that loads the table. An execution that did not publish says what its table held when it looked, which is what it still holds, and nothing when it did not get that far. A run and its executions stay when a transformation is removed.
 
-One statement of a refresh is given an hour unless the caller says otherwise, where other statements are given half a minute. What a refresh establishes is that each table agrees with what its input returned while it was read. It is no snapshot of several systems at one moment. Scheduling is not built: a refresh runs when it is asked for.
+One statement of a refresh is given an hour unless the caller says otherwise, where other statements are given half a minute. What a refresh establishes is that each table agrees with what its input returned while it was read. It is no snapshot of several systems at one moment. A refresh runs when it is asked for, or when a [schedule](#schedules) says it is due.
+
+A run says what it came to in a `summary`, for whoever wants to know how it went without reading every execution, such as a process outside AbcDw that started it. Such a process starts a run with `POST /api/refreshes`, reads `GET /api/refreshes/{id}` until its `status` is no longer `Running`, and then looks at two things. Whether everything was loaded is the run's `status`. Whether what was loaded is what it should be is in the summary's `validations`: a validation that did not pass leaves the run succeeded, since the rows are published all the same, and is counted there.
+
+```json
+"status": "Failed",
+"summary": {
+  "transformations": { "total": 12, "succeeded": 10, "failed": 1, "skipped": 1, "cancelled": 0, "interrupted": 0, "waiting": 0 },
+  "validations": { "status": "Invalid", "checked": 31, "passed": 28, "warnings": 2, "errors": 1, "transformationsNotChecked": 0 },
+  "notPublished": [
+    { "transformationId": "sales", "status": "Failed", "reason": "Its input was refused. ..." },
+    { "transformationId": "sales_by_month", "status": "Skipped", "reason": "sales, which it reads, failed in this run." }
+  ],
+  "validationProblems": [
+    { "transformationId": "customers", "warnings": 0, "errors": 1 },
+    { "transformationId": "orders", "warnings": 2, "errors": 0 }
+  ]
+}
+```
+
+The `status` of the validations is `Invalid` when one of severity error did not pass, `Warnings` when one of severity warning did not, and `Healthy` when the run has ended and every validation of what it published was checked and passed. It is null when the run checked none, or when none is known to fail and not everything has been checked, which `transformationsNotChecked` counts: transformations that published without all their validations having been checked, as when a run is cancelled meanwhile. It says nothing of a transformation that published nothing. Of a run that is still running the summary says what has come of it so far, and `waiting` counts the transformations that have not ended. The summary is worked out from the executions and kept nowhere. An outside process signs in with a token, as [API users](#api-users) describes.
 
 A separate ingestion engine is not an initial requirement: a transformation reading a federated source can already materialize the result into a warehouse table. When ingestion is needed, its refresh operations should participate in the same execution graph and failure model.
 
@@ -444,7 +464,7 @@ Source freshness should be reported as live access or as of the most recent succ
 
 #### Schedules
 
-A refresh can be scheduled: a schedule says what to refresh, which is what a refresh that is asked for by hand can be, and when it is due, again and again, as a cron expression in the time of a time zone. So far this is built in the core, on both engines: a schedule can be kept, changed, and removed, and says when it is next due. Nothing starts a run for a schedule yet, and the API and the page have no schedules yet.
+A refresh can be scheduled: a schedule says what to refresh, which is what a refresh that is asked for by hand can be, and when it is due, again and again, as a cron expression in the time of a time zone. The host starts the runs that are due. So far a schedule is made through the core only: the API and the page have no schedules yet.
 
 The cron expression is the one of a Unix system: five fields for the minute, the hour, the day of the month, the month, and the day of the week, each `*`, a value, a range such as `8-17`, a step such as `*/15`, or a list of those. Months and days of the week can be named, as `JAN` and `MON`, and Sunday is 0 or 7. There are no seconds, no words such as `@daily`, and none of the letters other schedulers add. An expression that names days of the month and days of the week both is due on a day that is either, as cron has always had it. An expression is said in words wherever it is shown:
 
@@ -458,7 +478,21 @@ The cron expression is the one of a Unix system: five fields for the minute, the
 
 A schedule names its time zone as the tz database does, such as `Europe/Oslo`, or `UTC`, so that six in the morning stays six in the morning when the clocks are changed. A time of day the clocks skip is due at the first moment after the gap, and one they show twice is due the first time only.
 
-A schedule has an owner: whoever saved it last. A run it starts is to be started as theirs, and to say that it was scheduled. Saving a schedule as it already is changes nothing, and nobody's ownership. What was done to a schedule is kept with who did it, when, and why, and the schedule as it was from then on. What came of each moment a schedule was due is kept as well, once for each moment, which is also what will keep two hosts from both starting a run for it. A schedule names transformations that are registered when it is saved, and does not keep one from being removed afterwards.
+A schedule has an owner: whoever saved it last. A run it starts is started as theirs, and its comment says which schedule started it and when it was due. Saving a schedule as it already is changes nothing, and nobody's ownership. What was done to a schedule is kept with who did it, when, and why, and the schedule as it was from then on. A schedule names transformations that are registered when it is saved, and does not keep one from being removed afterwards.
+
+The host looks through the schedules as it starts and every half minute from then on. Of the moments a schedule was due at since it was last saved, only the latest counts, and what came of it is kept, once for each moment:
+
+| What came of it | When |
+| --- | --- |
+| Started | A run was started within a minute of when it was due. |
+| Started late | A run was started later: it waited for another refresh to end, or no host was looking when it was due and it was found less than an hour late. |
+| Waiting | Another refresh is going on. It is started when that one has ended, however long that takes. |
+| Skipped | Its next moment came while it waited, the schedule was saved while it waited, or it was found an hour late or more. |
+| Not started | Its owner is no longer a user, may no longer sign in, or has been made a consumer, or what it names is no longer there. The schedule stays as it is, and says so each time it is due, until someone saves it and so takes it over. |
+
+So a schedule that is switched on again, or saved at ten, is not due for the six o'clock that has passed, and a host that comes back after a night does not start what the night missed. A moment that was waiting when its host stopped is found late like any other when a host comes back. What is recorded of a moment and the run that is started for it are written together, and only for a moment that still waits, so two hosts over one database start one run. Of the moments of a schedule the latest 500 are kept. The runs they started are kept like any other run.
+
+A host that is given the setting `AbcDw:Schedules:Enabled` as `false`, which is the variable `AbcDw__Schedules__Enabled`, starts no refresh for a schedule, and says so in its log as it starts. That is for a host whose database is a copy of another deployment's, whose schedules are not its to run. A host that is told nothing starts them.
 
 ### Validations
 
@@ -575,8 +609,10 @@ Every endpoint of the API asks for someone who is signed in, but those that are 
 | `DELETE /api/session` | Signs out. |
 | `PUT /api/session/password` | Gives the user who is signed in another password, with `current` and `replacement`. Every session they have ends, and one begins. |
 | `POST /api/setup` | Makes the first administrator, with `code`, `name`, and `password`, after setting the database up. |
-| `GET /api/administration/users` | Lists the users, with what each signs in with. Never a password, or anything made of one. |
-| `POST /api/administration/users` | Adds a user, with `name`, `role`, and a `password` to sign in with once, or the `signInMethod` they sign in with and, when it is not their name, their `nameAtProvider`. |
+| `GET /api/administration/users` | Lists the users, with what each signs in with, and the `tokens` of one that a system signs in as. Never a password, or anything made of one, and never a token. |
+| `POST /api/administration/users` | Adds a user, with `name`, `role`, and a `password` to sign in with once, or the `signInMethod` they sign in with and, when it is not their name, their `nameAtProvider`, or, for a user that stands for a system, its first `token`, with a `label` and `expiresInDays`. The answer to that one shows the token once, as `issuedToken`. |
+| `POST /api/administration/users/{name}/tokens` | Makes a token for a user that a system signs in as, with a `label` and `expiresInDays` (30, 90, or 365, and 90 when left out), and answers with the `token`, this once, and what is `kept` of it. |
+| `DELETE /api/administration/users/{name}/tokens/{id}` | Takes a token away. Whatever signed in with it is refused from then on. The only token a user has is not taken away. |
 | `PUT /api/administration/users/{name}` | Gives a user another `role`, or lets them sign in or not with `isEnabled`. A role that a sign-in method gives for the provider's groups is changed at the provider. |
 | `PUT /api/administration/users/{name}/password` | Gives a user another `password` to sign in with once. One who signed in with a sign-in method signs in with the password from then on. |
 | `PUT /api/administration/users/{name}/sign-in-method` | Has a user sign in with the sign-in method `method` from now on, as `nameAtProvider`. Their password stops working. |
@@ -586,11 +622,25 @@ Every endpoint of the API asks for someone who is signed in, but those that are 
 
 Other machines sign in over HTTPS alone, as [Serving it over HTTPS](#serving-it-over-https) describes, so a password and a session's cookie never cross the network as they are.
 
-What this does not do yet:
+What is open around signing in is listed under [Current status and roadmap](#current-status-and-roadmap).
 
-- **There is no token for a client that is not a browser**: a script signs in as a user does and keeps the cookie. Such tokens are to be added.
+### API users
 
-What else is open around signing in is listed under [Current status and roadmap](#current-status-and-roadmap).
+A system that is no browser, such as what starts the nightly refresh from outside, signs in with a token. It is given a user of its own, an **API user**, a consumer or an engineer, that stands for it: what the system does is recorded under that user's name and held to its role, as with anyone, and the system is stopped by keeping the user from signing in or by taking the user away. A user signs in one way, so a user that has tokens has neither a password nor a sign-in method, and is given neither until its tokens are taken away.
+
+API users are listed apart from the people, in a group of their own under Users on the Administration page. An administrator adds one there with its first token, and makes more for it later, in the dialog of its tokens, each with a label that says what it is for and for 30, 90, or 365 days. A token is `abcdw_` and 32 random bytes. It is shown once, in the answer to the request that made it. What is kept of it is its hash, so nobody who reads the database can sign in with a token that is kept there, and one that is lost is replaced, not looked up. An API user can have several, so that one takes the place of another without the system being stopped meanwhile: make the new one, give it to the system, and take the old one away. It keeps at least one, which is what tells it from the other users: its only token is not taken away, and gives way to another that is made first, or goes with the user. What is listed of a token is its label, who made it and when, when it was last used, to within a few minutes, and when it expires, with a mark from two weeks before. An expired token stays listed until it is taken away, so that it can be seen why a system stopped.
+
+The system sends the token with every request:
+
+```bash
+curl -X POST https://abcdw.example.com/api/refreshes \
+  -H "Authorization: Bearer abcdw_..." -H "Content-Type: application/json" \
+  -d '{"all": true}'
+```
+
+It then reads `GET /api/refreshes/{id}` until the run has ended, and its `summary`, as [Refresh](#refresh) describes. A request that carries a token needs no `X-AbcDw-Request` header, since a browser sends a token for no site by itself, and is told by its token alone: a cookie that came with it is not looked at. A token that is not taken is answered with 401 and the code `token-not-taken`, whatever the reason: it was never made, has expired or been taken away, or its user may not sign in. The role is the one the user has at that moment.
+
+No token is made for an administrator, and a user that has tokens is not made one: a token is kept by a system, in a file or a setting, where more can read it than a password in someone's head, so what it can do stops short of changing the deployment. People do not have tokens of their own: someone who signs in with a password or a sign-in method is given none, since a token would outlast the rules that hold for how they sign in.
 
 ### Sign-in methods
 
@@ -1025,9 +1075,8 @@ The current implementation provides shared SQL operations across both database e
 
 Signing in is implemented on both engines, in the API, and in the UI: users that AbcDw keeps, three roles that every endpoint is held to, sessions, and a first administrator made with a code from the host's log. Outside development the host keeps other machines on HTTPS, with a certificate of its own or behind a named proxy, and does not start without one or the other. A user can also sign in with a sign-in method, which an administrator sets up on the Administration page: an identity provider that speaks OpenID Connect, or an Active Directory domain, whose controller checks a name and a password that are typed here, or whose ticket for whoever is signed in to Windows on a PC is read, with nothing typed. A method lets in the users an administrator added as signing in with it, everyone its provider signs in, or whoever the provider's groups give a role, and says for how long they stay signed in. Once everyone else has a method, passwords can be kept for administrators alone. Tokens for clients other than a browser are not implemented yet, and are to be added. On both engines the three roles are mirrored as roles of the database, and the SQL users write runs as the engineer's.
 
-Around signing in and running a deployment, this is still open:
+A system that is no browser signs in with a token, as an API user that an administrator adds for it under Users. Around signing in and running a deployment, this is still open:
 
-- **Tokens for clients that are not a browser** are to be added. Until then a script signs in as a user does, with a name and a password, and keeps the cookie. Where passwords are kept for administrators alone, that leaves a script the password of an administrator, or of an account in a directory that a sign-in method asks.
 - **A deployment is not packaged.** There is no image of the host, and no guide to installing one. The key that secrets are kept with is made by hand, as [Running locally](#running-locally) shows: no command of the host makes one. A host that refuses to start says why in an error that nothing catches, so the reason comes with a stack trace, and the host ends as a program that crashed does.
 - **A later version does not change a table that an earlier one made.** Setting the database up again creates the schemas and tables it lacks, and leaves a table that is there as it is. So a version that needs another column in such a table has no step that gives it to a database that was set up before.
 - **An only administrator who cannot sign in** is let in again by a statement run in the database, as [Signing in](#signing-in) describes, and not by a command of the host.

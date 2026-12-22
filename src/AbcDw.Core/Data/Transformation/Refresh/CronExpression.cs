@@ -126,15 +126,7 @@ public sealed class CronExpression
             }
             else
             {
-                // A time the clocks skip is due when they have skipped it. A time they show twice is due the first time.
-                var shown = local;
-                while (zone.IsInvalidTime(shown))
-                {
-                    shown = shown.AddMinutes(1);
-                }
-
-                var due = new DateTimeOffset(
-                    shown, zone.IsAmbiguousTime(shown) ? zone.GetAmbiguousTimeOffsets(shown).Max() : zone.GetUtcOffset(shown));
+                var due = MomentOf(local, zone);
                 if (due > after)
                 {
                     return due;
@@ -145,6 +137,69 @@ public sealed class CronExpression
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The last moment at or before another at which the expression was due, in the time of a
+    /// time zone. Null when it was not due within the <see cref="YearsAhead"/> years before.
+    /// </summary>
+    /// <param name="moment">The moment at or before which it is looked for. A moment it is due at is its own last.</param>
+    /// <param name="zone">The time zone whose time of day and whose days the expression names.</param>
+    public DateTimeOffset? LastAtOrBefore(DateTimeOffset moment, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(zone);
+        var here = TimeZoneInfo.ConvertTime(moment, zone).DateTime;
+
+        // Looked for from a day ahead: where the clocks are set back, a time of day that is
+        // later on the clock than the moment's can have come before it.
+        var local = new DateTime(here.Year, here.Month, here.Day, here.Hour, here.Minute, 0, DateTimeKind.Unspecified).AddDays(1);
+        for (var first = Math.Max(local.Year - YearsAhead, 2); local.Year >= first;)
+        {
+            if (!_months.Values.Contains(local.Month))
+            {
+                local = new DateTime(local.Year, local.Month, 1).AddMinutes(-1);
+            }
+            else if (!IsDueOn(local))
+            {
+                local = local.Date.AddMinutes(-1);
+            }
+            else if (!_hours.Values.Contains(local.Hour))
+            {
+                local = local.Date.AddHours(local.Hour).AddMinutes(-1);
+            }
+            else if (!_minutes.Values.Contains(local.Minute))
+            {
+                local = local.AddMinutes(-1);
+            }
+            else
+            {
+                var due = MomentOf(local, zone);
+                if (due <= moment)
+                {
+                    return due;
+                }
+
+                local = local.AddMinutes(-1);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The moment a time of day on the clocks of a time zone is due at. A time the clocks skip
+    /// is due when they have skipped it. A time they show twice is due the first time.
+    /// </summary>
+    private static DateTimeOffset MomentOf(DateTime local, TimeZoneInfo zone)
+    {
+        var shown = local;
+        while (zone.IsInvalidTime(shown))
+        {
+            shown = shown.AddMinutes(1);
+        }
+
+        return new DateTimeOffset(
+            shown, zone.IsAmbiguousTime(shown) ? zone.GetAmbiguousTimeOffsets(shown).Max() : zone.GetUtcOffset(shown));
     }
 
     /// <summary>Whether a day is one the expression is due on: by its day of the month, by its day of the week, or by either where it names both.</summary>

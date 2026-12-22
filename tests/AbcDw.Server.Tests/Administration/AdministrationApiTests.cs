@@ -21,7 +21,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
 
     /// <summary>The tables of its own that AbcDw keeps of who may sign in.</summary>
     private static readonly string[] AccessTables =
-        ["user_account", "user_password", "user_session", "sign_in_method", "user_identity", "sign_in_rule"];
+        ["user_account", "user_password", "user_session", "sign_in_method", "user_identity", "sign_in_rule", "user_token"];
 
     /// <summary>The tables of its own that AbcDw keeps of the agent: its settings, and the chats users have with it.</summary>
     private static readonly string[] AgentTables = ["settings_revision", "chat", "chat_message"];

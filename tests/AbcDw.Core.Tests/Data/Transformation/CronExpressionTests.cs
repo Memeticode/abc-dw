@@ -5,7 +5,7 @@ namespace AbcDw.Core.Tests.Data.Transformation;
 
 /// <summary>
 /// A cron expression: what is read as one, how it is said in words, and when it is next due
-/// in the time of a time zone, also on the days the clocks are changed.
+/// and was last due in the time of a time zone, also on the days the clocks are changed.
 /// </summary>
 public sealed class CronExpressionTests
 {
@@ -141,5 +141,64 @@ public sealed class CronExpressionTests
         var hourly = CronExpression.Parse("0 * * * *");
         Assert.Equal(At("2026-10-25T02:00+02:00"), hourly.NextAfter(At("2026-10-25T01:00+02:00"), Oslo));
         Assert.Equal(At("2026-10-25T03:00+01:00"), hourly.NextAfter(At("2026-10-25T02:00+02:00"), Oslo));
+    }
+
+    [Fact]
+    public void AnExpressionWasLastDueAtTheLastMomentAtOrBeforeAnotherThatItNames()
+    {
+        var mornings = CronExpression.Parse("0 6 * * *");
+        Assert.Equal(At("2026-01-10T06:00+01:00"), mornings.LastAtOrBefore(At("2026-01-10T07:00+01:00"), Oslo));
+
+        // A moment it is due at is its own last, and a second before it is not there yet.
+        Assert.Equal(At("2026-01-10T06:00+01:00"), mornings.LastAtOrBefore(At("2026-01-10T06:00+01:00"), Oslo));
+        Assert.Equal(At("2026-01-09T06:00+01:00"), mornings.LastAtOrBefore(At("2026-01-10T05:59:59+01:00"), Oslo));
+
+        // The time is the time zone's, whatever offset the moment is given with.
+        Assert.Equal(At("2026-01-09T06:00+01:00"), mornings.LastAtOrBefore(At("2026-01-10T04:30Z"), Oslo));
+        Assert.Equal(At("2026-01-10T06:00Z"), mornings.LastAtOrBefore(At("2026-01-10T07:30+01:00"), TimeZoneInfo.Utc));
+
+        // Back across a weekend, a month, and to a day that comes every fourth year.
+        Assert.Equal(At("2026-01-09T06:00+01:00"), CronExpression.Parse("0 6 * * MON-FRI").LastAtOrBefore(At("2026-01-12T05:00+01:00"), Oslo));
+        Assert.Equal(At("2026-01-01T02:00+01:00"), CronExpression.Parse("0 2 1 * *").LastAtOrBefore(At("2026-01-31T23:00+01:00"), Oslo));
+        Assert.Equal(At("2024-02-29T06:00+01:00"), CronExpression.Parse("0 6 29 2 *").LastAtOrBefore(At("2026-12-31T00:00+01:00"), Oslo));
+        Assert.Equal(At("2026-01-09T17:30+01:00"), CronExpression.Parse("*/30 8-17 * * *").LastAtOrBefore(At("2026-01-10T07:59+01:00"), Oslo));
+
+        // The night the clocks skip 02:30 it was due when they had skipped it, and the night they show it twice, the first time.
+        var nightly = CronExpression.Parse("30 2 * * *");
+        Assert.Equal(At("2026-03-28T02:30+01:00"), nightly.LastAtOrBefore(At("2026-03-29T01:59+01:00"), Oslo));
+        Assert.Equal(At("2026-03-29T03:00+02:00"), nightly.LastAtOrBefore(At("2026-03-29T03:10+02:00"), Oslo));
+        Assert.Equal(At("2026-10-24T02:30+02:00"), nightly.LastAtOrBefore(At("2026-10-25T02:10+02:00"), Oslo));
+        Assert.Equal(At("2026-10-25T02:30+02:00"), nightly.LastAtOrBefore(At("2026-10-25T02:10+01:00"), Oslo));
+        Assert.Equal(At("2026-10-25T02:30+02:00"), nightly.LastAtOrBefore(At("2026-10-25T02:40+01:00"), Oslo));
+    }
+
+    [Theory]
+    [InlineData("* * * * *")]
+    [InlineData("*/7 * * * *")]
+    [InlineData("0 * * * *")]
+    [InlineData("30 2 * * *")]
+    [InlineData("0 6,13 * * MON-FRI")]
+    [InlineData("15 3 1,15 * *")]
+    [InlineData("0 6 1 * MON")]
+    [InlineData("45 23 31 * *")]
+    [InlineData("0 0 29 2 *")]
+    public void WhenAnExpressionWasLastDueAndWhenItIsNextDueAgree(string expression)
+    {
+        var cron = CronExpression.Parse(expression);
+
+        // Moments at odd distances, through both nights of 2026 on which the clocks in Oslo are changed.
+        foreach (var start in new[] { At("2026-03-27T00:00:20+01:00"), At("2026-10-23T00:00:20+02:00"), At("2026-06-30T12:00+02:00") })
+        {
+            for (var moment = start; moment < start.AddDays(4); moment = moment.AddMinutes(37))
+            {
+                var last = cron.LastAtOrBefore(moment, Oslo);
+
+                // It is a moment the expression is due at, and none comes between it and the moment.
+                Assert.NotNull(last);
+                Assert.True(last <= moment);
+                Assert.Equal(last, cron.NextAfter(last.Value.AddSeconds(-1), Oslo));
+                Assert.True(cron.NextAfter(last.Value, Oslo) > moment, $"{expression} at {moment:o}: last {last:o}");
+            }
+        }
     }
 }
