@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using static AbcDw.Server.AgentToolSchema;
 
 namespace AbcDw.Server;
 
@@ -21,9 +22,6 @@ internal static class ReferenceAgentTools
 {
     private const string AreaName = "reference_data";
 
-    /// <summary>The most rows one call reads.</summary>
-    private const int MaxRows = 100;
-
     public static AgentToolArea Area { get; } = new(
         AreaName,
         "Reference data: the references of the deployment, which are small tables that people edit by hand, each with " +
@@ -44,67 +42,10 @@ internal static class ReferenceAgentTools
 
     // What the tools take, piece by piece.
 
-    private static JsonObject Text(string description) => new() { ["type"] = "string", ["description"] = description };
-
-    private static JsonObject Flag(string description) => new() { ["type"] = "boolean", ["description"] = description };
-
-    private static JsonObject Whole(string description, int? least = null, int? most = null)
-    {
-        var number = new JsonObject { ["type"] = "integer", ["description"] = description };
-        if (least is not null)
-        {
-            number["minimum"] = least;
-        }
-
-        if (most is not null)
-        {
-            number["maximum"] = most;
-        }
-
-        return number;
-    }
-
-    private static JsonObject OneOf(string description, IEnumerable<string> values) => new()
-    {
-        ["type"] = "string",
-        ["enum"] = new JsonArray(values.Select(value => (JsonNode?)value).ToArray()),
-        ["description"] = description,
-    };
-
-    private static JsonObject ListOf(JsonObject items, string description) =>
-        new() { ["type"] = "array", ["items"] = items, ["description"] = description };
-
-    private static JsonObject Texts(string description) => ListOf(new JsonObject { ["type"] = "string" }, description);
-
-    private static JsonObject Thing(string? description, (string Name, JsonObject Schema)[] properties, params string[] required)
-    {
-        var thing = new JsonObject { ["type"] = "object" };
-        if (description is not null)
-        {
-            thing["description"] = description;
-        }
-
-        thing["properties"] = new JsonObject(properties.Select(property => KeyValuePair.Create(property.Name, (JsonNode?)property.Schema)));
-        if (required.Length > 0)
-        {
-            thing["required"] = new JsonArray(required.Select(name => (JsonNode?)name).ToArray());
-        }
-
-        thing["additionalProperties"] = false;
-        return thing;
-    }
-
     /// <summary>An object whose properties are whatever columns the reference has.</summary>
     private static JsonObject ByColumn(string description) => new() { ["type"] = "object", ["description"] = description };
 
-    private static string Takes((string Name, JsonObject Schema)[] properties, params string[] required) =>
-        Thing(null, properties, required).ToJsonString();
-
     private static (string, JsonObject) Id => ("id", Text("The ID of the reference, as reference_list gives it."));
-
-    private static (string, JsonObject) Limit => ("limit", Whole("How many to read at most. 50 when left out.", 1, MaxRows));
-
-    private static (string, JsonObject) Offset => ("offset", Whole("How many to skip, to read a later page. 0 when left out.", 0));
 
     private static JsonObject Column() => Thing(
         "A column of a reference.",

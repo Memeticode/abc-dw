@@ -62,7 +62,7 @@ test('the agent is in the navigation only while it is available, and its panel d
   await agentButton(page).click()
   await expect(panel(page)).toBeVisible()
   await expect(agentButton(page)).toHaveAttribute('aria-pressed', 'true')
-  await expect(panel(page)).toContainText('It can look at the reference data of this deployment for you')
+  await expect(panel(page)).toContainText('It can look at the reference data and the data sources of this deployment for you')
   await expect(panel(page)).toContainText('What you write is sent to Anthropic')
   let beside = (await panel(page).boundingBox())!
   let page_ = (await main.boundingBox())!
@@ -422,6 +422,64 @@ test.describe('a change the agent proposes', () => {
     await expect(describing.getByRole('status')).toHaveText('You confirmed this, and it was made.')
     await expect(dropping).toContainText('You dismissed this. Nothing was changed.')
     await expect(chat(page).getByRole('button', { name: 'Review and confirm' })).toHaveCount(0)
+  })
+})
+
+test.describe('a change the agent proposes to data sources', () => {
+  test.use(
+    answering(
+      { calls: [{ tool: 'use_tool', input: { tool: 'data_source_create', input: { id: 'erp', description: 'The ERP system.' } } }] },
+      { says: 'I have proposed creating the source.' },
+      { says: 'The source is there.' },
+      { calls: [{ tool: 'use_tool', input: { tool: 'data_source_set_description', input: { id: 'erp', description: 'Orders and customers.' } } }] },
+      { says: 'I have proposed another description.' },
+      { says: 'It is described.' },
+    ),
+  )
+
+  test('is asked why only where the deployment keeps why, and shows on the page beside the chat once it is made', async ({
+    page,
+    request,
+  }) => {
+    test.slow()
+    await offer(request)
+    await page.goto('/data-sources')
+    await agentButton(page).click()
+    await draft(page).fill('Create a source for the ERP system.')
+    await draft(page).press('Enter')
+
+    // Creating a source keeps no reason, as on the page, so whoever confirms it is not asked for one.
+    const creating = chat(page).getByRole('group', { name: 'Proposed change: data_source_create' })
+    await expect(creating).toContainText('Creates a data source')
+    await expect(chat(page)).toContainText('I have proposed creating the source.')
+    expect((await request.get('/api/data-sources/erp')).status()).toBe(404)
+    await creating.getByRole('button', { name: 'Review and confirm' }).click()
+    const confirming = page.getByRole('dialog', { name: 'Confirm: data_source_create' })
+    await expect(confirming.locator('ol.steps li')).not.toHaveCount(0)
+    await expect(confirming.getByLabel('Why')).toHaveCount(0)
+    await confirming.getByRole('button', { name: 'Confirm and make the change' }).click()
+    await expect(confirming).toBeHidden()
+    await expect(creating.getByRole('status')).toHaveText('You confirmed this, and it was made.')
+    await expect(chat(page)).toContainText('The source is there.')
+
+    // The page beside the chat has the source without being loaded again: its tree finds it.
+    const tree = page.getByRole('complementary', { name: 'Connections, sources, and datasets' })
+    await tree.getByRole('searchbox', { name: 'Find a connection, source, or dataset' }).fill('erp')
+    await expect(tree.getByRole('link', { name: /^erp/ })).toBeVisible()
+
+    // A description keeps why it was changed, so that is asked, and kept under the user's name.
+    await draft(page).fill('Describe it better.')
+    await draft(page).press('Enter')
+    const describing = chat(page).getByRole('group', { name: 'Proposed change: data_source_set_description' })
+    await expect(chat(page)).toContainText('I have proposed another description.')
+    await describing.getByRole('button', { name: 'Review and confirm' }).click()
+    const planned = page.getByRole('dialog', { name: 'Confirm: data_source_set_description' })
+    await planned.getByLabel('Why').fill('It holds more than orders')
+    await planned.getByRole('button', { name: 'Confirm and make the change' }).click()
+    await expect(planned).toBeHidden()
+    await expect(chat(page)).toContainText('It is described.')
+    const revisions = await (await request.get('/api/data-sources/erp/descriptions')).json()
+    expect(revisions[0]).toMatchObject({ description: 'Orders and customers.', changedBy: 'e2e_admin', comment: 'It holds more than orders' })
   })
 })
 

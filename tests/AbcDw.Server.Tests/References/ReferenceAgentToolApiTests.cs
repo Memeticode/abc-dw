@@ -45,8 +45,8 @@ public sealed class ReferenceAgentToolApiTests(ApiFixture api) : AgentApiTests(a
 
         // Asked what it can do, the agent is listed the tools for reference data, and then what each takes.
         var listed = JsonNode.Parse(Assert.Single(Results(script.Requests[1])).Content)!;
-        var area = Assert.Single(listed["areas"]!.AsArray())!;
-        Assert.Equal("reference_data", area["area"]!.GetValue<string>());
+        Assert.Equal(["reference_data", "data_sources"], listed["areas"]!.AsArray().Select(each => each!["area"]!.GetValue<string>()));
+        var area = listed["areas"]![0]!;
         Assert.Equal([.. ReadingTools, .. ChangingTools], area["tools"]!.AsArray().Select(tool => tool!["name"]!.GetValue<string>()));
         var inFull = JsonNode.Parse(Assert.Single(Results(script.Requests[2])).Content)!;
         Assert.Equal([.. ReadingTools, .. ChangingTools], Listed(inFull.ToJsonString()));
@@ -97,7 +97,7 @@ public sealed class ReferenceAgentToolApiTests(ApiFixture api) : AgentApiTests(a
 
         // A use of a tool is shown as the tool it used, with what that does and what it was given.
         var listing = Assert.Single(messages[1]!["calls"]!.AsArray())!;
-        Assert.Equal(["id", "tool", "does", "input", "changes", "preview"], listing.AsObject().Select(property => property.Key));
+        Assert.Equal(["id", "tool", "does", "input", "changes", "preview", "keepsWhy"], listing.AsObject().Select(property => property.Key));
         Assert.Equal(("c1", "list_tools", "Lists what the agent can do for you here.", "{}"), (
             listing["id"]!.GetValue<string>(), listing["tool"]!.GetValue<string>(), listing["does"]!.GetValue<string>(),
             listing["input"]!.GetValue<string>()));

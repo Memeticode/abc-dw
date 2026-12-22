@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from 'react'
 import { NavLink } from 'react-router'
-import { AgentIcon } from '../components/icons'
+import { MagicIcon } from '../components/icons'
 import { useAgentAvailability } from '../features/agent/availability'
 import { setAgentPanel, useAgentPanel } from '../features/agent/panelState'
 import { Brand } from './Brand'
@@ -98,7 +98,7 @@ export function FeatureNav() {
           title={agentPanel.isOpen ? 'Close the agent' : 'Chat with the agent'}
           onClick={() => setAgentPanel({ isOpen: !agentPanel.isOpen })}
         >
-          <AgentIcon />
+          <MagicIcon />
           <span>Agent</span>
         </button>
       )}

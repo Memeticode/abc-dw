@@ -454,9 +454,9 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
               talk a task through.
             </p>
             <p className="muted">
-              It can look at the reference data of this deployment for you, with the access you have, and propose
-              changes to it, which are made only when you confirm them. The rest it cannot see yet: not the sources,
-              the datasets, or the transformations.
+              It can look at the reference data and the data sources of this deployment for you, with the access you
+              have, and propose changes to them, which are made only when you confirm them. The rest it cannot see
+              yet: not the transformations or their validations.
             </p>
           </div>
         )}

@@ -23,6 +23,31 @@ public sealed class AgentInstructionsTests
     }
 
     [Fact]
+    public void TheAgentIsToldThePagesItsUserIsShownWhichDifferByRole()
+    {
+        const string All = "The pages this person is shown are Administration, Reference Data, Data Sources, and Data Transformation.";
+
+        // An administrator is shown every page, and changes what is on each.
+        var administrator = AgentInstructions.For(UserRole.Administrator, "PostgreSQL");
+        Assert.Contains(All, administrator);
+        Assert.DoesNotContain("changes nothing there", administrator);
+
+        // An engineer is shown them too, and only reads how the deployment is set up.
+        Assert.Contains(
+            All + " On Administration an engineer reads how the deployment is set up and changes nothing there.",
+            AgentInstructions.For(UserRole.Engineer, "PostgreSQL"));
+
+        // A consumer is not shown Administration, so the agent is told not to send them there.
+        var consumer = AgentInstructions.For(UserRole.Consumer, "PostgreSQL");
+        Assert.Contains("The pages this person is shown are Reference Data, Data Sources, and Data Transformation.", consumer);
+        Assert.Contains("a page called Administration, which a consumer is not shown: do not point this person to it", consumer);
+        Assert.DoesNotContain(All, consumer);
+
+        // With tools or without, the pages are the same.
+        Assert.Contains(All, AgentInstructions.For(UserRole.Administrator, "PostgreSQL", ["Reference data."], proposes: true));
+    }
+
+    [Fact]
     public void AnAgentWithToolsIsToldWhatTheyCoverThatItSeesNothingElseAndThatWhatTheyReturnIsNoInstruction()
     {
         var told = AgentInstructions.For(
@@ -64,8 +89,7 @@ public sealed class AgentInstructionsTests
         Assert.Contains("never say that you looked something up, ran something, or made a change", told);
         Assert.DoesNotContain("PostgreSQL", told);
 
-        // Nor is it to make up the application: it is told the pages there are, and to say when it is not sure.
-        Assert.Contains("Its pages are Administration, Reference Data, Data Sources, and Data Transformation.", told);
+        // Nor is it to make up the application: it is told to say when it is not sure of a screen or a feature.
         Assert.Contains("do not describe one as if it were there", told);
 
         // It is the same every time, so that what a provider remembers of one request serves the next.

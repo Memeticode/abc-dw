@@ -169,15 +169,7 @@ export const ChatIcon = () => (
   </Icon>
 )
 
-/** The agent, in the navigation: something said, with a spark of its own. */
-export const AgentIcon = () => (
-  <Icon>
-    <path d="M2.5 3h8.5v7H7l-3 2.5V10H2.5z" />
-    <path d="M12.75 1.5v3M11.25 3h3" />
-  </Icon>
-)
-
-/** The agent, at the head of its panel: a spark of magic, with a smaller one beside it. */
+/** The agent, in the navigation and at the head of its panel: a spark of magic, with a smaller one beside it. */
 export const MagicIcon = () => (
   <Icon>
     <path d="M6.5 4c.5 3 2 4.5 5 5-3 .5-4.5 2-5 5-.5-3-2-4.5-5-5 3-.5 4.5-2 5-5z" />

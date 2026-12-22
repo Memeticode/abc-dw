@@ -29,7 +29,7 @@ test('an agent is given a provider, a model, and a named key, and is offered onc
 
   // A deployment that was given nothing offers no agent, and has nothing to save or to try.
   await expect(page).toHaveTitle('Agents · Administration · AbcDw')
-  await expect(agents(page)).toContainText("So far the agent reads the deployment's reference data for a user")
+  await expect(agents(page)).toContainText("So far the agent reads the deployment's reference data and its data sources for a user")
   await expect(form(page).getByLabel('Offer the agent to the users')).not.toBeChecked()
   await expect(form(page).getByLabel('Provider')).toHaveValue('')
   await expect(form(page).getByLabel('Model')).toBeDisabled()

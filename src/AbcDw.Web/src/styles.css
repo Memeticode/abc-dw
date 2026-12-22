@@ -638,11 +638,15 @@ fieldset.bare {
   user-select: none;
 }
 
-/* The edge between the page and the panel: a line that is wider to the pointer than to the eye. */
+/*
+ * The edge between the page and the panel, which is the panel's left side when it is docked to
+ * the right and its top when it is docked at the bottom: a line in the accent colour, which
+ * sets the panel apart from the page, and is wider to the pointer than to the eye.
+ */
 .agent-edge {
   position: relative;
   flex: none;
-  background: var(--border);
+  background: var(--accent);
   touch-action: none;
 }
 
@@ -670,10 +674,10 @@ fieldset.bare {
   inset: -4px 0;
 }
 
+/* Pointed at, focused, or dragged, the line is thicker. */
 .agent-edge:hover,
 .agent-edge:focus-visible,
 .app-work.dragging > .agent-edge {
-  background: var(--accent);
   outline: 1px solid var(--accent);
 }
 
@@ -707,7 +711,6 @@ fieldset.bare {
 /* The mark of the agent, before its name. */
 .agent-head > .icon {
   margin-right: 6px;
-  color: var(--accent);
 }
 
 .agent-title {

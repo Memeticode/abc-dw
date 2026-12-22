@@ -43,6 +43,8 @@ export interface AgentToolCall {
    * where it can say nothing. Null for a tool that changes nothing.
    */
   preview: 'Plan' | 'Import' | 'None' | null
+  /** Whether the deployment keeps why the change is made, so that whoever confirms it is asked. */
+  keepsWhy: boolean
 }
 
 /** What a tool the agent used came to. */

@@ -124,7 +124,12 @@ public sealed record AgentDecisionDto(string CallId, string Tool, AgentProposalD
 /// the change is made of, <c>Import</c> for how many rows it would add, change, and remove,
 /// and <c>None</c> where it can say nothing. Null for a tool that changes nothing.
 /// </param>
-public sealed record AgentToolCallDto(string Id, string Tool, string? Does, string Input, bool Changes, AgentToolPreview? Preview)
+/// <param name="KeepsWhy">
+/// Whether the deployment keeps why the change is made, so that whoever confirms it is asked.
+/// False for a change that keeps no reason, and for a tool that changes nothing.
+/// </param>
+public sealed record AgentToolCallDto(
+    string Id, string Tool, string? Does, string Input, bool Changes, AgentToolPreview? Preview, bool KeepsWhy)
 {
     internal static AgentToolCallDto From(AgentToolCall call, AgentTools tools)
     {
@@ -136,7 +141,8 @@ public sealed record AgentToolCallDto(string Id, string Tool, string? Does, stri
             use.Tool?.Summary ?? (use.Name == AgentToolCatalog.ListTool ? "Lists what the agent can do for you here." : null),
             use.Input,
             binding?.Changes == true,
-            binding?.Changes == true ? binding.Preview : null);
+            binding?.Changes == true ? binding.Preview : null,
+            binding is { Changes: true, KeepsWhy: true });
     }
 }
 

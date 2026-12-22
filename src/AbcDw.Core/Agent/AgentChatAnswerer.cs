@@ -115,8 +115,12 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
             tools?.Catalog.AreasFor(user.Role).Select(area => area.About).ToArray() ?? [],
             tools?.Catalog.For(user.Role).Any(tool => tool.Changes) == true);
 
+        // One round per pass: ask the provider, keep what it said, run the calls it made,
+        // and ask again with their results, until it answers without calling anything.
         for (var round = 1; ; round++)
         {
+            // The provider keeps nothing between rounds, so each request holds the whole chat
+            // so far, and the same two tools every time.
             var request = new AgentRequest
             {
                 Model = model,
@@ -128,24 +132,31 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
             var said = await AskAsync(chatId, userName, provider, request, follower, stop);
             messages.Add(said);
             follower?.Kept(said);
+
+            // Any end but calls is the end of the answer: it is whole, or it was cut off,
+            // declined, or stopped, or it failed.
             if (said.End != AgentAnswerEnd.CallsTools)
             {
                 return said;
             }
 
             // The calls are answered, each of them, also when the answer is stopped meanwhile:
-            // an answer that made calls is not left without their results.
+            // an answer that made calls is not left without their results. They run one after
+            // another, in the order the agent made them, with the role the user has.
             var results = new List<AgentPart>();
             foreach (var call in said.Message.ToolCalls)
             {
                 results.Add(await RunAsync(call, user.Role, tools, stop));
             }
 
+            // The results of one round are one message of the chat, which the next request holds.
             var found = await _chats.AddAsync(
                 chatId, userName, new AgentMessage { Role = AgentMessageRole.Tool, Parts = results }, cancellationToken: CancellationToken.None);
             messages.Add(found);
             follower?.Kept(found);
 
+            // Stopped, or out of rounds: the answer ends here with a message that says
+            // nothing, so that the chat shows how it ended and can be asked to go on.
             if (stop.IsCancellationRequested || round >= MaxRounds)
             {
                 var end = await _chats.AddAsync(

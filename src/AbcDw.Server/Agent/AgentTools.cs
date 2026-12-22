@@ -48,10 +48,10 @@ internal sealed class AgentTools(
         "it. Say briefly what you proposed and end your answer: you will be told what they decided.";
 
     /// <summary>The areas the tools fall into, in the order they are listed.</summary>
-    private static readonly AgentToolArea[] Areas = [ReferenceAgentTools.Area];
+    private static readonly AgentToolArea[] Areas = [ReferenceAgentTools.Area, DataSourceAgentTools.Area];
 
     /// <summary>The tools, each bound to its endpoint, in the order they are listed.</summary>
-    private static readonly AgentToolBinding[] Bindings = [.. ReferenceAgentTools.Tools];
+    private static readonly AgentToolBinding[] Bindings = [.. ReferenceAgentTools.Tools, .. DataSourceAgentTools.Tools];
 
     private readonly Lazy<Bound> _bound = new(() => Bind(endpoints));
 
@@ -114,7 +114,7 @@ internal sealed class AgentTools(
         }
 
         // What the route names is taken from the input for it. Everything else is the body of a
-        // request that has one, and the query of one that has none.
+        // request that has one, under the name the body has for it, and the query of one that has none.
         var route = new RouteValueDictionary();
         var path = new StringBuilder(AbcDwApi.BasePath);
         foreach (var segment in binding.Route.Split('/', StringSplitOptions.RemoveEmptyEntries))
@@ -144,7 +144,7 @@ internal sealed class AgentTools(
 
             if (body is not null)
             {
-                body[name] = value?.DeepClone();
+                body[binding.InBodyAs.GetValueOrDefault(name, name)] = value?.DeepClone();
                 continue;
             }
 
@@ -407,7 +407,8 @@ internal sealed record AgentToolAnswer(int Status, string Said, string? ContentT
 /// <remarks>
 /// What the tool takes is one JSON object. A property that the route names, such as <c>id</c>,
 /// fills its place in the address. Every other property is the body of a request that has
-/// one, and is sent in the query of one that has none, a list as the same name several times.
+/// one, under its own name unless <see cref="AgentToolBinding.InBodyAs"/> gives it another,
+/// and is sent in the query of one that has none, a list as the same name several times.
 /// </remarks>
 /// <param name="Name">What the tool is called.</param>
 /// <param name="Area">The area it is in, by its name.</param>
@@ -434,6 +435,17 @@ internal sealed record AgentToolBinding(string Name, string Area, string Method,
 
     /// <summary>Where the endpoint reads why a change is made, which whoever confirms it can say.</summary>
     public AgentToolComment CommentIn { get; init; }
+
+    /// <summary>Whether the endpoint keeps why a change is made. Where it does not, whoever confirms the change is not asked.</summary>
+    public bool KeepsWhy => CommentIn != AgentToolComment.None;
+
+    /// <summary>
+    /// What the body of the request calls a property of the input, by the name the input has
+    /// for it, where the two differ. That is where the address and the body each hold
+    /// something of the same name: a dataset is registered under <c>/data-sources/{id}</c>,
+    /// with the ID of the dataset as the <c>id</c> of the body.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> InBodyAs { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>What an endpoint that changes something says when it is asked what the change would do.</summary>

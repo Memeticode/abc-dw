@@ -9,7 +9,11 @@ using static AbcDw.Engine.SqlServer.SqlServerSqlDialect;
 namespace AbcDw.Engine.SqlServer;
 
 // Links to other servers. SQL Server reaches another SQL Server through a linked server, and
-// can make no link to a PostgreSQL server.
+// can make no link to a PostgreSQL server: on Linux a linked server goes to SQL Servers only,
+// and PolyBase's ODBC connector, the other way there is, was tried and left (it asks for a
+// package, a restart, an ODBC driver, and a second service on the server's machine, takes no
+// question sent whole to the other server, and read no row in a container). The README's
+// "Connections from a SQL Server warehouse" says the same.
 //
 // What SQL Server asks of a linked server decides most of what is here:
 //

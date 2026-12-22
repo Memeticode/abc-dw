@@ -32,6 +32,22 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
         "reference_delete_row", "reference_import_rows",
     ];
 
+    /// <summary>The tools for data sources that read, which every role has.</summary>
+    protected static readonly string[] SourceReadingTools =
+    [
+        "data_source_list", "data_source_get", "data_source_state", "data_source_diagram", "data_source_description_history",
+        "data_source_relations", "data_source_relation_columns", "data_source_relation_constraints",
+        "data_source_relation_indexes", "data_source_relation_rows", "dataset_get", "dataset_rows",
+        "dataset_description_history", "dataset_column_comment_history",
+    ];
+
+    /// <summary>The tools for data sources that change something, which take an engineer.</summary>
+    protected static readonly string[] SourceChangingTools =
+    [
+        "data_source_create", "data_source_set_description", "data_source_drop", "dataset_register", "dataset_register_many",
+        "dataset_set_description", "dataset_set_column_comment", "dataset_remove",
+    ];
+
     private readonly string _folder = Directory.CreateTempSubdirectory("abcdw-agent-tools-").FullName;
 
     public void Dispose()
@@ -74,6 +90,42 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
             HttpStatusCode.OK);
     }
 
+    /// <summary>
+    /// Two tables in a schema of their own, which stands for an outside system: orders, with
+    /// two rows, and customers, with one.
+    /// </summary>
+    protected static async Task CreateLandedTablesAsync(TestApi own)
+    {
+        await own.Sql.ExecuteAsync(new CreateSchemaCommand("landed"));
+        var orders = new SqlObjectName("landed", "orders");
+        await own.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = orders,
+            Columns =
+            [
+                new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.Int64, IsNullable = false },
+                new SqlColumn { Name = new("customer"), DataKind = SqlDataKind.String, MaxLength = 40 },
+                new SqlColumn { Name = new("amount"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2 },
+            ],
+            KeyColumns = [new("order_id")],
+        }));
+        await own.Sql.ExecuteAsync(new InsertRowsCommand(
+            orders, [new("order_id"), new("customer"), new("amount")], [[1L, "acme", 10.5m], [2L, "globex", 20m]]));
+
+        var customers = new SqlObjectName("landed", "customers");
+        await own.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = customers,
+            Columns =
+            [
+                new SqlColumn { Name = new("customer"), DataKind = SqlDataKind.String, MaxLength = 40, IsNullable = false },
+                new SqlColumn { Name = new("city"), DataKind = SqlDataKind.String, MaxLength = 80 },
+            ],
+            KeyColumns = [new("customer")],
+        }));
+        await own.Sql.ExecuteAsync(new InsertRowsCommand(customers, [new("customer"), new("city")], [["acme", "Oslo"]]));
+    }
+
     protected static AgentToolCall List(string id, string? area = null) =>
         new(id, AgentToolCatalog.ListTool, area is null ? "{}" : $$"""{"area":"{{area}}"}""");
 
@@ -113,4 +165,12 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
         var listed = JsonNode.Parse(listing)!;
         return (listed["tools"] ?? listed["areas"]![0]!["tools"])!.AsArray().Select(tool => tool!["name"]!.GetValue<string>()).ToArray();
     }
+
+    /// <summary>The names of the tools a listing of all areas holds for one of them, or none where the area is not listed.</summary>
+    protected static string[] Listed(string listing, string area) =>
+        JsonNode.Parse(listing)!["areas"]!.AsArray()
+            .Where(each => each!["area"]!.GetValue<string>() == area)
+            .SelectMany(each => each!["tools"]!.AsArray())
+            .Select(tool => tool!["name"]!.GetValue<string>())
+            .ToArray();
 }

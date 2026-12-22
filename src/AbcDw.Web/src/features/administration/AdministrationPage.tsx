@@ -122,7 +122,7 @@ export function AgentsSection() {
     <Section
       id="agents"
       title="Agents"
-      intro="An agent is something a user chats with, which reads what the warehouse holds and proposes changes for them, with the access that user has and no more. Whether this deployment offers one, and which provider answers for it, is said here. Where one is offered, everyone who is signed in finds it at the foot of the navigation, and chats with it in a panel beside the page. So far the agent reads the deployment's reference data for a user, with that user's access, and proposes changes to it, each of which that user confirms before it is made. The rest of the deployment it cannot see yet."
+      intro="An agent is something a user chats with, which reads what the warehouse holds and proposes changes for them, with the access that user has and no more. Whether this deployment offers one, and which provider answers for it, is said here. Where one is offered, everyone who is signed in finds it at the foot of the navigation, and chats with it in a panel beside the page. So far the agent reads the deployment's reference data and its data sources for a user, with that user's access, and proposes changes to them, each of which that user confirms before it is made. The rest of the deployment it cannot see yet."
     >
       <AgentCard />
     </Section>

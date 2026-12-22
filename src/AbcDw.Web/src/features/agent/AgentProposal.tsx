@@ -77,7 +77,7 @@ export function AgentProposalCard({ chatId, call, proposal, isAnswering }: Agent
   }
 
   const dismiss = useMutation({ mutationFn: () => dismissAgentProposal(chatId, call.id), onSuccess: decided })
-  const isDangerous = call.tool.includes('drop') || call.tool.includes('delete')
+  const isDangerous = ['drop', 'delete', 'remove'].some((word) => call.tool.includes(word))
 
   return (
     <div className={`agent-proposal ${proposal.state.toLowerCase()}`} role="group" aria-label={`Proposed change: ${call.tool}`}>
@@ -126,7 +126,7 @@ export function AgentProposalCard({ chatId, call, proposal, isAnswering }: Agent
           confirmLabel="Confirm and make the change"
           danger={isDangerous}
           typeToConfirm={call.tool === 'reference_drop' ? idOf(call.input) : undefined}
-          whyIsKeptIn="the history of what is changed"
+          whyIsKeptIn={call.keepsWhy ? 'the history of what is changed' : undefined}
           preview={() => previewAgentProposal(chatId, call.id)}
           apply={(_, why) => confirmAgentProposal(chatId, call.id, why)}
           onClose={() => setReviewing(false)}
@@ -161,7 +161,8 @@ interface ConfirmWithoutPlanDialogProps {
 /**
  * Confirms a change whose steps the deployment does not lay out beforehand, such as a change
  * of rows: the change is shown as what it was proposed as, an import with how many rows it
- * would add, change, and remove, and its user says why it is made, or leaves that.
+ * would add, change, and remove, and its user says why it is made, or leaves that, where
+ * the deployment keeps why.
  */
 function ConfirmWithoutPlanDialog({ chatId, call, isDangerous, onClose, onDone }: ConfirmWithoutPlanDialogProps) {
   const dialogId = useId()
@@ -211,20 +212,22 @@ function ConfirmWithoutPlanDialog({ chatId, call, isDangerous, onClose, onDone }
             </p>
           )}
 
-          <div className="field comment-field">
-            <label htmlFor={`${dialogId}-why`}>
-              <span>Why</span>
-              <span className="field-kind">Optional</span>
-            </label>
-            <textarea
-              id={`${dialogId}-why`}
-              rows={2}
-              maxLength={2000}
-              placeholder="Why this change is made. It is kept in the history of what is changed."
-              value={why}
-              onChange={(event) => setWhy(event.target.value)}
-            />
-          </div>
+          {call.keepsWhy && (
+            <div className="field comment-field">
+              <label htmlFor={`${dialogId}-why`}>
+                <span>Why</span>
+                <span className="field-kind">Optional</span>
+              </label>
+              <textarea
+                id={`${dialogId}-why`}
+                rows={2}
+                maxLength={2000}
+                placeholder="Why this change is made. It is kept in the history of what is changed."
+                value={why}
+                onChange={(event) => setWhy(event.target.value)}
+              />
+            </div>
+          )}
           {confirm.isError && <ErrorNote error={confirm.error} />}
         </div>
 
