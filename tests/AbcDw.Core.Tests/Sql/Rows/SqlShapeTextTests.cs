@@ -217,6 +217,49 @@ public sealed class SqlShapeTextTests
         Assert.Equal(["MULTILINESTRING"], SqlShapeText.FormsOf("MULTILINESTRING ((0 0, 1 1), (2 2, 3 3))"));
     }
 
+    [Theory]
+    [InlineData("POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))", "POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))")]
+    [InlineData("POLYGON ((4 51, 4 52, 5 52, 5 51, 4 51))", "POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))")]
+    [InlineData(
+        "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (4 4, 6 4, 6 6, 4 6, 4 4))",
+        "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (4 4, 4 6, 6 6, 6 4, 4 4))")]
+    [InlineData(
+        "POLYGON ((0 0, 0 10, 10 10, 10 0, 0 0), (4 4, 4 6, 6 6, 6 4, 4 4))",
+        "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (4 4, 4 6, 6 6, 6 4, 4 4))")]
+    [InlineData(
+        "MULTIPOLYGON (((4 51, 4 52, 5 52, 5 51, 4 51)), ((0 0, 1 0, 1 1, 0 1, 0 0)))",
+        "MULTIPOLYGON (((4 51, 5 51, 5 52, 4 52, 4 51)), ((0 0, 1 0, 1 1, 0 1, 0 0)))")]
+    [InlineData(
+        "GEOMETRYCOLLECTION (POINT (1 2), POLYGON ((4 51, 4 52, 5 52, 5 51, 4 51)))",
+        "GEOMETRYCOLLECTION (POINT (1 2), POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51)))")]
+    // Around the north pole, across where the longitudes start over, and south of the equator.
+    [InlineData("POLYGON ((0 80, -90 80, 180 80, 90 80, 0 80))", "POLYGON ((0 80, 90 80, 180 80, -90 80, 0 80))")]
+    [InlineData("POLYGON ((179 10, 179 11, -179 11, -179 10, 179 10))", "POLYGON ((179 10, -179 10, -179 11, 179 11, 179 10))")]
+    [InlineData("POLYGON ((20 -30, 20 -29, 21 -29, 21 -30, 20 -30))", "POLYGON ((20 -30, 21 -30, 21 -29, 20 -29, 20 -30))")]
+    [InlineData(
+        "CURVEPOLYGON (COMPOUNDCURVE ((0 0, 0 2), CIRCULARSTRING (0 2, 1 3, 2 2), (2 2, 2 0, 0 0)))",
+        "CURVEPOLYGON (COMPOUNDCURVE ((0 0, 2 0, 2 2), CIRCULARSTRING (2 2, 1 3, 0 2), (0 2, 0 0)))")]
+    public void AnAreaOnTheEarthIsWrittenWithItsOuterRingAnticlockwiseAndItsHolesClockwise(string given, string written)
+    {
+        Assert.Equal(written, OnEarth(given));
+
+        // What is written so is left so, and a flat area is written as it was given.
+        Assert.Equal(written, OnEarth(written));
+        Assert.Equal(given, Flat(given));
+    }
+
+    [Fact]
+    public void WhatADatabaseHandsOverAsAnAreaOnTheEarthIsWrittenTheSameWayRound()
+    {
+        // POLYGON((4 51,4 52,5 52,5 51,4 51)) as PostGIS keeps it, which is the way it was given.
+        const string clockwise =
+            "0103000020E610000001000000050000000000000000001040000000000080494000000000000010400000000000004A40" +
+            "00000000000014400000000000004A40000000000000144000000000008049400000000000001040000000000080494" + "0";
+
+        Assert.Equal("POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))", FromHex(clockwise, SqlDataKind.Geography));
+        Assert.Equal("SRID=4326;POLYGON ((4 51, 4 52, 5 52, 5 51, 4 51))", FromHex(clockwise, SqlDataKind.Geometry));
+    }
+
     [Fact]
     public void OnlyTheTwoKindsOfShapesAreShapes()
     {

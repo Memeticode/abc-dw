@@ -33,7 +33,7 @@ public sealed record AgentChatDto(Guid Id, string? Title, DateTimeOffset Created
 /// written, and the chat ends with what the user wrote, or with an answer that was declined,
 /// stopped, or failed.
 /// </param>
-/// <param name="Messages">What the user wrote and what the agent answered, in the order it was said.</param>
+/// <param name="Messages">What the user wrote, what the agent answered, and what its tools found for it, in the order it was said.</param>
 public sealed record AgentChatDetailDto(
     Guid Id,
     string? Title,
@@ -43,31 +43,120 @@ public sealed record AgentChatDetailDto(
     bool AwaitsAnswer,
     IReadOnlyList<AgentChatMessageDto> Messages)
 {
-    public static AgentChatDetailDto From(AgentChat chat, IReadOnlyList<AgentChatMessage> messages, bool isAnswering) => new(
+    internal static AgentChatDetailDto From(
+        AgentChat chat, IReadOnlyList<AgentChatMessage> messages, bool isAnswering, AgentTools tools) => new(
         chat.Id,
         chat.Title,
         chat.CreatedAt,
         chat.ChangedAt,
         isAnswering,
         !isAnswering && AgentChatAnswerer.AwaitsAnswer(messages),
-        messages.Where(message => message.Message.Role != AgentMessageRole.Tool).Select(AgentChatMessageDto.From).ToArray());
+        messages.Select(message => AgentChatMessageDto.From(message, tools)).ToArray());
 }
 
 /// <summary>One message of a chat.</summary>
 /// <param name="Number">Which message of its chat it is, from 1.</param>
-/// <param name="Role"><c>User</c> for what the user wrote, <c>Agent</c> for an answer.</param>
-/// <param name="Text">What it says, which for an answer is Markdown. Empty for an answer that ended before anything of it was written.</param>
+/// <param name="Role">
+/// <c>User</c> for what the user wrote, <c>Agent</c> for what the agent said, and <c>Tool</c>
+/// for what the tools it used came to, which follows the message that used them.
+/// </param>
+/// <param name="Text">What it says, which for the agent is Markdown. Empty for an answer that ended before anything of it was written, and for what tools came to.</param>
 /// <param name="AddedAt">When it was added to the chat.</param>
 /// <param name="End">
-/// How an answer ended: <c>Finished</c>, <c>CutOff</c> for one that grew too long,
-/// <c>Declined</c>, <c>Stopped</c>, or <c>Failed</c>. Null for what the user wrote.
+/// How what the agent said ended: <c>Finished</c>, <c>CallsTools</c> for a message that used
+/// tools and is followed by what they came to, <c>CutOff</c> for one that grew too long,
+/// <c>Declined</c>, <c>Stopped</c>, or <c>Failed</c>. Null for every other message.
 /// </param>
 /// <param name="Explanation">What was said of why an answer was declined or failed, or null.</param>
+/// <param name="Calls">The tools the agent used in this message, in the order it used them. Empty for every other message.</param>
+/// <param name="Results">What the tools of the message before came to, one for each of its calls. Empty for every other message.</param>
+/// <param name="Decisions">
+/// What the user decided of changes the agent proposed, in a message of the user that is
+/// nothing they wrote. Empty for every other message.
+/// </param>
 public sealed record AgentChatMessageDto(
-    int Number, AgentMessageRole Role, string Text, DateTimeOffset AddedAt, AgentAnswerEnd? End, string? Explanation)
+    int Number,
+    AgentMessageRole Role,
+    string Text,
+    DateTimeOffset AddedAt,
+    AgentAnswerEnd? End,
+    string? Explanation,
+    IReadOnlyList<AgentToolCallDto> Calls,
+    IReadOnlyList<AgentToolResultDto> Results,
+    IReadOnlyList<AgentDecisionDto> Decisions)
 {
-    public static AgentChatMessageDto From(AgentChatMessage message) => new(
-        message.Number, message.Message.Role, message.Message.Text, message.AddedAt, message.End, message.Explanation);
+    internal static AgentChatMessageDto From(AgentChatMessage message, AgentTools tools) => new(
+        message.Number,
+        message.Message.Role,
+        message.Message.Text,
+        message.AddedAt,
+        message.End,
+        message.Explanation,
+        message.Message.ToolCalls.Select(call => AgentToolCallDto.From(call, tools)).ToArray(),
+        message.Message.Parts.OfType<AgentToolResult>().Select(AgentToolResultDto.From).ToArray(),
+        message.Message.Parts.OfType<AgentProposalOutcome>().Select(AgentDecisionDto.From).ToArray());
+}
+
+/// <summary>What the user decided of a change the agent proposed, and what came of it.</summary>
+/// <param name="CallId">The call of the agent that proposed the change.</param>
+/// <param name="Tool">The name of the tool the call used.</param>
+/// <param name="Decision"><c>Confirmed</c> or <c>Dismissed</c>.</param>
+/// <param name="IsError">Whether the change was confirmed and the deployment refused to make it.</param>
+/// <param name="Content">What the deployment answered when the change was made, or why it refused. The beginning of it, where it is long.</param>
+public sealed record AgentDecisionDto(string CallId, string Tool, AgentProposalDecision Decision, bool IsError, string Content)
+{
+    public static AgentDecisionDto From(AgentProposalOutcome outcome) => new(
+        outcome.CallId,
+        outcome.Tool,
+        outcome.Decision,
+        outcome.IsError,
+        outcome.Content.Length <= AgentToolResultDto.MaxShownLength ? outcome.Content : outcome.Content[..AgentToolResultDto.MaxShownLength]);
+}
+
+/// <summary>A tool the agent used, as a chat shows it.</summary>
+/// <param name="Id">What tells the call from every other of its chat, by which its result names it.</param>
+/// <param name="Tool">The name of the tool: one of the deployment's, or <c>list_tools</c> where the agent looked at what it can do.</param>
+/// <param name="Does">What the tool does, in a line, or null for one that is not known.</param>
+/// <param name="Input">What the tool was given, as JSON.</param>
+/// <param name="Changes">Whether the tool changes something, so that its use is a proposal for the user to decide, and nothing that was done.</param>
+/// <param name="Preview">
+/// What the deployment can say of a proposal before it is confirmed: <c>Plan</c> for the steps
+/// the change is made of, <c>Import</c> for how many rows it would add, change, and remove,
+/// and <c>None</c> where it can say nothing. Null for a tool that changes nothing.
+/// </param>
+public sealed record AgentToolCallDto(string Id, string Tool, string? Does, string Input, bool Changes, AgentToolPreview? Preview)
+{
+    internal static AgentToolCallDto From(AgentToolCall call, AgentTools tools)
+    {
+        var use = tools.Catalog.Describe(call);
+        var binding = use.Tool is null ? null : tools.Find(use.Tool.Name);
+        return new AgentToolCallDto(
+            call.Id,
+            use.Name,
+            use.Tool?.Summary ?? (use.Name == AgentToolCatalog.ListTool ? "Lists what the agent can do for you here." : null),
+            use.Input,
+            binding?.Changes == true,
+            binding?.Changes == true ? binding.Preview : null);
+    }
+}
+
+/// <summary>What a tool the agent used came to, as a chat shows it.</summary>
+/// <param name="CallId">The call it answers.</param>
+/// <param name="IsError">Whether the tool could not be used as the agent asked.</param>
+/// <param name="Content">What the deployment answered, or what was wrong. The beginning of it, where it is long: the agent was given all of it.</param>
+/// <param name="IsCut">Whether there was more than is given here.</param>
+/// <param name="IsProposal">Whether the tool was not run because it changes something, and its use was put to the user as a proposal.</param>
+public sealed record AgentToolResultDto(string CallId, bool IsError, string Content, bool IsCut, bool IsProposal)
+{
+    /// <summary>The most of what a tool came to that a chat shows, in characters.</summary>
+    public const int MaxShownLength = 4_000;
+
+    public static AgentToolResultDto From(AgentToolResult result) => new(
+        result.CallId,
+        result.IsError,
+        result.Content.Length <= MaxShownLength ? result.Content : result.Content[..MaxShownLength],
+        result.Content.Length > MaxShownLength,
+        result.IsProposal);
 }
 
 /// <summary>The request to start a chat.</summary>
@@ -81,6 +170,10 @@ public sealed record RenameAgentChatRequest(string? Title = null);
 /// <summary>The request to add what the user wrote to a chat, and have it answered.</summary>
 /// <param name="Text">What the user wrote. At most 50,000 characters.</param>
 public sealed record SendAgentMessageRequest(string? Text = null);
+
+/// <summary>The request to make a change the agent proposed, which the user confirms with it.</summary>
+/// <param name="Comment">Why the change is made, in the user's words. Recorded where the change keeps a reason.</param>
+public sealed record ConfirmAgentProposalRequest(string? Comment = null);
 
 /// <summary>A piece of an answer that is being written, as the events of a chat tell it.</summary>
 /// <param name="Text">The piece, which follows what was told before.</param>

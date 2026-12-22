@@ -1035,4 +1035,74 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal((1, ReferenceDataChangeKind.Created), (change.Sequence, change.Kind));
         Assert.DoesNotContain("motto", Describe(change.Columns));
     }
+
+    // Shapes
+
+    [Fact]
+    public async Task AReferenceKeepsShapesAndTheirHistoryAndTakesAColumnOfThemLater()
+    {
+        var places = new ReferenceData
+        {
+            Id = Unique("ref"),
+            Columns =
+            [
+                new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, IsNullable = false },
+                new SqlColumn { Name = new("spot"), DataKind = SqlDataKind.Geography },
+            ],
+            KeyColumns = [new("code")],
+        };
+        await References.CreateAsync(places);
+        Task SetAsync(string column, object? value, string? code = null) =>
+            Controller.ExecuteAsync(new UpdateRowsCommand(places.Table, [new SqlColumnValue(new(column), value)])
+            {
+                Filters = code is null ? [] : [new SqlFilter(new("code"), SqlFilterOperator.Equal, code)],
+                AllRows = code is null,
+            });
+
+        // A shape is kept as it is written, whatever way it was given: an area with its ring the other way round too.
+        await Controller.ExecuteAsync(new InsertRowsCommand(
+            places.Table, [new("code"), new("spot")], [["RTM", "point(4.47917 51.9225)"], ["LYS", null]]));
+        await SetAsync("spot", "POLYGON ((4 51, 4 52, 5 52, 5 51, 4 51))", "RTM");
+        await References.AlterAsync(places.Id, [new SqlColumn { Name = new("plan"), DataKind = SqlDataKind.Geometry }], [], []);
+        await SetAsync("plan", "SRID=28992;LINESTRING (0 0, 3 4)");
+        await Controller.ExecuteAsync(new DeleteRowsCommand(places.Table)
+        {
+            Filters = [new SqlFilter(new("code"), SqlFilterOperator.Equal, "LYS")],
+        });
+
+        Assert.Equal(
+            new object?[][] { ["RTM", "POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))", "SRID=28992;LINESTRING (0 0, 3 4)"] },
+            await RowsAsync(places.Table, "code", "spot", "plan"));
+
+        // The audit table has a copy of each column, and every value a row had.
+        var audit = await Controller.QueryAsync(new GetTableQuery(places.AuditTable));
+        Assert.Equal([SqlDataKind.String, SqlDataKind.Geography, SqlDataKind.Geometry], DataKinds(audit!.Columns.Skip(AuditColumns.Length)));
+        var history = await References.GetRowHistoryAsync(places.Id, [new SqlColumnValue(new("code"), "RTM")]);
+        Assert.Equal(
+            new object?[][]
+            {
+                ["created", "POINT (4.47917 51.9225)", null],
+                ["updated", "POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))", null],
+                ["updated", "POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))", "SRID=28992;LINESTRING (0 0, 3 4)"],
+            },
+            history.Rows.Select(row => new[] { row[1], row[6], row[7] }).ToArray());
+        var gone = await References.GetRowHistoryAsync(places.Id, [new SqlColumnValue(new("code"), "LYS")]);
+        Assert.Equal(new object?[] { "created", "updated", "deleted" }, gone.Rows.Select(row => row[1]).ToArray());
+
+        // What is no shape is refused and not recorded, and a shape is no key.
+        await Assert.ThrowsAsync<ArgumentException>(() => SetAsync("spot", "4.47917, 51.9225", "RTM"));
+        Assert.Equal(3, history.Rows.Count);
+        var keyed = new ReferenceData
+        {
+            Id = Unique("ref"),
+            Columns = [new SqlColumn { Name = new("spot"), DataKind = SqlDataKind.Geography, IsNullable = false }],
+            KeyColumns = [new("spot")],
+        };
+        var refusal = await Assert.ThrowsAsync<ArgumentException>(() => References.CreateAsync(keyed));
+        Assert.Equal(
+            $"Column 'spot' of {keyed.Table.Schema}.{keyed.Table.Name} cannot be part of the key because it holds Geography " +
+            "values, which are not compared.",
+            refusal.Message);
+        Assert.Null(await References.GetAsync(keyed.Id));
+    }
 }

@@ -3,10 +3,18 @@ using System.Text;
 namespace AbcDw;
 
 /// <summary>
-/// Has a chat answered: asks a provider for what the agent says next, and keeps the answer
-/// in the chat, whole or as far as it got.
+/// Has a chat answered: asks a provider for what the agent says next, runs the tools its
+/// answer calls and asks again with what they came to, and keeps all of it in the chat, whole
+/// or as far as it got.
 /// </summary>
 /// <remarks>
+/// <para>
+/// An answer can take several rounds. In each the provider is asked once. What it says is kept
+/// as a message of the chat. When that calls tools, they are run for the user whose chat it
+/// is, their results are kept as the next message, and the provider is asked again, until it
+/// says what it has to say without calling anything, or the answer has taken as many rounds as
+/// one may.
+/// </para>
 /// <para>
 /// An answer is kept however it ended. One that the provider gave whole is kept as the
 /// provider gave it. One that was stopped while it was being written, or that the provider
@@ -15,46 +23,58 @@ namespace AbcDw;
 /// comes back to it later, and nothing depends on anyone having watched the answer come.
 /// </para>
 /// <para>
-/// What a provider is sent of a chat is what the user wrote and the answers that stand:
-/// those that were had whole, or cut off, or stopped. An answer that was declined or that
-/// failed, one that says nothing, and one that was asked for again are left out, so that the
-/// agent does not read a failure as something it said.
+/// What a provider is sent of a chat is what the user wrote and the answers that stand, each
+/// with the results of its calls: those that were had whole, or cut off, or stopped. An
+/// answer that was declined or that failed, one that says nothing, one whose calls were never
+/// answered, and one that was asked for again are left out, so that the agent does not read a
+/// failure as something it said.
 /// </para>
 /// <para>
-/// The agent has no tools yet, so an answer is text, and one request has it.
+/// A tool that changes something is not run for the agent: what runs the tools answers such a
+/// call with a proposal. What the user then decides of it is kept in the chat as theirs, and
+/// is told to the agent in words when the chat goes on.
 /// </para>
 /// </remarks>
 /// <param name="sql">The controller that reaches the deployment's database.</param>
 /// <param name="clock">What tells the time, or null for the time it is.</param>
 public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock = null)
 {
+    /// <summary>
+    /// The most rounds one answer may take: how often the provider is asked for it, each time
+    /// but the first with the results of the calls it made the time before.
+    /// </summary>
+    public const int MaxRounds = 25;
+
     private readonly AgentChatController _chats = new(sql, clock);
 
     /// <summary>
-    /// Whether a chat waits for an answer: its last message is what its user wrote, or an
-    /// answer that was declined, stopped, or failed, which can be asked for again.
+    /// Whether a chat waits for an answer: its last message is what its user wrote, an answer
+    /// that was declined, stopped, or failed, which can be asked for again, or what is left
+    /// of an answer that was not brought to an end, such as calls and their results.
     /// </summary>
     public static bool AwaitsAnswer(IReadOnlyList<AgentChatMessage> messages)
     {
         ArgumentNullException.ThrowIfNull(messages);
         return messages.Count > 0 && messages[^1] switch
         {
-            { Message.Role: AgentMessageRole.User } => true,
-            { Message.Role: AgentMessageRole.Agent, End: var end } => AgentChatMessage.MaySayNothing(end),
-            _ => false,
+            { Message.Role: AgentMessageRole.Agent, End: var end } =>
+                end == AgentAnswerEnd.CallsTools || AgentChatMessage.MaySayNothing(end),
+            _ => true,
         };
     }
 
     /// <summary>
-    /// Asks the provider for the next answer of a chat, and keeps it in the chat as its next
-    /// message. Answers with the message as the chat holds it, which says how it ended.
+    /// Has the next answer of a chat written, round by round, and keeps each message of it in
+    /// the chat as it is had. Answers with the last message it kept, which says how the
+    /// answer ended.
     /// </summary>
     /// <param name="chatId">The chat.</param>
     /// <param name="userName">The user whose chat it is.</param>
     /// <param name="provider">The provider to ask.</param>
     /// <param name="model">The model that is to answer, by the name the provider knows it by.</param>
     /// <param name="key">The key the provider lets the deployment in with.</param>
-    /// <param name="told">Called with each piece of the answer's text as it comes, in order, or null when nobody follows it.</param>
+    /// <param name="tools">The tools the agent has and what runs them, or null for an agent that can only talk.</param>
+    /// <param name="follower">Who is told the answer as it comes, or null when nobody follows it.</param>
     /// <param name="stop">
     /// Stops the answer. What was written of it by then is kept, as an answer that was
     /// stopped, and nothing is thrown.
@@ -70,15 +90,16 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
         IAgentProvider provider,
         string model,
         SqlSecret key,
-        Action<string>? told = null,
+        AgentChatTools? tools = null,
+        IAgentAnswerFollower? follower = null,
         CancellationToken stop = default)
     {
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(key);
 
         // What there is to answer is read, and the answer kept, whether or not it is stopped
-        // meanwhile: stopping is about what the provider writes.
-        var messages = await _chats.GetMessagesAsync(chatId, userName, CancellationToken.None);
+        // meanwhile: stopping is about what the provider writes and what the tools do.
+        var messages = (await _chats.GetMessagesAsync(chatId, userName, CancellationToken.None)).ToList();
         if (!AwaitsAnswer(messages))
         {
             throw new InvalidOperationException(
@@ -88,14 +109,64 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
         }
 
         var user = await new UserController(sql).GetAsync(userName, cancellationToken: CancellationToken.None);
-        var request = new AgentRequest
-        {
-            Model = model,
-            Key = key,
-            Instructions = AgentInstructions.For(user.Role, sql.EngineName),
-            Messages = ToSend(messages),
-        };
+        var instructions = AgentInstructions.For(
+            user.Role,
+            sql.EngineName,
+            tools?.Catalog.AreasFor(user.Role).Select(area => area.About).ToArray() ?? [],
+            tools?.Catalog.For(user.Role).Any(tool => tool.Changes) == true);
 
+        for (var round = 1; ; round++)
+        {
+            var request = new AgentRequest
+            {
+                Model = model,
+                Key = key,
+                Instructions = instructions,
+                Messages = ToSend(messages),
+                Tools = tools is null ? [] : AgentToolCatalog.Tools,
+            };
+            var said = await AskAsync(chatId, userName, provider, request, follower, stop);
+            messages.Add(said);
+            follower?.Kept(said);
+            if (said.End != AgentAnswerEnd.CallsTools)
+            {
+                return said;
+            }
+
+            // The calls are answered, each of them, also when the answer is stopped meanwhile:
+            // an answer that made calls is not left without their results.
+            var results = new List<AgentPart>();
+            foreach (var call in said.Message.ToolCalls)
+            {
+                results.Add(await RunAsync(call, user.Role, tools, stop));
+            }
+
+            var found = await _chats.AddAsync(
+                chatId, userName, new AgentMessage { Role = AgentMessageRole.Tool, Parts = results }, cancellationToken: CancellationToken.None);
+            messages.Add(found);
+            follower?.Kept(found);
+
+            if (stop.IsCancellationRequested || round >= MaxRounds)
+            {
+                var end = await _chats.AddAsync(
+                    chatId,
+                    userName,
+                    new AgentMessage { Role = AgentMessageRole.Agent, Parts = [], Origin = new AgentMessageOrigin(provider.Kind, model) },
+                    stop.IsCancellationRequested ? AgentAnswerEnd.Stopped : AgentAnswerEnd.Failed,
+                    stop.IsCancellationRequested
+                        ? null
+                        : $"The agent used its tools {MaxRounds} times in a row without coming to an answer, which is as often as one answer may. Ask again to let it go on.",
+                    CancellationToken.None);
+                follower?.Kept(end);
+                return end;
+            }
+        }
+    }
+
+    /// <summary>Asks the provider once, and keeps what it said, or what there was of it, as the chat's next message.</summary>
+    private async Task<AgentChatMessage> AskAsync(
+        Guid chatId, string userName, IAgentProvider provider, AgentRequest request, IAgentAnswerFollower? follower, CancellationToken stop)
+    {
         var text = new StringBuilder();
         AgentAnswered? answered = null;
         var end = AgentAnswerEnd.Failed;
@@ -108,7 +179,7 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
                 {
                     case AgentAnswerText piece:
                         text.Append(piece.Text);
-                        told?.Invoke(piece.Text);
+                        follower?.Told(piece.Text);
                         break;
                     case AgentAnswered whole:
                         answered = whole;
@@ -149,28 +220,100 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
         {
             Role = AgentMessageRole.Agent,
             Parts = text.Length > 0 ? [new AgentText(text.ToString())] : [],
-            Origin = new AgentMessageOrigin(provider.Kind, model),
+            Origin = new AgentMessageOrigin(provider.Kind, request.Model),
         };
         return await _chats.AddAsync(chatId, userName, answer, end, explanation, CancellationToken.None);
     }
 
-    /// <summary>What a provider is sent of a chat that waits for an answer: what the user wrote, and the answers that stand.</summary>
+    /// <summary>Answers one call of the agent. Whatever goes wrong is the result of the call, for the agent to read.</summary>
+    private static async Task<AgentToolResult> RunAsync(
+        AgentToolCall call, UserRole role, AgentChatTools? tools, CancellationToken stop)
+    {
+        if (tools is null)
+        {
+            return new AgentToolResult(call.Id, "You have no tools.", IsError: true);
+        }
+
+        if (stop.IsCancellationRequested)
+        {
+            return new AgentToolResult(call.Id, "The answer was stopped before this call was made.", IsError: true);
+        }
+
+        try
+        {
+            return await tools.Catalog.RunAsync(call, role, tools.Runner, stop).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            return new AgentToolResult(call.Id, "The answer was stopped while this call was being made.", IsError: true);
+        }
+    }
+
+    /// <summary>
+    /// What a provider is sent of a chat that waits for an answer: what the user wrote, and
+    /// the answers that stand, each with the results of its calls.
+    /// </summary>
     private static AgentMessage[] ToSend(IReadOnlyList<AgentChatMessage> messages)
     {
-        var said = messages.Where(message => message.Message.Role != AgentMessageRole.Agent || Stands(message)).ToArray();
+        // First what is no part of what was said: answers that do not stand, calls that were
+        // never answered, and results whose calls are left out with them.
+        var said = new List<AgentChatMessage>();
+        for (var at = 0; at < messages.Count; at++)
+        {
+            var message = messages[at];
+            switch (message.Message.Role)
+            {
+                case AgentMessageRole.Agent when message.End == AgentAnswerEnd.CallsTools:
+                    if (at + 1 < messages.Count && messages[at + 1].Message.Role == AgentMessageRole.Tool)
+                    {
+                        said.Add(message);
+                        said.Add(messages[at + 1]);
+                    }
+
+                    break;
+                case AgentMessageRole.Agent when Stands(message):
+                case AgentMessageRole.User:
+                    said.Add(message);
+                    break;
+            }
+        }
 
         // An answer that another answer follows was asked for again, and one that nothing
-        // follows is what is being asked for again now. Neither is what the agent said.
+        // follows is what is being asked for again now. Neither is what the agent said. An
+        // answer that made calls is followed by their results, and stays.
+        // What the user decided of a proposal is told to the agent in words, as something the user said.
         return said
             .Where((message, at) =>
                 message.Message.Role != AgentMessageRole.Agent
-                || (at + 1 < said.Length && said[at + 1].Message.Role != AgentMessageRole.Agent))
-            .Select(message => message.Message)
+                || (at + 1 < said.Count && said[at + 1].Message.Role != AgentMessageRole.Agent))
+            .Select(message => message.Message.IsDecision
+                ? AgentMessage.OfUser(string.Join(
+                    "\n", message.Message.Parts.OfType<AgentProposalOutcome>().Select(outcome => outcome.AsToldToTheAgent())))
+                : message.Message)
             .ToArray();
     }
 
     /// <summary>Whether an answer is one the agent is held to have said: it says something, and was not declined and did not fail.</summary>
     private static bool Stands(AgentChatMessage answer) =>
         answer.End is not (AgentAnswerEnd.Declined or AgentAnswerEnd.Failed)
-        && (answer.Message.ToolCalls.Any() || !string.IsNullOrWhiteSpace(answer.Message.Text));
+        && !string.IsNullOrWhiteSpace(answer.Message.Text);
+}
+
+/// <summary>The tools the agent has in a chat, and what runs them for the chat's user.</summary>
+/// <param name="Catalog">The tools there are.</param>
+/// <param name="Runner">What runs one for the user whose chat it is.</param>
+public sealed record AgentChatTools(AgentToolCatalog Catalog, IAgentToolRunner Runner);
+
+/// <summary>Who is told an answer as it comes: the text as it is written, and each message as it is kept.</summary>
+public interface IAgentAnswerFollower
+{
+    /// <summary>More of the text of what the agent is saying in this round, which follows what was told since the last message was kept.</summary>
+    void Told(string piece);
+
+    /// <summary>
+    /// A message of the answer was kept in the chat: what the agent said in a round, or the
+    /// results of its calls. What was told before it is the text of that message, and what
+    /// is told after belongs to the next.
+    /// </summary>
+    void Kept(AgentChatMessage message);
 }

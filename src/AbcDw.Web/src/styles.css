@@ -704,6 +704,12 @@ fieldset.bare {
   border-bottom: 1px solid var(--border);
 }
 
+/* The mark of the agent, before its name. */
+.agent-head > .icon {
+  margin-right: 6px;
+  color: var(--accent);
+}
+
 .agent-title {
   display: flex;
   flex: 1;
@@ -730,8 +736,13 @@ fieldset.bare {
   color: var(--accent);
 }
 
-/* What scrolls: the chat, or the list of chats. */
+/*
+ * What scrolls: the chat, or the list of chats. It holds what is positioned in it, such as
+ * what a message says to a screen reader only, so that scrolls with it and is cut off with it.
+ * Otherwise that would stand where it would without the scrolling, and the window would scroll to it.
+ */
 .agent-body {
+  position: relative;
   flex: 1;
   min-height: 0;
   padding: 14px;
@@ -788,6 +799,129 @@ fieldset.bare {
 
 .agent-message .note {
   margin: 0;
+}
+
+/* What the agent looked up: a line for each tool it used, which opens to what the tool was given and came to. */
+.agent-calls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-calls details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  font-size: 12px;
+}
+
+.agent-calls summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.agent-call-input {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-call-state {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.agent-call-state.failed {
+  color: var(--danger);
+}
+
+.agent-calls details > p {
+  margin: 0;
+  padding: 0 9px 6px;
+}
+
+/* A change the agent proposed: what it is, and under it what its user decides, or decided. */
+.agent-proposal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.agent-proposal.made,
+.agent-proposal.dismissed,
+.agent-proposal.lapsed,
+.agent-proposal.refused {
+  border-color: var(--border);
+}
+
+.agent-proposal p {
+  margin: 0;
+}
+
+.agent-proposal-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.agent-proposal-decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.agent-proposal-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.agent-proposal-state.made {
+  color: var(--ok);
+}
+
+.agent-calls .agent-proposal pre,
+pre.agent-proposal-input {
+  max-height: 200px;
+  margin: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-calls pre {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 9px;
+  border-top: 1px solid var(--border);
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .agent-writing,
@@ -1448,8 +1582,12 @@ fieldset.bare {
   grid-template-columns: var(--list-shown) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
-  /* The list slides out past the left edge, where it is not to be seen. */
-  overflow-x: clip;
+  /*
+   * The list slides out past the left edge, where it is not to be seen. And what reaches below
+   * the lower edge is cut off, not scrolled to: each pane scrolls what is in it, and the page
+   * around them is not to scroll because something positioned in a pane stands lower than the pane ends.
+   */
+  overflow: clip;
   transition: --list-shown var(--list-slide) ease;
 }
 
@@ -1589,6 +1727,8 @@ fieldset.bare {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* A list scrolls in the pane. The pane itself scrolls only when it is too low for what does not give way, such as its headings. */
+  overflow-y: auto;
   border-right: 1px solid var(--border);
   background: var(--surface);
 }

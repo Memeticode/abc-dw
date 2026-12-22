@@ -27,7 +27,7 @@ public sealed class AgentMessageTests
         Assert.Empty(message.ToolCalls);
 
         Assert.Equal(
-            "What a user writes is text.",
+            "What a user writes is text, and what they decide is of a proposal.",
             Assert.Throws<ArgumentException>(new AgentMessage { Role = AgentMessageRole.User, Parts = [ReadColumns] }.Check).Message);
         Assert.Equal(
             "Only an answer of the agent is written by a provider.",

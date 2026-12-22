@@ -72,14 +72,23 @@ public static class SqlColumnRules
     /// <summary>Checks the columns of a table that is about to be created.</summary>
     /// <exception cref="ArgumentException">
     /// A column breaks a rule that <see cref="CheckColumn"/> checks, the table has more than
-    /// one identity column, or a text column that is part of the key, of an index's key, or of
-    /// a foreign key is given a max length over <see cref="MaxIndexedLength"/>.
+    /// one identity column, a column of the key holds shapes, or a text column that is part of
+    /// the key, of an index's key, or of a foreign key is given a max length over
+    /// <see cref="MaxIndexedLength"/>.
     /// </exception>
     public static void Check(SqlTable table)
     {
         foreach (var column in table.Columns)
         {
             CheckColumn(table.Name, column);
+
+            // A key tells rows apart by comparing, and not every engine compares shapes.
+            if (SqlShapeText.IsShape(column.DataKind) && table.KeyColumns.Contains(column.Name))
+            {
+                throw new ArgumentException(
+                    $"Column '{column.Name.Name}' of {Label(table.Name)} cannot be part of the key because it holds " +
+                    $"{column.DataKind} values, which are not compared.");
+            }
         }
 
         var identities = table.Columns.Where(column => column.IsIdentity).ToList();

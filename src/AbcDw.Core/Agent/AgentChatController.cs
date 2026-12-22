@@ -175,7 +175,7 @@ public sealed class AgentChatController(ISqlDbController sql, TimeProvider? cloc
             End = end,
             Explanation = string.IsNullOrWhiteSpace(explanation) ? null : explanation,
         };
-        var title = chat.Title ?? (message.Role == AgentMessageRole.User ? AgentChat.TitleFrom(message) : null);
+        var title = chat.Title ?? (message.Role == AgentMessageRole.User && !message.IsDecision ? AgentChat.TitleFrom(message) : null);
         await sql.ExecuteAsync(
             new BatchCommand(
             [

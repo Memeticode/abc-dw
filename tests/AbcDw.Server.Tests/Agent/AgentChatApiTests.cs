@@ -287,7 +287,7 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
             read.AsObject().Select(property => property.Key));
         Assert.Equal("Where orders are", read["title"]!.GetValue<string>());
         Assert.Equal(
-            ["number", "role", "text", "addedAt", "end", "explanation"],
+            ["number", "role", "text", "addedAt", "end", "explanation", "calls", "results", "decisions"],
             read["messages"]![0]!.AsObject().Select(property => property.Key));
 
         // To anyone else the chat is not there, whatever their role, and they have none of their own for it.
@@ -360,8 +360,9 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
         var asked = Assert.Single(script.Requests);
         Assert.Equal("claude-opus-5-5", asked.Model);
         Assert.Equal(Key, asked.Key.Reveal());
-        Assert.Equal(AgentInstructions.For(UserRole.Administrator, own.Sql.EngineName), asked.Instructions);
-        Assert.Empty(asked.Tools);
+        Assert.Contains("with the role Administrator.", asked.Instructions);
+        Assert.Contains($"runs on {own.Sql.EngineName}", asked.Instructions);
+        Assert.Equal(["list_tools", "use_tool"], asked.Tools.Select(tool => tool.Name));
 
         // What is written next is asked with everything before it.
         await ReadAsync(await SendAsync(own.Client, chat, "How many are added a day?"), HttpStatusCode.Accepted);
@@ -549,7 +550,7 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
 
         Assert.Equal([("User", "Can I add a dataset?", null), ("Agent", "That takes an engineer.", "Finished")], Said(read));
         var asked = Assert.Single(script.Requests);
-        Assert.Equal(AgentInstructions.For(UserRole.Consumer, own.Sql.EngineName), asked.Instructions);
+        Assert.Contains("with the role Consumer.", asked.Instructions);
         Assert.DoesNotContain("carla", asked.Instructions);
         Assert.Equal(HttpStatusCode.NoContent, (await consumer.DeleteAsync($"{Chats}/{chat}")).StatusCode);
     }

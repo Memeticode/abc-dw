@@ -27,6 +27,12 @@ namespace AbcDw;
 /// and never as a power of ten.
 /// </para>
 /// <para>
+/// An area on the earth is the smaller side of its ring, whichever way round the ring was
+/// given, and is written one way: its outer ring anticlockwise, as seen from above it, and its
+/// holes clockwise. That is the way round that says the same to an engine that tells the two
+/// sides of a ring apart by it. A flat area is written as it was given.
+/// </para>
+/// <para>
 /// Text is read more freely than it is written: capitals and spaces do not matter, and a
 /// height or measure is also taken from the number of coordinates. What is checked is that the
 /// text is a shape. Whether the shape is one the database holds, such as an area whose ring
@@ -298,6 +304,11 @@ public static class SqlShapeText
 
     private static string Write(Whole whole, SqlDataKind kind)
     {
+        if (kind is SqlDataKind.Geography)
+        {
+            TurnRings(whole.Shape);
+        }
+
         var text = new StringBuilder();
         var usual = UsualSrid(kind);
         var srid = whole.Srid ?? usual;
@@ -380,6 +391,88 @@ public static class SqlShapeText
                 text.Append(c > 0 ? " " : "").Append(nullHeight && c == 2 ? "NULL " : "").Append(Number(points[i][c]));
             }
         }
+    }
+
+    // The rings of an area on the earth
+
+    /// <summary>
+    /// Turns the rings of every area of a shape on the earth the way they are written: the
+    /// outer ring anticlockwise and the holes clockwise.
+    /// </summary>
+    private static void TurnRings(Shape shape)
+    {
+        if (shape.Form is Form.Polygon or Form.Triangle)
+        {
+            for (var i = 0; i < shape.Rings.Count; i++)
+            {
+                if (IsAnticlockwise(shape.Rings[i]) is { } anticlockwise && anticlockwise != (i == 0))
+                {
+                    shape.Rings[i].Reverse();
+                }
+            }
+        }
+        else if (shape.Form is Form.CurvePolygon)
+        {
+            // Each ring is a line, an arc, or several of them end to end.
+            for (var i = 0; i < shape.Parts.Count; i++)
+            {
+                var ring = shape.Parts[i];
+                var points = ring.Parts.Count > 0 ? ring.Parts.SelectMany(part => part.Points).ToList() : ring.Points;
+                if (IsAnticlockwise(points) is { } anticlockwise && anticlockwise != (i == 0))
+                {
+                    ring.Points.Reverse();
+                    ring.Parts.Reverse();
+                    ring.Parts.ForEach(part => part.Points.Reverse());
+                }
+            }
+        }
+        else
+        {
+            shape.Parts.ForEach(TurnRings);
+        }
+    }
+
+    /// <summary>
+    /// Whether a ring on the earth runs anticlockwise around the smaller of its two sides, as
+    /// seen from above, or null when it has no side: too few points, or all of them on one line.
+    /// </summary>
+    /// <remarks>
+    /// Worked out with each point as a direction from the centre of the earth, which knows
+    /// nothing of where the poles are or where the longitudes start over. The cross products
+    /// of each point with the next add up to a direction that the ring runs anticlockwise
+    /// around, and the points themselves add up to where the ring is.
+    /// </remarks>
+    private static bool? IsAnticlockwise(List<double[]> ring)
+    {
+        if (ring.Count < 4)
+        {
+            return null;
+        }
+
+        var directions = ring
+            .Select(point =>
+            {
+                var (longitude, latitude) = (point[0] * Math.PI / 180, point[1] * Math.PI / 180);
+                return (
+                    X: Math.Cos(latitude) * Math.Cos(longitude),
+                    Y: Math.Cos(latitude) * Math.Sin(longitude),
+                    Z: Math.Sin(latitude));
+            })
+            .ToList();
+        double aroundX = 0, aroundY = 0, aroundZ = 0, whereX = 0, whereY = 0, whereZ = 0;
+        for (var i = 0; i < directions.Count - 1; i++)
+        {
+            var (a, b) = (directions[i], directions[i + 1]);
+            aroundX += (a.Y * b.Z) - (a.Z * b.Y);
+            aroundY += (a.Z * b.X) - (a.X * b.Z);
+            aroundZ += (a.X * b.Y) - (a.Y * b.X);
+            whereX += a.X;
+            whereY += a.Y;
+            whereZ += a.Z;
+        }
+
+        var side = (aroundX * whereX) + (aroundY * whereY) + (aroundZ * whereZ);
+        return Math.Abs(side) < 1e-18 ? null : side > 0;
     }
 
     /// <summary>

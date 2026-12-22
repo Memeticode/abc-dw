@@ -32,8 +32,95 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
         Guid chat,
         string user = Ana,
         Action<string>? told = null,
-        CancellationToken stop = default) =>
-        new AgentChatAnswerer(database).AnswerAsync(chat, user, script, Model, Key, told, stop);
+        CancellationToken stop = default,
+        AgentChatTools? tools = null,
+        List<AgentChatMessage>? kept = null) =>
+        new AgentChatAnswerer(database).AnswerAsync(chat, user, script, Model, Key, tools, new Follower(told, kept), stop);
+
+    /// <summary>Follows an answer for a test: what was told, and which messages were kept, in order.</summary>
+    private sealed class Follower(Action<string>? told, List<AgentChatMessage>? kept) : IAgentAnswerFollower
+    {
+        public void Told(string piece) => told?.Invoke(piece);
+
+        public void Kept(AgentChatMessage message) => kept?.Add(message);
+    }
+
+    /// <summary>
+    /// Three tools in one area: one a consumer may use, one that takes an engineer, and one
+    /// that waits until it is stopped. What they are asked with is kept.
+    /// </summary>
+    private sealed class Tools : IAgentToolRunner
+    {
+        public static readonly AgentToolCatalog Catalog = new(
+            [new AgentToolArea("reference_data", "Reference data: small tables that people edit by hand.")],
+            [
+                new AgentToolEntry
+                {
+                    Name = "reference_rows",
+                    Area = "reference_data",
+                    Summary = "Reads rows of a reference.",
+                    InputSchema = """{"type":"object","properties":{"id":{"type":"string"},"limit":{"type":"integer"}},"required":["id"],"additionalProperties":false}""",
+                    Role = UserRole.Consumer,
+                },
+                new AgentToolEntry
+                {
+                    Name = "reference_drop",
+                    Area = "reference_data",
+                    Summary = "Drops a reference.",
+                    InputSchema = """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}""",
+                    Role = UserRole.Engineer,
+                    Changes = true,
+                },
+                new AgentToolEntry
+                {
+                    Name = "reference_wait",
+                    Area = "reference_data",
+                    Summary = "Waits.",
+                    InputSchema = """{"type":"object","properties":{},"additionalProperties":false}""",
+                    Role = UserRole.Consumer,
+                },
+            ]);
+
+        public List<(string Tool, string Input)> Asked { get; } = [];
+
+        public TaskCompletionSource Waiting { get; } = new();
+
+        public AgentChatTools AsTools() => new(Catalog, this);
+
+        public async Task<AgentToolOutcome> RunAsync(AgentToolEntry tool, string input, CancellationToken cancellationToken = default)
+        {
+            Asked.Add((tool.Name, input));
+            if (tool.Name == "reference_wait")
+            {
+                Waiting.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            // A tool that changes something is not run: its use is answered as a proposal.
+            if (tool.Changes)
+            {
+                return new AgentToolOutcome("""{"proposed":true}""") { IsProposal = true };
+            }
+
+            return input.Contains("no_such")
+                ? new AgentToolOutcome("Reference 'no_such' does not exist.", IsError: true)
+                : new AgentToolOutcome("""{"rows":[["NO","Norway"]],"totalRowCount":1}""");
+        }
+    }
+
+    private static AgentToolCall Use(string id, string tool, string input) =>
+        new(id, AgentToolCatalog.UseTool, $$"""{"tool":"{{tool}}","input":{{input}}}""");
+
+    /// <summary>What a request sent of a chat, with the calls and the results in it: who said each message, and what it holds.</summary>
+    private static string[] SentInFull(AgentRequest request) => request.Messages
+        .Select(message => $"{message.Role}: " + string.Join(" | ", message.Parts.Select(part => part switch
+        {
+            AgentText text => text.Text,
+            AgentToolCall call => $"call {call.Id} {call.Tool} {call.Input}",
+            AgentToolResult result => $"result {result.CallId}{(result.IsError ? " error" : "")} {result.Content}",
+            _ => "?",
+        })))
+        .ToArray();
 
     /// <summary>What a request sent of a chat: who said each message, and its text.</summary>
     private static (AgentMessageRole Role, string Text)[] Sent(AgentRequest request) =>
@@ -69,9 +156,9 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
         Assert.Equal(Key.Reveal(), asked.Key.Reveal());
         Assert.Empty(asked.Tools);
         Assert.Equal(AgentInstructions.For(UserRole.Engineer, database.EngineName), asked.Instructions);
+        Assert.Contains("You have no tools yet.", asked.Instructions);
         Assert.Contains("with the role Engineer", asked.Instructions);
         Assert.Contains($"runs on {database.EngineName}", asked.Instructions);
-        Assert.Contains("You have no tools yet.", asked.Instructions);
         Assert.DoesNotContain(Ana, asked.Instructions);
         Assert.Equal([(AgentMessageRole.User, "Which datasets hold orders?")], Sent(asked));
 
@@ -259,5 +346,210 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
         Assert.Empty(await chats.GetMessagesAsync(empty.Id, Ana));
         Assert.Equal(2, (await chats.GetMessagesAsync(answered.Id, Ana)).Count);
         Assert.Single(await chats.GetMessagesAsync(hers.Id, Ana));
+    });
+
+    // The tools
+
+    [Fact]
+    public Task TheToolsAnAnswerCallsAreRunTheirResultsKeptAndTheProviderAskedAgainWithThem() => WithDatabaseAsync(async (database, chats, script) =>
+    {
+        var tools = new Tools();
+        script
+            .Says("Let me look.", new AgentToolCall("c1", AgentToolCatalog.ListTool, "{}"))
+            .Says(null, Use("c2", "reference_rows", """{"id":"countries"}"""), Use("c3", "reference_rows", """{"id":"no_such","limit":5}"""))
+            .Says("Norway is the only one.")
+            .Says("Yes.");
+        var chat = await chats.StartAsync(Ana);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Which countries are there?"));
+        var kept = new List<AgentChatMessage>();
+        var told = new List<string>();
+
+        var last = await AnswerAsync(database, script, chat.Id, told: told.Add, tools: tools.AsTools(), kept: kept);
+
+        // The answer took three rounds. Each message of it is in the chat, in order, and was told as it was kept.
+        Assert.Equal((6, "Norway is the only one.", AgentAnswerEnd.Finished), (last.Number, last.Message.Text, last.End));
+        var all = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal(
+            new (AgentMessageRole, AgentAnswerEnd?)[]
+            {
+                (AgentMessageRole.User, null),
+                (AgentMessageRole.Agent, AgentAnswerEnd.CallsTools),
+                (AgentMessageRole.Tool, null),
+                (AgentMessageRole.Agent, AgentAnswerEnd.CallsTools),
+                (AgentMessageRole.Tool, null),
+                (AgentMessageRole.Agent, AgentAnswerEnd.Finished),
+            },
+            all.Select(message => (message.Message.Role, message.End)));
+        Assert.Equal(all.Skip(1).Select(message => message.Number), kept.Select(message => message.Number));
+        Assert.Equal("Let me look.Norway is the only one.", string.Concat(told));
+        Assert.False(AgentChatAnswerer.AwaitsAnswer(all));
+
+        // The tools were run for what the agent asked, each once, and what went wrong with one is its result.
+        Assert.Equal(
+            [("reference_rows", """{"id":"countries"}"""), ("reference_rows", """{"id":"no_such","limit":5}""")],
+            tools.Asked);
+
+        // The provider is sent the two tools that stand for all of them, whatever the catalogue holds, and is told what they cover.
+        Assert.All(script.Requests, request => Assert.Equal([AgentToolCatalog.ListTool, AgentToolCatalog.UseTool], request.Tools.Select(tool => tool.Name)));
+        Assert.Contains("You have two tools.", script.Requests[0].Instructions);
+        Assert.Contains("- Reference data: small tables that people edit by hand.", script.Requests[0].Instructions);
+        Assert.DoesNotContain("You have no tools yet.", script.Requests[0].Instructions);
+
+        // Each round is asked with everything before it: the calls as they were made, and their results.
+        Assert.Equal(["User: Which countries are there?"], SentInFull(script.Requests[0]));
+        Assert.Equal(
+            [
+                "User: Which countries are there?",
+                "Agent: Let me look. | call c1 list_tools {}",
+                $"Tool: result c1 {Tools.Catalog.List(UserRole.Engineer)}",
+            ],
+            SentInFull(script.Requests[1]));
+        Assert.Equal(
+            """Tool: result c2 {"rows":[["NO","Norway"]],"totalRowCount":1} | result c3 error Reference 'no_such' does not exist.""",
+            SentInFull(script.Requests[2])[^1]);
+        Assert.Equal(5, script.Requests[2].Messages.Count);
+
+        // And so is what is written next, with the answer the rounds came to.
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Only one?"));
+        await AnswerAsync(database, script, chat.Id, tools: tools.AsTools());
+        Assert.Equal(["Agent: Norway is the only one.", "User: Only one?"], SentInFull(script.Requests[3])[^2..]);
+        Assert.Equal(7, script.Requests[3].Messages.Count);
+    });
+
+    [Fact]
+    public Task AToolIsListedAndUsedOnlyForAUserWhoseRoleMayUseIt() => WithDatabaseAsync(async (database, chats, script) =>
+    {
+        var tools = new Tools();
+        script
+            .Says(null, new AgentToolCall("c1", AgentToolCatalog.ListTool, """{"area":"reference_data"}"""))
+            .Says(null, Use("c2", "reference_drop", """{"id":"countries"}"""))
+            .Says("That takes an engineer.")
+            .Says(null, new AgentToolCall("c3", AgentToolCatalog.ListTool, "{}"), Use("c4", "reference_drop", """{"id":"countries"}"""))
+            .Says("Done.");
+
+        // A consumer is listed what a consumer may use. A tool that takes more is, to the agent, a tool that is not there.
+        var his = await chats.StartAsync(Ben);
+        await chats.AddAsync(his.Id, Ben, AgentMessage.OfUser("Drop the reference countries."));
+        await AnswerAsync(database, script, his.Id, Ben, tools: tools.AsTools());
+        var listed = script.Requests[1].Messages[^1].Parts.OfType<AgentToolResult>().Single();
+        Assert.Equal(Tools.Catalog.List(UserRole.Consumer, "reference_data"), listed.Content);
+        Assert.Contains("reference_rows", listed.Content);
+        Assert.DoesNotContain("reference_drop", listed.Content);
+        var refused = script.Requests[2].Messages[^1].Parts.OfType<AgentToolResult>().Single();
+        Assert.True(refused.IsError);
+        Assert.Equal("There is no tool 'reference_drop'. Call list_tools for the tools there are.", refused.Content);
+        Assert.Empty(tools.Asked);
+
+        // An engineer is listed it, and it is run for them.
+        var hers = await chats.StartAsync(Ana);
+        await chats.AddAsync(hers.Id, Ana, AgentMessage.OfUser("Drop the reference countries."));
+        await AnswerAsync(database, script, hers.Id, tools: tools.AsTools());
+        var results = script.Requests[4].Messages[^1].Parts.OfType<AgentToolResult>().ToArray();
+        Assert.Contains("reference_drop", results[0].Content);
+        Assert.False(results[1].IsError);
+        Assert.Equal([("reference_drop", """{"id":"countries"}""")], tools.Asked);
+
+        // What changes something is proposed, and each is told of that as their role has it.
+        Assert.True(results[1].IsProposal);
+        Assert.True(Assert.IsType<AgentToolResult>((await chats.GetMessagesAsync(hers.Id, Ana))[2].Message.Parts[1]).IsProposal);
+        Assert.Contains("You never make a change yourself.", script.Requests[3].Instructions);
+        Assert.Contains("You cannot change anything for this person", script.Requests[0].Instructions);
+
+        // What the user decides of it is kept as theirs, and told to the agent in words when it is asked to go on.
+        script.Says("It is gone.");
+        var decided = new AgentProposalOutcome("c4", "reference_drop", AgentProposalDecision.Confirmed, "Done.");
+        await chats.AddAsync(hers.Id, Ana, new AgentMessage { Role = AgentMessageRole.User, Parts = [decided] });
+        Assert.True(AgentChatAnswerer.AwaitsAnswer(await chats.GetMessagesAsync(hers.Id, Ana)));
+        var went = await AnswerAsync(database, script, hers.Id, tools: tools.AsTools());
+        Assert.Equal("It is gone.", went.Message.Text);
+        Assert.Equal(
+            [
+                "Agent: Done.",
+                "User: [The person confirmed the change you proposed with reference_drop (call c4), and it was made. The deployment answered: Done.]",
+            ],
+            SentInFull(script.Requests[^1])[^2..]);
+    });
+
+    [Fact]
+    public Task AnAnswerThatIsStoppedWhileAToolIsRunKeepsEveryCallAnsweredAndCanBeAskedForAgain() => WithDatabaseAsync(async (database, chats, script) =>
+    {
+        var tools = new Tools();
+        script
+            .Says("One moment.", Use("c1", "reference_wait", "{}"), Use("c2", "reference_rows", """{"id":"countries"}"""))
+            .Says("Never mind the wait: Norway.");
+        var chat = await chats.StartAsync(Ana);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Which countries are there?"));
+
+        using var stop = new CancellationTokenSource();
+        var answering = AnswerAsync(database, script, chat.Id, stop: stop.Token, tools: tools.AsTools());
+        await tools.Waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        await stop.CancelAsync();
+        var stopped = await answering;
+
+        // Nothing is thrown. Every call the answer made has a result, which says that it was stopped, and the answer ends there.
+        Assert.Equal((AgentAnswerEnd.Stopped, 0), (stopped.End, stopped.Message.Parts.Count));
+        var all = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal(
+            new AgentAnswerEnd?[] { null, AgentAnswerEnd.CallsTools, null, AgentAnswerEnd.Stopped }, all.Select(message => message.End));
+        Assert.Equal(
+            [
+                ("c1", true, "The answer was stopped while this call was being made."),
+                ("c2", true, "The answer was stopped before this call was made."),
+            ],
+            all[2].Message.Parts.OfType<AgentToolResult>().Select(result => (result.CallId, result.IsError, result.Content)));
+        Assert.Equal([("reference_wait", "{}")], tools.Asked);
+        Assert.True(AgentChatAnswerer.AwaitsAnswer(all));
+
+        // Asked for again, the provider reads what was called and what came of it, and goes on from there.
+        var again = await AnswerAsync(database, script, chat.Id, tools: tools.AsTools());
+        Assert.Equal(AgentAnswerEnd.Finished, again.End);
+        Assert.Equal(3, script.Requests[1].Messages.Count);
+        Assert.StartsWith("Tool: result c1 error", SentInFull(script.Requests[1])[^1]);
+    });
+
+    [Fact]
+    public Task AnAnswerTakesOnlySoManyRoundsAndCallsThatWereNeverAnsweredAreNotSentAgain() => WithDatabaseAsync(async (database, chats, script) =>
+    {
+        var tools = new Tools();
+        for (var round = 1; round <= AgentChatAnswerer.MaxRounds; round++)
+        {
+            script.Says(null, new AgentToolCall($"c{round}", AgentToolCatalog.ListTool, "{}"));
+        }
+
+        var chat = await chats.StartAsync(Ana);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Which countries are there?"));
+
+        // An agent that goes on using its tools is held up: the answer fails, saying why, and can be asked for again.
+        var held = await AnswerAsync(database, script, chat.Id, tools: tools.AsTools());
+        Assert.Equal(AgentAnswerEnd.Failed, held.End);
+        Assert.Equal(
+            "The agent used its tools 25 times in a row without coming to an answer, which is as often as one answer may. Ask again to let it go on.",
+            held.Explanation);
+        Assert.Equal(AgentChatAnswerer.MaxRounds, script.Requests.Count);
+        Assert.Equal(0, script.Remaining);
+        Assert.Equal(2 + (2 * AgentChatAnswerer.MaxRounds), (await chats.GetMessagesAsync(chat.Id, Ana)).Count);
+
+        // A host that was ended in the middle of an answer can leave calls with no results. They are not
+        // what the agent said: the chat waits for an answer, and the provider is not sent them.
+        var left = await chats.StartAsync(Ana);
+        await chats.AddAsync(left.Id, Ana, AgentMessage.OfUser("Which countries are there?"));
+        await chats.AddAsync(
+            left.Id,
+            Ana,
+            new AgentMessage
+            {
+                Role = AgentMessageRole.Agent,
+                Parts = [new AgentText("Let me look."), Use("lost", "reference_rows", """{"id":"countries"}""")],
+                Origin = new AgentMessageOrigin(AgentProviderKind.Claude, Model),
+            });
+        Assert.True(AgentChatAnswerer.AwaitsAnswer(await chats.GetMessagesAsync(left.Id, Ana)));
+
+        // An agent that calls a tool where it was given none is told so, and goes on.
+        script.Says(null, new AgentToolCall("c0", AgentToolCatalog.ListTool, "{}")).Says("I have no tools here.");
+        var answered = await AnswerAsync(database, script, left.Id);
+        Assert.Equal(AgentAnswerEnd.Finished, answered.End);
+        Assert.Equal(["User: Which countries are there?"], SentInFull(script.Requests[^2]));
+        Assert.Empty(script.Requests[^2].Tools);
+        Assert.Equal("Tool: result c0 error You have no tools.", SentInFull(script.Requests[^1])[^1]);
     });
 }

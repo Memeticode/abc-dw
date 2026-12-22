@@ -123,6 +123,9 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
                 [3, "SRID=4269;LINESTRING (0 0, 1 1 )", "POINT EMPTY"],
                 [4, "GEOMETRYCOLLECTION (POINT (1 2 3), LINESTRING (0 0 0, 1 1 1))", "POINT M (1 2 3)"],
                 [5, null, null],
+
+                // An area with a hole, both of whose rings run the other way round than they are written.
+                [6, "POLYGON ((0 0, 0 10, 10 10, 10 0, 0 0), (4 4, 6 4, 6 6, 4 6, 4 4))", null],
             ]));
         await Controller.ExecuteAsync(new UpdateRowsCommand(table, [new SqlColumnValue(new("spot"), "POINT (-0.12 51.51)")])
         {
@@ -137,6 +140,7 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
                 [3, "SRID=4269;LINESTRING (0 0, 1 1)", "POINT EMPTY"],
                 [4, "GEOMETRYCOLLECTION Z (POINT Z (1 2 3), LINESTRING Z (0 0 0, 1 1 1))", "POINT M (1 2 3)"],
                 [5, "POINT (-0.12 51.51)", null],
+                [6, "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (4 4, 4 6, 6 6, 6 4, 4 4))", null],
             },
             await RowsAsync(Controller, table, "id", "spot", "area"));
 
@@ -152,7 +156,7 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
             "PostgreSQL cannot hold a shape on the earth that has an arc in it, such as a CIRCULARSTRING. Only a flat " +
             "shape, a Geometry value, can have one here.",
             await RefusalAsync("CIRCULARSTRING (4 51, 4.5 51.5, 5 51)"));
-        Assert.Equal(5, (await RowsAsync(Controller, table, "id")).Length);
+        Assert.Equal(6, (await RowsAsync(Controller, table, "id")).Length);
     }
 
     [Fact]

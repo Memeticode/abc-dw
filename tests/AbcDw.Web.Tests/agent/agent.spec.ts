@@ -62,7 +62,7 @@ test('the agent is in the navigation only while it is available, and its panel d
   await agentButton(page).click()
   await expect(panel(page)).toBeVisible()
   await expect(agentButton(page)).toHaveAttribute('aria-pressed', 'true')
-  await expect(panel(page)).toContainText('The agent cannot look at this deployment yet')
+  await expect(panel(page)).toContainText('It can look at the reference data of this deployment for you')
   await expect(panel(page)).toContainText('What you write is sent to Anthropic')
   let beside = (await panel(page).boundingBox())!
   let page_ = (await main.boundingBox())!
@@ -254,6 +254,174 @@ test.describe('an answer that does not come to its end', () => {
     await expect(chat(page)).toContainText('The answer was stopped here.')
     await expect(chat(page)).toContainText("Anthropic refused the key that the agent's secret holds.")
     await expect(chat(page)).toContainText('There are 48,213.')
+  })
+})
+
+test.describe('an answer that looks things up', () => {
+  test.use(
+    answering(
+      { says: 'Let me look.', calls: [{ tool: 'list_tools', input: {} }] },
+      {
+        calls: [
+          { tool: 'use_tool', input: { tool: 'reference_rows', input: { id: 'countries', sort: 'code' } } },
+          { tool: 'use_tool', input: { tool: 'reference_get', input: { id: 'nothing' } } },
+        ],
+      },
+      { says: 'There are **two** countries: Denmark and Norway.' },
+    ),
+  )
+
+  test('shows each tool the agent used, with what it was given and what it came to', async ({ page, request }) => {
+    await offer(request)
+    const created = await request.post('/api/references', {
+      data: {
+        id: 'countries',
+        columns: [
+          { name: 'code', dataKind: 'String', isNullable: false },
+          { name: 'label', dataKind: 'String' },
+        ],
+        keyColumns: ['code'],
+      },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    const added = await request.post('/api/references/countries/rows', {
+      data: { rows: [{ code: 'NO', label: 'Norway' }, { code: 'DK', label: 'Denmark' }] },
+    })
+    expect(added.status(), await added.text()).toBe(200)
+
+    await page.goto('/reference-data')
+    await agentButton(page).click()
+    await draft(page).fill('Which countries are there?')
+    await draft(page).press('Enter')
+    await expect(chat(page)).toContainText('There are two countries: Denmark and Norway.')
+
+    // Each round of the answer is in the chat: what the agent said, and under it the tools it used.
+    const lookups = chat(page).getByRole('list', { name: 'What the agent used' })
+    await expect(lookups).toHaveCount(2)
+    await expect(lookups.first().locator('summary')).toHaveText(/list_tools\s*done/)
+    const used = lookups.last().locator('details')
+    await expect(used).toHaveCount(2)
+    await expect(used.first().locator('summary')).toHaveText(/reference_rows\s*\{"id":"countries","sort":"code"\}\s*done/)
+    await expect(used.last().locator('summary')).toHaveText(/reference_get\s*\{"id":"nothing"\}\s*refused/)
+
+    // Opened, a line says what the tool does and shows what the deployment answered, which is what the agent read.
+    await expect(used.first().locator('pre')).toBeHidden()
+    await used.first().locator('summary').click()
+    await expect(used.first()).toContainText('Reads a page of the rows of one reference')
+    await expect(used.first().locator('pre')).toContainText('"rows":[["DK","Denmark"],["NO","Norway"]]')
+    await used.last().locator('summary').click()
+    await expect(used.last().locator('pre')).toHaveText("Reference 'nothing' does not exist.")
+
+    // What the tools came to is no message of its own: the chat has what was written and what the agent said.
+    await expect(chat(page).locator('> li')).toHaveCount(4)
+    await page.reload()
+    await expect(chat(page).getByRole('list', { name: 'What the agent used' })).toHaveCount(2)
+    await expect(chat(page).locator('strong')).toHaveText('two')
+  })
+})
+
+test.describe('a change the agent proposes', () => {
+  const finland = { tool: 'reference_add_rows', input: { id: 'countries', rows: [{ code: 'FI', label: 'Finland' }] } }
+  const description = { tool: 'reference_set_description', input: { id: 'countries', description: 'The countries we sell in.' } }
+  test.use(
+    answering(
+      { says: 'I will add Finland.', calls: [{ tool: 'use_tool', input: finland }] },
+      { says: 'I have proposed adding Finland.' },
+      { says: 'Finland is in. I will describe the reference next.', calls: [{ tool: 'use_tool', input: description }] },
+      { says: 'I have proposed a description.' },
+      { says: 'Both are done.' },
+      { calls: [{ tool: 'use_tool', input: { tool: 'reference_drop', input: { id: 'countries' } } }] },
+      { says: 'I have proposed dropping it.' },
+      { says: 'Then it stays.' },
+    ),
+  )
+
+  test('changes nothing until its user confirms it, is then made as theirs, and the agent goes on', async ({ page, request }) => {
+    test.slow()
+    await offer(request)
+    const created = await request.post('/api/references', {
+      data: {
+        id: 'countries',
+        columns: [
+          { name: 'code', dataKind: 'String', isNullable: false },
+          { name: 'label', dataKind: 'String' },
+        ],
+        keyColumns: ['code'],
+      },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    await request.post('/api/references/countries/rows', { data: { rows: [{ code: 'NO', label: 'Norway' }] } })
+    const rowsOf = async () =>
+      ((await (await request.get('/api/references/countries/rows?sort=code')).json()) as { rows: string[][] }).rows.map((row) => row[1])
+
+    // The page of the reference is open beside the chat.
+    await page.goto('/reference-data/countries?tab=rows')
+    await expect(page.getByRole('cell', { name: 'Norway' })).toBeVisible()
+    await agentButton(page).click()
+    await draft(page).fill('Add Finland, and describe the reference.')
+    await draft(page).press('Enter')
+
+    // The agent proposed, and nothing is changed: the chat holds the change as a card, for its user to decide.
+    const adding = chat(page).getByRole('group', { name: 'Proposed change: reference_add_rows' })
+    await expect(adding).toContainText('Adds rows to a reference.')
+    await expect(adding.locator('pre')).toContainText('"label": "Finland"')
+    await expect(adding).toContainText('Nothing is changed until you confirm.')
+    await expect(chat(page)).toContainText('I have proposed adding Finland.')
+    expect(await rowsOf()).toEqual(['Norway'])
+
+    // Its user looks it over and confirms it, saying why. It is made as their own, and the page beside the chat shows it.
+    await adding.getByRole('button', { name: 'Review and confirm' }).click()
+    const confirming = page.getByRole('dialog', { name: 'Confirm: reference_add_rows' })
+    await expect(confirming).toContainText('Confirmed, it is made as your own, under your name.')
+    await expect(confirming.locator('pre')).toContainText('"code": "FI"')
+    await confirming.getByLabel('Why').fill('Asked for by sales')
+    await confirming.getByRole('button', { name: 'Confirm and make the change' }).click()
+    await expect(confirming).toBeHidden()
+    await expect(adding.getByRole('status')).toHaveText('You confirmed this, and it was made.')
+    await expect(adding.getByRole('button')).toHaveCount(0)
+    await expect(page.getByRole('cell', { name: 'Finland' })).toBeVisible()
+    expect(await rowsOf()).toEqual(['Finland', 'Norway'])
+    const changes = await (await request.get('/api/references/countries/changes?limit=1')).text()
+    expect(changes).toContain('e2e_admin')
+    expect(changes).toContain('Asked for by sales')
+
+    // The agent goes on by itself with the next step, which is another proposal.
+    await expect(chat(page)).toContainText('Finland is in. I will describe the reference next.')
+    const describing = chat(page).getByRole('group', { name: 'Proposed change: reference_set_description' })
+    await expect(chat(page)).toContainText('I have proposed a description.')
+
+    // This one the deployment can lay out before it is made: the dialog the pages confirm a change with shows its steps.
+    await describing.getByRole('button', { name: 'Review and confirm' }).click()
+    const planned = page.getByRole('dialog', { name: 'Confirm: reference_set_description' })
+    await expect(planned).toContainText('What this will do')
+    await expect(planned.locator('ol.steps li')).not.toHaveCount(0)
+    await planned.getByLabel('Why').fill('So that people know what it is')
+    await planned.getByRole('button', { name: 'Confirm and make the change' }).click()
+    await expect(planned).toBeHidden()
+    await expect(describing.getByRole('status')).toHaveText('You confirmed this, and it was made.')
+    await expect(chat(page)).toContainText('Both are done.')
+    const reference = await (await request.get('/api/references/countries')).json()
+    expect(reference.description).toBe('The countries we sell in.')
+    const history = await (await request.get('/api/references/countries/definition-changes')).json()
+    expect(history[0]).toMatchObject({ kind: 'DescriptionChanged', changedBy: 'e2e_admin', comment: 'So that people know what it is' })
+
+    // A proposal that is dismissed changes nothing, and the agent is told and goes on.
+    await draft(page).fill('Now drop the reference.')
+    await draft(page).press('Enter')
+    const dropping = chat(page).getByRole('group', { name: 'Proposed change: reference_drop' })
+    await expect(chat(page)).toContainText('I have proposed dropping it.')
+    await dropping.getByRole('button', { name: 'Dismiss' }).click()
+    await expect(dropping).toContainText('You dismissed this. Nothing was changed.')
+    await expect(chat(page)).toContainText('Then it stays.')
+    expect((await request.get('/api/references/countries')).status()).toBe(200)
+
+    // What was decided is not shown as something its user wrote, and the cards say what became of each when the page is loaded again.
+    await expect(chat(page).locator('> li.from-user')).toHaveCount(2)
+    await page.reload()
+    await expect(adding.getByRole('status')).toHaveText('You confirmed this, and it was made.')
+    await expect(describing.getByRole('status')).toHaveText('You confirmed this, and it was made.')
+    await expect(dropping).toContainText('You dismissed this. Nothing was changed.')
+    await expect(chat(page).getByRole('button', { name: 'Review and confirm' })).toHaveCount(0)
   })
 })
 

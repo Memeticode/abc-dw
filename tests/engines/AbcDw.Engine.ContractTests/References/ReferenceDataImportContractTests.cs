@@ -748,4 +748,58 @@ public abstract class ReferenceDataImportContractTests(SqlEngineFixture engine) 
         Assert.Equal(new object?[][] { ["NO", "Norge", 1], ["SE", "Sweden", 2] }, await CountriesAsync(countries));
         Assert.Equal(new[] { "created NO", "created SE" }, await ChangesAsync(countries));
     }
+
+    // Shapes
+
+    [Fact]
+    public async Task ShapesAreImportedAsTheyAreWrittenAndOneThatIsWrittenAnotherWayIsTheSameShape()
+    {
+        var places = new ReferenceData
+        {
+            Id = Unique("ref"),
+            Columns =
+            [
+                new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String, IsNullable = false },
+                new SqlColumn { Name = new("spot"), DataKind = SqlDataKind.Geography },
+                new SqlColumn { Name = new("plan"), DataKind = SqlDataKind.Geometry },
+            ],
+            KeyColumns = [new("code")],
+        };
+        await References.CreateAsync(places);
+        string[] columns = ["code", "spot", "plan"];
+        await Controller.ExecuteAsync(new InsertRowsCommand(
+            places.Table, Names(columns), [["RTM", "POINT (4.47917 51.9225)", "POINT (1 2)"]]));
+
+        // Other capitals, other spaces, and an area whose ring runs the other way round.
+        var import = Import(
+            ReferenceDataImportMode.AddOrChange,
+            columns,
+            ["RTM", " point(4.47917  51.9225) ", "POINT(1 2)"],
+            ["ARA", "POLYGON((4 51,4 52,5 52,5 51,4 51))", "SRID=28992;LINESTRING(0 0,3 4)"],
+            ["LYS", "", null]);
+
+        var check = await Imports.CheckAsync(places.Id, import);
+        var first = await Imports.ImportAsync(places.Id, import);
+        var second = await Imports.ImportAsync(places.Id, import);
+
+        AssertCounts(check, added: 2, changed: 0, unchanged: 1, removed: 0);
+        AssertCounts(first, added: 2, changed: 0, unchanged: 1, removed: 0);
+        AssertCounts(second, added: 0, changed: 0, unchanged: 3, removed: 0);
+        Assert.Equal(
+            new object?[][]
+            {
+                ["ARA", "POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))", "SRID=28992;LINESTRING (0 0, 3 4)"],
+                ["LYS", null, null],
+                ["RTM", "POINT (4.47917 51.9225)", "POINT (1 2)"],
+            },
+            await RowsAsync(places.Table, columns));
+
+        // A cell that is no shape is said with its line and column, and nothing is imported.
+        var bad = await Imports.ImportAsync(
+            places.Id, Import(ReferenceDataImportMode.AddOrChange, columns, ["NEW", "POINT (1 2)", null], ["BAD", "4.4, 51.9", null]));
+        Assert.False(bad.Imported);
+        Assert.Equal([(2, "spot")], Places(bad));
+        Assert.Contains("written like POINT (4.47917 51.9225)", Assert.Single(bad.Problems).Message);
+        Assert.Equal(3, (await RowsAsync(places.Table, "code")).Length);
+    }
 }

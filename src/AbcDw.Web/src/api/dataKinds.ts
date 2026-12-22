@@ -17,18 +17,17 @@ export const dataKinds = [
   'Uuid',
   'Binary',
   'JSON',
+  'Geography',
+  'Geometry',
 ] as const
 
-/**
- * The kinds of shapes: one on the earth and one on a flat plane. A dataset and a transformation
- * can hold them. A reference cannot yet, so no form offers them.
- */
-export const shapeKinds = ['Geography', 'Geometry'] as const
-
 /** The kind of value a column holds. */
-export type DataKind = (typeof dataKinds)[number] | (typeof shapeKinds)[number]
+export type DataKind = (typeof dataKinds)[number]
 
-/** Whether values of the kind are shapes, which are kept and shown and neither compared nor sorted. */
+/**
+ * Whether values of the kind are shapes, one on the earth or one on a flat plane, which are kept
+ * and shown and neither compared nor sorted.
+ */
 export const isShape = (kind: DataKind) => kind === 'Geography' || kind === 'Geometry'
 
 /** A kind with its size, such as `String(20)` or `Decimal(10, 2)`. */

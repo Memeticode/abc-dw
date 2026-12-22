@@ -98,7 +98,7 @@ public sealed class ReferenceRowsApiTests(ApiFixture api) : ApiTests(api)
         string[] kinds =
         [
             "Boolean", "Int16", "Int32", "Int64", "Float32", "Float64", "Decimal", "String", "Uuid", "Binary",
-            "Date", "Time", "DateTime", "DateTimeOffset", "JSON",
+            "Date", "Time", "DateTime", "DateTimeOffset", "JSON", "Geography", "Geometry",
         ];
         await ReadAsync(
             await Client.PostAsJsonAsync("/api/references", new
@@ -120,17 +120,19 @@ public sealed class ReferenceRowsApiTests(ApiFixture api) : ApiTests(api)
                 "a_float32": 1.5, "a_float64": -2.25, "a_decimal": "12.5", "a_string": "Ærø \"quoted\"",
                 "a_uuid": "0f8fad5b-d9cb-469f-a165-70867728950e", "a_binary": "AQID", "a_date": "2026-03-31",
                 "a_time": "13:45:00", "a_datetime": "2026-03-31T13:45:00", "a_datetimeoffset": "2026-03-31T13:45:00+00:00",
-                "a_json": "{\"capital\": \"Oslo\"}" },
+                "a_json": "{\"capital\": \"Oslo\"}", "a_geography": "POINT (4.47917 51.9225)",
+                "a_geometry": "SRID=28992;LINESTRING (0 0, 3 4)" },
               { "id": 2, "a_boolean": "false", "a_int16": "12", "a_int32": "-34", "a_int64": 56,
                 "a_float32": "1.5", "a_float64": "-2.25", "a_decimal": 12.50, "a_string": "",
                 "a_uuid": "0F8FAD5B-D9CB-469F-A165-70867728950E", "a_binary": "", "a_date": "2026-03-31",
                 "a_time": "13:45:00.5", "a_datetime": "2026-03-31T13:45:00.25", "a_datetimeoffset": "2026-03-31T15:45:00+02:00",
-                "a_json": { "capital": "Oslo" } },
+                "a_json": { "capital": "Oslo" }, "a_geography": "polygon((4 51,4 52,5 52,5 51,4 51))",
+                "a_geometry": "point(1 2 3)" },
               { "id": 3, "a_boolean": null, "a_int16": null, "a_int32": null, "a_int64": null,
                 "a_float32": null, "a_float64": null, "a_decimal": null, "a_string": null,
                 "a_uuid": null, "a_binary": null, "a_date": null,
                 "a_time": null, "a_datetime": null, "a_datetimeoffset": null,
-                "a_json": null }
+                "a_json": null, "a_geography": null, "a_geometry": null }
             ] }
             """)));
         await ReadAsync(written, HttpStatusCode.OK);
@@ -138,12 +140,19 @@ public sealed class ReferenceRowsApiTests(ApiFixture api) : ApiTests(api)
         var rows = (await GetAsync($"/api/references/{id}/rows"))["rows"]!.AsArray();
 
         Assert.Equal(
-            """[1,true,12,-34,"9007199254740993",1.5,-2.25,"12.5","Ærø \"quoted\"","0f8fad5b-d9cb-469f-a165-70867728950e","AQID","2026-03-31","13:45:00","2026-03-31T13:45:00","2026-03-31T13:45:00+00:00","{\"capital\": \"Oslo\"}"]""",
+            """[1,true,12,-34,"9007199254740993",1.5,-2.25,"12.5","Ærø \"quoted\"","0f8fad5b-d9cb-469f-a165-70867728950e","AQID","2026-03-31","13:45:00","2026-03-31T13:45:00","2026-03-31T13:45:00+00:00","{\"capital\": \"Oslo\"}","POINT (4.47917 51.9225)","SRID=28992;LINESTRING (0 0, 3 4)"]""",
             Readable(rows[0]!));
         Assert.Equal(
-            """[2,false,12,-34,"56",1.5,-2.25,"12.5","","0f8fad5b-d9cb-469f-a165-70867728950e","","2026-03-31","13:45:00.5","2026-03-31T13:45:00.25","2026-03-31T13:45:00+00:00","{\"capital\": \"Oslo\"}"]""",
+            """[2,false,12,-34,"56",1.5,-2.25,"12.5","","0f8fad5b-d9cb-469f-a165-70867728950e","","2026-03-31","13:45:00.5","2026-03-31T13:45:00.25","2026-03-31T13:45:00+00:00","{\"capital\": \"Oslo\"}","POLYGON ((4 51, 5 51, 5 52, 4 52, 4 51))","POINT Z (1 2 3)"]""",
             Readable(rows[1]!));
-        Assert.Equal("[3,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]", Readable(rows[2]!));
+        Assert.Equal("[3,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]", Readable(rows[2]!));
+
+        // What is no shape is refused with how one is written.
+        var refused = await ReadAsync(
+            await Client.PostAsync($"/api/references/{id}/rows", JsonContent.Create(System.Text.Json.Nodes.JsonNode.Parse(
+                """{ "rows": [ { "id": 4, "a_geography": "4.47917, 51.9225" } ] }"""))),
+            HttpStatusCode.BadRequest);
+        Assert.Contains("written like POINT (4.47917 51.9225)", refused["detail"]!.GetValue<string>());
 
         static string Readable(System.Text.Json.Nodes.JsonNode row) => row.ToJsonString(
             new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });

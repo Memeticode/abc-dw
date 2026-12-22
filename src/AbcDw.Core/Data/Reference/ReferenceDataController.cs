@@ -256,11 +256,6 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         var current = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
         SqlColumnRules.CheckAdded(current.Table, addColumns);
-        foreach (var added in addColumns)
-        {
-            ReferenceData.CheckKind(id, added);
-        }
-
         var historyChanges = HistoryChanges(current, changeColumns);
 
         // A column keeps its place when it is changed. A change that is listed twice is for

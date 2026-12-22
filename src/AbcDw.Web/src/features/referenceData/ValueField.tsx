@@ -7,6 +7,8 @@ const placeholders: Partial<Record<DataKind, string>> = {
   Binary: 'Base64',
   DateTimeOffset: '2026-01-31T13:45:00+00:00',
   JSON: '{ }',
+  Geography: 'POINT (4.47917 51.9225)',
+  Geometry: 'POINT (155000 463000)',
 }
 
 interface ValueFieldProps {
@@ -45,7 +47,10 @@ export function ValueField({ id, column, text, onChange, multiline = false, inva
       return <input {...shared} type="datetime-local" step="1" onChange={(event) => onChange(event.target.value)} />
     case 'Time':
       return <input {...shared} type="time" step="1" onChange={(event) => onChange(event.target.value)} />
+    // A shape is typed as its well-known text, which for an area or a line runs over many points.
     case 'JSON':
+    case 'Geography':
+    case 'Geometry':
       return (
         <textarea
           {...shared}

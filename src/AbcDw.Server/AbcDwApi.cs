@@ -99,6 +99,7 @@ public static class AbcDwApi
 
         // The answers of the agent, which the host has written to their end after the request
         // that asked for one has been answered, and stops as it is stopped itself.
+        services.AddSingleton<AgentTools>();
         services.AddSingleton<AgentAnswers>();
         services.AddHostedService(provider => provider.GetRequiredService<AgentAnswers>());
         return services;

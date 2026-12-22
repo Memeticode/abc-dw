@@ -60,6 +60,9 @@ public sealed class SqlServerShapeTests(SqlServerFixture sqlServer)
                 [4, "GEOMETRYCOLLECTION (POINT (1 2 3), LINESTRING (0 0 0, 1 1 1))", "POINT M (1 2 3)"],
                 [5, "CIRCULARSTRING (4 51, 4.5 51.5, 5 51)", "LINESTRING ZM (0 0 1 2, 3 4 5 6)"],
                 [6, null, null],
+
+                // An area with a hole, both of whose rings run the other way round than they are written.
+                [7, "POLYGON ((0 0, 0 10, 10 10, 10 0, 0 0), (4 4, 6 4, 6 6, 4 6, 4 4))", null],
             ]));
         await Controller.ExecuteAsync(new UpdateRowsCommand(table, [new SqlColumnValue(new("spot"), "POINT (-0.12 51.51)")])
         {
@@ -76,8 +79,13 @@ public sealed class SqlServerShapeTests(SqlServerFixture sqlServer)
                 [4, "GEOMETRYCOLLECTION Z (POINT Z (1 2 3), LINESTRING Z (0 0 0, 1 1 1))", "POINT M (1 2 3)"],
                 [5, "CIRCULARSTRING (4 51, 4.5 51.5, 5 51)", "LINESTRING ZM (0 0 1 2, 3 4 5 6)"],
                 [6, "POINT (-0.12 51.51)", null],
+                [7, "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (4 4, 4 6, 6 6, 6 4, 4 4))", null],
             },
             await RowsAsync(Controller, table, "id", "spot", "area"));
+        Assert.Equal(
+            ["1178801"],
+            await sqlServer.ReadAsync(
+                $"SELECT CAST(ROUND(spot.STArea() / 1e6, 0) AS bigint) FROM {Controller.Dialect.Quote(table)} WHERE id = 7"));
         Assert.Equal(
             ["geography", "geometry"],
             (await Controller.QueryAsync(new GetRelationColumnsQuery(table)))!.Skip(1).Select(column => column.TypeName));
@@ -99,7 +107,7 @@ public sealed class SqlServerShapeTests(SqlServerFixture sqlServer)
         Assert.Equal(
             $"SQL Server cannot hold a shape of the form MULTICURVE. {held}",
             await RefusalAsync(null, "MULTICURVE ((0 0, 5 5), CIRCULARSTRING (4 0, 4 4, 8 4))"));
-        Assert.Equal(6, (await RowsAsync(Controller, table, "id")).Length);
+        Assert.Equal(7, (await RowsAsync(Controller, table, "id")).Length);
     }
 
     [Fact]

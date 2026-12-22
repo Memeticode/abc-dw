@@ -97,6 +97,12 @@ public sealed record AgentRequest
         foreach (var message in Messages)
         {
             message.Check();
+            if (message.IsDecision)
+            {
+                throw new ArgumentException(
+                    "What a user decided of a proposal is told to a provider in words. A request holds it as text.");
+            }
+
             var called = before is { Role: AgentMessageRole.Agent }
                 ? before.ToolCalls.Select(call => call.Id).ToArray()
                 : [];

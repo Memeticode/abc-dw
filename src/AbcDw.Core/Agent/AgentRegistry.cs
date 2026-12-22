@@ -365,6 +365,7 @@ internal static class AgentRegistry
     private const string TextKind = "text";
     private const string CallKind = "tool_call";
     private const string ResultKind = "tool_result";
+    private const string OutcomeKind = "proposal_outcome";
 
     private static string PartsOf(AgentMessage message) => JsonSerializer.Serialize(
         message.Parts.Select(part => part switch
@@ -373,7 +374,20 @@ internal static class AgentRegistry
             AgentToolCall call => new PartDocument { Kind = CallKind, Id = call.Id, Tool = call.Tool, Input = call.Input },
             AgentToolResult result => new PartDocument
             {
-                Kind = ResultKind, Id = result.CallId, Content = result.Content, IsError = result.IsError ? true : null,
+                Kind = ResultKind,
+                Id = result.CallId,
+                Content = result.Content,
+                IsError = result.IsError ? true : null,
+                IsProposal = result.IsProposal ? true : null,
+            },
+            AgentProposalOutcome outcome => new PartDocument
+            {
+                Kind = OutcomeKind,
+                Id = outcome.CallId,
+                Tool = outcome.Tool,
+                Decision = outcome.Decision.ToString(),
+                Content = outcome.Content,
+                IsError = outcome.IsError ? true : null,
             },
             _ => throw new InvalidOperationException($"A part of the kind {part.GetType().Name} is not one a chat keeps."),
         }),
@@ -397,7 +411,19 @@ internal static class AgentRegistry
             {
                 TextKind => (AgentPart)new AgentText(part.Text ?? ""),
                 CallKind => new AgentToolCall(part.Id ?? "", part.Tool ?? "", part.Input ?? "{}"),
-                ResultKind => new AgentToolResult(part.Id ?? "", part.Content ?? "", part.IsError ?? false),
+                ResultKind => new AgentToolResult(part.Id ?? "", part.Content ?? "", part.IsError ?? false)
+                {
+                    IsProposal = part.IsProposal ?? false,
+                },
+                OutcomeKind => new AgentProposalOutcome(
+                    part.Id ?? "",
+                    part.Tool ?? "",
+                    Enum.TryParse<AgentProposalDecision>(part.Decision, out var decision) && Enum.IsDefined(decision)
+                        ? decision
+                        : throw new InvalidOperationException(
+                            $"Message {number} of the chat holds a decision '{part.Decision}', which this version does not know."),
+                    part.Content ?? "",
+                    part.IsError ?? false),
                 _ => throw new InvalidOperationException(
                     $"Message {number} of the chat holds a part of the kind '{part.Kind}', which this version does not know."),
             })
@@ -429,5 +455,9 @@ internal static class AgentRegistry
         public string? Content { get; init; }
 
         public bool? IsError { get; init; }
+
+        public bool? IsProposal { get; init; }
+
+        public string? Decision { get; init; }
     }
 }

@@ -1,0 +1,108 @@
+namespace AbcDw;
+
+/// <summary>
+/// A change the agent proposed in a chat: the call that proposed it, and what has become of
+/// it since.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The agent changes nothing by itself. Where it uses a tool that would change something,
+/// nothing is done: the use is kept in the chat as a proposal, and the change is made when the
+/// chat's user confirms it, as a request of their own, under their name. So every change that
+/// comes of a chat is one a person saw and agreed to.
+/// </para>
+/// <para>
+/// A proposal is open to be decided until its user decides it, or writes something else in
+/// the chat: then they have moved on, and what was proposed before lapses, so that nothing is
+/// confirmed long after what it was proposed for.
+/// </para>
+/// </remarks>
+/// <param name="CallId">The call of the agent that proposed the change.</param>
+/// <param name="Number">The message of the chat that made the call.</param>
+/// <param name="Use">The tool the call uses, and what it gives it.</param>
+/// <param name="State">What has become of the proposal.</param>
+/// <param name="Outcome">What the user decided and what came of it, once they have decided.</param>
+public sealed record AgentProposal(
+    string CallId, int Number, AgentToolUse Use, AgentProposalState State, AgentProposalOutcome? Outcome)
+{
+    /// <summary>The proposals of a chat, in the order they were made, each with what has become of it.</summary>
+    /// <param name="messages">The messages of the chat, in order.</param>
+    /// <param name="tools">The tools there are, by which a call is read.</param>
+    public static IReadOnlyList<AgentProposal> Of(IReadOnlyList<AgentChatMessage> messages, AgentToolCatalog tools)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        ArgumentNullException.ThrowIfNull(tools);
+        var proposals = new List<AgentProposal>();
+        for (var at = 0; at < messages.Count; at++)
+        {
+            var message = messages[at].Message;
+            switch (message.Role)
+            {
+                // A result that is a proposal answers a call of the message before it.
+                case AgentMessageRole.Tool when at > 0:
+                    var calls = messages[at - 1].Message.ToolCalls.ToDictionary(call => call.Id);
+                    foreach (var result in message.Parts.OfType<AgentToolResult>().Where(result => result.IsProposal))
+                    {
+                        if (calls.TryGetValue(result.CallId, out var call))
+                        {
+                            proposals.Add(new AgentProposal(
+                                call.Id, messages[at - 1].Number, tools.Describe(call), AgentProposalState.Open, null));
+                        }
+                    }
+
+                    break;
+
+                case AgentMessageRole.User when message.IsDecision:
+                    foreach (var outcome in message.Parts.OfType<AgentProposalOutcome>())
+                    {
+                        var decided = proposals.FindIndex(proposal => proposal.CallId == outcome.CallId);
+                        if (decided >= 0)
+                        {
+                            proposals[decided] = proposals[decided] with
+                            {
+                                State = outcome.Decision == AgentProposalDecision.Dismissed
+                                    ? AgentProposalState.Dismissed
+                                    : outcome.IsError ? AgentProposalState.Refused : AgentProposalState.Made,
+                                Outcome = outcome,
+                            };
+                        }
+                    }
+
+                    break;
+
+                // The user wrote something else: what was proposed and not decided has lapsed.
+                case AgentMessageRole.User:
+                    for (var open = 0; open < proposals.Count; open++)
+                    {
+                        if (proposals[open].State == AgentProposalState.Open)
+                        {
+                            proposals[open] = proposals[open] with { State = AgentProposalState.Lapsed };
+                        }
+                    }
+
+                    break;
+            }
+        }
+
+        return proposals;
+    }
+}
+
+/// <summary>What has become of a change the agent proposed.</summary>
+public enum AgentProposalState
+{
+    /// <summary>The user has not decided it, and can.</summary>
+    Open,
+
+    /// <summary>The user confirmed it, and the change was made.</summary>
+    Made,
+
+    /// <summary>The user confirmed it, and the deployment refused to make the change.</summary>
+    Refused,
+
+    /// <summary>The user dismissed it. Nothing was changed.</summary>
+    Dismissed,
+
+    /// <summary>The user wrote something else before deciding it, and it can no longer be confirmed. Nothing was changed.</summary>
+    Lapsed,
+}

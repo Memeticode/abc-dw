@@ -28,6 +28,18 @@ internal static class ApiUser
         ],
         SessionAuthentication.SchemeName));
 
+    /// <summary>
+    /// Who a user is to AbcDw where something is done for them inside the host and no session
+    /// of theirs is at hand, such as a tool the agent runs as them.
+    /// </summary>
+    public static ClaimsPrincipal PrincipalOf(string name, UserRole role) => new(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, name),
+            new Claim(ClaimTypes.Role, role.ToString()),
+            new Claim(MustChangePasswordClaim, "false"),
+        ],
+        SessionAuthentication.SchemeName));
+
     /// <summary>The name of the user who is signed in, or null when nobody is.</summary>
     public static string? NameOf(ClaimsPrincipal user) =>
         user.Identity is { IsAuthenticated: true, Name: { Length: > 0 } name } ? name : null;

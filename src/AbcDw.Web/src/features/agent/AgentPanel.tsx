@@ -18,6 +18,7 @@ import {
   type AgentChat,
   type AgentChatDetail,
   type AgentChatMessage,
+  type AgentToolResult,
 } from '../../api/agent'
 import { ApiError } from '../../api/client'
 import { ErrorNote, Loading } from '../../components/Feedback'
@@ -26,13 +27,16 @@ import {
   DockBottomIcon,
   DockRightIcon,
   HistoryIcon,
+  MagicIcon,
   PencilIcon,
   PlusIcon,
   TrashIcon,
 } from '../../components/icons'
 import { Markdown } from '../../components/Markdown'
 import { formatMoment } from '../referenceData/values'
+import { AgentProposalCard } from './AgentProposal'
 import { setAgentPanel, useAgentPanel, type AgentDockSide } from './panelState'
+import { proposalsOf, type AgentProposalShown } from './proposals'
 
 /** Whose a provider is, for the sentence that says where what is written goes. */
 const providerCompanies: Record<AgentProviderKind, string> = { Claude: 'Anthropic' }
@@ -71,6 +75,7 @@ export function AgentPanel({ provider, side, canChooseSide }: AgentPanelProps) {
   return (
     <aside className="agent-panel" aria-labelledby={headingId}>
       <header className="agent-head">
+        <MagicIcon />
         <div className="agent-title">
           <h2 id={headingId}>Agent</h2>
           <span className="muted" title={title}>
@@ -326,6 +331,15 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
     followAgentAnswer(
       chatId,
       (piece) => setWritten((so) => ({ following, text: so.following === following ? so.text + piece : piece })),
+      (kept) => {
+        // A message of the answer is in the chat: it is shown from there, and what is told next begins anew.
+        queryClient.setQueryData<AgentChatDetail>(agentKeys.chat(chatId), (held) =>
+          held === undefined
+            ? held
+            : { ...held, messages: [...held.messages.filter((message) => message.number !== kept.number), kept] },
+        )
+        setWritten({ following, text: '' })
+      },
       stopped.signal,
     )
       .then((ended) => {
@@ -413,6 +427,12 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
   }
 
   const company = provider === null ? 'its provider' : (providerCompanies[provider] ?? provider)
+
+  // What the tools came to is kept in messages of its own, and shown with the calls it answers.
+  const results = new Map(messages.flatMap((message) => message.results).map((result) => [result.callId, result]))
+
+  // What the agent proposed, and what has become of each proposal. What was decided is shown with its proposal.
+  const proposals = proposalsOf(messages)
   const last = messages.length === 0 ? undefined : messages[messages.length - 1]
 
   return (
@@ -434,16 +454,26 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
               talk a task through.
             </p>
             <p className="muted">
-              The agent cannot look at this deployment yet: not its sources, its transformations, or any row of data.
-              Paste what it needs to see.
+              It can look at the reference data of this deployment for you, with the access you have, and propose
+              changes to it, which are made only when you confirm them. The rest it cannot see yet: not the sources,
+              the datasets, or the transformations.
             </p>
           </div>
         )}
 
         <ol className="agent-messages" role="log" aria-label="The chat" aria-live="polite">
-          {messages.map((message) => (
-            <Message key={message.number} message={message} />
-          ))}
+          {messages
+            .filter((message) => message.role !== 'Tool' && message.decisions.length === 0)
+            .map((message) => (
+              <Message
+                key={message.number}
+                chatId={chatId ?? ''}
+                message={message}
+                results={results}
+                proposals={proposals}
+                isAnswering={isAnswering}
+              />
+            ))}
           {isAnswering && (
             <li className="agent-message from-agent">
               {shownText !== '' && <Markdown text={shownText} />}
@@ -505,8 +535,22 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
   )
 }
 
-/** One message of a chat: what the user wrote as they wrote it, or an answer, with how it ended when that was not by itself. */
-function Message({ message }: { message: AgentChatMessage }) {
+interface MessageProps {
+  chatId: string
+  message: AgentChatMessage
+  /** What the agent proposed in the chat, by the call that proposed it, with what has become of it. */
+  proposals: Map<string, AgentProposalShown>
+  /** What the tools of the chat came to, by the call each answers. */
+  results: Map<string, AgentToolResult>
+  /** Whether an answer is being written, so that a call with no result yet is one that is being made. */
+  isAnswering: boolean
+}
+
+/**
+ * One message of a chat: what the user wrote as they wrote it, or what the agent said, with the
+ * tools it used and how it ended when that was not by itself.
+ */
+function Message({ chatId, message, results, proposals, isAnswering }: MessageProps) {
   if (message.role === 'User') {
     return (
       <li className="agent-message from-user">
@@ -520,11 +564,45 @@ function Message({ message }: { message: AgentChatMessage }) {
     <li className="agent-message from-agent">
       <span className="visually-hidden">The agent answered: </span>
       {message.text !== '' && <Markdown text={message.text} />}
+      {message.calls.length > 0 && (
+        <ul className="agent-calls" aria-label="What the agent used">
+          {message.calls.map((call) => {
+            const result = results.get(call.id)
+            const proposal = proposals.get(call.id)
+            if (proposal !== undefined) {
+              return (
+                <li key={call.id}>
+                  <AgentProposalCard chatId={chatId} call={call} proposal={proposal} isAnswering={isAnswering} />
+                </li>
+              )
+            }
+
+            return (
+              <li key={call.id}>
+                <details>
+                  <summary>
+                    <span className="mono">{call.tool}</span>
+                    {call.input !== '{}' && <span className="agent-call-input mono">{call.input}</span>}
+                    <span className={result?.isError ? 'agent-call-state failed' : 'agent-call-state'}>
+                      {result === undefined ? (isAnswering ? 'looking…' : 'not answered') : result.isError ? 'refused' : 'done'}
+                    </span>
+                  </summary>
+                  {call.does !== null && <p className="muted">{call.does}</p>}
+                  {result !== undefined && (
+                    <>
+                      <pre>{result.content}</pre>
+                      {result.isCut && <p className="muted">There was more. The agent was given all of it.</p>}
+                    </>
+                  )}
+                </details>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {message.end === 'CutOff' && <p className="agent-ended">The answer grew too long, and was cut off here.</p>}
       {message.end === 'Stopped' && (
-        <p className="agent-ended">
-          {message.text === '' ? 'The answer was stopped before anything of it was written.' : 'The answer was stopped here.'}
-        </p>
+        <p className="agent-ended">{message.text === '' ? 'The answer was stopped.' : 'The answer was stopped here.'}</p>
       )}
       {message.end === 'Declined' && (
         <div className="note warning" role="note">

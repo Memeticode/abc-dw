@@ -23,7 +23,7 @@ namespace AbcDw.Server;
 /// nothing of it, and the chat then still waits for an answer, which can be asked for again.
 /// </para>
 /// </remarks>
-internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, ILogger<AgentAnswers> log) : IHostedService
+internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, AgentTools tools, ILogger<AgentAnswers> log) : IHostedService
 {
     private readonly ConcurrentDictionary<Guid, Answer> _answers = new();
 
@@ -55,8 +55,9 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, ILo
     }
 
     /// <summary>
-    /// What is written of the answer of a chat: first the text there is so far, then each
-    /// piece as it comes, and last how it ended. Null when no answer of the chat is being written.
+    /// What is written of the answer of a chat: first the text there is so far of what the
+    /// agent is saying now, then each piece as it comes and each message as it is kept, and
+    /// last how the answer ended. Null when no answer of the chat is being written.
     /// </summary>
     public ChannelReader<AgentAnswerProgress>? Follow(Guid chatId) =>
         _answers.TryGetValue(chatId, out var answer) ? answer.Follow() : null;
@@ -89,15 +90,15 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, ILo
         try
         {
             var kept = await new AgentChatAnswerer(sql, clock)
-                .AnswerAsync(chatId, userName, provider, model, key, answer.Tell, answer.Stopped);
-            end = new AgentAnswerProgress(null, kept, null);
+                .AnswerAsync(chatId, userName, provider, model, key, tools.For(userName), answer, answer.Stopped);
+            end = AgentAnswerProgress.Ended(kept, null);
         }
         catch (Exception error)
         {
             // Nothing was kept: the chat still waits for an answer. Why is for the log, since it can say anything.
             log.LogError(error, "An answer of the agent in chat {Chat} could not be written or kept.", chatId);
-            end = new AgentAnswerProgress(
-                null, null, "The answer could not be written. The host's log says why. It can be asked for again.");
+            end = AgentAnswerProgress.Ended(
+                null, "The answer could not be written. The host's log says why. It can be asked for again.");
         }
 
         // The chat is free before anyone is told so, so that whoever is told can ask at once.
@@ -116,12 +117,12 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, ILo
         public void Release()
         {
             answers._answers.TryRemove(new KeyValuePair<Guid, Answer>(chatId, answer));
-            answer.End(new AgentAnswerProgress(null, null, null));
+            answer.End(AgentAnswerProgress.Ended(null, null));
         }
     }
 
-    /// <summary>One answer that is being written: its text so far, and who follows it.</summary>
-    public sealed class Answer
+    /// <summary>One answer that is being written: the text so far of what the agent is saying now, and who follows it.</summary>
+    public sealed class Answer : IAgentAnswerFollower
     {
         private readonly object _gate = new();
         private readonly StringBuilder _text = new();
@@ -139,14 +140,30 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, ILo
         public void Stop() => _stop.Cancel();
 
         /// <summary>Adds a piece to the text, and tells whoever follows.</summary>
-        public void Tell(string piece)
+        public void Told(string piece)
         {
             lock (_gate)
             {
                 _text.Append(piece);
                 foreach (var follower in _followers)
                 {
-                    follower.Writer.TryWrite(new AgentAnswerProgress(piece, null, null));
+                    follower.Writer.TryWrite(AgentAnswerProgress.Told(piece));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Says that a message of the answer is in the chat now. The text so far was that
+        /// message's, so what is told from here on begins anew.
+        /// </summary>
+        public void Kept(AgentChatMessage message)
+        {
+            lock (_gate)
+            {
+                _text.Clear();
+                foreach (var follower in _followers)
+                {
+                    follower.Writer.TryWrite(AgentAnswerProgress.Keeping(message));
                 }
             }
         }
@@ -177,7 +194,7 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, ILo
             {
                 if (_text.Length > 0)
                 {
-                    follower.Writer.TryWrite(new AgentAnswerProgress(_text.ToString(), null, null));
+                    follower.Writer.TryWrite(AgentAnswerProgress.Told(_text.ToString()));
                 }
 
                 if (_end is not null)
@@ -196,12 +213,19 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, ILo
     }
 }
 
-/// <summary>Something that is told of an answer while it is being written: more of its text, or how it ended.</summary>
-/// <param name="Text">A piece of the text, which follows what was told before. Null in what says how the answer ended.</param>
-/// <param name="Kept">The answer as its chat holds it, once it has ended and been kept.</param>
+/// <summary>
+/// Something that is told of an answer while it is being written: more of its text, a message
+/// of it that was kept in the chat, or how it ended.
+/// </summary>
+/// <param name="Text">A piece of the text, which follows what was told since the last message was kept. Null in anything else.</param>
+/// <param name="Kept">A message of the answer as its chat holds it: one that was just kept, or the last of them where this says how the answer ended.</param>
+/// <param name="IsEnd">Whether this says how the answer ended, and is the last that is told of it.</param>
 /// <param name="Failure">Why nothing was kept of the answer, when nothing was.</param>
-internal sealed record AgentAnswerProgress(string? Text, AgentChatMessage? Kept, string? Failure)
+internal sealed record AgentAnswerProgress(string? Text, AgentChatMessage? Kept, bool IsEnd, string? Failure)
 {
-    /// <summary>Whether this says how the answer ended, and is the last that is told of it.</summary>
-    public bool IsEnd => Text is null;
+    public static AgentAnswerProgress Told(string piece) => new(piece, null, false, null);
+
+    public static AgentAnswerProgress Keeping(AgentChatMessage message) => new(null, message, false, null);
+
+    public static AgentAnswerProgress Ended(AgentChatMessage? last, string? failure) => new(null, last, true, failure);
 }

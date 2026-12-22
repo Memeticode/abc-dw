@@ -235,6 +235,50 @@ public abstract class AgentChatContractTests(SqlEngineFixture engine)
     });
 
     [Fact]
+    public Task AProposalAndWhatItsUserDecidedOfItAreKeptAsTheyWere() => WithDatabaseAsync(async (database, chats, clock) =>
+    {
+        var chat = await chats.StartAsync(Ana);
+        var call = new AgentToolCall("toolu_01", "use_tool", """{"tool":"reference_add_rows","input":{"id":"countries"}}""");
+        var proposed = new AgentToolResult("toolu_01", """{"proposed":true}""") { IsProposal = true };
+        var made = new AgentProposalOutcome("toolu_01", "reference_add_rows", AgentProposalDecision.Confirmed, """{"rows":1}""");
+        var refused = made with { Content = $"The key is there. {new string('x', 9000)}", IsError = true };
+        var dismissed = new AgentProposalOutcome("toolu_02", "reference_drop", AgentProposalDecision.Dismissed);
+        AgentMessage[] said =
+        [
+            new() { Role = AgentMessageRole.Agent, Parts = [call], Origin = Claude },
+            new() { Role = AgentMessageRole.Tool, Parts = [proposed] },
+            new() { Role = AgentMessageRole.User, Parts = [made] },
+            new() { Role = AgentMessageRole.User, Parts = [refused, dismissed] },
+        ];
+        foreach (var message in said)
+        {
+            await chats.AddAsync(chat.Id, Ana, message);
+        }
+
+        var kept = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal(said, kept.Select(message => message.Message));
+        Assert.True(Assert.IsType<AgentToolResult>(kept[1].Message.Parts[0]).IsProposal);
+        Assert.Equal([refused, dismissed], kept[3].Message.Parts);
+        Assert.True(kept[2].Message.IsDecision);
+
+        // A chat is not called by what was decided in it: that is nothing its user wrote.
+        Assert.Null((await chats.GetAsync(chat.Id, Ana)).Title);
+        clock.Advance();
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Add Finland as well."));
+        Assert.Equal("Add Finland as well.", (await chats.GetAsync(chat.Id, Ana)).Title);
+
+        // A decision that a later version kept is told, not read as another.
+        await database.ExecuteAsync(new UpdateRowsCommand(
+            Messages, [new(new SqlColumnName("parts"), """[{"kind":"proposal_outcome","id":"toolu_01","tool":"reference_add_rows","decision":"Postponed"}]""")])
+        {
+            Filters = [new(new SqlColumnName("number"), SqlFilterOperator.Equal, 3)],
+        });
+        Assert.Equal(
+            "Message 3 of the chat holds a decision 'Postponed', which this version does not know.",
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => chats.GetMessagesAsync(chat.Id, Ana))).Message);
+    });
+
+    [Fact]
     public Task AMessageThatBreaksARuleIsNotAdded() => WithDatabaseAsync(async (database, chats, _) =>
     {
         var chat = await chats.StartAsync(Ana);

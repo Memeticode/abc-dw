@@ -177,6 +177,14 @@ export const AgentIcon = () => (
   </Icon>
 )
 
+/** The agent, at the head of its panel: a spark of magic, with a smaller one beside it. */
+export const MagicIcon = () => (
+  <Icon>
+    <path d="M6.5 4c.5 3 2 4.5 5 5-3 .5-4.5 2-5 5-.5-3-2-4.5-5-5 3-.5 4.5-2 5-5z" />
+    <path d="M12.5 1.5v4M10.5 3.5h4" />
+  </Icon>
+)
+
 /** A page with a panel docked to its right. */
 export const DockRightIcon = () => (
   <Icon size={14}>

@@ -17,7 +17,7 @@ namespace AbcDw.Host;
 /// provider, and asks nobody. Each answer is an object with one of:
 /// </para>
 /// <list type="table">
-/// <item><term><c>says</c></term><description>The text of an answer. With <c>waitsMs</c> and <c>then</c>, it is told as far as that, waits so many milliseconds, and goes on with <c>then</c>.</description></item>
+/// <item><term><c>says</c></term><description>The text of an answer. With <c>waitsMs</c> and <c>then</c>, it is told as far as that, waits so many milliseconds, and goes on with <c>then</c>. With <c>calls</c>, a list of objects with a <c>tool</c> and its <c>input</c>, the answer calls those tools, with or without text.</description></item>
 /// <item><term><c>cutOff</c></term><description>The text of an answer that is cut off after it.</description></item>
 /// <item><term><c>declines</c></term><description>What the provider says of declining to answer.</description></item>
 /// <item><term><c>fails</c></term><description>What a request that fails says. With <c>says</c>, that much is told before it fails.</description></item>
@@ -69,7 +69,15 @@ internal static class AgentProviderSettings
                 }
                 else
                 {
-                    provider.Says(says);
+                    var calls = answer.TryGetProperty("calls", out var listed)
+                        ? listed.EnumerateArray()
+                            .Select((call, at) => new AgentToolCall(
+                                $"call_{provider.Remaining + 1}_{at + 1}",
+                                Text(call, "tool") ?? "",
+                                call.TryGetProperty("input", out var input) ? input.GetRawText() : "{}"))
+                            .ToArray()
+                        : [];
+                    provider.Says(says, calls);
                 }
             }
         }

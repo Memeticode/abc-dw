@@ -94,8 +94,14 @@ public sealed class AgentRequestTests
     public void AMessageThatBreaksARuleOfItsOwnIsRefusedWithTheRequest()
     {
         Assert.Equal(
-            "What a user writes is text.",
+            "What a user writes is text, and what they decide is of a proposal.",
             Assert.Throws<ArgumentException>(Request(Question with { Parts = [new AgentToolResult("call_1", "ok")] }).Check).Message);
+
+        // What a user decided of a proposal is a provider's to read in words, not as it is kept.
+        var decided = new AgentProposalOutcome("call_1", "reference_add_rows", AgentProposalDecision.Dismissed);
+        Assert.Equal(
+            "What a user decided of a proposal is told to a provider in words. A request holds it as text.",
+            Assert.Throws<ArgumentException>(Request(Question with { Parts = [decided] }).Check).Message);
     }
 
     [Fact]

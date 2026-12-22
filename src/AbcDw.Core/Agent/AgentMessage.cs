@@ -37,6 +37,9 @@ public sealed record AgentMessage
     /// </summary>
     public AgentMessageOrigin? Origin { get; init; }
 
+    /// <summary>Whether the message is what the user decided of proposals of the agent, and nothing they wrote.</summary>
+    public bool IsDecision => Role == AgentMessageRole.User && Parts.Any(part => part is AgentProposalOutcome);
+
     /// <summary>A message of the user that says the text.</summary>
     public static AgentMessage OfUser(string text) => new() { Role = AgentMessageRole.User, Parts = [new AgentText(text)] };
 
@@ -73,9 +76,14 @@ public sealed record AgentMessage
         switch (Role)
         {
             case AgentMessageRole.User:
-                if (Parts.Any(part => part is not AgentText))
+                if (Parts.Any(part => part is not (AgentText or AgentProposalOutcome)))
                 {
-                    throw new ArgumentException("What a user writes is text.");
+                    throw new ArgumentException("What a user writes is text, and what they decide is of a proposal.");
+                }
+
+                if (Parts.Any(part => part is AgentText) && Parts.Any(part => part is AgentProposalOutcome))
+                {
+                    throw new ArgumentException("A message is what a user wrote, or what they decided of proposals, and not both.");
                 }
 
                 if (Text.Length > MaxUserTextLength)
@@ -87,7 +95,7 @@ public sealed record AgentMessage
                 break;
 
             case AgentMessageRole.Agent:
-                if (Parts.Any(part => part is AgentToolResult))
+                if (Parts.Any(part => part is not (AgentText or AgentToolCall)))
                 {
                     throw new ArgumentException(
                         "An answer of the agent is text and calls of tools. The results of calls are a message of their own.");
@@ -247,6 +255,13 @@ public sealed record AgentToolCall(string Id, string Tool, string Input) : Agent
 /// </param>
 public sealed record AgentToolResult(string CallId, string Content, bool IsError = false) : AgentPart
 {
+    /// <summary>
+    /// Whether the call was not carried out because it would change something, and was put
+    /// to the user as a proposal in its place: nothing is changed until they confirm it, and
+    /// what they decide is said later, by an <see cref="AgentProposalOutcome"/>.
+    /// </summary>
+    public bool IsProposal { get; init; }
+
     internal override void Check()
     {
         if (string.IsNullOrWhiteSpace(CallId))
@@ -259,4 +274,71 @@ public sealed record AgentToolResult(string CallId, string Content, bool IsError
             throw new ArgumentException("The result of a call has an answer, which can be empty.");
         }
     }
+}
+
+/// <summary>
+/// What the user decided of a change the agent proposed, and what came of it: a part of a
+/// message of the user, since it is the user's act, and nothing the agent did.
+/// </summary>
+/// <remarks>
+/// The agent changes nothing by itself. A call of a tool that would change something is
+/// answered with a proposal, as <see cref="AgentToolResult.IsProposal"/> says, and the change
+/// is made when the user confirms it, as a request of their own. This is what the chat keeps
+/// of that, and what the agent is told when it is asked to go on.
+/// </remarks>
+/// <param name="CallId">The call of the agent that proposed the change.</param>
+/// <param name="Tool">The name of the tool the call used, for whoever reads the chat.</param>
+/// <param name="Decision">What the user decided.</param>
+/// <param name="Content">
+/// What the deployment answered when the change was made, or why it refused to make it. Empty
+/// for a proposal that was dismissed.
+/// </param>
+/// <param name="IsError">Whether the user confirmed the change and the deployment refused to make it.</param>
+public sealed record AgentProposalOutcome(
+    string CallId, string Tool, AgentProposalDecision Decision, string Content = "", bool IsError = false) : AgentPart
+{
+    /// <summary>What the agent is told of the decision when the chat goes on.</summary>
+    public string AsToldToTheAgent() => Decision switch
+    {
+        AgentProposalDecision.Dismissed =>
+            $"[The person dismissed the change you proposed with {Tool} (call {CallId}). It was not made. Do not propose it again unless they ask.]",
+        _ when IsError =>
+            $"[The person confirmed the change you proposed with {Tool} (call {CallId}), and the deployment refused to make it: {Content}]",
+        _ =>
+            $"[The person confirmed the change you proposed with {Tool} (call {CallId}), and it was made. The deployment answered: {Content}]",
+    };
+
+    internal override void Check()
+    {
+        if (string.IsNullOrWhiteSpace(CallId))
+        {
+            throw new ArgumentException("What was decided of a proposal names the call that proposed it.");
+        }
+
+        AgentTool.CheckName(Tool);
+        if (!Enum.IsDefined(Decision))
+        {
+            throw new ArgumentException($"'{Decision}' is not something a user decides of a proposal.");
+        }
+
+        if (Content is null)
+        {
+            throw new ArgumentException("What came of a proposal can be empty, and is not missing.");
+        }
+
+        if (IsError && Decision != AgentProposalDecision.Confirmed)
+        {
+            throw new ArgumentException("Only a change that was confirmed can have been refused by the deployment.");
+        }
+    }
+}
+
+/// <summary>What a user decides of a change the agent proposed.</summary>
+public enum AgentProposalDecision
+{
+    /// <summary>The user confirmed the change, and it was put to the deployment as their own request.</summary>
+    Confirmed,
+
+    /// <summary>The user dismissed the proposal. Nothing was changed.</summary>
+    Dismissed,
 }

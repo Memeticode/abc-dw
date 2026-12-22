@@ -357,8 +357,6 @@ public sealed class ReferenceData
                     $"{label} cannot have a column named '{column.Name.Name}': names that start with " +
                     $"'{ReferenceDataAudit.ColumnPrefix}' are kept for the audit table.");
             }
-
-            CheckKind(Id, column);
         }
 
         if (KeyColumns.Count == 0)
@@ -382,20 +380,6 @@ public sealed class ReferenceData
 
         // The rules of the table itself: what an identity column and the sizes of columns can be.
         SqlColumnRules.Check(new SqlTable { Name = Table, Columns = Columns, KeyColumns = KeyColumns });
-    }
-
-    /// <summary>Checks that a column of a reference holds a kind of value a reference can hold.</summary>
-    /// <param name="id">The reference's ID.</param>
-    /// <param name="column">The column, as it is or is to be.</param>
-    /// <exception cref="ArgumentException">The column holds shapes, which a reference does not hold yet.</exception>
-    public static void CheckKind(string id, SqlColumn column)
-    {
-        if (SqlShapeText.IsShape(column.DataKind))
-        {
-            throw new ArgumentException(
-                $"Column '{column.Name.Name}' of reference '{id}' cannot hold {column.DataKind} values. A reference " +
-                "does not hold shapes yet.");
-        }
     }
 }
 

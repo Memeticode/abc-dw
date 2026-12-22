@@ -402,7 +402,7 @@ public sealed class ReferenceDataTests
     [Theory]
     [InlineData(SqlDataKind.Geography)]
     [InlineData(SqlDataKind.Geometry)]
-    public void AReferenceDoesNotHoldShapesYet(SqlDataKind kind)
+    public void AReferenceHoldsShapesInAColumnThatIsNoPartOfItsKey(SqlDataKind kind)
     {
         var places = new ReferenceData
         {
@@ -415,10 +415,8 @@ public sealed class ReferenceDataTests
             KeyColumns = [new("code")],
         };
 
-        var refusal = Assert.Throws<ArgumentException>(places.Check);
+        places.Check();
 
-        Assert.Equal(
-            $"Column 'place' of reference 'places' cannot hold {kind} values. A reference does not hold shapes yet.",
-            refusal.Message);
+        Assert.Equal("it holds shapes, which have no order.", ReferenceDataController.WhyNotIndexed(places.Columns[1]));
     }
 }
