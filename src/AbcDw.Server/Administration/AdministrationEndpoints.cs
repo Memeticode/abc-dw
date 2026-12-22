@@ -16,6 +16,8 @@ namespace AbcDw.Server;
 /// <item><term>GET /administration/database/state</term><description>Asks the database whether it answers, for its version, and which of AbcDw's schemas and tables it lacks.</description></item>
 /// <item><term>POST /administration/database/setup</term><description>Creates the schemas and tables the database lacks. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /administration/database/connection-kinds</term><description>Tells, for each kind of connection, whether the database can make connections of that kind, and whether it can read the constraints and indexes of the tables such a connection reaches.</description></item>
+/// <item><term>GET /administration/database/shapes</term><description>Tells whether the database can hold shapes, columns of the kinds Geography and Geometry, and why not when it cannot.</description></item>
+/// <item><term>POST /administration/database/shapes/enable</term><description>Installs in the database what holding shapes needs and it lacks. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>POST /administration/database/connection-kinds/{kind}/enable</term><description>Installs in the database what connections of a kind need and it lacks, for both. <c>?preview=true</c> shows what that would do.</description></item>
 /// </list>
 /// <para>
@@ -43,6 +45,8 @@ internal static class AdministrationEndpoints
         database.MapPost("/setup", SetUpAsync);
         database.MapGet("/connection-kinds", GetConnectionKindsAsync);
         database.MapPost("/connection-kinds/{kind}/enable", EnableConnectionKindAsync);
+        database.MapGet("/shapes", GetShapesAsync);
+        database.MapPost("/shapes/enable", EnableShapesAsync);
 
         // What the deployment calls itself is shown to everyone who is signed in, at the top of the navigation.
         var environment = api.MapGroup("/administration/environment").WithMetadata(ApiAccess.ShownToAll);
@@ -102,6 +106,23 @@ internal static class AdministrationEndpoints
     {
         var kinds = await sql.QueryAsync(new GetLinkKindsQuery(), ApiUser.Context(http), cancellationToken);
         return Results.Ok(kinds.Select(ConnectionKindDto.From));
+    }
+
+    private static async Task<IResult> GetShapesAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
+        Results.Ok(ShapeSupportDto.From(await sql.QueryAsync(new GetShapeSupportQuery(), ApiUser.Context(http), cancellationToken)));
+
+    private static async Task<IResult> EnableShapesAsync(
+        bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http);
+        var plan = new BatchCommand([new EnableShapesCommand()]);
+        if (preview == true)
+        {
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await sql.ExecuteAsync(plan, context, cancellationToken);
+        return Results.Ok(ShapeSupportDto.From(await sql.QueryAsync(new GetShapeSupportQuery(), context, cancellationToken)));
     }
 
     private static async Task<IResult> EnableConnectionKindAsync(

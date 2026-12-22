@@ -47,6 +47,69 @@ public sealed partial class PostgresSqlDbController
         return _shapeSchema = command.ExecuteScalar() as string;
     }
 
+    // Whether the database holds shapes: whether PostGIS is installed, in a schema every role
+    // may use, since a transformation is loaded as a role of AbcDw's and not as the login.
+    protected override async Task<SqlShapeSupport> GetShapeSupportAsync(CancellationToken cancellationToken)
+    {
+        var facts = (await ReadAsync(
+            """
+            SELECT (SELECT quote_ident(n.nspname) FROM pg_extension e
+                      JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'postgis'),
+                   COALESCE((SELECT has_schema_privilege('public', e.extnamespace, 'USAGE') FROM pg_extension e
+                              WHERE e.extname = 'postgis'), false),
+                   EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'postgis'),
+                   COALESCE((SELECT bool_or(trusted) FROM pg_available_extension_versions
+                              WHERE name = 'postgis'), false),
+                   (SELECT rolsuper FROM pg_roles WHERE rolname = current_user),
+                   has_database_privilege(current_database(), 'CREATE'),
+                   current_user::text
+            """,
+            reader => (
+                Schema: reader.IsDBNull(0) ? null : reader.GetString(0),
+                OpenToAll: reader.GetBoolean(1),
+                OnServer: reader.GetBoolean(2),
+                Trusted: reader.GetBoolean(3),
+                Superuser: reader.GetBoolean(4),
+                MayCreate: reader.GetBoolean(5),
+                Login: reader.GetString(6)),
+            cancellationToken))[0];
+
+        if (facts.Schema is { } schema)
+        {
+            return facts.OpenToAll
+                ? new SqlShapeSupport(SqlLinkAvailability.Available, null)
+                : new SqlShapeSupport(
+                    SqlLinkAvailability.NotAvailable,
+                    $"The extension PostGIS is installed in the schema {schema}, which not every role may use, and a " +
+                    "transformation is loaded as a role of AbcDw's. An administrator of the database can open it " +
+                    $"with: GRANT USAGE ON SCHEMA {schema} TO PUBLIC");
+        }
+
+        if (!facts.OnServer)
+        {
+            return new SqlShapeSupport(
+                SqlLinkAvailability.NotAvailable,
+                "The extension PostGIS is not on this database's server. It comes as a package of its own, such as " +
+                "postgresql-17-postgis-3.");
+        }
+
+        // An extension that is not marked as trusted is installed by a superuser only.
+        return facts.Superuser || (facts.Trusted && facts.MayCreate)
+            ? new SqlShapeSupport(
+                SqlLinkAvailability.CanBeEnabled, "The extension PostGIS is not installed in this database.")
+            : new SqlShapeSupport(
+                SqlLinkAvailability.NotAvailable,
+                $"The extension PostGIS is not installed in this database, and the login {facts.Login} may not " +
+                "install it. An administrator of the database can, with: CREATE EXTENSION postgis");
+    }
+
+    // When two connections install the extension at the same moment, the second is told that
+    // it is there already, which is all that was wanted.
+    protected override Task InstallShapesAsync(CancellationToken cancellationToken) => TryRunAsync(
+        "CREATE EXTENSION IF NOT EXISTS postgis",
+        e => IsError(e, PostgresErrorCodes.UniqueViolation),
+        cancellationToken);
+
     /// <summary>Why a column of a type that is a shape cannot be used in a database without PostGIS.</summary>
     private static string ShapesNeedPostGis(string type) =>
         $"Its type, {type}, is a shape, and this database cannot hold shapes: the extension PostGIS is not installed in it.";
@@ -81,13 +144,19 @@ public sealed partial class PostgresSqlDbController
         }
         catch (PostgresException error) when (PlainReasonOf(error, said) is { } reason)
         {
-            throw new PostgresException(reason, error.Severity, error.InvariantSeverity, error.SqlState);
+            throw new PostgresException(reason, error.Severity, error.InvariantSeverity, error.SqlState)
+            {
+                Data = { [SaidPlainly] = true },
+            };
         }
         finally
         {
             connection.Notice -= Heard;
         }
     }
+
+    /// <summary>What marks a failure whose message is the plain reason, and no longer the database's own words.</summary>
+    private const string SaidPlainly = "AbcDw.SaidPlainly";
 
     private static string? PlainReasonOf(PostgresException error, List<string> said)
     {

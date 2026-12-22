@@ -17,8 +17,9 @@ public abstract partial class SqlDbController
 
     /// <summary>
     /// Reads from an exception that statements written by <see cref="ISqlDialect.LoadSql"/>
-    /// refused the rows they read, and returns what they said was wrong. Null when the
-    /// exception says something else.
+    /// refused the rows they read, or that a row could not be read because of what it holds,
+    /// and returns what was said to be wrong, in plain words. Null when the exception says
+    /// something else.
     /// </summary>
     protected abstract string? LoadRefusalOf(Exception exception);
 
@@ -65,11 +66,19 @@ public abstract partial class SqlDbController
             cancellationToken);
     }
 
+    /// <summary>
+    /// Runs the statement that runs a procedure, as <see cref="RunAsync(string, CancellationToken)"/>
+    /// runs any statement. An engine that hears more of why a procedure failed than the
+    /// failure itself says, such as what another server said meanwhile, listens here.
+    /// </summary>
+    protected virtual Task RunProcedureAsync(string sql, CancellationToken cancellationToken) =>
+        RunAsync(sql, cancellationToken);
+
     private async Task ExecuteProcedureAsync(SqlObjectName procedure, CancellationToken cancellationToken)
     {
         try
         {
-            await RunAsync(ExecuteProcedureSql(procedure), cancellationToken);
+            await RunProcedureAsync(ExecuteProcedureSql(procedure), cancellationToken);
         }
         catch (Exception error) when (LoadRefusalOf(error) is { } reason)
         {

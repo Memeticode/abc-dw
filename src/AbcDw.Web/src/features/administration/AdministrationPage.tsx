@@ -9,6 +9,7 @@ import { useAllowed } from '../../shell/session'
 import { AdministrationList } from './AdministrationList'
 import { AgentCard } from './AgentCard'
 import { ConnectionKindsCard } from './ConnectionKindsCard'
+import { ShapesCard } from './ShapesCard'
 import { ConnectionsCard } from './ConnectionsCard'
 import { DatabaseCard } from './DatabaseCard'
 import { EnvironmentCard } from './EnvironmentCard'
@@ -86,6 +87,7 @@ export function DatabaseSection() {
       {database.isPending && <Loading />}
       {database.isError && <ErrorNote error={database.error} onRetry={() => database.refetch()} />}
       {database.data && <DatabaseCard database={database.data} />}
+      {database.data && <ShapesCard />}
     </Section>
   )
 }

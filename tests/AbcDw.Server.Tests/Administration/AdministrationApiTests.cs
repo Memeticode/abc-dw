@@ -372,6 +372,33 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         await AssertProblemAsync(await own.Client.GetAsync("/api/administration/database"), HttpStatusCode.Unauthorized);
     }
 
+    // Whether the database holds shapes
+
+    [Fact]
+    public async Task TheDatabaseSaysWhetherItHoldsShapesAndEnablingThemInstallsWhatIsMissing()
+    {
+        await using var own = await StartApiOverNewDatabaseAsync();
+
+        var before = await GetAsync(own.Client, "/api/administration/database/shapes");
+        Assert.Equal("CanBeEnabled", before["availability"]!.GetValue<string>());
+        Assert.Equal("The extension PostGIS is not installed in this database.", before["reason"]!.GetValue<string>());
+
+        var preview = await PostAsync(own.Client, "/api/administration/database/shapes/enable?preview=true");
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Equal(["Install what columns of shapes need"], Descriptions(preview));
+        Assert.Equal(["CREATE EXTENSION IF NOT EXISTS postgis"], Texts(preview["steps"]![0]!["statements"]));
+        Assert.Equal(
+            "CanBeEnabled", (await GetAsync(own.Client, "/api/administration/database/shapes"))["availability"]!.GetValue<string>());
+
+        var enabled = await PostAsync(own.Client, "/api/administration/database/shapes/enable");
+        Assert.Equal("Available", enabled["availability"]!.GetValue<string>());
+        Assert.Null(enabled["reason"]);
+        Assert.Equal(enabled.ToJsonString(), (await GetAsync(own.Client, "/api/administration/database/shapes")).ToJsonString());
+
+        // The database every test shares was given PostGIS when it was made.
+        Assert.Equal("Available", (await GetAsync("/api/administration/database/shapes"))["availability"]!.GetValue<string>());
+    }
+
     // What the database can connect to
 
     [Fact]

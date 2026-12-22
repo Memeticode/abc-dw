@@ -191,6 +191,7 @@ export interface AgentTrial {
 export const administrationKeys = {
   database: ['administration', 'database'] as const,
   databaseState: ['administration', 'database', 'state'] as const,
+  shapes: ['administration', 'database', 'shapes'] as const,
   environment: ['administration', 'environment'] as const,
   secrets: ['administration', 'secrets'] as const,
   agent: ['administration', 'agent'] as const,
@@ -253,3 +254,21 @@ export const previewSetUp = () => api.post<Preview>('/administration/database/se
 
 /** Creates the schemas and tables the database lacks, and answers with the database as it is afterwards. */
 export const setUp = () => api.post<DatabaseState>('/administration/database/setup')
+
+/** Whether the database can hold shapes, columns of the kinds Geography and Geometry. */
+export interface ShapeSupport {
+  /**
+   * `Available` when it can, `CanBeEnabled` when something is missing that the Administration
+   * page can install, and `NotAvailable` when nothing AbcDw may do changes that.
+   */
+  availability: 'Available' | 'CanBeEnabled' | 'NotAvailable'
+  /** Why it cannot as things are, with the statement that changes it where there is one. Null when it can. */
+  reason: string | null
+}
+
+export const getShapeSupport = () => api.get<ShapeSupport>('/administration/database/shapes')
+
+export const previewEnableShapes = () => api.post<Preview>('/administration/database/shapes/enable?preview=true')
+
+/** Installs what holding shapes needs, and answers with whether the database holds them afterwards. */
+export const enableShapes = () => api.post<ShapeSupport>('/administration/database/shapes/enable')

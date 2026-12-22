@@ -80,8 +80,35 @@ public sealed partial class PostgresSqlDbController
 
     protected override string ExecuteProcedureSql(SqlObjectName procedure) => $"CALL {Quote(procedure)}()";
 
-    protected override string? LoadRefusalOf(Exception exception) =>
-        exception is Npgsql.PostgresException { SqlState: LoadRefusedState } refusal ? refusal.MessageText : null;
+    // What the load's own statements refuse, what an expression of a view refused in AbcDw's
+    // own words, and what a SQL Server at the other end of a link said, which was heard
+    // while the procedure ran.
+    protected override string? LoadRefusalOf(Exception exception) => exception switch
+    {
+        Npgsql.PostgresException { SqlState: LoadRefusedState } refusal => refusal.MessageText,
+        Npgsql.PostgresException plain when plain.Data.Contains(SaidPlainly) => plain.MessageText,
+        Npgsql.PostgresException carried => PlainReasonOf(carried, []),
+        _ => null,
+    };
+
+    // A procedure that reads a SQL Server fails with nothing but that the server said
+    // something. What it said arrives beside the failure, so it is listened for.
+    protected override async Task RunProcedureAsync(string sql, CancellationToken cancellationToken)
+    {
+        if (BatchConnection is Npgsql.NpgsqlConnection connection)
+        {
+            await ReadPlainlyAsync(
+                connection,
+                async () =>
+                {
+                    await base.RunProcedureAsync(sql, cancellationToken);
+                    return true;
+                });
+            return;
+        }
+
+        await base.RunProcedureAsync(sql, cancellationToken);
+    }
 
     // What was said is said for the transaction, so there is something to read only in the
     // batch the procedure was run in. It is emptied as it is read.

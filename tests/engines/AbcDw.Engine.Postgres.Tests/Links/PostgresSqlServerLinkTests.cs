@@ -645,6 +645,30 @@ public sealed class PostgresSqlServerLinkTests(PostgresFixture postgres) : IAsyn
             () => Controller.QueryAsync(new GetRowsQuery(table, 10)));
         Assert.EndsWith(
             "A shape of column Area covers more than half the earth, which PostgreSQL cannot hold.", refused.Message);
+
+        // And so is a load that reads them, which hears what the SQL Server said while it ran.
+        var into = new SqlTable
+        {
+            Name = new SqlObjectName(schema, "kept"),
+            Columns =
+            [
+                new SqlColumn { Name = new("Id"), DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = new("Area"), DataKind = SqlDataKind.Geography },
+            ],
+            KeyColumns = [new("Id")],
+        };
+        var load = new SqlObjectName(schema, "up_load_kept");
+        await Controller.ExecuteAsync(new CreateTableCommand(into));
+        await Controller.ExecuteAsync(new CreateOrReplaceProcedureCommand(new SqlProcedure
+        {
+            Name = load,
+            Definition = Controller.Dialect.LoadSql(table, into),
+        }));
+        var failed = await Assert.ThrowsAsync<SqlBatchException>(
+            () => Controller.ExecuteAsync(new BatchCommand([new ExecuteProcedureCommand(load)])));
+        Assert.Equal(
+            "A shape of column Area covers more than half the earth, which PostgreSQL cannot hold.", failed.Failure.Reason);
+        Assert.IsType<SqlLoadException>(failed.InnerException);
     }
 
     [Fact]

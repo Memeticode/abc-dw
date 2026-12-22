@@ -93,6 +93,18 @@ public abstract class TableContractTests(SqlEngineFixture engine) : SqlContractT
     }
 
     [Fact]
+    public async Task ADatabaseThatHoldsShapesSaysSoAndEnablingThemAgainChangesNothing()
+    {
+        var holds = new SqlShapeSupport(SqlLinkAvailability.Available, null);
+
+        Assert.Equal(holds, await Controller.QueryAsync(new GetShapeSupportQuery()));
+        await Controller.ExecuteAsync(new EnableShapesCommand());
+
+        Assert.Equal(holds, await Controller.QueryAsync(new GetShapeSupportQuery()));
+        Assert.Contains(SqlDataKind.Geography, Kinds);
+    }
+
+    [Fact]
     public async Task EveryDataKindReadsBackAsTheSameKind()
     {
         var kinds = Kinds;

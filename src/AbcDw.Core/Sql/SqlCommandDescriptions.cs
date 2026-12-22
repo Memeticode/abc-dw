@@ -67,6 +67,7 @@ public static class SqlCommandDescriptions
             $"Create or replace routine {Name(c.RunAs.Routine)}, through which SQL is run as role {c.RunAs.Role}",
         ShareLockCommand c => $"Share lock {c.Name} until the batch ends",
         EnableLinkKindCommand c => $"Install what a link to {SqlLinkRules.Describe(c.Kind)} needs",
+        EnableShapesCommand => "Install what columns of shapes need",
         CreateLinkCommand c => $"Create link {c.Link.Name} to {Target(c.Link)}",
         AlterLinkCommand c =>
             $"Change link {c.Link.Name} to go to {Target(c.Link)}, " +

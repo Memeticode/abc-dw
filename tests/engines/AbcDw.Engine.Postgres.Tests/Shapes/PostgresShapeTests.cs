@@ -475,6 +475,108 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
             unread.Select(column => column.Unusable));
     }
 
+    // Whether a database holds shapes
+
+    [Fact]
+    public async Task ADatabaseWithoutPostGisIsGivenItByALoginThatMayAndSaysWhatAnAdministratorCanDoOtherwise()
+    {
+        var database = await CreateDatabaseAsync(withPostGis: false);
+        var login = await postgres.CreateLoginAsync();
+        await using var limited = postgres.ControllerFor(login, database.Connection.Database);
+
+        // A login that may not install an extension is told the statement that does.
+        var refused = await limited.QueryAsync(new GetShapeSupportQuery());
+        Assert.Equal(SqlLinkAvailability.NotAvailable, refused.Availability);
+        Assert.Equal(
+            $"The extension PostGIS is not installed in this database, and the login {login.Name} may not install it. " +
+            "An administrator of the database can, with: CREATE EXTENSION postgis",
+            refused.Reason);
+        var cannot = await Assert.ThrowsAsync<InvalidOperationException>(() => limited.ExecuteAsync(new EnableShapesCommand()));
+        Assert.Equal($"Shapes cannot be enabled here. {refused.Reason}", cannot.Message);
+
+        // One that may installs it, and the database holds shapes from then on.
+        Assert.Equal(
+            new SqlShapeSupport(SqlLinkAvailability.CanBeEnabled, "The extension PostGIS is not installed in this database."),
+            await database.QueryAsync(new GetShapeSupportQuery()));
+        var preview = await database.QueryAsync(new PreviewBatchQuery([new EnableShapesCommand()]));
+        Assert.Equal(["Install what columns of shapes need"], preview.Steps.Select(step => step.Description));
+        Assert.Equal(SqlLinkAvailability.CanBeEnabled, (await database.QueryAsync(new GetShapeSupportQuery())).Availability);
+
+        await database.ExecuteAsync(new EnableShapesCommand());
+
+        Assert.Equal(new SqlShapeSupport(SqlLinkAvailability.Available, null), await database.QueryAsync(new GetShapeSupportQuery()));
+        Assert.Equal(SqlLinkAvailability.Available, (await limited.QueryAsync(new GetShapeSupportQuery())).Availability);
+        await database.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = new SqlObjectName("warehouse", "shapes"),
+            Columns = [new SqlColumn { Name = new("area"), DataKind = SqlDataKind.Geometry }],
+        }));
+    }
+
+    [Fact]
+    public async Task PostGisInASchemaThatNotEveryRoleMayUseIsSaidWithTheStatementThatOpensIt()
+    {
+        var database = await CreateDatabaseAsync(withPostGis: false);
+        await postgres.ExecuteAsync("CREATE SCHEMA gis; CREATE EXTENSION postgis SCHEMA gis", database.Connection.Database);
+
+        var closed = await database.QueryAsync(new GetShapeSupportQuery());
+
+        Assert.Equal(
+            new SqlShapeSupport(
+                SqlLinkAvailability.NotAvailable,
+                "The extension PostGIS is installed in the schema gis, which not every role may use, and a transformation " +
+                "is loaded as a role of AbcDw's. An administrator of the database can open it with: GRANT USAGE ON " +
+                "SCHEMA gis TO PUBLIC"),
+            closed);
+
+        await postgres.ExecuteAsync("GRANT USAGE ON SCHEMA gis TO PUBLIC", database.Connection.Database);
+
+        Assert.Equal(SqlLinkAvailability.Available, (await database.QueryAsync(new GetShapeSupportQuery())).Availability);
+    }
+
+    [Fact]
+    public async Task ALoadThatMeetsAShapeItCannotReadSaysWhyInPlainWords()
+    {
+        var database = await CreateDatabaseAsync(withPostGis: true);
+        var schema = SqlEngineFixture.Unique("landed");
+        await database.ExecuteAsync(new CreateSchemaCommand(schema));
+        await postgres.ExecuteAsync(
+            $"""
+            CREATE TABLE "{schema}".stores (id integer PRIMARY KEY, here point);
+            INSERT INTO "{schema}".stores VALUES (1, point(4.47917, 51.9225)), (2, point(51.9225, 104.47917));
+            """,
+            database.Connection.Database);
+        var sources = new DataSourceController(database);
+        var source = new DataSource { Id = SqlEngineFixture.Unique("erp") };
+        await sources.CreateAsync(source);
+        await sources.RegisterAsync(
+            source.Id,
+            "stores",
+            new SqlObjectName(schema, "stores"),
+            [new("id"), new("here")],
+            readings: new Dictionary<SqlColumnName, SqlColumnReading> { [new("here")] = SqlColumnReading.OnTheEarth });
+        var kept = new DataTransformation
+        {
+            Id = SqlEngineFixture.Unique("stores"),
+            InputSql = $"SELECT id, here FROM {source.Schema}.stores",
+            Columns =
+            [
+                new SqlColumn { Name = new("id"), DataKind = SqlDataKind.Int32 },
+                new SqlColumn { Name = new("here"), DataKind = SqlDataKind.Geography },
+            ],
+            MergeKeyColumns = [new("id")],
+        };
+        await new DataTransformationController(database).RegisterAsync(kept);
+
+        var run = await new DataRefreshController(database).RefreshAsync(kept.Id);
+
+        Assert.Equal(DataRefreshStatus.Failed, run.Status);
+        Assert.Equal(
+            "Its input was refused. The shape POINT(51.9225 104.47917) of column 'here' is not on the earth when its " +
+            "points are read as longitude then latitude.",
+            run.Executions[0].Reason);
+    }
+
     [Fact]
     public async Task ADatabaseWithoutPostGisSaysSoWhereAShapeIsAskedOfIt()
     {

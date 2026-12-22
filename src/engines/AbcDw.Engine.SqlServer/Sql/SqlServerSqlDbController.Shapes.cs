@@ -20,6 +20,12 @@ namespace AbcDw.Engine.SqlServer;
 // side, in a table something else filled, is refused when it is read.
 public sealed partial class SqlServerSqlDbController
 {
+    // SQL Server comes with its types of shapes: there is nothing to install.
+    protected override Task<SqlShapeSupport> GetShapeSupportAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(new SqlShapeSupport(SqlLinkAvailability.Available, null));
+
+    protected override Task InstallShapesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     /// <summary>
     /// What a refusal of AbcDw's own starts with where it is carried inside an error of the
     /// database: SQL has no way to refuse a row in an expression but to fail on purpose, and

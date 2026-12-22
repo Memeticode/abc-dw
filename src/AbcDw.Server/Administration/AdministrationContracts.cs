@@ -154,3 +154,14 @@ public sealed record SetEnvironmentRequest(
         ShowsTag = ShowsTag,
     };
 }
+
+/// <summary>Whether the database can hold shapes, columns of the kinds Geography and Geometry.</summary>
+/// <param name="Availability">
+/// <c>Available</c> when it can, <c>CanBeEnabled</c> when something is missing that the
+/// Administration page can install, and <c>NotAvailable</c> when nothing AbcDw may do changes that.
+/// </param>
+/// <param name="Reason">Why it cannot as things are, with the statement that changes it where there is one. Null when it can.</param>
+public sealed record ShapeSupportDto(SqlLinkAvailability Availability, string? Reason)
+{
+    public static ShapeSupportDto From(SqlShapeSupport support) => new(support.Availability, support.Reason);
+}

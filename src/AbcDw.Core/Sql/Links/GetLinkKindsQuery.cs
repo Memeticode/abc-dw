@@ -76,15 +76,19 @@ public sealed record SqlLinkKindState(
     }
 }
 
-/// <summary>Whether a database can do something with links of a kind.</summary>
+/// <summary>
+/// Whether a database can do something that may need more than it comes with: something with
+/// links of a kind, or holding shapes.
+/// </summary>
 public enum SqlLinkAvailability
 {
     /// <summary>It can.</summary>
     Available,
 
     /// <summary>
-    /// Something is missing that <see cref="EnableLinkKindCommand"/> can install with the
-    /// login the database is reached with.
+    /// Something is missing that <see cref="EnableLinkKindCommand"/>, or
+    /// <see cref="EnableShapesCommand"/> for shapes, can install with the login the database
+    /// is reached with.
     /// </summary>
     CanBeEnabled,
 
