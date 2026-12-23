@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace AbcDw.Semantic;
 
 /// <summary>
@@ -143,27 +141,9 @@ public sealed class PopulationAggregateDatasetMapping
         Check(model);
         var population = model.FindPopulation(Population)!;
         var label = $"The mapping of population '{Population}'";
-        var dataset = $"dataset '{Dataset.Schema}.{Dataset.Name}'";
-        var columns = await sql.QueryAsync(new GetRelationColumnsQuery(Dataset), context, cancellationToken)
-            ?? throw new ArgumentException($"{label} names {dataset}, which the database does not have.");
-
-        void Fit(string field, SqlColumnName name, ValueKind kind)
-        {
-            var column = columns.FirstOrDefault(each => each.Name == name.Name)
-                ?? throw new ArgumentException($"{label} reads field '{field}' from column '{name.Name}', which {dataset} does not have.");
-            if (column.Column is null)
-            {
-                throw new ArgumentException(
-                    $"{label} reads field '{field}' from column '{name.Name}' of {dataset}, which cannot be used. {column.Unusable}");
-            }
-
-            if (!CanHold(column.Column.DataKind, kind))
-            {
-                throw new ArgumentException(
-                    $"{label} reads field '{field}', which is {kind}, from column '{name.Name}' of {dataset}, which holds " +
-                    $"{column.Column.DataKind} values.");
-            }
-        }
+        var columns = await MappingRules.ColumnsOfAsync(label, Dataset, sql, context, cancellationToken);
+        void Fit(string field, SqlColumnName name, ValueKind kind) =>
+            MappingRules.CheckFits(label, Dataset, columns, field, name, kind);
 
         foreach (var segment in Segments)
         {
@@ -175,20 +155,6 @@ public sealed class PopulationAggregateDatasetMapping
             Fit(attribute.Field, attribute.Column, population.AttributeFields.First(each => each.Id == attribute.Field).Kind);
         }
     }
-
-    /// <summary>Whether a column of a data kind can hold values of a kind of the semantic layer. A whole number is a number too.</summary>
-    private static bool CanHold(SqlDataKind column, ValueKind kind) => kind switch
-    {
-        ValueKind.Text => column is SqlDataKind.String,
-        ValueKind.WholeNumber => column is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64,
-        ValueKind.Number => column is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64
-            or SqlDataKind.Decimal or SqlDataKind.Float32 or SqlDataKind.Float64,
-        ValueKind.Boolean => column is SqlDataKind.Boolean,
-        ValueKind.Date => column is SqlDataKind.Date,
-        ValueKind.DateTime => column is SqlDataKind.DateTime,
-        ValueKind.JSON => column is SqlDataKind.JSON,
-        _ => false,
-    };
 
     /// <summary>The condition that keeps the rows which are about the members with one value of a segment.</summary>
     internal SqlFilter FilterFor(SemanticModel model, SegmentColumn segment, string value)
@@ -231,8 +197,7 @@ public sealed class PopulationAggregateDatasetMapping
                 "one value alone. Such a segment cannot be read from a dataset yet.");
     }
 
-    private static bool IsIdentifier(string? name) =>
-        !string.IsNullOrEmpty(name) && name.Length <= SqlIdentifier.MaxLength && Regex.IsMatch(name, SqlIdentifier.Pattern);
+    private static bool IsIdentifier(string? name) => MappingRules.IsIdentifier(name);
 }
 
 /// <summary>The column a dataset keeps a segment in, and how it marks a row that is about all members whatever the segment.</summary>

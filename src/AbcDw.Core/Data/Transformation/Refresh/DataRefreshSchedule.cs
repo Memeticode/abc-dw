@@ -9,7 +9,8 @@ namespace AbcDw;
 /// <remarks>
 /// <para>
 /// What it refreshes is what a refresh that is asked for by hand can be: every transformation,
-/// or the ones it names, with what they read and what reads them where it says so.
+/// or the ones it names, with what they read and what reads them where it says so, incrementally
+/// or by a reload.
 /// </para>
 /// <para>
 /// A schedule has an owner: whoever saved it last, since they are who agreed to what it does
@@ -63,6 +64,13 @@ public sealed record DataRefreshSchedule
     /// <summary>Whether it refreshes, after the ones it names, every transformation that reads them.</summary>
     public bool WithDownstream { get; init; }
 
+    /// <summary>
+    /// How the runs it starts bring the tables up to date: incrementally, which it does when
+    /// nothing is said, as a run does that is asked for by hand, or by a reload. So one schedule
+    /// can refresh incrementally through the day and another reload once a night.
+    /// </summary>
+    public DataRefreshType Type { get; init; } = DataRefreshType.Incremental;
+
     /// <summary>Whether it is switched on. One that is switched off is kept, and is never due.</summary>
     public bool IsEnabled { get; init; } = true;
 
@@ -87,8 +95,8 @@ public sealed record DataRefreshSchedule
     /// <summary>Checks that the schedule keeps its rules.</summary>
     /// <exception cref="ArgumentException">
     /// The ID or the description breaks a rule, the cron expression cannot be read, the time
-    /// zone is none, or what to refresh is not said as it is to be: everything, or
-    /// transformations by their IDs, each once.
+    /// zone is none, what to refresh is not said as it is to be: everything, or
+    /// transformations by their IDs, each once, or its type is neither a reload nor incremental.
     /// </exception>
     public void Check()
     {
@@ -133,6 +141,11 @@ public sealed record DataRefreshSchedule
         if (TransformationIds.GroupBy(id => id).FirstOrDefault(group => group.Count() > 1) is { } twice)
         {
             throw new ArgumentException($"The schedule names transformation '{twice.Key}' twice.");
+        }
+
+        if (!Enum.IsDefined(Type))
+        {
+            throw new ArgumentException("A schedule refreshes incrementally or by a reload, and this one says neither.");
         }
     }
 
@@ -183,7 +196,7 @@ public enum DataRefreshScheduleChangeKind
     /// <summary>It was created.</summary>
     Created,
 
-    /// <summary>It was changed: what it refreshes, when it is due, whether it is switched on, or what it is said to be for.</summary>
+    /// <summary>It was changed: what it refreshes and how, when it is due, whether it is switched on, or what it is said to be for.</summary>
     Changed,
 }
 

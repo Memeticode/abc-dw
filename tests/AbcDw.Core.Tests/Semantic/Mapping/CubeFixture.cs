@@ -1,4 +1,6 @@
-namespace AbcDw.Semantic.Tests.Mapping;
+using AbcDw.Semantic;
+
+namespace AbcDw.Core.Tests.Semantic.Mapping;
 
 /// <summary>A small model with the sales orders cut by status and by customer, and a mapping of it to a cubed dataset.</summary>
 internal static class CubeFixture

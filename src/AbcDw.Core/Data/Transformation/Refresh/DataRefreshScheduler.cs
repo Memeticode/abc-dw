@@ -177,9 +177,7 @@ public sealed class DataRefreshScheduler(ISqlDbController sql, TimeProvider? clo
             started = await new DataRefreshController(sql).TryStartAsync(
                 schedule.All ? DataRefreshScope.All : DataRefreshController.ScopeOf(schedule.WithUpstream, schedule.WithDownstream),
                 schedule.TransformationIds,
-
-                // A schedule does not say yet which, so it refreshes as a run does that is not told.
-                DataRefreshType.Incremental,
+                schedule.Type,
                 DataRefreshController.DefaultStatementTimeout,
                 context,
                 run => DataRefreshScheduleRegistry.Change(waiting with

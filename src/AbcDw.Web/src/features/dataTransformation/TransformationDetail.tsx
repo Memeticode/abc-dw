@@ -21,6 +21,7 @@ import { Pager } from '../../components/Pager'
 import { TrashIcon } from '../../components/icons'
 import { PagedRows } from '../dataSources/PagedRows'
 import { ExecutionsTable } from './ExecutionsTable'
+import { tagOf } from './incrementalTags'
 import { pathOf } from './paths'
 import { ReadLink } from './ReadLink'
 import { RefreshControls } from './RefreshControls'
@@ -219,6 +220,25 @@ function Loaded({ transformation }: { transformation: Transformation }) {
 
           <h3>SQL</h3>
           <pre className="sql-text">{transformation.sql}</pre>
+          {transformation.incremental.length > 0 && (
+            <>
+              <h3>Incremental SQL</h3>
+              <p className="field-hint">
+                What stands where the tag is when the transformation is refreshed incrementally. Such a refresh adds
+                and changes the rows the SQL then returns, and deletes none.
+              </p>
+              {transformation.incremental.map((piece) => (
+                <div className="incremental-piece-shown" key={piece.name ?? ''}>
+                  <span className="mono">{tagOf(piece.name)}</span>
+                  <pre className="sql-text">{piece.sql}</pre>
+                </div>
+              ))}
+              <details className="incremental-query">
+                <summary>The incremental query</summary>
+                <pre className="sql-text">{transformation.incrementalSql}</pre>
+              </details>
+            </>
+          )}
 
           <h3>Columns</h3>
           <div className="panel">

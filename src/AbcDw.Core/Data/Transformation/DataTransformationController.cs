@@ -445,29 +445,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         var id = transformation.Id;
         var incrementalSql = written.Trim();
-        var scratch = new SqlObjectName(DataTransformationInternalDefinition.InputSchema, $"v_inspect_{Guid.NewGuid():N}");
-        IReadOnlyList<SqlColumn> columns;
-        IReadOnlyList<SqlObjectName> reads;
-        await using (var batch = await sql.BeginBatchAsync(context, cancellationToken: cancellationToken))
-        {
-            foreach (var command in shaping)
-            {
-                await batch.ExecuteAsync(command, cancellationToken);
-            }
-
-            try
-            {
-                columns = await batch.QueryAsync(new GetQueryColumnsQuery(incrementalSql), cancellationToken);
-                await batch.ExecuteAsync(
-                    new CreateOrReplaceViewCommand(new SqlView { Name = scratch, Definition = incrementalSql }), cancellationToken);
-                reads = await batch.QueryAsync(new GetViewDependenciesQuery(scratch), cancellationToken);
-            }
-            catch (Exception refused) when (refused is InvalidOperationException or NotSupportedException or DbException)
-            {
-                throw new InvalidOperationException(
-                    $"The incremental query of transformation '{id}' cannot be used. {refused.Message}", refused);
-            }
-        }
+        var (columns, reads) = await DescribeIncrementalAsync(id, incrementalSql, shaping, context, cancellationToken);
 
         if (!columns.Select(column => column.Name).SequenceEqual(full.Columns.Select(column => column.Name)))
         {
@@ -487,24 +465,69 @@ public sealed class DataTransformationController(ISqlDbController sql)
         }
 
         // The batch is over by now: what is asked next is asked outside it, and waits for nothing it held.
-        var own = DataTransformationInternalDefinition.OutputTableOf(id);
-        IReadOnlyList<DataTransformationDependency> besides;
-        try
-        {
-            besides = await RequireManagedAsync(
-                reads.Where(read => read != own).ToArray(), "incremental query", incrementalSql, context, cancellationToken);
-        }
-        catch (SqlStatementException unmanaged)
-        {
-            throw new InvalidOperationException(unmanaged.Message);
-        }
-
+        var besides = await RequireManagedIncrementalAsync(id, reads, incrementalSql, context, cancellationToken);
         return full.Dependencies
             .Concat(besides)
             .DistinctBy(dependency => dependency.Relation)
             .OrderBy(dependency => dependency.Relation.Schema, StringComparer.Ordinal)
             .ThenBy(dependency => dependency.Relation.Name, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    /// <summary>
+    /// What the database says an incremental query returns and reads, asked in a transaction
+    /// that is then undone, after the commands that give the transformation's table the shape
+    /// the query is to be looked at with. None of them for the table as it is.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The query is not valid, is more than one statement, or cannot be made into a view, or a
+    /// command that shapes the table is refused.
+    /// </exception>
+    private async Task<(IReadOnlyList<SqlColumn> Columns, IReadOnlyList<SqlObjectName> Reads)> DescribeIncrementalAsync(
+        string id,
+        string incrementalSql,
+        IReadOnlyList<ISqlCommand> shaping,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var scratch = new SqlObjectName(DataTransformationInternalDefinition.InputSchema, $"v_inspect_{Guid.NewGuid():N}");
+        await using var batch = await sql.BeginBatchAsync(context, cancellationToken: cancellationToken);
+        foreach (var command in shaping)
+        {
+            await batch.ExecuteAsync(command, cancellationToken);
+        }
+
+        try
+        {
+            var columns = await batch.QueryAsync(new GetQueryColumnsQuery(incrementalSql), cancellationToken);
+            await batch.ExecuteAsync(
+                new CreateOrReplaceViewCommand(new SqlView { Name = scratch, Definition = incrementalSql }), cancellationToken);
+            return (columns, await batch.QueryAsync(new GetViewDependenciesQuery(scratch), cancellationToken));
+        }
+        catch (Exception refused) when (refused is InvalidOperationException or NotSupportedException or DbException)
+        {
+            throw new InvalidOperationException(
+                $"The incremental query of transformation '{id}' cannot be used. {refused.Message}", refused);
+        }
+    }
+
+    /// <summary>
+    /// What an incremental query reads besides the table of its own transformation, after
+    /// checking that each is something an input may read. A refusal is told without a place.
+    /// </summary>
+    private async Task<IReadOnlyList<DataTransformationDependency>> RequireManagedIncrementalAsync(
+        string id, IReadOnlyList<SqlObjectName> reads, string incrementalSql, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var own = DataTransformationInternalDefinition.OutputTableOf(id);
+        try
+        {
+            return await RequireManagedAsync(
+                reads.Where(read => read != own).ToArray(), "incremental query", incrementalSql, context, cancellationToken);
+        }
+        catch (SqlStatementException unmanaged)
+        {
+            throw new InvalidOperationException(unmanaged.Message);
+        }
     }
 
     /// <summary>
@@ -690,6 +713,59 @@ public sealed class DataTransformationController(ISqlDbController sql)
         var fullSql = FullSqlOf(inputSql);
         await InspectAsync(fullSql, "input", context, cancellationToken);
         return await ReadAsViewAsync(fullSql, limit, context, cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs the incremental query of a definition against the table of its transformation as
+    /// the table is now, and returns the first rows it returns, with how many it returns in
+    /// all: what an incremental refresh would add or change at this moment. Nothing is
+    /// registered or kept.
+    /// </summary>
+    /// <param name="id">The transformation, which is registered: its table is what the incremental query reads.</param>
+    /// <param name="inputSql">The SQL of the definition, with its tags.</param>
+    /// <param name="fragments">Its incremental SQL, one piece for each tag.</param>
+    /// <param name="limit">The most rows to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
+    /// <param name="context">Who is asking and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="ArgumentException">
+    /// The tags and the pieces do not go together, as <see cref="DataTransformationIncrementalFragment.Check"/>
+    /// tells, or there is no incremental SQL.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The transformation is not registered, the incremental query cannot be used with its
+    /// table as it is, as it cannot when it reads a column a change is yet to give the table,
+    /// it reads something it may not, or the database refused to run it.
+    /// </exception>
+    /// <exception cref="TimeoutException">The statement ran longer than a statement is given.</exception>
+    public async Task<SqlRowSet> PreviewIncrementalRowsAsync(
+        string id,
+        string inputSql,
+        IReadOnlyList<DataTransformationIncrementalFragment> fragments,
+        int limit,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        DataTransformation.CheckId(id);
+        DataTransformationIncrementalFragment.Check(id, inputSql ?? "", fragments);
+        if (fragments.Count == 0)
+        {
+            throw new ArgumentException($"Transformation '{id}' has no incremental SQL, so it has no incremental query to run.");
+        }
+
+        await RequireRegistryAsync(context, cancellationToken);
+        await AbcDwRoles.RequireAsync(sql, context, cancellationToken);
+        if (!await IsRegisteredAsync(id, context, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"The incremental query of transformation '{id}' reads against the table of the transformation, which " +
+                "is there once the transformation is registered. Its rows can be looked at then.");
+        }
+
+        var incrementalSql = DataTransformationIncrementalFragment.IncrementalSqlOf(inputSql!, fragments).Trim();
+        var (_, reads) = await DescribeIncrementalAsync(id, incrementalSql, [], context, cancellationToken);
+        await RequireManagedIncrementalAsync(id, reads, incrementalSql, context, cancellationToken);
+        return await ReadAsViewAsync(incrementalSql, limit, context, cancellationToken);
     }
 
     /// <summary>

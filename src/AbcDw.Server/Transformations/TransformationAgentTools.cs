@@ -50,6 +50,15 @@ internal static class TransformationAgentTools
         "what it reads with the schema, as transformation_readable gives each: a dataset, a reference, or the table of " +
         "another transformation.";
 
+    private static readonly string IncrementalNote =
+        "A transformation can have incremental SQL, so that a refresh need not read everything again. Its SQL then " +
+        "holds a tag, {incremental}, where a piece of SQL belongs that stands there only in an incremental refresh, and " +
+        "'incremental' gives that piece: usually a condition with the word that joins it, such as AND modified_at >= " +
+        $"(SELECT max(modified_at) FROM {Table}.orders), which may read the transformation's own table. SQL that reads " +
+        "several places takes a tag with a name for each, {incremental:web}, and a piece with that 'name'. Every tag " +
+        "needs its piece and every piece its tag. An incremental refresh adds and changes the rows the SQL then " +
+        "returns and deletes none, so rows that left the source stay until a reload.";
+
     private const string NamesNote =
         "The index or constraint gets its name from AbcDw. transformation_get reports that name afterwards, and it is " +
         "what the index or constraint is dropped by.";
@@ -86,7 +95,20 @@ internal static class TransformationAgentTools
         ("columns", ListOf(Column(), "The columns the SQL returns, under the same names and in the same order, as transformation_inspect_sql answers them for the SQL.")),
         ("mergeKeyColumns", Texts("The columns that together tell one row from another, by which a refresh matches the rows the SQL returns with the rows of the table. At least one.")),
         ("identityColumn", Text("The name of an identity key to give the table: a column the database numbers, which is the table's primary key and which the SQL does not return. Left out, the table has none.")),
+        Incremental,
     ];
+
+    private static (string, JsonObject) Incremental => (
+        "incremental",
+        ListOf(
+            Thing(
+                "A piece of incremental SQL.",
+                [
+                    ("name", Text("The name of the tag it stands for, as in {incremental:name}. Left out for the tag without a name, {incremental}.")),
+                    ("sql", Text("The piece, with the word that joins it to what stands before the tag, such as WHERE or AND.")),
+                ],
+                "sql"),
+            "The incremental SQL: one piece for each tag the SQL holds. Left out, the transformation has none, and its SQL has no tags."));
 
     private static (string, JsonObject) ScheduleId => ("id", Text("The ID of the schedule, as refresh_schedule_list gives it."));
 
@@ -109,6 +131,7 @@ internal static class TransformationAgentTools
         ("withUpstream", Flag("True to refresh, before the ones named, every transformation they read.")),
         ("withDownstream", Flag("True to refresh, after the ones named, every transformation that reads them.")),
         ("isEnabled", Flag("False to keep the schedule switched off, so that it is never due. Left out, it is switched on.")),
+        ("type", Text("'Incremental', which it is when left out, or 'Reload': how the runs it starts refresh, as for refresh_start.")),
     ];
 
     private const string OwnerNote =
@@ -149,7 +172,10 @@ internal static class TransformationAgentTools
             "Reads one transformation: its SQL, columns, merge key, identity key, indexes, and constraints, what it reads and what reads it, how it stands, and what no longer agrees with the database.",
             Takes([Id], "id")) with
         {
-            Details = "'table' is the table its rows are in, 'reads' what its SQL reads, and 'readBy' the transformations built on it.",
+            Details =
+                "'table' is the table its rows are in, 'reads' what its SQL reads, and 'readBy' the transformations built on " +
+                "it. 'incremental' is its incremental SQL, a piece for each tag of its SQL, 'incrementalSql' the query " +
+                "that comes of the SQL with each tag replaced by its piece, and 'fullSql' the SQL without its tags.",
         },
 
         Reads(
@@ -223,23 +249,36 @@ internal static class TransformationAgentTools
             "transformation_inspect_sql",
             "/transformations/inspect",
             "Says what a SELECT statement returns and reads, without running it or registering anything: its columns, each with the data kind it would have, and the datasets, references, and transformations it reads. A statement that cannot be a transformation is refused with why.",
-            Takes([Sql], "sql")) with
+            Takes([Sql, Incremental, ("id", Text("The ID of the transformation the SQL is of or is to be of, which refusals name."))], "sql")) with
         {
-            Details = SqlNote + " Its 'columns' are what a transformation with this SQL is registered with.",
+            Details =
+                SqlNote + " Its 'columns' are what a transformation with this SQL is registered with. SQL that holds tags " +
+                "of incremental SQL is looked at without them. Given 'incremental', the answer also has the two queries " +
+                "that come of it: 'fullSql' and 'incrementalSql'. The incremental query itself is looked at by the " +
+                "database when the transformation is registered or changed.",
         },
 
         Tries(
             "transformation_try_sql",
             "/transformations/inspect/rows",
             "Runs a SELECT statement that could be a transformation and answers with the first rows it returns and how many it returns in all. Nothing is registered or kept.",
-            Takes([Sql, PageLimit], "sql")) with
+            Takes(
+                [
+                    Sql,
+                    PageLimit,
+                    Incremental,
+                    ("id", Text("The ID of a registered transformation, whose table the incremental query is run against.")),
+                    ("incrementalQuery", Flag("True for the rows of the incremental query, which takes 'incremental' and 'id'. Left out, the rows of the SQL without its tags.")),
+                ],
+                "sql")) with
         {
             MaxLimit = MaxRows,
             InQuery = new HashSet<string> { "limit" },
             Details =
                 SqlNote + " The statement does run: one that reads a source on another server reads that server now, and it " +
                 "is given a limited time. So try what the task needs, and filter or aggregate in the SQL where the whole " +
-                "would be large. " + RowSetNote,
+                "would be large. With 'incrementalQuery' true it answers with what an incremental refresh of a registered " +
+                "transformation would add or change now, going by what its table holds. " + RowSetNote,
         },
 
         // Changing the transformations
@@ -263,7 +302,7 @@ internal static class TransformationAgentTools
                 "Go in this order: transformation_readable for what there is to read, transformation_try_sql until the " +
                 "SQL returns what is wanted, transformation_inspect_sql for its columns, then this. The merge key has to " +
                 "be unique in what the SQL returns, or the refresh fails. The table has no rows until it is refreshed, " +
-                "which refresh_start proposes. " + SqlLayoutNote,
+                "which refresh_start proposes. " + IncrementalNote + " " + SqlLayoutNote,
         },
 
         Changes(
@@ -276,10 +315,10 @@ internal static class TransformationAgentTools
             WarningsAcceptedAs = "clearTable",
             Details =
                 "Read the transformation with transformation_get first and give everything it has that is to stay: name, " +
-                "description, SQL, columns, merge key, and identity key. A change its table cannot take with its rows in " +
+                "description, SQL, columns, merge key, identity key, and incremental SQL. A change its table cannot take with its rows in " +
                 "it, such as another merge key or a column of another kind, clears the table, and the tables whose rows " +
                 "refer to its rows, until they are refreshed. The answer then has 'warnings' that say which: tell the " +
-                "person. Whether to clear is theirs to accept when they confirm. " + SqlLayoutNote,
+                "person. Whether to clear is theirs to accept when they confirm. " + IncrementalNote + " " + SqlLayoutNote,
         },
 
         Changes(

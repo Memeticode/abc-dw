@@ -1,6 +1,7 @@
+using AbcDw.Semantic;
 using Xunit;
 
-namespace AbcDw.Semantic.Tests.Model;
+namespace AbcDw.Core.Tests.Semantic.Model;
 
 /// <summary>How a stated value is written as text, for each kind.</summary>
 public sealed class ValueTextTests

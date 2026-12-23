@@ -476,6 +476,56 @@ public abstract class DataTransformationIncrementalContractTests(SqlEngineFixtur
         Assert.Equal(DataRefreshCoverage.Single, read.Coverage);
     }
 
+    // Looking at the rows of an incremental query
+
+    [Fact]
+    public async Task TheRowsOfAnIncrementalQueryAreWhatAnIncrementalRefreshWouldAddOrChangeNow()
+    {
+        var (orders, sales) = await RegisterIncrementalSalesAsync();
+        await Refreshes.RefreshAsync(sales.Id);
+        await AddOrderAsync(orders, 4, "initech", 40m);
+
+        // The newest order the table holds and the one after it, of the four the full query returns.
+        var rows = await Transformations.PreviewIncrementalRowsAsync(sales.Id, sales.InputSql, sales.IncrementalFragments, 10);
+        var full = await Transformations.PreviewRowsAsync(sales.InputSql, 10);
+
+        Assert.Equal(["order_id", "customer", "amount"], ColumnNames(rows.Columns));
+        Assert.Equal(2, rows.TotalRowCount);
+        Assert.Equal(4, full.TotalRowCount);
+
+        // Another piece is run as it is given, without being registered, and nothing is kept of it.
+        var none = await Transformations.PreviewIncrementalRowsAsync(
+            sales.Id, sales.InputSql, [new DataTransformationIncrementalFragment("", "WHERE order_id > 100")], 10);
+        Assert.Equal(0, none.TotalRowCount);
+        Assert.Equal(1, (await Transformations.GetAsync(sales.Id))!.Revision);
+        Assert.Equal(3, await RowCountAsync(sales));
+    }
+
+    [Fact]
+    public async Task TheRowsOfAnIncrementalQueryAreNotReadForWhatIsNotRegisteredOrReadsWhatItMayNot()
+    {
+        var orders = await CreateOrdersAsync();
+        var unregistered = IncrementalSales(orders);
+        var (_, sales) = await RegisterIncrementalSalesAsync();
+
+        var early = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.PreviewIncrementalRowsAsync(
+            unregistered.Id, unregistered.InputSql, unregistered.IncrementalFragments, 10));
+        var unmanaged = await Assert.ThrowsAsync<InvalidOperationException>(() => Transformations.PreviewIncrementalRowsAsync(
+            sales.Id,
+            sales.InputSql,
+            [new DataTransformationIncrementalFragment("", $"WHERE order_id IN (SELECT order_id FROM {Dialect.Quote(orders.Table)})")],
+            10));
+        var untold = await Assert.ThrowsAsync<ArgumentException>(
+            () => Transformations.PreviewIncrementalRowsAsync(sales.Id, sales.InputSql, [], 10));
+
+        Assert.Equal(
+            $"The incremental query of transformation '{unregistered.Id}' reads against the table of the transformation, " +
+            "which is there once the transformation is registered. Its rows can be looked at then.",
+            early.Message);
+        Assert.StartsWith($"The incremental query reads {Label(orders.Table)}, which is not a registered dataset", unmanaged.Message);
+        Assert.StartsWith($"The SQL of transformation '{sales.Id}' has the tag {{incremental}}, ", untold.Message);
+    }
+
     // What is refused
 
     [Fact]

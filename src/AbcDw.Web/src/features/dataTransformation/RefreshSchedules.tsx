@@ -16,7 +16,7 @@ import {
   type RefreshScheduleDraft,
   type RefreshScheduleMoment,
 } from '../../api/refreshSchedules'
-import { listTransformations, transformationKeys } from '../../api/transformations'
+import { listTransformations, transformationKeys, type RefreshType } from '../../api/transformations'
 import { Combobox } from '../../components/Combobox'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { Dialog } from '../../components/Dialog'
@@ -384,6 +384,7 @@ function ScheduleDialog({ existing, taken, onClose, onDone }: ScheduleDialogProp
   const [cron, setCron] = useState(existing?.cron ?? '0 6 * * *')
   const [timeZone, setTimeZone] = useState(existing?.timeZone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'))
   const [isEnabled, setIsEnabled] = useState(existing?.isEnabled ?? true)
+  const [type, setType] = useState<RefreshType>(existing?.type ?? 'Incremental')
   const [confirming, setConfirming] = useState(false)
 
   const transformations = useQuery({ queryKey: transformationKeys.all, queryFn: listTransformations })
@@ -422,6 +423,7 @@ function ScheduleDialog({ existing, taken, onClose, onDone }: ScheduleDialogProp
     withUpstream: !all && withUpstream,
     withDownstream: !all && withDownstream,
     isEnabled,
+    type,
   }
 
   const submit = (event: FormEvent) => {
@@ -533,6 +535,26 @@ function ScheduleDialog({ existing, taken, onClose, onDone }: ScheduleDialogProp
                 </label>
               </div>
             )}
+          </fieldset>
+
+          <fieldset className="schedule-what">
+            <legend>Type</legend>
+            <label className="check-field">
+              <input type="radio" name={`${formId}-type`} checked={type === 'Incremental'} onChange={() => setType('Incremental')} />
+              <span>
+                Incremental{' '}
+                <span className="muted">
+                  · adds and changes the rows the incremental SQL of a transformation lets through, and reloads a
+                  transformation that has none
+                </span>
+              </span>
+            </label>
+            <label className="check-field">
+              <input type="radio" name={`${formId}-type`} checked={type === 'Reload'} onChange={() => setType('Reload')} />
+              <span>
+                Reload <span className="muted">· brings each table to exactly what its SQL returns, rows that left deleted</span>
+              </span>
+            </label>
           </fieldset>
 
           <div className="field">

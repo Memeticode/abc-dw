@@ -1,6 +1,7 @@
+using AbcDw.Semantic;
 using Xunit;
 
-namespace AbcDw.Semantic.Tests.Model;
+namespace AbcDw.Core.Tests.Semantic.Model;
 
 /// <summary>What the entities and the populations of a model must be to each other.</summary>
 public sealed class SemanticModelTests

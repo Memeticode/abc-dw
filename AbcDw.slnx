@@ -2,7 +2,6 @@
   <Folder Name="/src/">
     <Project Path="src/AbcDw.Core/AbcDw.Core.csproj" />
     <Project Path="src/AbcDw.Host/AbcDw.Host.csproj" />
-    <Project Path="src/AbcDw.Semantic/AbcDw.Semantic.csproj" />
     <Project Path="src/AbcDw.Server/AbcDw.Server.csproj" />
   </Folder>
   <Folder Name="/src/agents/">
@@ -22,7 +21,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AbcDw.Core.Tests/AbcDw.Core.Tests.csproj" />
-    <Project Path="tests/AbcDw.Semantic.Tests/AbcDw.Semantic.Tests.csproj" />
     <Project Path="tests/AbcDw.Server.Tests/AbcDw.Server.Tests.csproj" />
   </Folder>
 </Solution>

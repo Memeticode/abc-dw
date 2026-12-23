@@ -20,6 +20,30 @@ public sealed class RefreshScheduleApiTests(ApiFixture api) : ApiTests(api)
         await ReadAsync(await client.GetAsync(path), HttpStatusCode.OK);
 
     [Fact]
+    public async Task AScheduleRefreshesIncrementallyUnlessItSaysAReload()
+    {
+        await using var own = await Api.StartApiAsync(await Api.CreateSetUpDatabaseAsync());
+        var client = own.Client;
+
+        var untold = await ReadAsync(
+            await client.PostAsJsonAsync(Schedules, new { id = "hourly", cron = "0 * * * *", all = true }), HttpStatusCode.Created);
+        var nightly = await ReadAsync(
+            await client.PostAsJsonAsync(Schedules, new { id = "nightly", cron = "30 2 * * *", all = true, type = "Reload" }),
+            HttpStatusCode.Created);
+
+        // A change says everything again, so one that leaves the type out makes it incremental.
+        var changed = await ReadAsync(
+            await client.PutAsJsonAsync($"{Schedules}/nightly", new { cron = "30 2 * * *", all = true }), HttpStatusCode.OK);
+        var detail = await GetAsync(client, $"{Schedules}/nightly");
+
+        Assert.Equal("Incremental", Text(untold["type"]));
+        Assert.Equal("Reload", Text(nightly["type"]));
+        Assert.Equal("Incremental", Text(changed["type"]));
+        Assert.Equal(
+            ["Incremental", "Reload"], detail["changes"]!.AsArray().Select(change => Text(change!["schedule"]!["type"])));
+    }
+
+    [Fact]
     public async Task AScheduleIsCreatedSaidInWordsListedChangedAndRemoved()
     {
         var clock = new MovableClock();

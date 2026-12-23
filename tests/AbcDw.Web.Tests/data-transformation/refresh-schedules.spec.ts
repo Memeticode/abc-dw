@@ -44,10 +44,13 @@ test('a schedule is created from a cron expression said in words, opened, change
   await expect(form.locator('.schedule-says')).toContainText('Monday to Friday at 06:00 (Europe/Oslo)')
   await expect(form.locator('.schedule-says')).toContainText(/Next: .*6:00/)
 
+  // It refreshes incrementally unless a reload is chosen.
+  await expect(form.getByRole('radio', { name: /^Incremental/ })).toBeChecked()
+
   // Saving it says what that does and who owns it from then on, and takes why.
   await create.click()
   const creating = page.getByRole('dialog', { name: 'Create schedule every_morning' })
-  await expect(creating).toContainText('Due Monday to Friday at 06:00 (Europe/Oslo), it refreshes every transformation.')
+  await expect(creating).toContainText('Due Monday to Friday at 06:00 (Europe/Oslo), it refreshes every transformation, incrementally.')
   await expect(creating).toContainText('You become its owner')
   await creating.getByLabel('Why').fill('So the mornings have fresh figures')
   await creating.getByRole('button', { name: 'Create schedule' }).click()
@@ -77,7 +80,7 @@ test('a schedule is created from a cron expression said in words, opened, change
   await expect(history).toContainText('Due Monday to Friday at 06:00 (Europe/Oslo).')
   await expect(history).toContainText('So the mornings have fresh figures')
 
-  // Changed: it refreshes one transformation with what reads it, an hour later, and is switched off.
+  // Changed: it refreshes one transformation with what reads it, by a reload, an hour later, and is switched off.
   await row.getByRole('button', { name: 'Change schedule every_morning' }).click()
   const changing = page.getByRole('dialog', { name: 'Change schedule every_morning' })
   await expect(changing.getByLabel('ID', { exact: true })).toHaveCount(0)
@@ -90,21 +93,24 @@ test('a schedule is created from a cron expression said in words, opened, change
   await changing.getByLabel('When it is due').fill('0 7 * * MON-FRI')
   await expect(changing.locator('.schedule-says')).toContainText('Monday to Friday at 07:00 (Europe/Oslo)')
   await changing.getByLabel('Switched on').uncheck()
+  await changing.getByRole('radio', { name: /^Reload/ }).check()
   await changing.getByRole('button', { name: 'Change schedule…' }).click()
   const confirming = page.getByRole('dialog', { name: 'Change schedule every_morning' })
-  await expect(confirming).toContainText('it refreshes one, with what reads them, once it is switched on.')
+  await expect(confirming).toContainText('it refreshes one, with what reads them, by a reload, once it is switched on.')
   await confirming.getByLabel('Why').fill('An hour later')
   await confirming.getByRole('button', { name: 'Change schedule', exact: true }).click()
   await expect(confirming).toBeHidden()
   await expect(row).toContainText('Monday to Friday at 07:00 (Europe/Oslo)')
-  await expect(row).toContainText('one, with what reads them')
+  await expect(row).toContainText('one, with what reads them, by a reload')
   await expect(row.getByText('Off', { exact: true })).toBeVisible()
   await expect(next).toContainText('It is switched off, so it is never due.')
   await expect(history.locator('ol.timeline > li')).toHaveCount(2)
   const latest = history.locator('ol.timeline > li').first()
   await expect(latest).toContainText('Changed')
   await expect(latest).toContainText('Due Monday to Friday at 07:00 (Europe/Oslo), where it was Monday to Friday at 06:00 (Europe/Oslo).')
-  await expect(latest).toContainText('Refreshes: one, with what reads them, where it was: Every transformation.')
+  await expect(latest).toContainText(
+    'Refreshes: one, with what reads them, by a reload, where it was: Every transformation, incrementally.',
+  )
   await expect(latest).toContainText('Switched off.')
   await expect(latest).toContainText('An hour later')
 

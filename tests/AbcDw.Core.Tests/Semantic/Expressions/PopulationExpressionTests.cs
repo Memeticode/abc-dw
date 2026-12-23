@@ -1,6 +1,7 @@
+using AbcDw.Semantic;
 using Xunit;
 
-namespace AbcDw.Semantic.Tests.Expressions;
+namespace AbcDw.Core.Tests.Semantic.Expressions;
 
 /// <summary>
 /// The expressions a population carries, read by the model: its condition, what a segment is

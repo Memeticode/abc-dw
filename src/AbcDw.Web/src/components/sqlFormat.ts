@@ -6,7 +6,8 @@ export type SqlLaidOut = { sql: string; why?: undefined } | { sql?: undefined; w
 /**
  * Lays SQL out over lines, in the SQL of the engine it is for, as the API names the engine. An
  * engine not known here gets standard SQL. Only how the SQL is spaced and the case of its
- * keywords change: what it says does not.
+ * keywords change: what it says does not. A tag of incremental SQL, {incremental} or
+ * {incremental:name}, is no SQL and is left as it stands.
  *
  * What does the work is fetched when SQL is first laid out, so a page that never does carries
  * none of it.
@@ -19,6 +20,8 @@ export async function layOutSql(sql: string, engine: string | undefined): Promis
         dialect: engine === 'PostgreSQL' ? postgresql : engine === 'SQL Server' ? transactsql : standard,
         keywordCase: 'upper',
         tabWidth: 2,
+        // Taken as a value that is filled in later, which is what it is.
+        paramTypes: { custom: [{ regex: String.raw`\{incremental(?::[a-z0-9_]+)?\}` }] },
       }),
     }
   } catch {

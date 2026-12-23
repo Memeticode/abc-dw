@@ -4,17 +4,20 @@ import { formatMoment } from '../referenceData/values'
 // How a schedule of refreshes is said in words: what it refreshes, what came of a moment it
 // was due, a moment in the schedule's own time zone, and what a change to it changed.
 
-/** What a schedule refreshes, in words. */
-export function refreshesText(schedule: Pick<RefreshSchedule, 'all' | 'transformationIds' | 'withUpstream' | 'withDownstream'>) {
+/** What a schedule refreshes and how, in words. */
+export function refreshesText(
+  schedule: Pick<RefreshSchedule, 'all' | 'transformationIds' | 'withUpstream' | 'withDownstream' | 'type'>,
+) {
+  const how = schedule.type === 'Reload' ? 'by a reload' : 'incrementally'
   if (schedule.all) {
-    return 'Every transformation'
+    return `Every transformation, ${how}`
   }
 
   const along = [schedule.withUpstream ? 'what they read' : '', schedule.withDownstream ? 'what reads them' : '']
     .filter((part) => part !== '')
     .join(' and ')
   const named = schedule.transformationIds.join(', ')
-  return along === '' ? named : `${named}, with ${along}`
+  return `${along === '' ? named : `${named}, with ${along}`}, ${how}`
 }
 
 /** What came of a moment, in a word or two, and how it is to look. */

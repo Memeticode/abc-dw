@@ -1,7 +1,8 @@
-using AbcDw.Semantic.Tests.Mapping;
+using AbcDw.Semantic;
+using AbcDw.Core.Tests.Semantic.Mapping;
 using Xunit;
 
-namespace AbcDw.Semantic.Tests.Query;
+namespace AbcDw.Core.Tests.Semantic.Query;
 
 /// <summary>How the two questions asked of a population become the reading of rows the core has, and how its rows are read back.</summary>
 public sealed class PopulationQueryTests

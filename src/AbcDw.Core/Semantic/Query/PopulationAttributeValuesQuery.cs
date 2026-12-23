@@ -11,8 +11,8 @@ namespace AbcDw.Semantic;
 /// address has no answer, and one that holds several is no cube.
 /// </para>
 /// <para>
-/// The query holds no SQL. <see cref="ToRowsQuery"/> turns it into the reading of rows the
-/// core already has, which each engine writes in its own SQL.
+/// The query holds no SQL. <see cref="ToRowsQuery"/> turns it into the reading of rows AbcDw
+/// already has, which each engine writes in its own SQL.
 /// </para>
 /// </remarks>
 public sealed class PopulationAttributeValuesQuery

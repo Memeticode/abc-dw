@@ -139,7 +139,7 @@ public sealed partial record DataTransformationIncrementalFragment(string Name, 
     /// Checks that the tags of a transformation's SQL and its pieces go together: every tag has
     /// its piece and every piece its tag.
     /// </summary>
-    /// <param name="id">The transformation's ID, for the messages.</param>
+    /// <param name="id">The transformation's ID, for the messages, or null for a definition that has none yet.</param>
     /// <param name="sql">The SQL of the transformation.</param>
     /// <param name="fragments">Its pieces. None for a transformation that is not refreshed incrementally.</param>
     /// <exception cref="ArgumentException">
@@ -148,9 +148,13 @@ public sealed partial record DataTransformationIncrementalFragment(string Name, 
     /// itself, the SQL has a tag no piece stands for, or a piece stands for a tag the SQL does
     /// not have.
     /// </exception>
-    public static void Check(string id, string sql, IReadOnlyList<DataTransformationIncrementalFragment> fragments)
+    public static void Check(string? id, string sql, IReadOnlyList<DataTransformationIncrementalFragment> fragments)
     {
         ArgumentNullException.ThrowIfNull(fragments);
+
+        // A definition that is still being written has no ID to be told by.
+        var it = string.IsNullOrEmpty(id) ? "the transformation" : $"transformation '{id}'";
+        var It = string.IsNullOrEmpty(id) ? "The transformation" : $"Transformation '{id}'";
         IReadOnlyList<string> tags;
         try
         {
@@ -158,7 +162,7 @@ public sealed partial record DataTransformationIncrementalFragment(string Name, 
         }
         catch (ArgumentException unreadable)
         {
-            throw new ArgumentException($"The SQL of transformation '{id}' cannot be used. {unreadable.Message}");
+            throw new ArgumentException($"The SQL of {it} cannot be used. {unreadable.Message}");
         }
 
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -168,24 +172,24 @@ public sealed partial record DataTransformationIncrementalFragment(string Name, 
             if (name.Length > 0 && NameOfTag(TagOf(name)) is null)
             {
                 throw new ArgumentException(
-                    $"Transformation '{id}' cannot have incremental SQL for a tag named '{name}'. A name has 1 to " +
+                    $"{It} cannot have incremental SQL for a tag named '{name}'. A name has 1 to " +
                     $"{MaxNameLength} lower-case letters, digits, and underscores, and is left out for the tag {PlainTag}.");
             }
 
             if (!names.Add(name))
             {
-                throw new ArgumentException($"Transformation '{id}' has incremental SQL for the tag {TagOf(name)} more than once.");
+                throw new ArgumentException($"{It} has incremental SQL for the tag {TagOf(name)} more than once.");
             }
 
             if (string.IsNullOrWhiteSpace(fragment.Sql))
             {
-                throw new ArgumentException($"The incremental SQL of transformation '{id}' for the tag {TagOf(name)} is empty.");
+                throw new ArgumentException($"The incremental SQL of {it} for the tag {TagOf(name)} is empty.");
             }
 
             if (LikeATag().Match(fragment.Sql) is { Success: true } nested)
             {
                 throw new ArgumentException(
-                    $"The incremental SQL of transformation '{id}' for the tag {TagOf(name)} holds a tag itself, " +
+                    $"The incremental SQL of {it} for the tag {TagOf(name)} holds a tag itself, " +
                     $"'{nested.Value}'. A tag stands in the SQL of the transformation and nowhere else.");
             }
         }
@@ -193,14 +197,14 @@ public sealed partial record DataTransformationIncrementalFragment(string Name, 
         if (tags.FirstOrDefault(tag => !names.Contains(tag)) is { } untold)
         {
             throw new ArgumentException(
-                $"The SQL of transformation '{id}' has the tag {TagOf(untold)}, and the transformation has no " +
+                $"The SQL of {it} has the tag {TagOf(untold)}, and the transformation has no " +
                 "incremental SQL for it. Give the SQL that is to stand there in an incremental refresh, or take the tag out.");
         }
 
         if (fragments.FirstOrDefault(fragment => !tags.Contains(fragment.Name ?? "")) is { } unplaced)
         {
             throw new ArgumentException(
-                $"Transformation '{id}' has incremental SQL for the tag {unplaced.Tag}, which its SQL does not have. " +
+                $"{It} has incremental SQL for the tag {unplaced.Tag}, which its SQL does not have. " +
                 "Put the tag where that SQL belongs, or take the incremental SQL out.");
         }
     }

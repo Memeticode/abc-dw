@@ -1,6 +1,7 @@
+using AbcDw.Semantic;
 using Xunit;
 
-namespace AbcDw.Semantic.Tests.Mapping;
+namespace AbcDw.Core.Tests.Semantic.Mapping;
 
 /// <summary>The rules a mapping of a population to a cubed dataset follows, as far as can be told without a database.</summary>
 public sealed class PopulationAggregateDatasetMappingTests

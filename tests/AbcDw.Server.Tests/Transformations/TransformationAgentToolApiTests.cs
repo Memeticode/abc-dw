@@ -90,7 +90,9 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
 
         // A change takes neither why it is made nor that tables may be cleared: both are for whoever confirms it to say.
         var changes = inFull.Single(tool => tool!["name"]!.GetValue<string>() == "transformation_change")!["input"]!["properties"]!.AsObject();
-        Assert.Equal(["id", "name", "description", "sql", "columns", "mergeKeyColumns", "identityColumn"], changes.Select(property => property.Key));
+        Assert.Equal(
+            ["id", "name", "description", "sql", "columns", "mergeKeyColumns", "identityColumn", "incremental"],
+            changes.Select(property => property.Key));
 
         // SQL that is kept is to be written over lines, which the tools that keep it say.
         Assert.All(

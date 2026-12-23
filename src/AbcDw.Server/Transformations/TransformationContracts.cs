@@ -5,13 +5,43 @@ namespace AbcDw.Server;
 // The JSON documents of the transformation and refresh endpoints.
 
 /// <summary>The SQL to look at before it is registered.</summary>
-public sealed record InspectTransformationRequest(string? Sql);
-
-/// <summary>What the database says a SELECT statement returns and reads.</summary>
-public sealed record TransformationInspectionDto(IReadOnlyList<ColumnDto> Columns, IReadOnlyList<TransformationReadDto> Reads)
+/// <param name="Sql">The SQL, which may hold the tags of incremental SQL.</param>
+/// <param name="Incremental">
+/// Its incremental SQL, one piece for each tag, when the two queries that come of it are
+/// wanted. Left out, the SQL is looked at as its full query and its tags are not asked after.
+/// </param>
+/// <param name="Id">
+/// The ID of the transformation the SQL is of, which refusals name, and whose table the
+/// incremental query is run against when its rows are asked for.
+/// </param>
+/// <param name="IncrementalQuery">For the rows: true for the rows of the incremental query, not of the full one.</param>
+public sealed record InspectTransformationRequest(
+    string? Sql,
+    IReadOnlyList<IncrementalFragmentDto>? Incremental = null,
+    string? Id = null,
+    bool? IncrementalQuery = null)
 {
-    public static TransformationInspectionDto From(DataTransformationInspection inspection) => new(
-        inspection.Columns.Select(ColumnDto.From).ToArray(), inspection.Dependencies.Select(TransformationReadDto.From).ToArray());
+    /// <summary>The incremental SQL the request gives, which is none when it gives none.</summary>
+    public IReadOnlyList<DataTransformationIncrementalFragment> Fragments() =>
+        (Incremental ?? []).Select(fragment => fragment.ToFragment()).ToArray();
+}
+
+/// <summary>
+/// What the database says a SELECT statement returns and reads. <c>FullSql</c> is the full
+/// query, which is the SQL with every tag of incremental SQL left out and is what was looked
+/// at. <c>IncrementalSql</c> is the incremental query, the SQL with each tag replaced by its
+/// piece, or null when no incremental SQL was given. It is not looked at here: registering or
+/// changing the transformation does that, with its table as it is to be.
+/// </summary>
+public sealed record TransformationInspectionDto(
+    IReadOnlyList<ColumnDto> Columns, IReadOnlyList<TransformationReadDto> Reads, string FullSql, string? IncrementalSql)
+{
+    public static TransformationInspectionDto From(
+        DataTransformationInspection inspection, string sql, IReadOnlyList<DataTransformationIncrementalFragment> fragments) => new(
+        inspection.Columns.Select(ColumnDto.From).ToArray(),
+        inspection.Dependencies.Select(TransformationReadDto.From).ToArray(),
+        DataTransformationIncrementalFragment.FullSqlOf(sql),
+        fragments.Count == 0 ? null : DataTransformationIncrementalFragment.IncrementalSqlOf(sql, fragments).Trim());
 }
 
 /// <summary>Something an input reads: a dataset of a source, a reference, or another transformation.</summary>
@@ -416,7 +446,8 @@ public sealed record TableClearedDto(string ByTransformationId, DateTimeOffset A
 /// <c>Incremental</c> is its incremental SQL, one piece for each tag of <c>Sql</c> in the order
 /// the tags first stand there, and empty for a transformation that is not refreshed
 /// incrementally. <c>IncrementalSql</c> is its incremental query, which is <c>Sql</c> with each
-/// tag replaced by its piece, or null when it has none.
+/// tag replaced by its piece, or null when it has none. <c>FullSql</c> is its full query,
+/// which is <c>Sql</c> with every tag left out.
 /// </summary>
 public sealed record TransformationDto(
     string Id,
@@ -438,7 +469,8 @@ public sealed record TransformationDto(
     IReadOnlyList<string> Problems,
     TableClearedDto? Cleared,
     IReadOnlyList<IncrementalFragmentDto> Incremental,
-    string? IncrementalSql);
+    string? IncrementalSql,
+    string FullSql);
 
 /// <summary>What the table of a transformation holds: the outcome of the last refresh of it that succeeded.</summary>
 public sealed record PublicationDto(int Revision, Guid ExecutionId, DateTimeOffset PublishedAt, long RowCount)

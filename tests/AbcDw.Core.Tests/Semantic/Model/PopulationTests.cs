@@ -1,6 +1,7 @@
+using AbcDw.Semantic;
 using Xunit;
 
-namespace AbcDw.Semantic.Tests.Model;
+namespace AbcDw.Core.Tests.Semantic.Model;
 
 /// <summary>The rules a population and its fields follow, as far as the population alone can tell.</summary>
 public sealed class PopulationTests

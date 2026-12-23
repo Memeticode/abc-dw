@@ -8,8 +8,8 @@ namespace AbcDw.Server;
 /// <remarks>
 /// <list type="table">
 /// <item><term>GET /transformations</term><description>Lists the transformations, each with what its table holds, its latest execution, and how its validations stand.</description></item>
-/// <item><term>POST /transformations/inspect</term><description>Says what a SELECT statement returns and reads, without registering anything.</description></item>
-/// <item><term>POST /transformations/inspect/rows</term><description>Runs such a statement and answers with the first rows it returns, <c>limit</c> of them (50 unless given), and how many it returns in all.</description></item>
+/// <item><term>POST /transformations/inspect</term><description>Says what a SELECT statement returns and reads, without registering anything. Given its incremental SQL as <c>incremental</c>, it also answers with the two queries that come of it, <c>fullSql</c> and <c>incrementalSql</c>.</description></item>
+/// <item><term>POST /transformations/inspect/rows</term><description>Runs such a statement and answers with the first rows it returns, <c>limit</c> of them (50 unless given), and how many it returns in all. With <c>incrementalQuery</c> true, <c>incremental</c>, and the <c>id</c> of a registered transformation, it runs the incremental query against that transformation's table as it is.</description></item>
 /// <item><term>GET /transformations/inspect/readable</term><description>Lists everything such a statement may read, each with its columns: what is offered while SQL is written.</description></item>
 /// <item><term>POST /transformations</term><description>Registers a transformation, which starts with one validation, that its table has rows. Its SQL may hold the tags of incremental SQL, each with its piece in <c>incremental</c>. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /transformations/{id}</term><description>Reads a transformation: its definition, what it reads, what reads it, how it stands, how its validations stand, and what no longer agrees with the database.</description></item>
@@ -105,9 +105,19 @@ internal static class TransformationEndpoints
     }
 
     private static async Task<IResult> InspectAsync(
-        InspectTransformationRequest request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
-        Results.Ok(TransformationInspectionDto.From(await new DataTransformationController(sql).InspectAsync(
-            request.Sql ?? "", ApiUser.Context(http), cancellationToken)));
+        InspectTransformationRequest request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        // With its incremental SQL given, the tags and the pieces have to go together before the database is asked.
+        var fragments = request.Fragments();
+        if (fragments.Count > 0)
+        {
+            DataTransformationIncrementalFragment.Check(request.Id, request.Sql ?? "", fragments);
+        }
+
+        var inspection = await new DataTransformationController(sql).InspectAsync(
+            request.Sql ?? "", ApiUser.Context(http), cancellationToken);
+        return Results.Ok(TransformationInspectionDto.From(inspection, request.Sql ?? "", fragments));
+    }
 
     private static async Task<IResult> ListReadableAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
         Results.Ok((await new DataTransformationController(sql).GetReadableAsync(ApiUser.Context(http), cancellationToken))
@@ -118,8 +128,11 @@ internal static class TransformationEndpoints
         InspectTransformationRequest request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
         var (limit, _) = RowRequests.ReadPage(http.Request);
-        return Results.Ok(RowSetDto.From(await new DataTransformationController(sql).PreviewRowsAsync(
-            request.Sql ?? "", limit, ApiUser.Context(http), cancellationToken)));
+        var transformations = new DataTransformationController(sql);
+        return Results.Ok(RowSetDto.From(request.IncrementalQuery == true
+            ? await transformations.PreviewIncrementalRowsAsync(
+                request.Id ?? "", request.Sql ?? "", request.Fragments(), limit, ApiUser.Context(http), cancellationToken)
+            : await transformations.PreviewRowsAsync(request.Sql ?? "", limit, ApiUser.Context(http), cancellationToken)));
     }
 
     private static async Task<IResult> GetRowsAsync(
@@ -444,7 +457,8 @@ internal static class TransformationEndpoints
             await transformations.GetProblemsAsync(id, context, cancellationToken),
             TableClearedDto.From(state.Cleared),
             transformation.IncrementalFragments.Select(IncrementalFragmentDto.From).ToArray(),
-            transformation.IncrementalSql?.Trim());
+            transformation.IncrementalSql?.Trim(),
+            transformation.FullSql);
     }
 
     private static IResult NoSuchTransformation(string id) => ApiErrors.NotFound($"There is no transformation '{id}'.");

@@ -35,7 +35,8 @@ public sealed record RefreshScheduleDto(
     bool IsEnabled,
     string? Owner,
     DateTimeOffset? NextDueAt,
-    RefreshScheduleMomentDto? LatestMoment)
+    RefreshScheduleMomentDto? LatestMoment,
+    DataRefreshType Type)
 {
     public static RefreshScheduleDto From(DataRefreshSchedule schedule, DateTimeOffset now, DataRefreshScheduleOccurrence? latest)
     {
@@ -66,7 +67,8 @@ public sealed record RefreshScheduleDto(
             schedule.IsEnabled,
             schedule.Owner,
             next,
-            RefreshScheduleMomentDto.From(latest));
+            RefreshScheduleMomentDto.From(latest),
+            schedule.Type);
     }
 }
 
@@ -157,10 +159,13 @@ public sealed record RefreshScheduleRequest(
     bool? WithUpstream,
     bool? WithDownstream,
     bool? IsEnabled,
-    string? Comment)
+    string? Comment,
+    DataRefreshType? Type = null)
 {
     public DataRefreshSchedule ToSchedule(string? id = null) => new()
     {
+        // A schedule that does not say refreshes as a run does that is not told.
+        Type = Type ?? DataRefreshType.Incremental,
         Id = id ?? Id ?? "",
         Description = string.IsNullOrWhiteSpace(Description) ? null : Description,
         Cron = Cron ?? "",

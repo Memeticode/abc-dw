@@ -3660,6 +3660,35 @@ textarea:disabled {
   margin-top: 8px;
 }
 
+/* A piece of incremental SQL is a few lines, so its box starts lower than the one of the SQL it belongs to. */
+.incremental-piece {
+  margin-top: 10px;
+}
+
+.incremental-piece .sql-editor .cm-scroller {
+  min-height: 5em;
+}
+
+.incremental-piece .sql-editor-loading {
+  min-height: 78px;
+}
+
+/* A piece as it is registered: its tag, and under it what stands there. */
+.incremental-piece-shown {
+  margin-bottom: 10px;
+}
+
+.incremental-piece-shown > .sql-text {
+  margin-top: 4px;
+}
+
+details.incremental-query > summary {
+  width: fit-content;
+  margin-bottom: 6px;
+  cursor: pointer;
+  color: var(--muted);
+}
+
 /* What a transformation reads and what reads it, side by side. */
 .two-lists {
   display: grid;

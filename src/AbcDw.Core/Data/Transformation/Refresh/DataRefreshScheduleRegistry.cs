@@ -172,6 +172,7 @@ internal static class DataRefreshScheduleRegistry
             TransformationIds = refreshes.TransformationIds ?? [],
             WithUpstream = refreshes.WithUpstream,
             WithDownstream = refreshes.WithDownstream,
+            Type = TypeOf(refreshes.Type),
             IsEnabled = (bool)row[IsEnabled]!,
             Owner = (string?)row[Owner],
         };
@@ -201,6 +202,7 @@ internal static class DataRefreshScheduleRegistry
                     TransformationIds = change.Schedule.TransformationIds,
                     WithUpstream = change.Schedule.WithUpstream,
                     WithDownstream = change.Schedule.WithDownstream,
+                    Type = change.Schedule.Type.ToString(),
                     IsEnabled = change.Schedule.IsEnabled,
                     Owner = change.Schedule.Owner,
                 },
@@ -236,6 +238,7 @@ internal static class DataRefreshScheduleRegistry
                 TransformationIds = was.TransformationIds ?? [],
                 WithUpstream = was.WithUpstream,
                 WithDownstream = was.WithDownstream,
+                Type = TypeOf(was.Type),
                 IsEnabled = was.IsEnabled,
                 Owner = was.Owner,
             },
@@ -304,8 +307,16 @@ internal static class DataRefreshScheduleRegistry
             TransformationIds = schedule.TransformationIds,
             WithUpstream = schedule.WithUpstream,
             WithDownstream = schedule.WithDownstream,
+            Type = schedule.Type.ToString(),
         },
         DocumentFormat);
+
+    /// <summary>
+    /// The type of refresh a document names. One that names none was kept before schedules said
+    /// which, and starts what a run starts that is not told: an incremental refresh.
+    /// </summary>
+    private static DataRefreshType TypeOf(string? named) =>
+        Enum.TryParse<DataRefreshType>(named, out var type) && Enum.IsDefined(type) ? type : DataRefreshType.Incremental;
 
     private static T Read<T>(string document, string what)
         where T : new()
@@ -335,6 +346,8 @@ internal static class DataRefreshScheduleRegistry
         public bool WithUpstream { get; set; }
 
         public bool WithDownstream { get; set; }
+
+        public string? Type { get; set; }
     }
 
     /// <summary>A schedule as it was after something was done to it, as it is kept with that.</summary>
@@ -353,6 +366,8 @@ internal static class DataRefreshScheduleRegistry
         public bool WithUpstream { get; set; }
 
         public bool WithDownstream { get; set; }
+
+        public string? Type { get; set; }
 
         public bool IsEnabled { get; set; }
 

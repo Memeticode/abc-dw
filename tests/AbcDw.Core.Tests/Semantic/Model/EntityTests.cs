@@ -1,6 +1,7 @@
+using AbcDw.Semantic;
 using Xunit;
 
-namespace AbcDw.Semantic.Tests.Model;
+namespace AbcDw.Core.Tests.Semantic.Model;
 
 /// <summary>The rules an entity and its fields follow, as far as the entity alone can tell.</summary>
 public sealed class EntityTests

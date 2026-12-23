@@ -54,6 +54,18 @@ export interface TransformationRevision {
   mergeKeyColumns: string[]
   /** The name of the identity key the table had from this revision on, or null when it had none. */
   identityColumn: string | null
+  /** The incremental SQL it had, a piece for each tag of its SQL. Empty when it had none. */
+  incremental: IncrementalPiece[]
+}
+
+/**
+ * A piece of incremental SQL: what stands where a tag of a transformation's SQL is when the
+ * transformation is refreshed incrementally. The name is the one of its tag, as in
+ * {incremental:name}, and null for the tag without one, {incremental}.
+ */
+export interface IncrementalPiece {
+  name: string | null
+  sql: string
 }
 
 /**
@@ -159,10 +171,14 @@ export interface TransformationIndex {
   columns: IndexColumn[]
 }
 
-/** What the database says a SELECT statement returns and reads. */
+/** What the database says a SELECT statement returns and reads, with the two queries that come of it. */
 export interface TransformationInspection {
   columns: TransformationColumn[]
   reads: TransformationRead[]
+  /** The full query: the SQL with every tag of incremental SQL left out. It is what was looked at. */
+  fullSql: string
+  /** The incremental query: the SQL with each tag replaced by its piece. Null when no incremental SQL was given. */
+  incrementalSql: string | null
 }
 
 export type RefreshStatus = 'Pending' | 'Running' | 'Succeeded' | 'Failed' | 'Skipped' | 'Cancelled' | 'Interrupted'
@@ -314,6 +330,12 @@ export interface Transformation extends TransformationSummary {
   readBy: string[]
   /** What no longer agrees between what was registered and the database, in words. */
   problems: string[]
+  /** Its incremental SQL, a piece for each tag of its SQL in the order the tags first stand there. Empty when it has none. */
+  incremental: IncrementalPiece[]
+  /** Its incremental query: its SQL with each tag replaced by its piece. Null when it has no incremental SQL. */
+  incrementalSql: string | null
+  /** Its full query: its SQL with every tag left out. */
+  fullSql: string
 }
 
 /** A definition to register, or what a registered one is to become. */
@@ -326,6 +348,8 @@ export interface TransformationDraft {
   mergeKeyColumns: string[]
   /** The name of the identity key the table is to have, or null for none. One that it has stays as it is. */
   identityColumn: string | null
+  /** Its incremental SQL, a piece for each tag of its SQL. Empty for none, which takes away what it has. */
+  incremental: IncrementalPiece[]
 }
 
 export interface Page<T> {
@@ -350,13 +374,22 @@ const path = (id: string) => `/transformations/${encodeURIComponent(id)}`
 
 export const listTransformations = () => api.get<TransformationSummary[]>('/transformations')
 export const getTransformation = (id: string) => api.get<Transformation>(path(id))
-export const inspectSql = (sql: string) => api.post<TransformationInspection>('/transformations/inspect', { sql })
+export const inspectSql = (sql: string, incremental: IncrementalPiece[] = [], id = '') =>
+  api.post<TransformationInspection>('/transformations/inspect', { sql, incremental, id: id === '' ? null : id })
 /** Everything a SELECT statement may read, each with its columns, to offer while SQL is written. */
 export const getReadable = () => api.get<TransformationReadable[]>('/transformations/inspect/readable')
 
 /** The first rows a SELECT statement returns, and how many it returns in all. The statement is run for them. */
 export const previewSqlRows = (sql: string, limit: number) =>
   api.post<RowSet>(`/transformations/inspect/rows?limit=${limit}`, { sql })
+
+/**
+ * Runs the incremental query of a definition against the table of a registered transformation
+ * as the table is, and answers with its first rows: what an incremental refresh would add or
+ * change now.
+ */
+export const previewIncrementalRows = (id: string, sql: string, incremental: IncrementalPiece[], limit: number) =>
+  api.post<RowSet>(`/transformations/inspect/rows?limit=${limit}`, { id, sql, incremental, incrementalQuery: true })
 
 /** Every transformation with everything any of them reads, to draw as a graph. */
 export const getWholeGraph = () => api.get<TransformationGraph>('/transformation-graph')

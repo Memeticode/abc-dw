@@ -1,6 +1,7 @@
+using AbcDw.Semantic;
 using Xunit;
 
-namespace AbcDw.Semantic.Tests.Model;
+namespace AbcDw.Core.Tests.Semantic.Model;
 
 /// <summary>What every definition of the semantic layer must be called: its ID, its name, and its description.</summary>
 public sealed class DefinitionRulesTests

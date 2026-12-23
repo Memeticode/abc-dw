@@ -1,6 +1,7 @@
+using AbcDw.Semantic;
 using Xunit;
 
-namespace AbcDw.Semantic.Tests.Expressions;
+namespace AbcDw.Core.Tests.Semantic.Expressions;
 
 /// <summary>What an expression gives when it is read against a model, and what is refused.</summary>
 public sealed class ExpressionTests

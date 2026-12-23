@@ -1,5 +1,6 @@
 import { api } from './client'
 import type { Preview } from './preview'
+import type { RefreshType } from './transformations'
 
 // The endpoints for the schedules of refreshes, with the shapes they return. When a schedule
 // is due is said three ways: as its cron expression, in words, and as moments. The words and
@@ -45,6 +46,8 @@ export interface RefreshSchedule {
   nextDueAt: string | null
   /** What came of the latest moment it was due, or null when none has come. */
   latestMoment: RefreshScheduleMoment | null
+  /** How the runs it starts refresh: incrementally, or by a reload. */
+  type: RefreshType
 }
 
 /** The schedules there are, and whether the host starts the runs they say are due. */
@@ -90,6 +93,7 @@ export interface RefreshScheduleDraft {
   withUpstream: boolean
   withDownstream: boolean
   isEnabled: boolean
+  type: RefreshType
 }
 
 export const refreshScheduleKeys = {

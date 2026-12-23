@@ -5,6 +5,7 @@ import {
   listChanges,
   listRevisions,
   transformationKeys,
+  type IncrementalPiece,
   type Transformation,
   type TransformationChange,
   type TransformationChangeKind,
@@ -17,6 +18,7 @@ import { ErrorNote, Loading } from '../../components/Feedback'
 import { Section } from '../../components/Section'
 import { diffText } from '../../components/textDiff'
 import { listed } from './changeText'
+import { tagOf } from './incrementalTags'
 import { when } from './runText'
 import { orderedBy } from './indexText'
 import { ValidationHistory } from './ValidationHistory'
@@ -229,6 +231,15 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
     [comparing, revision, sqlBefore],
   )
 
+  // Its incremental SQL, set against what the revision before had: every tag either of them has a piece for.
+  const piecesNow = revision?.incremental ?? []
+  const piecesBefore = revision !== null ? (revisionBefore?.incremental ?? null) : null
+  const pieceNames = [...new Set([...piecesNow, ...(piecesBefore ?? [])].map((piece) => piece.name ?? ''))]
+  const pieceOf = (pieces: IncrementalPiece[] | null, name: string) =>
+    pieces?.find((piece) => (piece.name ?? '') === name)?.sql ?? null
+  const piecesChanged =
+    revision !== null && piecesBefore !== null && pieceNames.some((name) => pieceOf(piecesNow, name) !== pieceOf(piecesBefore, name))
+
   const columnsBefore = revision !== null ? (revisionBefore?.columns ?? null) : null
   const columnsChanged =
     revision !== null && revision.columns !== null && columnsBefore !== null && !sameColumns(columnsBefore, revision.columns)
@@ -257,9 +268,13 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
 
   // The first that says what it was called says what it had of a name and a description, and nothing of what it had none of.
   const first = calledBefore === null ? fields.filter((field) => field.is !== null) : []
-  const changed = [...renamed.map((field) => field.said), sqlChanged ? 'the SQL' : '', columnsChanged ? 'the columns' : '', keyed ? 'the identity key' : ''].filter(
-    (each) => each !== '',
-  )
+  const changed = [
+    ...renamed.map((field) => field.said),
+    sqlChanged ? 'the SQL' : '',
+    piecesChanged ? 'the incremental SQL' : '',
+    columnsChanged ? 'the columns' : '',
+    keyed ? 'the identity key' : '',
+  ].filter((each) => each !== '')
 
   return (
     <details className="panel revision" open={startsOpen}>
@@ -384,6 +399,48 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
                   <del className="sql-diff-key">Struck through</del> was in revision {revisionBefore?.revision} and is gone.{' '}
                   <ins className="sql-diff-key">Underlined</ins> is new in revision {revision.revision}.
                 </p>
+              </>
+            )}
+
+            {pieceNames.length > 0 && (
+              <>
+                <div className="revision-heading">
+                  <h3>Incremental SQL</h3>
+                  {revisionBefore !== null && !piecesChanged && (
+                    <span className="muted">The same as in revision {revisionBefore.revision}</span>
+                  )}
+                </div>
+                {pieceNames.map((name) => {
+                  const now = pieceOf(piecesNow, name)
+                  const was = pieceOf(piecesBefore, name)
+                  return (
+                    <div className="incremental-piece-shown" key={name}>
+                      <span className="mono">{tagOf(name)}</span>
+                      {now === null ? (
+                        <span className="muted"> · taken away in this revision</span>
+                      ) : (
+                        piecesBefore !== null && was === null && <span className="muted"> · new in this revision</span>
+                      )}
+                      <pre className="sql-text sql-diff">
+                        {now === null ? (
+                          <del>{was}</del>
+                        ) : comparing && was !== null && was !== now ? (
+                          diffText(was, now).map((part, index) =>
+                            part.kind === 'same' ? (
+                              part.text
+                            ) : part.kind === 'removed' ? (
+                              <del key={index}>{part.text}</del>
+                            ) : (
+                              <ins key={index}>{part.text}</ins>
+                            ),
+                          )
+                        ) : (
+                          now
+                        )}
+                      </pre>
+                    </div>
+                  )
+                })}
               </>
             )}
 

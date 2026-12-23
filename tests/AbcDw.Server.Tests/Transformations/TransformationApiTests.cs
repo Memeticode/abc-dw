@@ -200,6 +200,58 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Empty(plain["problems"]!.AsArray());
     }
 
+    [Fact]
+    public async Task TheTwoQueriesOfSqlWithTagsAreGivenBeforeItIsRegisteredAndTheIncrementalOneIsRunOnceItIs()
+    {
+        var dataset = await CreateOrdersAsync();
+        var id = Unique("sales");
+        var tagged = $"SELECT order_id, customer, amount FROM {dataset} {{incremental}}";
+        var incremental = new object[] { new { sql = $"WHERE order_id > (SELECT COALESCE(MAX(held.order_id), 1) FROM warehouse.{id} held)" } };
+        var columns = new object[]
+        {
+            new { name = "order_id", dataKind = "Int64" },
+            new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
+            new { name = "amount", dataKind = "Decimal", precision = 12, scale = 2 },
+        };
+
+        var inspection = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations/inspect", new { sql = tagged, incremental }), HttpStatusCode.OK);
+        var unplaced = await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/transformations/inspect", new { sql = $"SELECT order_id FROM {dataset}", incremental }),
+            HttpStatusCode.BadRequest);
+        var early = await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/transformations/inspect/rows", new { id, sql = tagged, incremental, incrementalQuery = true }),
+            HttpStatusCode.Conflict);
+        await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/transformations", new { id, sql = tagged, incremental, columns, mergeKeyColumns = new[] { "order_id" } }),
+            HttpStatusCode.Created);
+        var read = await ReadAsync(await Client.GetAsync($"/api/transformations/{id}"), HttpStatusCode.OK);
+        var rows = await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/transformations/inspect/rows", new { id, sql = tagged, incremental, incrementalQuery = true }),
+            HttpStatusCode.OK);
+        var fullRows = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations/inspect/rows", new { sql = tagged }), HttpStatusCode.OK);
+
+        // The full query has blanks where the tag was, and the incremental query has the piece there.
+        Assert.Equal(tagged.Replace("{incremental}", new string(' ', 13)), inspection["fullSql"]!.GetValue<string>());
+        Assert.EndsWith($"FROM {dataset} \nWHERE order_id > (SELECT COALESCE(MAX(held.order_id), 1) FROM warehouse.{id} held)", inspection["incrementalSql"]!.GetValue<string>());
+        Assert.Equal(3, inspection["columns"]!.AsArray().Count);
+        Assert.StartsWith(
+            "The transformation has incremental SQL for the tag {incremental}, which its SQL does not have. ",
+            unplaced["detail"]!.GetValue<string>());
+        Assert.Contains("which is there once the transformation is registered", early["detail"]!.GetValue<string>());
+        Assert.Equal(inspection["fullSql"]!.GetValue<string>(), read["fullSql"]!.GetValue<string>());
+        Assert.Equal(inspection["incrementalSql"]!.GetValue<string>(), read["incrementalSql"]!.GetValue<string>());
+
+        // Its table holds nothing yet, so the piece compares with 1: two of the three orders come after it.
+        Assert.Equal(2, rows["totalRowCount"]!.GetValue<long>());
+        Assert.Equal(3, fullRows["totalRowCount"]!.GetValue<long>());
+    }
+
     /// <summary>The sales of a dataset with an identity key of the name given, or without one.</summary>
     private static object KeyedSales(string id, string dataset, string? identityColumn) => new
     {

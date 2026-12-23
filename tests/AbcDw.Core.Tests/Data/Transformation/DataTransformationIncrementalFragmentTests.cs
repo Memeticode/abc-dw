@@ -249,6 +249,25 @@ public sealed class DataTransformationIncrementalFragmentTests
         Assert.Equal("The incremental SQL of transformation 'orders' for the tag {incremental} is empty.", refusal);
     }
 
+    // A definition that is still being written has no ID yet, and is told what is wrong all the same.
+    [Fact]
+    public void WhatIsWrongIsSaidWithoutAnIdForADefinitionThatHasNone()
+    {
+        string Refused(string sql, params DataTransformationIncrementalFragment[] fragments) =>
+            Assert.Throws<ArgumentException>(() => DataTransformationIncrementalFragment.Check(null, sql, fragments)).Message;
+
+        Assert.StartsWith(
+            "The SQL of the transformation has the tag {incremental:web}, and the transformation has no incremental SQL for it. ",
+            Refused("SELECT 1 AS one {incremental} {incremental:web}", Fragment("", Watermark)));
+        Assert.StartsWith(
+            "The transformation has incremental SQL for the tag {incremental}, which its SQL does not have. ",
+            Refused("SELECT 1 AS one", Fragment("", Watermark)));
+        Assert.StartsWith(
+            "The SQL of the transformation cannot be used. '{incremental[x]}' is not a tag that can be read. ",
+            Refused("SELECT 1 AS one {incremental[x]}"));
+        DataTransformationIncrementalFragment.Check("", "SELECT 1 AS one {incremental}", [Fragment("", Watermark)]);
+    }
+
     [Fact]
     public void APieceThatHoldsATagItselfIsRefused()
     {

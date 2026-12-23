@@ -117,6 +117,36 @@ public abstract class DataRefreshSchedulerContractTests(SqlEngineFixture engine)
     }
 
     [Fact]
+    public async Task TheRunAScheduleStartsIsOfTheTypeTheScheduleSays()
+    {
+        var (_, sales) = await RegisterSalesAsync();
+        var hourly = await ScheduleAsync(sales, "0 * * * *");
+        var nightly = Unique("nightly");
+        await Schedules.CreateAsync(
+            new DataRefreshSchedule
+            {
+                Id = nightly, Cron = "30 2 * * *", TimeZone = "UTC", TransformationIds = [sales.Id], Type = DataRefreshType.Reload,
+            },
+            Ada);
+        var host = NewHost();
+
+        // A schedule that does not say refreshes incrementally, as a run does that is asked for by hand.
+        var incremental = await LookAsync(host, "2026-01-05T06:00:10Z");
+
+        // The hourly one goes, so that the next look has one moment to start a run for.
+        await Schedules.RemoveAsync(hourly);
+        var reload = await LookAsync(host, "2026-01-06T02:30:10Z");
+
+        Assert.NotNull(incremental);
+        Assert.NotNull(reload);
+        Assert.Contains(hourly, incremental.Comment);
+        Assert.Equal(DataRefreshType.Incremental, incremental.Type);
+        Assert.Contains(nightly, reload.Comment);
+        Assert.Equal(DataRefreshType.Reload, reload.Type);
+        Assert.Equal((DataRefreshType.Reload, null), (reload.Executions[0].Load, reload.Executions[0].ReloadReason));
+    }
+
+    [Fact]
     public async Task AMomentWaitsForTheRefreshThatIsGoingOnAndIsStartedLateWhenItHasEnded()
     {
         var (_, sales) = await RegisterSalesAsync();

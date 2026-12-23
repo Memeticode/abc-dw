@@ -32,6 +32,35 @@ public abstract class DataRefreshScheduleContractTests(SqlEngineFixture engine) 
     };
 
     [Fact]
+    public async Task AScheduleSaysHowItRefreshesAndOneThatWasKeptBeforeItCouldRefreshesIncrementally()
+    {
+        var nightly = Everything(Unique("nightly")) with { Type = DataRefreshType.Reload };
+        var untold = Everything(Unique("untold"));
+
+        await Schedules.CreateAsync(nightly, Ada);
+        await Schedules.CreateAsync(untold, Ada);
+        await Schedules.ChangeAsync(nightly with { Type = DataRefreshType.Incremental }, Grace);
+
+        // The type is kept with what the schedule refreshes, now and for each time something was done to it.
+        Assert.Equal(DataRefreshType.Incremental, (await Schedules.FindAsync(nightly.Id))!.Type);
+        Assert.Equal(DataRefreshType.Incremental, (await Schedules.FindAsync(untold.Id))!.Type);
+        Assert.Equal(
+            [DataRefreshType.Incremental, DataRefreshType.Reload],
+            (await Schedules.GetChangesAsync(nightly.Id)).Select(change => change.Schedule.Type));
+        Assert.False(nightly.SaysWhat(nightly with { Type = DataRefreshType.Incremental }));
+        Assert.Throws<ArgumentException>(() => (nightly with { Type = (DataRefreshType)7 }).Check());
+
+        // A schedule that was kept before schedules said how they refresh says nothing of it.
+        await Controller.ExecuteAsync(new UpdateRowsCommand(
+            new SqlObjectName("transformation_registry", "refresh_schedule"),
+            [new SqlColumnValue(new("refreshes"), """{"all":true}""")])
+        {
+            Filters = [new SqlFilter(new("id"), SqlFilterOperator.Equal, untold.Id)],
+        });
+        Assert.Equal((true, DataRefreshType.Incremental), ((await Schedules.FindAsync(untold.Id))!.All, (await Schedules.FindAsync(untold.Id))!.Type));
+    }
+
+    [Fact]
     public async Task ACreatedScheduleIsReadBackOwnedByWhoeverCreatedItAndListed()
     {
         var (_, sales) = await RegisterSalesAsync();
