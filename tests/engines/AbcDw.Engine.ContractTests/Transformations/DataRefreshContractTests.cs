@@ -43,7 +43,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
 
         // The table was empty before and holds the three rows now.
         Assert.Equal((0L, 3L), Table(run));
-        Assert.Equal(DataRefreshType.Single, run.Type);
+        Assert.Equal(DataRefreshCoverage.Single, run.Coverage);
 
         Assert.Equal(
             new object?[][] { [1L, "acme", 10.5m], [2L, "globex", 20m], [3L, "acme", null] },

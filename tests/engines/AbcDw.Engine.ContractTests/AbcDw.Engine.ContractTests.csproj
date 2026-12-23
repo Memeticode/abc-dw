@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\AbcDw.Core\AbcDw.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\AbcDw.Semantic\AbcDw.Semantic.csproj" />
   </ItemGroup>
 
   <ItemGroup>

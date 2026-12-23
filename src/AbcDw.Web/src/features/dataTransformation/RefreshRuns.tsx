@@ -9,7 +9,7 @@ import { ExecutionsTable } from './ExecutionsTable'
 import { RefreshControls } from './RefreshControls'
 import { RefreshTabs } from './RefreshTabs'
 import { StatusBadge } from './StatusBadge'
-import { loadText, rowCount, scopeText, took, when } from './runText'
+import { coverageText, loadText, reloadReasonText, rowCount, scopeText, took, when } from './runText'
 import { ValidationStatusBadge } from './ValidationBadges'
 import { summaryOfExecution } from './validationText'
 
@@ -43,7 +43,9 @@ function SingleOutcome({ execution }: { execution: RefreshExecution }) {
   if (isUnderWay(execution.status)) return '–'
 
   if (execution.rowsAfter !== null) {
-    const done = [loadText(execution)].filter((part) => part !== '')
+    // One that reloaded in an incremental run says so, since the run's type says what was asked.
+    const reloaded = execution.reloadReason === null ? '' : `reloaded, ${reloadReasonText[execution.reloadReason].short}`
+    const done = [loadText(execution), reloaded].filter((part) => part !== '')
     const validations = summaryOfExecution(execution)
     return (
       <>
@@ -70,7 +72,8 @@ function SingleOutcome({ execution }: { execution: RefreshExecution }) {
 
 /**
  * The refresh history: the runs, the newest first, with a way to refresh everything or some.
- * Each run says how many transformations it covered. A run of several opens to what it did
+ * Each run says whether it covered all, some, or a single one of the transformations, how it
+ * was asked to refresh, incrementally or by a reload, and how many transformations it covered. A run of several opens to what it did
  * to each of them, and a run of one names it and says what it did in its own row. This is
  * what the feature opens on.
  */
@@ -126,6 +129,7 @@ export function RefreshRuns() {
                 <tr>
                   <th scope="col" className="expander"><span className="visually-hidden">Its transformations</span></th>
                   <th scope="col"><span className="th-label">Started</span></th>
+                  <th scope="col"><span className="th-label">Transformations</span></th>
                   <th scope="col"><span className="th-label">Type</span></th>
                   <th scope="col"><span className="th-label">Status</span></th>
                   <th scope="col"><span className="th-label">Refreshed</span></th>
@@ -137,17 +141,17 @@ export function RefreshRuns() {
               <tbody>
                 {runs.data.items.map((run) => {
                   // A run of one says what it did in its own row, so there is nothing to open.
-                  const single = run.type === 'Single' && run.executions.length === 1 ? run.executions[0] : null
+                  const single = run.coverage === 'Single' && run.executions.length === 1 ? run.executions[0] : null
                   const opens = single === null && run.executions.length > 0
                   const open = opens && opened.has(run.id)
                   const childrenId = `run-${run.id}-transformations`
 
                   // Every run says how many transformations it covered. Which ones they were is what
-                  // it opens to. A run of one names it, since it has nothing to open. What a partial
-                  // run was asked for is said when the number is pointed at.
+                  // it opens to. A run of one names it, since it has nothing to open. What a run of
+                  // some was asked for is said when the number is pointed at.
                   const covered = run.executions.length
                   const asked =
-                    run.type === 'Partial'
+                    run.coverage === 'Some'
                       ? scopeText(
                           run.scope,
                           run.executions.filter((each) => each.requested).map((each) => each.transformationId),
@@ -173,6 +177,7 @@ export function RefreshRuns() {
                         <td>
                           <Link to={`/data-transformation/runs/${run.id}`}>{when(run.startedAt)}</Link>
                         </td>
+                        <td><span className="badge">{coverageText[run.coverage]}</span></td>
                         <td><span className="badge">{run.type}</span></td>
                         <td><StatusBadge status={run.status} /></td>
                         <td className="refreshed" title={asked}>
@@ -190,7 +195,7 @@ export function RefreshRuns() {
                       </tr>
                       {open && (
                         <tr id={childrenId} className="run-children">
-                          <td colSpan={8}>
+                          <td colSpan={9}>
                             <ExecutionsTable executions={run.executions} by="transformation" scope={run.scope} />
                           </td>
                         </tr>

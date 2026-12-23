@@ -64,7 +64,7 @@ function reach(from: Iterable<string>, next: Map<string, Set<string>>): Set<stri
  * What a run would refresh, in its order: the chosen transformations, what they read when
  * upstream is asked, and what reads them when downstream is asked, each after the ones among
  * them that it reads, and the one whose ID comes first where that leaves a choice. Also
- * whether that is every transformation there is, which makes the run a full one.
+ * whether that is every transformation there is, which makes the run one of all of them.
  */
 export function planRefresh(
   graph: TransformationGraph,

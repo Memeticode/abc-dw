@@ -1,0 +1,410 @@
+using Xunit;
+
+namespace AbcDw.Semantic.Tests.Expressions;
+
+/// <summary>What an expression gives when it is read against a model, and what is refused.</summary>
+public sealed class ExpressionTests
+{
+    private static readonly SemanticModel Model = new()
+    {
+        Entities =
+        [
+            new()
+            {
+                Id = "customer",
+                AttributeFields =
+                [
+                    new() { Id = "customer-number", Kind = ValueKind.Text },
+                    new() { Id = "country", Kind = ValueKind.Text },
+                    new() { Id = "tags", Kind = ValueKind.Text, Forms = [ValueForm.List] },
+                ],
+                PopulationFields = [new() { Id = "orders", Target = "sales-orders", Relation = "customer" }],
+                KeyFields = ["customer-number"],
+            },
+            new()
+            {
+                Id = "sales-order",
+                AttributeFields =
+                [
+                    new() { Id = "order-number", Kind = ValueKind.Text },
+                    new() { Id = "status", Kind = ValueKind.Text },
+                    new() { Id = "ordered-on", Kind = ValueKind.Date },
+                    new() { Id = "amount", Kind = ValueKind.Number },
+                    new() { Id = "lines", Kind = ValueKind.WholeNumber },
+                    new() { Id = "is-returned", Kind = ValueKind.Boolean },
+                    new() { Id = "tracking", Kind = ValueKind.JSON },
+                    new() { Id = "amounts", Kind = ValueKind.Number, Forms = [ValueForm.List] },
+                    new() { Id = "matrix", Kind = ValueKind.Number, Forms = [ValueForm.List, ValueForm.List] },
+                    new() { Id = "prices", Kind = ValueKind.Number, Forms = [ValueForm.Map] },
+                    new() { Id = "labels", Kind = ValueKind.Text, Forms = [ValueForm.List] },
+                ],
+                RelationFields = [new() { Id = "customer", Target = "customer" }],
+                KeyFields = ["order-number"],
+            },
+        ],
+        Populations =
+        [
+            new()
+            {
+                Id = "sales-orders",
+                ComprisedOf = "sales-order",
+                SegmentFields = [new() { Id = "status", Kind = ValueKind.Text }],
+                AttributeFields =
+                [
+                    new() { Id = "count", Kind = ValueKind.WholeNumber },
+                    new() { Id = "total-amount", Kind = ValueKind.Number },
+                    new() { Id = "largest-amounts", Kind = ValueKind.Number, Forms = [ValueForm.List] },
+                ],
+                RelationFields = [new() { Id = "largest", Target = "sales-order" }],
+            },
+        ],
+    };
+
+    private static readonly Entity SalesOrder = Model.FindEntity("sales-order")!;
+    private static readonly Entity Customer = Model.FindEntity("customer")!;
+
+    private static FieldExpression Field(params string[] path) => new() { Path = path };
+
+    private static ValueExpression Value(ValueKind kind, string text) => new() { Kind = kind, Text = text };
+
+    private static FunctionExpression Apply(string function, params Expression[] arguments) =>
+        new() { Function = function, Arguments = arguments };
+
+    private static string Refusal(Entity about, Expression expression) =>
+        Assert.Throws<ArgumentException>(() => Model.ResultOf(about, expression)).Message;
+
+    [Fact]
+    public void TheModelTheseTestsReadAgainstFollowsTheRules()
+    {
+        Model.Check();
+    }
+
+    // Fields
+
+    [Fact]
+    public void AFieldGivesWhatItHoldsForOneMember()
+    {
+        var status = Model.ResultOf(SalesOrder, Field("status"));
+
+        Assert.Equal(ExpressionLevel.Member, status.Level);
+        Assert.Equal(ValueKind.Text, status.Kind);
+        Assert.True(status.IsOneValue);
+        Assert.Equal("Text", status.InWords);
+
+        var tags = Model.ResultOf(Customer, Field("tags"));
+        Assert.Equal([ValueForm.List], tags.Forms);
+        Assert.False(tags.IsOneValue);
+        Assert.Equal("List of Text", tags.InWords);
+        Assert.False(Model.ResultOf(SalesOrder, Field("tracking")).IsOneValue);
+    }
+
+    [Fact]
+    public void ARelationFieldIsFollowedToTheFieldsOfWhatItLeadsTo()
+    {
+        var country = Model.ResultOf(SalesOrder, Field("customer", "country"));
+
+        Assert.Equal(ExpressionLevel.Member, country.Level);
+        Assert.Equal(ValueKind.Text, country.Kind);
+
+        var customer = Model.ResultOf(SalesOrder, Field("customer"));
+        Assert.Null(customer.Kind);
+        Assert.Equal("customer", customer.Entity);
+        Assert.Equal("entity 'customer'", customer.InWords);
+        Assert.False(customer.IsOneValue);
+    }
+
+    [Fact]
+    public void AFieldThatLeadsToAPopulationIsFollowedToWhatThePopulationSaysOfAllItsMembers()
+    {
+        var total = Model.ResultOf(Customer, Field("orders", "total-amount"));
+
+        Assert.Equal(ExpressionLevel.Member, total.Level);
+        Assert.Equal(ValueKind.Number, total.Kind);
+        Assert.True(total.IsOneValue);
+
+        Assert.Equal("sales-order", Model.ResultOf(Customer, Field("orders", "largest")).Entity);
+        Assert.Equal([ValueForm.List], Model.ResultOf(Customer, Field("orders", "largest-amounts")).Forms);
+        Assert.Equal(ValueKind.WholeNumber, Model.ResultOf(SalesOrder, Field("customer", "orders", "count")).Kind);
+    }
+
+    [Fact]
+    public void APathThatCannotBeFollowedIsRefusedWithWhereItStops()
+    {
+        Assert.Equal("A path names at least one field.", Refusal(SalesOrder, Field()));
+        Assert.Equal(
+            "The path 'state' cannot be followed: entity 'sales-order' has no field 'state'.",
+            Refusal(SalesOrder, Field("state")));
+        Assert.Equal(
+            "The path 'customer.county' cannot be followed: entity 'customer' has no field 'county'.",
+            Refusal(SalesOrder, Field("customer", "county")));
+        Assert.Equal(
+            "The path 'status.length' goes on after field 'status' of entity 'sales-order', which is a value and leads nowhere.",
+            Refusal(SalesOrder, Field("status", "length")));
+    }
+
+    [Fact]
+    public void APathThroughAPopulationEndsAtWhatThePopulationSaysOfAllItsMembers()
+    {
+        Assert.Equal(
+            "The path 'orders' ends at field 'orders' of entity 'customer', which leads to a population. Go on to " +
+            "something population 'sales-orders' says of all its members.",
+            Refusal(Customer, Field("orders")));
+        Assert.Equal(
+            "The path 'orders.amount' cannot be followed: population 'sales-orders' has no field 'amount'.",
+            Refusal(Customer, Field("orders", "amount")));
+        Assert.Equal(
+            "The path 'orders.status' cannot be followed: field 'status' of population 'sales-orders' is a segment, " +
+            "which each member has, and not something the population says of all its members.",
+            Refusal(Customer, Field("orders", "status")));
+        Assert.Equal(
+            "The path 'orders.largest.amount' goes on after field 'largest' of population 'sales-orders'. What a " +
+            "population says of all its members is where a path ends.",
+            Refusal(Customer, Field("orders", "largest", "amount")));
+    }
+
+    // Stated values
+
+    [Fact]
+    public void AStatedValueIsOfNoLevelAndReadsAsItsKind()
+    {
+        var open = Model.ResultOf(SalesOrder, Value(ValueKind.Text, "open"));
+
+        Assert.Null(open.Level);
+        Assert.Equal(ValueKind.Text, open.Kind);
+        Assert.Equal(
+            "'ten' does not read as a value of kind WholeNumber. Write a whole number such as 42.",
+            Refusal(SalesOrder, Value(ValueKind.WholeNumber, "ten")));
+        Assert.StartsWith("'{}' does not read as a value of kind JSON.", Refusal(SalesOrder, Value(ValueKind.JSON, "{}")));
+    }
+
+    // Functions of one member
+
+    [Fact]
+    public void AComparisonOfWhatAMemberHasWithAStatedValueIsAConditionOnTheMember()
+    {
+        var isOpen = Model.ResultOf(SalesOrder, Apply("equals", Field("status"), Value(ValueKind.Text, "open")));
+
+        Assert.Equal(ExpressionLevel.Member, isOpen.Level);
+        Assert.Equal(ValueKind.Boolean, isOpen.Kind);
+
+        var large = Model.ResultOf(SalesOrder, Apply("greater-than", Field("amount"), Value(ValueKind.WholeNumber, "100")));
+        Assert.Equal(ValueKind.Boolean, large.Kind);
+        Assert.Equal(
+            ValueKind.Boolean,
+            Model.ResultOf(SalesOrder, Apply("less-than", Field("ordered-on"), Value(ValueKind.Date, "2026-01-01"))).Kind);
+        Assert.Null(
+            Model.ResultOf(SalesOrder, Apply("equals", Value(ValueKind.Text, "a"), Value(ValueKind.Text, "b"))).Level);
+    }
+
+    [Fact]
+    public void AComparisonTakesTwoPlainValuesThatGoTogether()
+    {
+        Assert.Equal(
+            "The function 'equals' takes two values, and was given 1.", Refusal(SalesOrder, Apply("equals", Field("status"))));
+        Assert.Equal(
+            "The function 'equals' cannot set Text beside Number.",
+            Refusal(SalesOrder, Apply("equals", Field("status"), Field("amount"))));
+        Assert.Equal(
+            "The function 'equals' takes plain values, and was given List of Text.",
+            Refusal(Customer, Apply("equals", Field("tags"), Value(ValueKind.Text, "vip"))));
+        Assert.Equal(
+            "The function 'equals' takes plain values, and was given entity 'customer'.",
+            Refusal(SalesOrder, Apply("equals", Field("customer"), Value(ValueKind.Text, "acme"))));
+        Assert.Equal(
+            "The function 'not-equals' takes plain values, and was given JSON.",
+            Refusal(SalesOrder, Apply("not-equals", Field("tracking"), Value(ValueKind.Text, "x"))));
+        Assert.Equal(
+            "The function 'less-than' cannot put values that are true or false in an order.",
+            Refusal(SalesOrder, Apply("less-than", Field("is-returned"), Value(ValueKind.Boolean, "true"))));
+    }
+
+    [Fact]
+    public void ConditionsAreCombinedWithAndOrAndNot()
+    {
+        var isOpen = Apply("equals", Field("status"), Value(ValueKind.Text, "open"));
+        var isLarge = Apply("greater-than-or-equals", Field("amount"), Value(ValueKind.Number, "1000.5"));
+
+        var both = Model.ResultOf(SalesOrder, Apply("and", isOpen, isLarge, Apply("not", Field("is-returned"))));
+
+        Assert.Equal(ExpressionLevel.Member, both.Level);
+        Assert.Equal(ValueKind.Boolean, both.Kind);
+        Assert.Equal(ValueKind.Boolean, Model.ResultOf(SalesOrder, Apply("or", isOpen, isLarge)).Kind);
+        Assert.Equal(
+            "The function 'and' takes two or more conditions, and was given 1.", Refusal(SalesOrder, Apply("and", isOpen)));
+        Assert.Equal(
+            "The function 'not' takes one condition, and was given 2.", Refusal(SalesOrder, Apply("not", isOpen, isLarge)));
+        Assert.Equal(
+            "The function 'or' takes conditions, which are true or false, and was given Text.",
+            Refusal(SalesOrder, Apply("or", isOpen, Field("status"))));
+    }
+
+    // Functions of the set
+
+    [Fact]
+    public void AFunctionOfManyGivenWhatEachMemberHasMakesOneValueForAllOfThem()
+    {
+        var total = Model.ResultOf(SalesOrder, Apply("sum", Field("amount")));
+
+        Assert.Equal(ExpressionLevel.Set, total.Level);
+        Assert.Equal(ValueKind.Number, total.Kind);
+        Assert.Equal(ValueKind.WholeNumber, Model.ResultOf(SalesOrder, Apply("sum", Field("lines"))).Kind);
+        Assert.Equal(ValueKind.Number, Model.ResultOf(SalesOrder, Apply("average", Field("lines"))).Kind);
+        Assert.Equal(ValueKind.Date, Model.ResultOf(SalesOrder, Apply("maximum", Field("ordered-on"))).Kind);
+        Assert.Equal(ValueKind.Text, Model.ResultOf(SalesOrder, Apply("minimum", Field("customer", "country"))).Kind);
+
+        var count = Model.ResultOf(SalesOrder, Apply("count"));
+        Assert.Equal(ExpressionLevel.Set, count.Level);
+        Assert.Equal(ValueKind.WholeNumber, count.Kind);
+    }
+
+    [Fact]
+    public void AFunctionOfManyTakesOneThingOfAKindItCanWorkWith()
+    {
+        Assert.Equal("The function 'sum' takes numbers, and was given Text.", Refusal(SalesOrder, Apply("sum", Field("status"))));
+        Assert.Equal(
+            "The function 'average' takes numbers, and was given Date.", Refusal(SalesOrder, Apply("average", Field("ordered-on"))));
+        Assert.Equal(
+            "The function 'maximum' takes values that can be put in an order, and was given Boolean.",
+            Refusal(SalesOrder, Apply("maximum", Field("is-returned"))));
+        Assert.Equal(
+            "The function 'minimum' takes values that can be put in an order, and was given entity 'customer'.",
+            Refusal(SalesOrder, Apply("minimum", Field("customer"))));
+        Assert.Equal(
+            "The function 'sum' takes one list or map, or one thing each member has, and was given 2.",
+            Refusal(SalesOrder, Apply("sum", Field("amount"), Field("lines"))));
+        Assert.Equal(
+            "The function 'count' counts the members when it is given nothing, or the values of a list or a map, " +
+            "and was given Text.",
+            Refusal(SalesOrder, Apply("count", Field("status"))));
+        Assert.Equal(
+            "The function 'sum' takes a list or a map, or something each member has, and was given a stated value.",
+            Refusal(SalesOrder, Apply("sum", Value(ValueKind.Number, "5"))));
+    }
+
+    [Fact]
+    public void WhatIsOfTheSetIsNeverTurnedBackOrAddedUpAgain()
+    {
+        Assert.Equal(
+            "The function 'sum' was given one value that is already of all the members together, and there is nothing " +
+            "more to make one of.",
+            Refusal(SalesOrder, Apply("sum", Apply("sum", Field("amount")))));
+        Assert.Equal(
+            "The function 'greater-than' cannot set something each member has beside something of all the members together.",
+            Refusal(SalesOrder, Apply("greater-than", Field("amount"), Apply("average", Field("amount")))));
+
+        var manyOrders = Model.ResultOf(
+            SalesOrder, Apply("greater-than", Apply("count"), Value(ValueKind.WholeNumber, "10")));
+        Assert.Equal(ExpressionLevel.Set, manyOrders.Level);
+        Assert.Equal(ValueKind.Boolean, manyOrders.Kind);
+    }
+
+    [Fact]
+    public void WhatAPopulationSaysOfAThingsOwnMembersIsAValueOfThatThing()
+    {
+        var bigCustomers = Model.ResultOf(
+            Customer, Apply("greater-than", Field("orders", "count"), Value(ValueKind.WholeNumber, "10")));
+
+        Assert.Equal(ExpressionLevel.Member, bigCustomers.Level);
+        Assert.Equal(ValueKind.Boolean, bigCustomers.Kind);
+        Assert.Equal(ExpressionLevel.Set, Model.ResultOf(Customer, Apply("sum", Field("orders", "total-amount"))).Level);
+    }
+
+    // Lists and maps
+
+    [Fact]
+    public void AFunctionOfManyGivenAListMakesOneOfItForEachMember()
+    {
+        var ofOneOrder = Model.ResultOf(SalesOrder, Apply("sum", Field("amounts")));
+
+        Assert.Equal(ExpressionLevel.Member, ofOneOrder.Level);
+        Assert.Equal(ValueKind.Number, ofOneOrder.Kind);
+        Assert.True(ofOneOrder.IsOneValue);
+
+        Assert.Equal(ValueKind.Number, Model.ResultOf(SalesOrder, Apply("average", Field("amounts"))).Kind);
+        Assert.Equal(ValueKind.Text, Model.ResultOf(SalesOrder, Apply("maximum", Field("labels"))).Kind);
+        Assert.Equal(ExpressionLevel.Member, Model.ResultOf(SalesOrder, Apply("sum", Field("prices"))).Level);
+
+        var howMany = Model.ResultOf(Customer, Apply("count", Field("tags")));
+        Assert.Equal(ExpressionLevel.Member, howMany.Level);
+        Assert.Equal(ValueKind.WholeNumber, howMany.Kind);
+        Assert.True(howMany.IsOneValue);
+    }
+
+    [Fact]
+    public void TheSumOfTheSumOfAListAddsUpEachMembersListAndThenTheMembers()
+    {
+        var total = Model.ResultOf(SalesOrder, Apply("sum", Apply("sum", Field("amounts"))));
+
+        Assert.Equal(ExpressionLevel.Set, total.Level);
+        Assert.Equal(ValueKind.Number, total.Kind);
+        Assert.True(total.IsOneValue);
+        Assert.Equal(
+            "The function 'sum' was given one value that is already of all the members together, and there is nothing " +
+            "more to make one of.",
+            Refusal(SalesOrder, Apply("sum", Apply("sum", Apply("sum", Field("amounts"))))));
+
+        var largestOfAll = Model.ResultOf(SalesOrder, Apply("maximum", Apply("maximum", Field("amounts"))));
+        Assert.Equal(ExpressionLevel.Set, largestOfAll.Level);
+    }
+
+    [Fact]
+    public void AListOfListsIsMadeOneStepAtATimeFromTheInnermost()
+    {
+        var rows = Model.ResultOf(SalesOrder, Apply("sum", Field("matrix")));
+
+        Assert.Equal(ExpressionLevel.Member, rows.Level);
+        Assert.Equal([ValueForm.List], rows.Forms);
+        Assert.Equal("List of Number", rows.InWords);
+
+        var ofOneOrder = Model.ResultOf(SalesOrder, Apply("sum", Apply("sum", Field("matrix"))));
+        Assert.Equal(ExpressionLevel.Member, ofOneOrder.Level);
+        Assert.True(ofOneOrder.IsOneValue);
+
+        var ofAll = Model.ResultOf(SalesOrder, Apply("sum", Apply("sum", Apply("sum", Field("matrix")))));
+        Assert.Equal(ExpressionLevel.Set, ofAll.Level);
+
+        var lengths = Model.ResultOf(SalesOrder, Apply("count", Field("matrix")));
+        Assert.Equal([ValueForm.List], lengths.Forms);
+        Assert.Equal(ValueKind.WholeNumber, lengths.Kind);
+    }
+
+    [Fact]
+    public void AListIsStillNoPlainValueUntilItIsMadeOne()
+    {
+        Assert.Equal(
+            "The function 'greater-than' takes plain values, and was given List of Number.",
+            Refusal(SalesOrder, Apply("greater-than", Field("amounts"), Value(ValueKind.Number, "100"))));
+        Assert.Equal(
+            ValueKind.Boolean,
+            Model.ResultOf(SalesOrder, Apply("greater-than", Apply("sum", Field("amounts")), Value(ValueKind.Number, "100"))).Kind);
+        Assert.Equal("The function 'sum' takes numbers, and was given List of Text.", Refusal(SalesOrder, Apply("sum", Field("labels"))));
+        Assert.Equal(
+            ValueKind.Number,
+            Model.ResultOf(Customer, Apply("maximum", Field("orders", "largest-amounts"))).Kind);
+    }
+
+    // The functions
+
+    [Fact]
+    public void AFunctionIsNamedByItsIdAndSaysWhatItDoes()
+    {
+        Assert.Equal("There is no function 'total'.", Refusal(SalesOrder, Apply("total", Field("amount"))));
+        Assert.Null(ExpressionFunction.Find("total"));
+        Assert.Equal(
+            [
+                "equals", "not-equals", "less-than", "less-than-or-equals", "greater-than", "greater-than-or-equals",
+                "and", "or", "not", "count", "sum", "average", "minimum", "maximum",
+            ],
+            ExpressionFunction.All.Select(function => function.Id));
+        Assert.Equal(
+            ["count", "sum", "average", "minimum", "maximum"],
+            ExpressionFunction.All.Where(function => function.IsOfMany).Select(function => function.Id));
+
+        foreach (var function in ExpressionFunction.All)
+        {
+            DefinitionRules.CheckId("a function", function.Id);
+            Assert.False(string.IsNullOrWhiteSpace(function.Does));
+            Assert.Same(function, ExpressionFunction.Find(function.Id));
+        }
+    }
+}

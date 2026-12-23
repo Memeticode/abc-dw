@@ -11,7 +11,7 @@ namespace AbcDw.Server;
 /// <item><term>POST /transformations/inspect</term><description>Says what a SELECT statement returns and reads, without registering anything.</description></item>
 /// <item><term>POST /transformations/inspect/rows</term><description>Runs such a statement and answers with the first rows it returns, <c>limit</c> of them (50 unless given), and how many it returns in all.</description></item>
 /// <item><term>GET /transformations/inspect/readable</term><description>Lists everything such a statement may read, each with its columns: what is offered while SQL is written.</description></item>
-/// <item><term>POST /transformations</term><description>Registers a transformation, which starts with one validation, that its table has rows. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /transformations</term><description>Registers a transformation, which starts with one validation, that its table has rows. Its SQL may hold the tags of incremental SQL, each with its piece in <c>incremental</c>. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /transformations/{id}</term><description>Reads a transformation: its definition, what it reads, what reads it, how it stands, how its validations stand, and what no longer agrees with the database.</description></item>
 /// <item><term>PUT /transformations/{id}</term><description>Changes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
@@ -26,7 +26,7 @@ namespace AbcDw.Server;
 /// <item><term>GET /transformations/{id}/executions</term><description>Reads a page of its executions, the newest first, with <c>limit</c> (50 unless given) and <c>offset</c>.</description></item>
 /// <item><term>GET /transformation-graph</term><description>Reads every transformation with everything any of them reads, and which reads which.</description></item>
 /// <item><term>GET /refreshes</term><description>Reads a page of the refresh runs, the newest first, with <c>limit</c> and <c>offset</c>.</description></item>
-/// <item><term>POST /refreshes</term><description>Starts a refresh run, of everything or of the transformations the request names, with what they read (<c>withUpstream</c>) and what reads them (<c>withDownstream</c>) where it asks, and answers 202 with the run as it was recorded. The run goes on in the host.</description></item>
+/// <item><term>POST /refreshes</term><description>Starts a refresh run, of everything or of the transformations the request names, with what they read (<c>withUpstream</c>) and what reads them (<c>withDownstream</c>) where it asks, and answers 202 with the run as it was recorded. Its <c>type</c> is <c>Incremental</c>, which it is when left out, or <c>Reload</c>. The run goes on in the host.</description></item>
 /// <item><term>GET /refreshes/{id}</term><description>Reads a run as it stands.</description></item>
 /// <item><term>POST /refreshes/{id}/cancel</term><description>Asks for a run to be cancelled, whichever process runs it, and answers 202 with the run.</description></item>
 /// </list>
@@ -442,7 +442,9 @@ internal static class TransformationEndpoints
             ValidationSummaryDto.From(await new DataValidationController(sql).GetSummaryAsync(
                 DataValidationSubject.Transformation(id), context, cancellationToken)),
             await transformations.GetProblemsAsync(id, context, cancellationToken),
-            TableClearedDto.From(state.Cleared));
+            TableClearedDto.From(state.Cleared),
+            transformation.IncrementalFragments.Select(IncrementalFragmentDto.From).ToArray(),
+            transformation.IncrementalSql?.Trim());
     }
 
     private static IResult NoSuchTransformation(string id) => ApiErrors.NotFound($"There is no transformation '{id}'.");
@@ -471,12 +473,15 @@ internal static class TransformationEndpoints
         }
 
         // The request ends when the run has been recorded. The run does not end with it.
+        // A request that does not say is one for an incremental refresh.
+        var type = request.Type ?? DataRefreshType.Incremental;
         var run = await runs.StartAsync(refreshes => all
-            ? refreshes.StartAllAsync(context: context, cancellationToken: cancellationToken)
+            ? refreshes.StartAllAsync(type, context: context, cancellationToken: cancellationToken)
             : refreshes.StartManyAsync(
                 named,
                 request.WithUpstream == true,
                 request.WithDownstream == true,
+                type,
                 context: context,
                 cancellationToken: cancellationToken));
         return Results.Accepted($"{AbcDwApi.BasePath}/refreshes/{run.Id}", RefreshRunDto.From(run));

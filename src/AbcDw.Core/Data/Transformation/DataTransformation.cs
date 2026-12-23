@@ -10,7 +10,7 @@ namespace AbcDw;
 /// <remarks>
 /// <para>
 /// This is the definition as an engineer writes it, and the only one that is written.
-/// <see cref="DataTransformationInternalDefinition"/> is the five SQL objects that are made
+/// <see cref="DataTransformationInternalDefinition"/> is the SQL objects that are made
 /// from it, and what a refresh did to its table is recorded apart from both. The checks a
 /// person writes on its rows are its validations, each a <see cref="DataValidation"/>.
 /// </para>
@@ -23,8 +23,8 @@ public sealed class DataTransformation
 {
     /// <summary>
     /// The longest transformation ID allowed. PostgreSQL limits object names to 63 characters,
-    /// and this leaves 12 for what a generated name adds to the ID: the longest prefix, such
-    /// as <c>up_create_</c>, has 10, and what the view of a validation adds after it has 7.
+    /// and this leaves 12 for what a generated name adds to the ID: the longest prefix,
+    /// <c>v_increment_</c>, has 12, and what the view of a validation adds after it has 7.
     /// </summary>
     public const int MaxIdLength = 51;
 
@@ -59,7 +59,43 @@ public sealed class DataTransformation
     /// may read the datasets of data sources, references, and the tables of other
     /// transformations, and nothing else.
     /// </summary>
+    /// <remarks>
+    /// The SQL of a transformation that can be refreshed incrementally also holds the tags of
+    /// its <see cref="IncrementalFragments"/>, which are no SQL: what the database is given is
+    /// <see cref="FullSql"/> or <see cref="IncrementalSql"/>.
+    /// </remarks>
     public required string InputSql { get; init; }
+
+    /// <summary>
+    /// The pieces of SQL that stand where the tags of <see cref="InputSql"/> are when the
+    /// transformation is refreshed incrementally, one for each tag. None for a transformation
+    /// that is not refreshed incrementally, whose SQL has no tags.
+    /// </summary>
+    public IReadOnlyList<DataTransformationIncrementalFragment> IncrementalFragments { get; init; } = [];
+
+    /// <summary>Whether the transformation can be refreshed incrementally: it has <see cref="IncrementalFragments"/>.</summary>
+    public bool IsIncremental => IncrementalFragments.Count > 0;
+
+    /// <summary>
+    /// The full query: <see cref="InputSql"/> with every tag left out. It returns every row the
+    /// table is to hold, and is the SELECT statement of the transformation's input view. For a
+    /// transformation without tags it is its SQL.
+    /// </summary>
+    public string FullSql => DataTransformationIncrementalFragment.FullSqlOf(InputSql);
+
+    /// <summary>
+    /// The incremental query: <see cref="InputSql"/> with each tag replaced by its piece. It
+    /// returns the rows that are to be added to the table or changed in it, going by what the
+    /// table holds, and no row is deleted for not being among them. Null for a transformation
+    /// that is not refreshed incrementally.
+    /// </summary>
+    /// <remarks>
+    /// It may read the transformation's own table, which the full query may not, and returns
+    /// the columns the full query returns.
+    /// </remarks>
+    public string? IncrementalSql => IsIncremental
+        ? DataTransformationIncrementalFragment.IncrementalSqlOf(InputSql, IncrementalFragments)
+        : null;
 
     /// <summary>
     /// The columns of the transformation's table, in table order: the columns
@@ -126,8 +162,8 @@ public sealed class DataTransformation
     /// <summary>
     /// Which registered version of the definition this is: 1 when the transformation was
     /// registered, and one more each time what produces its rows was changed, which is the
-    /// SQL, the columns, the merge key columns, or the load strategy, and when it was given an
-    /// identity key. 0 for a definition that has not been registered.
+    /// SQL, the incremental SQL, the columns, the merge key columns, or the load strategy, and
+    /// when it was given an identity key. 0 for a definition that has not been registered.
     /// </summary>
     public int Revision { get; init; }
 
@@ -145,7 +181,9 @@ public sealed class DataTransformation
 
     /// <summary>Checks that the definition can be registered, as far as it can be told without the database.</summary>
     /// <exception cref="ArgumentException">
-    /// The ID is not valid, the name or the description is too long, there is no SQL, there
+    /// The ID is not valid, the name or the description is too long, there is no SQL, the tags
+    /// of the SQL and the incremental SQL do not go together, as
+    /// <see cref="DataTransformationIncrementalFragment.Check"/> tells, there
     /// are no columns, a column has a name the model cannot use, is listed twice, or is an
     /// identity column, there is no merge key column, a merge key column is listed twice, is not a column,
     /// or holds JSON, a column breaks a rule of <see cref="SqlColumnRules"/>, or the identity
@@ -174,6 +212,8 @@ public sealed class DataTransformation
         {
             throw new ArgumentException($"{label} has no input SQL.");
         }
+
+        DataTransformationIncrementalFragment.Check(Id, InputSql, IncrementalFragments);
 
         if (Columns.Count == 0)
         {
@@ -286,7 +326,7 @@ public sealed record DataTransformationInspection(
 
 /// <summary>One revision of a transformation: what produced its rows from when it was made until the next.</summary>
 /// <param name="Revision">Its number. The first is 1, and each change to the SQL or the columns makes the next.</param>
-/// <param name="InputSql">The SELECT statement of the revision.</param>
+/// <param name="InputSql">The SELECT statement of the revision, with the tags of its incremental SQL when it had any.</param>
 /// <param name="CreatedAt">When it was made: when the transformation was registered, or changed to it.</param>
 /// <param name="CreatedBy">Who made it, when that was known.</param>
 /// <param name="Comment">Why, in the words of whoever made it, when any were given.</param>
@@ -308,7 +348,14 @@ public sealed record DataTransformationRevision(
     string? Comment,
     IReadOnlyList<SqlColumn>? Columns,
     IReadOnlyList<SqlColumnName> MergeKeyColumns,
-    SqlColumnName? IdentityColumn = null);
+    SqlColumnName? IdentityColumn = null)
+{
+    /// <summary>
+    /// The pieces of SQL that stood where the tags of <see cref="InputSql"/> are when the
+    /// revision was refreshed incrementally. None for a revision that was not.
+    /// </summary>
+    public IReadOnlyList<DataTransformationIncrementalFragment> IncrementalFragments { get; init; } = [];
+}
 
 /// <summary>Something the input of a transformation may read, with the columns it has.</summary>
 /// <param name="Dependency">What it is and the relation an input names to read it.</param>

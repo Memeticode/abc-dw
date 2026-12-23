@@ -1,0 +1,119 @@
+using System.Text.RegularExpressions;
+
+namespace AbcDw.Semantic;
+
+/// <summary>
+/// What every definition of the semantic layer must be called: the rules for the ID, the
+/// name, and the description of an entity, a population, and each of their fields.
+/// </summary>
+public static class DefinitionRules
+{
+    /// <summary>The longest ID allowed, in characters.</summary>
+    public const int MaxIdLength = 100;
+
+    /// <summary>
+    /// What an ID looks like: lower-case ASCII letters, digits, underscores, and hyphens,
+    /// starting with a letter or an underscore, such as <c>sales_order</c> or <c>sales-order</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The rule is the semantic layer's own. It is wider than the rule the IDs of data sources,
+    /// transformations, and references follow, which take no hyphen because SQL objects are
+    /// named from them. Nothing is named from an ID of the semantic layer.
+    /// </para>
+    /// <para>
+    /// It ends with <c>\z</c>, the very end of the text, and not with <c>$</c>, which also
+    /// matches before a line break at the end and so would let an ID end with one.
+    /// </para>
+    /// </remarks>
+    public const string IdPattern = @"^[a-z_][a-z0-9_-]*\z";
+
+    /// <summary>The longest name allowed, in characters.</summary>
+    public const int MaxNameLength = 200;
+
+    /// <summary>The longest description allowed, in characters.</summary>
+    public const int MaxDescriptionLength = 2000;
+
+    /// <summary>Checks an ID.</summary>
+    /// <param name="what">
+    /// What the ID is to name, as messages say it, such as <c>an entity</c> or
+    /// <c>a field of entity 'sales_order'</c>.
+    /// </param>
+    /// <param name="id">The ID.</param>
+    /// <exception cref="ArgumentException">
+    /// The ID is empty, is longer than <see cref="MaxIdLength"/>, or does not match
+    /// <see cref="IdPattern"/>.
+    /// </exception>
+    public static void CheckId(string what, string id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > MaxIdLength || !Regex.IsMatch(id, IdPattern))
+        {
+            throw new ArgumentException(
+                $"'{id}' cannot be the ID of {what}. An ID is 1 to {MaxIdLength} characters, starts with a " +
+                "lower-case letter or underscore, and contains only lower-case ASCII letters, digits, underscores, " +
+                "and hyphens.");
+        }
+    }
+
+    /// <summary>Checks a name.</summary>
+    /// <param name="of">What is named, as messages say it, such as <c>entity 'sales_order'</c>.</param>
+    /// <param name="name">The name, or null for none.</param>
+    /// <exception cref="ArgumentException">
+    /// The name says nothing, is longer than <see cref="MaxNameLength"/>, or is not on one line.
+    /// </exception>
+    public static void CheckName(string of, string? name)
+    {
+        if (name is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException($"The name of {of} says nothing. Leave it out instead.");
+        }
+
+        if (name.Length > MaxNameLength)
+        {
+            throw new ArgumentException(
+                $"The name of {of} has {name.Length} characters. The most allowed is {MaxNameLength}.");
+        }
+
+        if (name.Any(char.IsControl))
+        {
+            throw new ArgumentException(
+                $"The name of {of} holds a line break or another character that cannot be shown. A name is on one line.");
+        }
+    }
+
+    /// <summary>Checks a description.</summary>
+    /// <param name="of">What is described, as messages say it, such as <c>entity 'sales_order'</c>.</param>
+    /// <param name="description">The description, or null for none.</param>
+    /// <exception cref="ArgumentException">
+    /// The description says nothing, is longer than <see cref="MaxDescriptionLength"/>, or
+    /// holds a null character, which no database can keep.
+    /// </exception>
+    public static void CheckDescription(string of, string? description)
+    {
+        if (description is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(description))
+        {
+            throw new ArgumentException($"The description of {of} says nothing. Leave it out instead.");
+        }
+
+        if (description.Length > MaxDescriptionLength)
+        {
+            throw new ArgumentException(
+                $"The description of {of} has {description.Length} characters. The most allowed is {MaxDescriptionLength}.");
+        }
+
+        if (description.Contains('\0'))
+        {
+            throw new ArgumentException($"The description of {of} holds a null character, which cannot be kept.");
+        }
+    }
+}

@@ -6,7 +6,8 @@ namespace AbcDw.Engine.ContractTests;
 
 /// <summary>
 /// A procedure whose body an engine writes with <see cref="ISqlDialect.LoadSql"/>: what it does
-/// to a table, what it refuses, and that it does both the same on every engine.
+/// to a table, what it refuses, and that it does both the same on every engine. And one whose
+/// body is written with <see cref="ISqlDialect.UpsertSql"/>, which does the same and deletes no row.
 /// </summary>
 public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
 {
@@ -30,9 +31,10 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
     /// Creates a table to load, an input table with the same columns, and the procedure that
     /// loads the one from the other. The input has no key and allows null everywhere, so that
     /// it can hold the rows a load refuses. A column of the input can be given a type of its own.
+    /// The procedure deletes the rows the input does not return unless it is to add and change only.
     /// </summary>
     private async Task<Load> CreateLoadAsync(
-        IReadOnlyList<SqlColumn> columns, string[] key, IReadOnlyList<SqlColumn>? inputColumns = null)
+        IReadOnlyList<SqlColumn> columns, string[] key, IReadOnlyList<SqlColumn>? inputColumns = null, bool upsert = false)
     {
         var id = Unique("load");
         var from = new SqlObjectName("warehouse", $"in_{id}");
@@ -56,19 +58,24 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
         await Controller.ExecuteAsync(new CreateOrReplaceProcedureCommand(new SqlProcedure
         {
             Name = procedure,
-            Definition = Controller.Dialect.LoadSql(from, into),
+            Definition = upsert ? Controller.Dialect.UpsertSql(from, into) : Controller.Dialect.LoadSql(from, into),
         }));
         return new Load(from, into, procedure);
     }
 
+    /// <summary>The columns of the orders: <c>order_id</c> is the key, <c>customer</c> must have a value, and <c>amount</c> need not.</summary>
+    private static readonly SqlColumn[] OrderColumns =
+    [
+        Column("order_id", SqlDataKind.Int64, isNullable: false),
+        Column("customer", SqlDataKind.String, isNullable: false, maxLength: 20),
+        Column("amount", SqlDataKind.Decimal, precision: 12, scale: 2),
+    ];
+
+    /// <summary>An orders load that adds and changes rows and deletes none.</summary>
+    private Task<Load> CreateOrdersUpsertAsync() => CreateLoadAsync(OrderColumns, ["order_id"], upsert: true);
+
     /// <summary>An orders load: <c>order_id</c> is the key, <c>customer</c> must have a value, and <c>amount</c> need not.</summary>
-    private Task<Load> CreateOrdersLoadAsync() => CreateLoadAsync(
-        [
-            Column("order_id", SqlDataKind.Int64, isNullable: false),
-            Column("customer", SqlDataKind.String, isNullable: false, maxLength: 20),
-            Column("amount", SqlDataKind.Decimal, precision: 12, scale: 2),
-        ],
-        ["order_id"]);
+    private Task<Load> CreateOrdersLoadAsync() => CreateLoadAsync(OrderColumns, ["order_id"]);
 
     private Task InputAsync(Load load, params object?[][] rows) => Engine.InsertRowsAsync(
         load.From, load.Into.Columns.Select(column => column.Name.Name).ToArray(), rows);
@@ -610,17 +617,128 @@ public abstract class LoadContractTests(SqlEngineFixture engine) : SqlContractTe
             repeated.Message);
     }
 
+    // A load that adds and changes, and deletes nothing
+
+    [Fact]
+    public async Task AnUpsertAddsTheNewRowsChangesTheOnesThatDifferAndDeletesNone()
+    {
+        var load = await CreateOrdersUpsertAsync();
+        await InputAsync(load, [1L, "Ada", 10m], [2L, "Grace", 20m], [3L, "Ada", 30m]);
+        var first = await RunAndCountAsync(load);
+
+        // Order 1 changes, order 2 leaves the input, order 3 stays as it is, and order 4 is new.
+        await Controller.ExecuteAsync(
+            new UpdateRowsCommand(load.From, [Set("customer", "Lovelace"), Set("amount", 11m)]) { Filters = [Is("order_id", 1L)] });
+        await Controller.ExecuteAsync(new DeleteRowsCommand(load.From) { Filters = [Is("order_id", 2L)] });
+        await InputAsync(load, [4L, "Edsger", 40m]);
+        var later = await RunAndCountAsync(load);
+        var again = await RunAndCountAsync(load);
+
+        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 3, Changed: 0, Deleted: 0), first);
+        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 1, Changed: 1, Deleted: 0), later);
+        Assert.Equal(new SqlLoadCounts(Read: 3, Added: 0, Changed: 0, Deleted: 0), again);
+        Assert.Equal(
+            new object?[][] { [1L, "Lovelace", 11m], [2L, "Grace", 20m], [3L, "Ada", 30m], [4L, "Edsger", 40m] },
+            await LoadedAsync(load));
+    }
+
+    [Fact]
+    public async Task AnUpsertOfARelationThatReturnsNoRowsLeavesTheTableAsItWas()
+    {
+        var load = await CreateOrdersUpsertAsync();
+        await InputAsync(load, [1L, "Ada", 10m], [2L, "Grace", null]);
+        await RunAsync(load);
+
+        await Controller.ExecuteAsync(new DeleteRowsCommand(load.From) { AllRows = true });
+        var counts = await RunAndCountAsync(load);
+
+        Assert.Equal(new SqlLoadCounts(Read: 0, Added: 0, Changed: 0, Deleted: 0), counts);
+        Assert.Equal(new object?[][] { [1L, "Ada", 10m], [2L, "Grace", null] }, await LoadedAsync(load));
+    }
+
+    [Fact]
+    public async Task AnUpsertOfATableThatIsNothingButItsKeyAddsTheKeysThatAreNew()
+    {
+        var load = await CreateLoadAsync(
+            [Column("code", SqlDataKind.String, isNullable: false, maxLength: 3)], ["code"], upsert: true);
+        await InputAsync(load, ["EUR"], ["USD"]);
+        var first = await RunAndCountAsync(load);
+
+        await Controller.ExecuteAsync(new DeleteRowsCommand(load.From) { AllRows = true });
+        await InputAsync(load, ["GBP"], ["USD"]);
+        var later = await RunAndCountAsync(load);
+
+        Assert.Equal(new SqlLoadCounts(Read: 2, Added: 2, Changed: 0, Deleted: 0), first);
+        Assert.Equal(new SqlLoadCounts(Read: 2, Added: 1, Changed: 0, Deleted: 0), later);
+        Assert.Equal(new object?[][] { ["EUR"], ["GBP"], ["USD"] }, await LoadedAsync(load));
+    }
+
+    [Fact]
+    public async Task AnUpsertRefusesTheRowsALoadRefusesAndLeavesTheTableAsItWas()
+    {
+        var load = await CreateOrdersUpsertAsync();
+        await InputAsync(load, [1L, "Ada", 10m]);
+        await RunAsync(load);
+
+        await InputAsync(load, [2L, null, 20m]);
+        var missing = await AssertRefusesAsync(load);
+        await Controller.ExecuteAsync(new DeleteRowsCommand(load.From) { Filters = [Is("order_id", 2L)] });
+        await InputAsync(load, [3L, "Grace", 30m], [3L, "Edsger", 31m]);
+        var repeated = await AssertRefusesAsync(load);
+
+        Assert.Equal($"1 row of {load.Source} has no value in 'customer', which {load.Target} requires.", missing.Message);
+        Assert.Equal(
+            $"{load.Source} returns more than one row for the same order_id, for example order_id = 3 (2 rows).",
+            repeated.Message);
+        Assert.Equal(new object?[][] { [1L, "Ada", 10m] }, await LoadedAsync(load));
+    }
+
+    // What makes an upsert worth having: the relation can leave out what the table holds already.
+    [Fact]
+    public async Task TheRelationOfAnUpsertCanReadTheTableItIsLoadedInto()
+    {
+        var load = await CreateOrdersLoadAsync();
+        await InputAsync(load, [1L, "Ada", 10m], [2L, "Grace", 20m]);
+        var dialect = Controller.Dialect;
+        var view = new SqlObjectName("transform", Unique("v_new"));
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(new SqlView
+        {
+            Name = view,
+            Definition =
+                $"SELECT order_id, customer, amount FROM {dialect.Quote(load.From)} " +
+                $"WHERE order_id > (SELECT COALESCE(MAX(held.order_id), 0) FROM {dialect.Quote(load.Into.Name)} held)",
+        }));
+        var upsert = load with { From = view, Procedure = new SqlObjectName("transform", Unique("up_new")) };
+        await Controller.ExecuteAsync(new CreateOrReplaceProcedureCommand(new SqlProcedure
+        {
+            Name = upsert.Procedure,
+            Definition = dialect.UpsertSql(view, load.Into),
+        }));
+
+        var first = await RunAndCountAsync(upsert);
+        await InputAsync(load, [3L, "Edsger", 30m]);
+        var later = await RunAndCountAsync(upsert);
+
+        Assert.Equal(new SqlLoadCounts(Read: 2, Added: 2, Changed: 0, Deleted: 0), first);
+        Assert.Equal(new SqlLoadCounts(Read: 1, Added: 1, Changed: 0, Deleted: 0), later);
+        Assert.Equal(3, (await LoadedAsync(load)).Length);
+    }
+
     // The body
 
     [Fact]
     public async Task TheBodyReadsBackAsItWasWritten()
     {
         var load = await CreateOrdersLoadAsync();
+        var upsert = await CreateOrdersUpsertAsync();
 
         var stored = await Controller.QueryAsync(new GetProcedureQuery(load.Procedure));
+        var storedUpsert = await Controller.QueryAsync(new GetProcedureQuery(upsert.Procedure));
 
         Assert.Equal(Controller.Dialect.LoadSql(load.From, load.Into), stored!.Definition);
         Assert.Empty(stored.Parameters);
+        Assert.Equal(Controller.Dialect.UpsertSql(upsert.From, upsert.Into), storedUpsert!.Definition);
+        Assert.NotEqual(Controller.Dialect.LoadSql(upsert.From, upsert.Into), storedUpsert.Definition);
     }
 
     [Fact]

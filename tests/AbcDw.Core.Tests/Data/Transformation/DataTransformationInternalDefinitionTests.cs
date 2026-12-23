@@ -3,7 +3,10 @@ using Xunit;
 
 namespace AbcDw.Core.Tests.Data.Transformation;
 
-/// <summary>The six SQL objects that are worked out from a transformation's definition.</summary>
+/// <summary>
+/// The SQL objects that are worked out from a transformation's definition: five, and two more
+/// for a transformation that can be refreshed incrementally.
+/// </summary>
 public sealed class DataTransformationInternalDefinitionTests
 {
     /// <summary>
@@ -26,6 +29,10 @@ public sealed class DataTransformationInternalDefinitionTests
 
         public string LoadSql(SqlObjectName from, SqlTable into) =>
             $"LOAD {Quote(into.Name)} ({string.Join(", ", into.Columns.Select(column => column.Name.Name))}) " +
+            $"FROM {Quote(from)} BY {string.Join(", ", into.KeyColumns.Select(key => key.Name))};";
+
+        public string UpsertSql(SqlObjectName from, SqlTable into) =>
+            $"UPSERT {Quote(into.Name)} ({string.Join(", ", into.Columns.Select(column => column.Name.Name))}) " +
             $"FROM {Quote(from)} BY {string.Join(", ", into.KeyColumns.Select(key => key.Name))};";
 
         public bool IsSystemSchema(string schema) => false;
@@ -242,5 +249,77 @@ public sealed class DataTransformationInternalDefinitionTests
 
         Assert.Empty(procedure.Parameters);
         Assert.Equal("DROP TABLE IF EXISTS \"warehouse\".\"sales_orders\";", procedure.Definition);
+    }
+
+    // The incremental query
+
+    private static DataTransformation IncrementalSalesOrders(string id = "sales_orders")
+    {
+        var plain = SalesOrders(id);
+        return new DataTransformation
+        {
+            Id = plain.Id,
+            InputSql = "  SELECT order_id, region, amount, note FROM source_erp.orders WHERE amount > 0 {incremental}\n",
+            IncrementalFragments = [new("", " AND order_id > (SELECT max(order_id) FROM warehouse.sales_orders) ")],
+            Columns = plain.Columns,
+            MergeKeyColumns = plain.MergeKeyColumns,
+        };
+    }
+
+    [Fact]
+    public void ATransformationWithoutIncrementalSqlHasNoObjectsForIt()
+    {
+        var objects = ObjectsOf(SalesOrders());
+
+        Assert.Null(objects.IncrementalView);
+        Assert.Null(objects.UpsertProcedure);
+    }
+
+    [Fact]
+    public void WithIncrementalSqlTheInputViewIsTheFullQueryAndASecondViewIsTheIncrementalQuery()
+    {
+        var objects = ObjectsOf(IncrementalSalesOrders());
+
+        Assert.Equal(new SqlObjectName("transform", "v_input_sales_orders"), objects.InputView.Name);
+        Assert.Equal(
+            "SELECT order_id, region, amount, note FROM source_erp.orders WHERE amount > 0", objects.InputView.Definition);
+        Assert.Equal(new SqlObjectName("transform", "v_increment_sales_orders"), objects.IncrementalView!.Name);
+        Assert.Equal(
+            "SELECT order_id, region, amount, note FROM source_erp.orders WHERE amount > 0 \n" +
+            "AND order_id > (SELECT max(order_id) FROM warehouse.sales_orders)",
+            objects.IncrementalView.Definition);
+        Assert.Equal(objects.InputView.Owner, objects.IncrementalView.Owner);
+        Assert.Equal(objects.IncrementalView.Name, DataTransformationInternalDefinition.IncrementalViewOf("sales_orders"));
+    }
+
+    [Fact]
+    public void WithIncrementalSqlASecondProcedureAddsAndChangesRowsFromTheIncrementalView()
+    {
+        var objects = ObjectsOf(IncrementalSalesOrders());
+        var procedure = objects.UpsertProcedure!;
+
+        Assert.Equal(new SqlObjectName("transform", "up_upsert_sales_orders"), procedure.Name);
+        Assert.Equal(procedure.Name, DataTransformationInternalDefinition.UpsertProcedureOf("sales_orders"));
+        Assert.Empty(procedure.Parameters);
+        Assert.Equal(objects.LoadProcedure.RunsAs, procedure.RunsAs);
+        Assert.Equal(
+            "UPSERT \"warehouse\".\"sales_orders\" (order_id, region, amount, note) " +
+            "FROM \"transform\".\"v_increment_sales_orders\" BY order_id, region;",
+            procedure.Definition);
+
+        // The other objects are what they are without incremental SQL.
+        var plain = ObjectsOf(SalesOrders());
+        Assert.Equal(plain.LoadProcedure.Definition, objects.LoadProcedure.Definition);
+        Assert.Equal(plain.CreateProcedure.Definition, objects.CreateProcedure.Definition);
+        Assert.Equal(plain.DeleteProcedure.Definition, objects.DeleteProcedure.Definition);
+    }
+
+    [Fact]
+    public void TheNamesOfTheTwoObjectsOfAnIncrementalQueryFitThePostgresLimitToo()
+    {
+        var objects = ObjectsOf(IncrementalSalesOrders(new string('a', DataTransformation.MaxIdLength)));
+
+        Assert.Equal(63, objects.IncrementalView!.Name.Name.Length);
+        Assert.Equal(61, objects.UpsertProcedure!.Name.Name.Length);
     }
 }

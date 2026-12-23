@@ -14,6 +14,12 @@ namespace AbcDw;
 /// refreshed all the same.
 /// </para>
 /// <para>
+/// A run is asked to refresh incrementally or by a reload, as <see cref="DataRefreshType"/>
+/// describes. Incrementally is what a run does that is not told: it reloads every
+/// transformation that cannot be refreshed incrementally, so it is a reload for a deployment
+/// without incremental SQL, and where there is incremental SQL it is what the SQL is there for.
+/// </para>
+/// <para>
 /// A transformation is published in one transaction: its load procedure runs, and what the
 /// table holds now is recorded, with the execution as succeeded. When any of it fails the
 /// transaction is undone, so the table and the record of what it holds are as they were, and
@@ -80,6 +86,12 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// moment: what they read beside it is not refreshed unless it is upstream of what was
     /// asked for and that was asked too.
     /// </param>
+    /// <param name="type">
+    /// How the tables are brought up to date: incrementally, where a transformation can be, or
+    /// by a reload. In an incremental run a transformation is reloaded all the same when it has
+    /// no incremental SQL, when its table holds no rows, and when the rows its table holds were
+    /// not published by its current definition, and its execution says which.
+    /// </param>
     /// <param name="statementTimeout">
     /// How long the database is given for one statement of the refresh, or null for
     /// <see cref="DefaultStatementTimeout"/>. A load that takes longer fails.
@@ -112,12 +124,13 @@ public sealed class DataRefreshController(ISqlDbController sql)
         string transformationId,
         bool withUpstream = false,
         bool withDownstream = false,
+        DataRefreshType type = DataRefreshType.Incremental,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
         await using var started = await StartAsync(
-            transformationId, withUpstream, withDownstream, statementTimeout, context, cancellationToken);
+            transformationId, withUpstream, withDownstream, type, statementTimeout, context, cancellationToken);
         return await started.CompleteAsync(cancellationToken);
     }
 
@@ -131,13 +144,14 @@ public sealed class DataRefreshController(ISqlDbController sql)
         string transformationId,
         bool withUpstream = false,
         bool withDownstream = false,
+        DataRefreshType type = DataRefreshType.Incremental,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
         DataTransformation.CheckId(transformationId);
         return StartManyAsync(
-            [transformationId], withUpstream, withDownstream, statementTimeout, context, cancellationToken);
+            [transformationId], withUpstream, withDownstream, type, statementTimeout, context, cancellationToken);
     }
 
     /// <summary>
@@ -153,6 +167,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// True to refresh, after them, every transformation that reads any of them, directly or
     /// through others, as for <see cref="RefreshAsync"/>.
     /// </param>
+    /// <param name="type">How the tables are brought up to date, as for <see cref="RefreshAsync"/>.</param>
     /// <param name="statementTimeout">How long the database is given for one statement, or null for <see cref="DefaultStatementTimeout"/>.</param>
     /// <param name="context">Who asked for the refresh and why, which the run records, or null when that is not known.</param>
     /// <param name="cancellationToken">Stops the run, as for <see cref="RefreshAsync"/>.</param>
@@ -170,7 +185,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// <para>
     /// When the transformations that are named, with what they read and what reads them where
     /// that was asked, are several and are every transformation there is, the run is one of
-    /// everything: it is recorded as <see cref="DataRefreshScope.All"/>, and is a full run like
+    /// everything: it is recorded as <see cref="DataRefreshScope.All"/>, and covers all like
     /// one that <see cref="RefreshAllAsync"/> starts.
     /// </para>
     /// </remarks>
@@ -178,12 +193,13 @@ public sealed class DataRefreshController(ISqlDbController sql)
         IReadOnlyList<string> transformationIds,
         bool withUpstream = false,
         bool withDownstream = false,
+        DataRefreshType type = DataRefreshType.Incremental,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
         await using var started = await StartManyAsync(
-            transformationIds, withUpstream, withDownstream, statementTimeout, context, cancellationToken);
+            transformationIds, withUpstream, withDownstream, type, statementTimeout, context, cancellationToken);
         return await started.CompleteAsync(cancellationToken);
     }
 
@@ -195,6 +211,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
         IReadOnlyList<string> transformationIds,
         bool withUpstream = false,
         bool withDownstream = false,
+        DataRefreshType type = DataRefreshType.Incremental,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
@@ -214,6 +231,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
         return StartAsync(
             ScopeOf(withUpstream, withDownstream),
             requested,
+            type,
             statementTimeout ?? DefaultStatementTimeout,
             context,
             cancellationToken);
@@ -230,10 +248,11 @@ public sealed class DataRefreshController(ISqlDbController sql)
 
     /// <summary>Starts a refresh of every registered transformation, as <see cref="RefreshAllAsync"/> does, and returns once the run is recorded.</summary>
     public Task<StartedDataRefresh> StartAllAsync(
+        DataRefreshType type = DataRefreshType.Incremental,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default) =>
-        StartAsync(DataRefreshScope.All, [], statementTimeout ?? DefaultStatementTimeout, context, cancellationToken);
+        StartAsync(DataRefreshScope.All, [], type, statementTimeout ?? DefaultStatementTimeout, context, cancellationToken);
 
     /// <summary>
     /// Asks for a run to be cancelled, whichever process runs it. The request is recorded,
@@ -267,6 +286,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// the run as it was recorded. With nothing registered the run has no executions and
     /// succeeds.
     /// </summary>
+    /// <param name="type">How the tables are brought up to date, as for <see cref="RefreshAsync"/>.</param>
     /// <param name="statementTimeout">How long the database is given for one statement, or null for <see cref="DefaultStatementTimeout"/>.</param>
     /// <param name="context">Who asked for the refresh and why, which the run records, or null when that is not known.</param>
     /// <param name="cancellationToken">Stops the run, as for <see cref="RefreshAsync"/>.</param>
@@ -276,10 +296,11 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// </exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that record transformations and their runs do not exist.</exception>
     public Task<DataRefreshRun> RefreshAllAsync(
+        DataRefreshType type = DataRefreshType.Incremental,
         TimeSpan? statementTimeout = null,
         SqlContext? context = null,
         CancellationToken cancellationToken = default) =>
-        CompleteAsync(StartAllAsync(statementTimeout, context, cancellationToken), cancellationToken);
+        CompleteAsync(StartAllAsync(type, statementTimeout, context, cancellationToken), cancellationToken);
 
     private static async Task<DataRefreshRun> CompleteAsync(Task<StartedDataRefresh> starting, CancellationToken cancellationToken)
     {
@@ -322,25 +343,28 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// <summary>Starts a refresh of the transformations a scope covers: takes the lock, plans the run, and records it.</summary>
     /// <param name="scope">What is refreshed beside what was asked for.</param>
     /// <param name="requested">The transformations that were asked for. None when all are refreshed.</param>
+    /// <param name="type">How the tables are brought up to date.</param>
     /// <param name="statementTimeout">How long the database is given for one statement.</param>
     /// <param name="context">Who asked for the refresh and why.</param>
     /// <param name="cancellationToken">Cancels starting. Nothing is recorded then.</param>
     private async Task<StartedDataRefresh> StartAsync(
         DataRefreshScope scope,
         IReadOnlyList<string> requested,
+        DataRefreshType type,
         TimeSpan statementTimeout,
         SqlContext? context,
         CancellationToken cancellationToken) =>
-        await TryStartAsync(scope, requested, statementTimeout, context, null, cancellationToken)
+        await TryStartAsync(scope, requested, type, statementTimeout, context, null, cancellationToken)
         ?? throw await RefusalAsync(context, cancellationToken);
 
     /// <summary>
-    /// Starts a refresh as <see cref="StartAsync(DataRefreshScope, IReadOnlyList{string}, TimeSpan, SqlContext?, CancellationToken)"/>
+    /// Starts a refresh as <see cref="StartAsync(DataRefreshScope, IReadOnlyList{string}, DataRefreshType, TimeSpan, SqlContext?, CancellationToken)"/>
     /// does, unless the lock of refresh runs is held, as it is while another run is going on:
     /// then it starts nothing and returns null.
     /// </summary>
     /// <param name="scope">What is refreshed beside what was asked for.</param>
     /// <param name="requested">The transformations that were asked for. None when all are refreshed.</param>
+    /// <param name="type">How the tables are brought up to date.</param>
     /// <param name="statementTimeout">How long the database is given for one statement.</param>
     /// <param name="context">Who asked for the refresh and why.</param>
     /// <param name="alongside">
@@ -352,6 +376,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
     internal async Task<StartedDataRefresh?> TryStartAsync(
         DataRefreshScope scope,
         IReadOnlyList<string> requested,
+        DataRefreshType type,
         TimeSpan statementTimeout,
         SqlContext? context,
         Func<DataRefreshRun, ISqlCommand>? alongside,
@@ -363,6 +388,10 @@ public sealed class DataRefreshController(ISqlDbController sql)
 
         // A table is loaded as the engineer's role, so nothing is refreshed in a database that lacks the role.
         await AbcDwRoles.RequireAsync(sql, context, cancellationToken);
+        if (!Enum.IsDefined(type))
+        {
+            throw new ArgumentException("A refresh is a reload or incremental, and this one was asked to be neither.");
+        }
 
         // Held until the run has been recorded as ended, or until this host stops.
         var held = await sql.TryLockAsync(DataRefreshRegistry.Lock, cancellationToken);
@@ -446,13 +475,16 @@ public sealed class DataRefreshController(ISqlDbController sql)
                 startedAt,
                 CompletedAt: null,
                 CancelRequestedAt: null,
-                executions);
+                executions)
+            {
+                Type = type,
+            };
             ISqlCommand[] with = alongside is null ? [] : [alongside(run)];
             await sql.ExecuteAsync(new BatchCommand([.. DataRefreshRegistry.Start(run), .. with]), context, cancellationToken);
             return new StartedDataRefresh(
                 (await GetRunAsync(runId, context, CancellationToken.None))!,
                 held,
-                stop => CompleteAsync(runId, executions, graph, statementTimeout, context, stop));
+                stop => CompleteAsync(runId, executions, graph, type, statementTimeout, context, stop));
         }
         catch
         {
@@ -470,6 +502,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
         Guid runId,
         IReadOnlyList<DataRefreshExecution> executions,
         DataTransformationGraph graph,
+        DataRefreshType type,
         TimeSpan statementTimeout,
         SqlContext? context,
         CancellationToken cancellationToken)
@@ -485,7 +518,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
             foreach (var execution in executions)
             {
                 outcomes[execution.TransformationId] = await ExecuteAsync(
-                    execution, graph, outcomes, statementTimeout, context, stop.Token);
+                    execution, graph, outcomes, type, statementTimeout, context, stop.Token);
             }
         }
         finally
@@ -569,6 +602,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// <param name="execution">The execution, which is recorded as waiting.</param>
     /// <param name="graph">What each transformation reads.</param>
     /// <param name="outcomes">How the executions of the run that came before this one ended, by transformation.</param>
+    /// <param name="type">How the run was asked to bring its tables up to date.</param>
     /// <param name="statementTimeout">How long the database is given for one statement.</param>
     /// <param name="context">Who asked for the refresh and why.</param>
     /// <param name="cancellationToken">Stops the run.</param>
@@ -577,6 +611,7 @@ public sealed class DataRefreshController(ISqlDbController sql)
         DataRefreshExecution execution,
         DataTransformationGraph graph,
         IReadOnlyDictionary<string, DataRefreshStatus> outcomes,
+        DataRefreshType type,
         TimeSpan statementTimeout,
         SqlContext? context,
         CancellationToken cancellationToken)
@@ -603,12 +638,18 @@ public sealed class DataRefreshController(ISqlDbController sql)
 
         await sql.ExecuteAsync(
             DataRefreshRegistry.StartExecution(execution.Id, DateTimeOffset.UtcNow), context, CancellationToken.None);
-        var (status, why, rowsBefore) = await PublishAsync(
-            execution.TransformationId, execution.Id, statementTimeout, context, cancellationToken);
+        var (status, why, rowsBefore, load) = await PublishAsync(execution, type, statementTimeout, context, cancellationToken);
         if (status is not DataRefreshStatus.Succeeded)
         {
+            // Which load it was at was recorded with the rows, and went with them when they were undone.
             await sql.ExecuteAsync(
-                DataRefreshRegistry.Finish(execution.Id, status, DateTimeOffset.UtcNow, why, rowsBefore),
+                new BatchCommand(
+                [
+                    DataRefreshRegistry.Finish(execution.Id, status, DateTimeOffset.UtcNow, why, rowsBefore),
+                    .. load is { } chosen
+                        ? [DataRefreshRegistry.RecordLoad(execution, chosen.Type, chosen.ReloadReason)]
+                        : Array.Empty<ISqlCommand>(),
+                ]),
                 context,
                 CancellationToken.None);
         }
@@ -665,23 +706,28 @@ public sealed class DataRefreshController(ISqlDbController sql)
     /// table held before and holds now; one that did not has yet to be.
     /// </summary>
     /// <returns>
-    /// How it ended, why when it did not succeed, and how many rows the table held before
-    /// anything was done to it, which is null when it ended before they were counted.
+    /// How it ended, why when it did not succeed, how many rows the table held before
+    /// anything was done to it, which is null when it ended before they were counted, and
+    /// which load it ran, which is null when it ended before one was chosen.
     /// </returns>
-    private async Task<(DataRefreshStatus Status, string? Reason, long? RowsBefore)> PublishAsync(
-        string transformationId,
-        Guid executionId,
-        TimeSpan statementTimeout,
-        SqlContext? context,
-        CancellationToken cancellationToken)
+    private async Task<(DataRefreshStatus Status, string? Reason, long? RowsBefore, (DataRefreshType Type, DataRefreshReloadReason? ReloadReason)? Load)>
+        PublishAsync(
+            DataRefreshExecution execution,
+            DataRefreshType type,
+            TimeSpan statementTimeout,
+            SqlContext? context,
+            CancellationToken cancellationToken)
     {
+        var transformationId = execution.TransformationId;
+        var executionId = execution.Id;
         long? rowsBefore = null;
+        (DataRefreshType Type, DataRefreshReloadReason? ReloadReason)? load = null;
         try
         {
             var transformation = await Transformations.GetAsync(transformationId, context, cancellationToken);
             if (transformation is null)
             {
-                return (DataRefreshStatus.Failed, "It is no longer registered.", rowsBefore);
+                return (DataRefreshStatus.Failed, "It is no longer registered.", rowsBefore, load);
             }
 
             var problems = await Transformations.GetProblemsAsync(transformation.Id, context, cancellationToken);
@@ -690,11 +736,24 @@ public sealed class DataRefreshController(ISqlDbController sql)
                 return (
                     DataRefreshStatus.Failed,
                     $"It no longer agrees with what is registered, so it was not refreshed. {string.Join(" ", problems)}",
-                    rowsBefore);
+                    rowsBefore,
+                    load);
             }
 
             var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
             var table = objects.OutputTable.Name;
+
+            // Which definition published what the table holds, for a run that is to refresh incrementally.
+            var published = type is DataRefreshType.Incremental && transformation.IsIncremental
+                ? (await ReadAllAsync(
+                    DataRefreshRegistry.Publications,
+                    DataRefreshRegistry.OfTransformation(transformationId),
+                    [],
+                    context,
+                    cancellationToken))
+                    .Select(DataRefreshRegistry.ToPublication)
+                    .FirstOrDefault()
+                : null;
 
             // Disposing the batch without committing it undoes everything it did.
             await using var batch = await sql.BeginBatchAsync(context, statementTimeout, cancellationToken);
@@ -704,10 +763,22 @@ public sealed class DataRefreshController(ISqlDbController sql)
             var countRows = new GetRowsQuery(table, 1) { Columns = [transformation.MergeKeyColumns[0]] };
             rowsBefore = (await batch.QueryAsync(countRows, cancellationToken)).TotalRowCount;
 
-            // The load leaves the table holding what the input returns now: it adds, changes,
-            // and deletes rows, also when the table holds what another revision produced.
-            await batch.ExecuteAsync(new ExecuteProcedureCommand(objects.LoadProcedure.Name), cancellationToken);
+            // A reload leaves the table holding what the full query returns now: it adds,
+            // changes, and deletes rows, also when the table holds what another revision
+            // produced. An incremental load adds and changes the rows the incremental query
+            // returns, which is only right for a table that holds what this definition published.
+            load = type is DataRefreshType.Reload ? (DataRefreshType.Reload, null)
+                : !transformation.IsIncremental ? (DataRefreshType.Reload, DataRefreshReloadReason.NoIncrementalSql)
+                : rowsBefore == 0 ? (DataRefreshType.Reload, DataRefreshReloadReason.EmptyTable)
+                : published?.Revision != transformation.Revision ? (DataRefreshType.Reload, DataRefreshReloadReason.DefinitionChanged)
+                : (DataRefreshType.Incremental, null);
+            await batch.ExecuteAsync(
+                new ExecuteProcedureCommand(
+                    load.Value.Type is DataRefreshType.Incremental ? objects.UpsertProcedure!.Name : objects.LoadProcedure.Name),
+                cancellationToken);
             var counts = await batch.QueryAsync(new GetLoadCountsQuery(), cancellationToken);
+            await batch.ExecuteAsync(
+                DataRefreshRegistry.RecordLoad(execution, load.Value.Type, load.Value.ReloadReason), cancellationToken);
 
             var rowsAfter = (await batch.QueryAsync(countRows, cancellationToken)).TotalRowCount;
             var publishedAt = DateTimeOffset.UtcNow;
@@ -726,22 +797,26 @@ public sealed class DataRefreshController(ISqlDbController sql)
                 DataRefreshRegistry.Succeed(executionId, publishedAt, counts, rowsBefore.Value, rowsAfter),
                 cancellationToken);
             await batch.CommitAsync(cancellationToken);
-            return (DataRefreshStatus.Succeeded, null, rowsBefore);
+            return (DataRefreshStatus.Succeeded, null, rowsBefore, load);
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested)
         {
             // Engines report a statement that was stopped in ways of their own.
-            return (DataRefreshStatus.Cancelled, "It was cancelled before its rows were published.", rowsBefore);
+            return (DataRefreshStatus.Cancelled, "It was cancelled before its rows were published.", rowsBefore, load);
         }
         catch (SqlLoadException refused)
         {
-            return (DataRefreshStatus.Failed, $"Its input was refused. {refused.Message}", rowsBefore);
+            return (DataRefreshStatus.Failed, $"Its input was refused. {refused.Message}", rowsBefore, load);
         }
         catch (Exception failure)
         {
             // Whatever stopped it is why it failed. Nothing is passed on, so that the run is
             // always brought to an end.
-            return (DataRefreshStatus.Failed, await DescribeFailureAsync(transformationId, failure.Message, context), rowsBefore);
+            return (
+                DataRefreshStatus.Failed,
+                await DescribeFailureAsync(transformationId, failure.Message, context),
+                rowsBefore,
+                load);
         }
     }
 
@@ -856,9 +931,22 @@ public sealed class DataRefreshController(ISqlDbController sql)
             },
             context,
             cancellationToken);
-        return new DataRefreshPage<DataRefreshExecution>(
-            page.Rows.Select(values => DataRefreshRegistry.ToExecution(new RegistryRow(page.Columns, values))).ToArray(),
-            page.TotalRowCount);
+        var rows = page.Rows.Select(values => new RegistryRow(page.Columns, values)).ToArray();
+
+        // Which load each of them ran is recorded apart, and read for the runs of this page in one go.
+        var executions = DataRefreshRegistry.ToExecutions(rows, []);
+        var loads = executions.Count == 0
+            ? []
+            : await ReadAllAsync(
+                DataRefreshRegistry.ExecutionLoads,
+                DataRefreshRegistry.LoadsOfTransformationBetween(
+                    transformationId,
+                    executions.Min(execution => execution.RunStartedAt),
+                    executions.Max(execution => execution.RunStartedAt)),
+                [],
+                context,
+                cancellationToken);
+        return new DataRefreshPage<DataRefreshExecution>(DataRefreshRegistry.ToExecutions(rows, loads), page.TotalRowCount);
     }
 
     /// <summary>
@@ -920,8 +1008,15 @@ public sealed class DataRefreshController(ISqlDbController sql)
             DataRefreshRegistry.Executions, DataRefreshRegistry.OfRun(id), DataRefreshRegistry.RunOrder, context, cancellationToken);
         var requests = await ReadAllAsync(
             DataRefreshRegistry.CancelRequests, DataRefreshRegistry.OfRun(id), [], context, cancellationToken);
+        var types = await ReadAllAsync(DataRefreshRegistry.RunTypes, DataRefreshRegistry.OfRun(id), [], context, cancellationToken);
+        var loads = await ReadAllAsync(
+            DataRefreshRegistry.ExecutionLoads, DataRefreshRegistry.OfRun(id), [], context, cancellationToken);
         return DataRefreshRegistry.ToRun(
-            run, executions, requests.Count == 0 ? null : DataRefreshRegistry.CancelRequestedAt(requests[0]));
+            run,
+            executions,
+            requests.Count == 0 ? null : DataRefreshRegistry.CancelRequestedAt(requests[0]),
+            types.Count == 0 ? null : types[0],
+            loads);
     }
 
     /// <summary>Checks that a transformation is registered, and returns when it was.</summary>

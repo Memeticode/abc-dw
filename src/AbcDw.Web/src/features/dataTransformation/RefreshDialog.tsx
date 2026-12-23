@@ -6,6 +6,7 @@ import {
   startRefresh,
   transformationKeys,
   type RefreshRun,
+  type RefreshType,
 } from '../../api/transformations'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
@@ -23,8 +24,8 @@ interface RefreshDialogProps {
 /**
  * Asks which transformations to refresh and how, and starts one run for them: those that are
  * chosen, with what they read and what reads them where that is asked, each after the ones
- * among them that it reads. It shows what the run will refresh, in that order, before it is
- * started. A run that comes to every transformation there is is a full one.
+ * among them that it reads. It asks whether to refresh incrementally, which is what it offers
+ * first, or by a reload. It shows what the run will refresh, in that order, before it is started.
  */
 export function RefreshDialog({ chosenAtFirst, onClose, onStarted }: RefreshDialogProps) {
   const transformations = useQuery({ queryKey: transformationKeys.all, queryFn: listTransformations })
@@ -35,6 +36,7 @@ export function RefreshDialog({ chosenAtFirst, onClose, onStarted }: RefreshDial
   const [search, setSearch] = useState('')
   const [withUpstream, setWithUpstream] = useState(false)
   const [withDownstream, setWithDownstream] = useState(false)
+  const [type, setType] = useState<RefreshType>('Incremental')
 
   const all = transformations.data ?? []
   const chosen: ReadonlySet<string> =
@@ -42,7 +44,7 @@ export function RefreshDialog({ chosenAtFirst, onClose, onStarted }: RefreshDial
   const planned = graph.data === undefined ? null : planRefresh(graph.data, chosen, withUpstream, withDownstream)
 
   const start = useMutation({
-    mutationFn: () => startRefresh({ transformationIds: [...chosen], withUpstream, withDownstream }),
+    mutationFn: () => startRefresh({ transformationIds: [...chosen], withUpstream, withDownstream, type }),
     onSuccess: onStarted,
   })
 
@@ -139,9 +141,32 @@ export function RefreshDialog({ chosenAtFirst, onClose, onStarted }: RefreshDial
                   <span className="muted">· afterwards, every transformation that reads them, directly or through others</span>
                 </span>
               </label>
+
+              <fieldset className="choose-type">
+                <legend>Type</legend>
+                <label className="check-field choose-option">
+                  <input type="radio" name="refresh-type" checked={type === 'Incremental'} onChange={() => setType('Incremental')} />
+                  <span>
+                    Incremental{' '}
+                    <span className="muted">
+                      · adds and changes the rows the incremental SQL of a transformation lets through, and deletes none.
+                      A transformation without incremental SQL is reloaded, and so is one whose table is empty or whose
+                      definition changed since its last refresh
+                    </span>
+                  </span>
+                </label>
+                <label className="check-field choose-option">
+                  <input type="radio" name="refresh-type" checked={type === 'Reload'} onChange={() => setType('Reload')} />
+                  <span>
+                    Reload{' '}
+                    <span className="muted">
+                      · brings each table to exactly what its SQL returns: rows are added, changed, and deleted
+                    </span>
+                  </span>
+                </label>
+              </fieldset>
               <p className="field-hint">
-                Each table then holds exactly what its input returns: rows are added, changed, and deleted in one
-                transaction, and a table whose load fails keeps its rows.
+                Either way a table is changed in one transaction, and a table whose load fails keeps its rows.
               </p>
 
               <h3>What the run refreshes</h3>
@@ -163,7 +188,7 @@ export function RefreshDialog({ chosenAtFirst, onClose, onStarted }: RefreshDial
                   </ol>
                   <p className="field-hint">
                     Each after the ones it reads.
-                    {planned.everything && ' That is every transformation there is, so it is a full refresh.'}
+                    {planned.everything && ' That is every transformation there is.'}
                   </p>
                 </>
               )}

@@ -115,6 +115,8 @@ public sealed record TransformationGraphEdgeDto(RelationNameDto Read, RelationNa
 /// One revision of a transformation. <c>Columns</c> is null for a revision that was recorded
 /// before the columns of each revision were kept. <c>IdentityColumn</c> is the name of the
 /// identity key the table had from the revision on, or null when it had none.
+/// <c>Incremental</c> is the incremental SQL the revision had, one piece for each tag of its
+/// SQL, and empty for a revision that was not refreshed incrementally.
 /// </summary>
 public sealed record TransformationRevisionDto(
     int Revision,
@@ -124,7 +126,8 @@ public sealed record TransformationRevisionDto(
     string? Comment,
     IReadOnlyList<ColumnDto>? Columns,
     IReadOnlyList<string> MergeKeyColumns,
-    string? IdentityColumn)
+    string? IdentityColumn,
+    IReadOnlyList<IncrementalFragmentDto> Incremental)
 {
     public static TransformationRevisionDto From(DataTransformationRevision revision) => new(
         revision.Revision,
@@ -134,7 +137,25 @@ public sealed record TransformationRevisionDto(
         revision.Comment,
         revision.Columns?.Select(ColumnDto.From).ToArray(),
         revision.MergeKeyColumns.Select(column => column.Name).ToArray(),
-        revision.IdentityColumn?.Name);
+        revision.IdentityColumn?.Name,
+        revision.IncrementalFragments.Select(IncrementalFragmentDto.From).ToArray());
+}
+
+/// <summary>
+/// A piece of incremental SQL: what stands where a tag of a transformation's SQL is when the
+/// transformation is refreshed incrementally.
+/// </summary>
+/// <param name="Name">
+/// The name of the tag the piece stands for, as in <c>{incremental:name}</c>. Null, or left
+/// out, for the tag without a name, <c>{incremental}</c>.
+/// </param>
+/// <param name="Sql">The piece, with the word that joins it to what stands before the tag, such as WHERE or AND.</param>
+public sealed record IncrementalFragmentDto(string? Name, string? Sql)
+{
+    public static IncrementalFragmentDto From(DataTransformationIncrementalFragment fragment) =>
+        new(fragment.Name.Length == 0 ? null : fragment.Name, fragment.Sql);
+
+    public DataTransformationIncrementalFragment ToFragment() => new(Name ?? "", Sql ?? "");
 }
 
 /// <summary>
@@ -313,7 +334,11 @@ public sealed record TransformationReadableDto(
 /// <param name="Id">The ID to register it under.</param>
 /// <param name="Name">What it is called where it is shown to people, when that is not its ID.</param>
 /// <param name="Description">What it is for.</param>
-/// <param name="Sql">One SELECT statement that returns its rows.</param>
+/// <param name="Sql">
+/// One SELECT statement that returns its rows. It may hold the tags of incremental SQL,
+/// <c>{incremental}</c> or <c>{incremental:name}</c>, each of which <paramref name="Incremental"/>
+/// then has a piece for.
+/// </param>
 /// <param name="Columns">The columns the SQL returns, as the table is to have them.</param>
 /// <param name="MergeKeyColumns">The columns a refresh matches the rows of the input with the rows of the table on.</param>
 /// <param name="Comment">Why it is registered or changed.</param>
@@ -326,6 +351,11 @@ public sealed record TransformationReadableDto(
 /// For a change, whether its table may be cleared: a change that its table cannot take with its
 /// rows in it is refused without it. A preview tells, in its warnings, what such a change clears.
 /// </param>
+/// <param name="Incremental">
+/// The incremental SQL: one piece for each tag of the SQL, which stands where the tag is when
+/// the transformation is refreshed incrementally. Null or empty for a transformation that is
+/// not, whose SQL then has no tags. A change that leaves it out takes the incremental SQL away.
+/// </param>
 public sealed record TransformationRequest(
     string? Id,
     string? Name,
@@ -335,7 +365,8 @@ public sealed record TransformationRequest(
     IReadOnlyList<string>? MergeKeyColumns,
     string? Comment,
     string? IdentityColumn = null,
-    bool? ClearTable = null)
+    bool? ClearTable = null,
+    IReadOnlyList<IncrementalFragmentDto>? Incremental = null)
 {
     public DataTransformation ToTransformation(string? id = null) => new()
     {
@@ -343,6 +374,7 @@ public sealed record TransformationRequest(
         Name = Name,
         Description = Description,
         InputSql = Sql ?? "",
+        IncrementalFragments = (Incremental ?? []).Select(fragment => fragment.ToFragment()).ToArray(),
         Columns = (Columns ?? []).Select(column => column.ToColumn()).ToArray(),
         MergeKeyColumns = (MergeKeyColumns ?? []).Select(name => new SqlColumnName(name)).ToArray(),
         IdentityColumn = string.IsNullOrEmpty(IdentityColumn) ? null : new SqlColumnName(IdentityColumn),
@@ -381,6 +413,10 @@ public sealed record TableClearedDto(string ByTransformationId, DateTimeOffset A
 /// that is the table's primary key, or null when it has none. It is not among <c>Columns</c>,
 /// which are the ones the SQL returns, and it is the first column of its rows. <c>Indexes</c> are the
 /// indexes its table was given, and <c>Constraints</c> the constraints, each in the order they were added. <c>Cleared</c> says that a change cleared its table and that it has not been refreshed since.
+/// <c>Incremental</c> is its incremental SQL, one piece for each tag of <c>Sql</c> in the order
+/// the tags first stand there, and empty for a transformation that is not refreshed
+/// incrementally. <c>IncrementalSql</c> is its incremental query, which is <c>Sql</c> with each
+/// tag replaced by its piece, or null when it has none.
 /// </summary>
 public sealed record TransformationDto(
     string Id,
@@ -400,7 +436,9 @@ public sealed record TransformationDto(
     RefreshExecutionDto? LatestExecution,
     ValidationSummaryDto Validations,
     IReadOnlyList<string> Problems,
-    TableClearedDto? Cleared);
+    TableClearedDto? Cleared,
+    IReadOnlyList<IncrementalFragmentDto> Incremental,
+    string? IncrementalSql);
 
 /// <summary>What the table of a transformation holds: the outcome of the last refresh of it that succeeded.</summary>
 public sealed record PublicationDto(int Revision, Guid ExecutionId, DateTimeOffset PublishedAt, long RowCount)
@@ -419,21 +457,34 @@ public sealed record PublicationDto(int Revision, Guid ExecutionId, DateTimeOffs
 /// <param name="WithUpstream">True to refresh, before the ones that are named, every transformation they read.</param>
 /// <param name="WithDownstream">True to refresh, after the ones that are named, every transformation that reads them.</param>
 /// <param name="Comment">Why the refresh is asked for.</param>
+/// <param name="Type">
+/// <c>Incremental</c>, which it is when left out, or <c>Reload</c>. An incremental refresh adds
+/// and changes the rows the incremental query of a transformation returns and deletes none, and
+/// reloads every transformation that cannot take one. A reload brings each table to exactly
+/// what its SQL returns, and deletes the rows that left.
+/// </param>
 public sealed record StartRefreshRequest(
     bool? All,
     IReadOnlyList<string>? TransformationIds,
     bool? WithUpstream,
     bool? WithDownstream,
-    string? Comment);
+    string? Comment,
+    DataRefreshType? Type = null);
 
 /// <summary>
 /// A refresh run with its executions: what was asked, and what came of it for each
 /// transformation the run covered, with a summary of that for whoever wants to know how the
 /// run went without reading every execution.
 /// </summary>
+/// <remarks>
+/// <c>Type</c> is how the run was asked to refresh, <c>Reload</c> or <c>Incremental</c>: what
+/// each transformation did is its execution's <c>load</c>. <c>Coverage</c> is how many of the
+/// transformations the run covers: <c>All</c>, <c>Some</c>, or <c>Single</c>.
+/// </remarks>
 public sealed record RefreshRunDto(
     Guid Id,
     DataRefreshType Type,
+    DataRefreshCoverage Coverage,
     DataRefreshScope Scope,
     string? RequestedBy,
     string? Comment,
@@ -447,6 +498,7 @@ public sealed record RefreshRunDto(
     public static RefreshRunDto From(DataRefreshRun run) => new(
         run.Id,
         run.Type,
+        run.Coverage,
         run.Scope,
         run.RequestedBy,
         run.Comment,
@@ -501,7 +553,11 @@ public sealed record RefreshValidationProblemDto(string TransformationId, int Wa
 /// are there for an execution that got as far as counting them, and how many rows it read,
 /// added, changed, and deleted for one that published. How its validations went is there once every one of
 /// them has been checked against what it published: how many there were, how many warnings
-/// and errors did not pass, and what that comes to.
+/// and errors did not pass, and what that comes to. <c>Load</c> is which load it ran,
+/// <c>Reload</c> or <c>Incremental</c>, or null when it did not get as far as choosing or was
+/// recorded before the two were told apart. <c>ReloadReason</c> says why it reloaded in a run
+/// that was asked to refresh incrementally: <c>NoIncrementalSql</c>, <c>EmptyTable</c>, or
+/// <c>DefinitionChanged</c>, and null when it did what its run was asked.
 /// </summary>
 public sealed record RefreshExecutionDto(
     Guid Id,
@@ -524,7 +580,9 @@ public sealed record RefreshExecutionDto(
     int? Validations,
     int? ValidationWarnings,
     int? ValidationErrors,
-    DataValidationStatus? ValidationStatus)
+    DataValidationStatus? ValidationStatus,
+    DataRefreshType? Load,
+    DataRefreshReloadReason? ReloadReason)
 {
     public static RefreshExecutionDto? From(DataRefreshExecution? execution) => execution is null
         ? null
@@ -549,7 +607,9 @@ public sealed record RefreshExecutionDto(
             execution.Validations,
             execution.ValidationWarnings,
             execution.ValidationErrors,
-            execution.ValidationStatus);
+            execution.ValidationStatus,
+            execution.Load,
+            execution.ReloadReason);
 }
 
 /// <summary>One page of runs, of executions, or of the checks of a validation, the newest first.</summary>

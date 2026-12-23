@@ -38,10 +38,12 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     [
         "transformation", "transformation_change", "transformation_revision", "transformation_revision_column",
         "transformation_column", "transformation_dependency", "transformation_identity_column",
+        "transformation_incremental_fragment",
         "transformation_index", "transformation_index_column",
         "transformation_constraint", "transformation_constraint_column", "transformation_constraint_target",
         "transformation_change_clearing",
         "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
+        "refresh_run_type", "refresh_execution_load",
         "refresh_schedule", "refresh_schedule_change", "refresh_schedule_occurrence",
     ];
 

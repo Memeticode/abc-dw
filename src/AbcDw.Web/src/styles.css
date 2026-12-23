@@ -4234,14 +4234,21 @@ ins.sql-diff-key {
 }
 
 /* What a schedule refreshes is one question with two answers, said as the other fields are. */
-.schedule-what {
+.schedule-what,
+.choose-type {
   min-width: 0;
   margin: 0 0 14px;
   padding: 0;
   border: 0;
 }
 
-.schedule-what > legend {
+/* How a refresh is to bring the tables up to date comes after what it takes along. */
+.choose-type {
+  margin: 14px 0 4px;
+}
+
+.schedule-what > legend,
+.choose-type > legend {
   margin-bottom: 4px;
   padding: 0;
   font-size: 13px;

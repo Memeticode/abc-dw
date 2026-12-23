@@ -3,7 +3,9 @@ namespace AbcDw;
 /// <summary>
 /// The five SQL objects a transformation is in the database, worked out from its definition:
 /// the view that is its input, the procedures that create, load, and delete its table, and
-/// the table itself, with its identity key when it has one.
+/// the table itself, with its identity key when it has one. A transformation that can be
+/// refreshed incrementally has two more: the view of its incremental query, and the procedure
+/// that adds and changes the rows of its table from that view.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -27,6 +29,8 @@ public sealed class DataTransformationInternalDefinition
     public const string OutputSchema = "warehouse";
 
     private const string InputViewPrefix = "v_input_";
+
+    private const string IncrementalViewPrefix = "v_increment_";
 
     /// <param name="transformation">The definition. It passes <see cref="DataTransformation.Check"/>.</param>
     /// <param name="dialect">The pieces of SQL text of the database engine the objects are for.</param>
@@ -93,9 +97,12 @@ public sealed class DataTransformationInternalDefinition
         InputView = new SqlView
         {
             Name = InputViewOf(id),
-            Definition = transformation.InputSql.Trim(),
+            Definition = transformation.FullSql.Trim(),
             Owner = AbcDwRoles.Engineer,
         };
+        IncrementalView = transformation.IncrementalSql is { } incrementalSql
+            ? new SqlView { Name = IncrementalViewOf(id), Definition = incrementalSql.Trim(), Owner = AbcDwRoles.Engineer }
+            : null;
         CreateProcedure = new SqlProcedure
         {
             Name = CreateProcedureOf(id),
@@ -107,6 +114,14 @@ public sealed class DataTransformationInternalDefinition
             Definition = dialect.LoadSql(InputView.Name, loaded),
             RunsAs = AbcDwRoles.Engineer,
         };
+        UpsertProcedure = IncrementalView is null
+            ? null
+            : new SqlProcedure
+            {
+                Name = UpsertProcedureOf(id),
+                Definition = dialect.UpsertSql(IncrementalView.Name, loaded),
+                RunsAs = AbcDwRoles.Engineer,
+            };
         DeleteProcedure = new SqlProcedure
         {
             Name = DeleteProcedureOf(id),
@@ -118,8 +133,23 @@ public sealed class DataTransformationInternalDefinition
     private static IEnumerable<string> Statements(IReadOnlyList<string>? statements) =>
         (statements ?? []).Select(statement => statement.TrimEnd().EndsWith(';') ? statement.TrimEnd() : $"{statement.TrimEnd()};");
 
-    /// <summary>The view whose SELECT statement is the transformation's input.</summary>
+    /// <summary>
+    /// The view whose SELECT statement is the transformation's input: its full query, which is
+    /// its SQL with every tag of its incremental SQL left out.
+    /// </summary>
     public SqlView InputView { get; }
+
+    /// <summary>
+    /// The view whose SELECT statement is the transformation's incremental query, or null for
+    /// a transformation that is not refreshed incrementally. It returns the columns the input
+    /// view returns, and may read the transformation's own table.
+    /// </summary>
+    /// <remarks>
+    /// Because it may read the table, it is no part of what the procedures that create and
+    /// delete the table do: it is dropped before the table is deleted and created once the
+    /// table is there, by whatever registers, changes, or removes the transformation.
+    /// </remarks>
+    public SqlView? IncrementalView { get; }
 
     /// <summary>The procedure that creates the transformation's table.</summary>
     public SqlProcedure CreateProcedure { get; }
@@ -129,6 +159,13 @@ public sealed class DataTransformationInternalDefinition
     /// <see cref="ISqlDialect.LoadSql"/> describes.
     /// </summary>
     public SqlProcedure LoadProcedure { get; }
+
+    /// <summary>
+    /// The procedure that adds the rows of the incremental view to the transformation's table
+    /// and changes the rows it has, as <see cref="ISqlDialect.UpsertSql"/> describes, and
+    /// deletes none. Null for a transformation that is not refreshed incrementally.
+    /// </summary>
+    public SqlProcedure? UpsertProcedure { get; }
 
     /// <summary>The procedure that deletes the transformation's table.</summary>
     public SqlProcedure DeleteProcedure { get; }
@@ -160,11 +197,20 @@ public sealed class DataTransformationInternalDefinition
     /// <summary>The input view of the transformation with the given ID.</summary>
     public static SqlObjectName InputViewOf(string id) => new(InputSchema, InputViewPrefix + id);
 
+    /// <summary>The view of the incremental query of the transformation with the given ID, which it has when it is refreshed incrementally.</summary>
+    public static SqlObjectName IncrementalViewOf(string id) => new(InputSchema, IncrementalViewPrefix + id);
+
     /// <summary>The procedure that creates the table of the transformation with the given ID.</summary>
     public static SqlObjectName CreateProcedureOf(string id) => new(InputSchema, $"up_create_{id}");
 
     /// <summary>The procedure that loads the table of the transformation with the given ID.</summary>
     public static SqlObjectName LoadProcedureOf(string id) => new(InputSchema, $"up_load_{id}");
+
+    /// <summary>
+    /// The procedure that adds and changes the rows of the table of the transformation with the
+    /// given ID from its incremental view, which it has when it is refreshed incrementally.
+    /// </summary>
+    public static SqlObjectName UpsertProcedureOf(string id) => new(InputSchema, $"up_upsert_{id}");
 
     /// <summary>The procedure that deletes the table of the transformation with the given ID.</summary>
     public static SqlObjectName DeleteProcedureOf(string id) => new(InputSchema, $"up_delete_{id}");
@@ -173,13 +219,14 @@ public sealed class DataTransformationInternalDefinition
     public static SqlObjectName OutputTableOf(string id) => new(OutputSchema, id);
 
     /// <summary>
-    /// The ID of the transformation whose input view has the given name, or null when the
-    /// name is not that of an input view.
+    /// The ID of the transformation whose input view or incremental view has the given name,
+    /// or null when the name is that of neither.
     /// </summary>
     internal static string? IdOfInputView(SqlObjectName view) =>
-        view.Schema == InputSchema && view.Name.StartsWith(InputViewPrefix, StringComparison.Ordinal)
-            ? view.Name[InputViewPrefix.Length..]
-            : null;
+        view.Schema != InputSchema ? null
+        : view.Name.StartsWith(InputViewPrefix, StringComparison.Ordinal) ? view.Name[InputViewPrefix.Length..]
+        : view.Name.StartsWith(IncrementalViewPrefix, StringComparison.Ordinal) ? view.Name[IncrementalViewPrefix.Length..]
+        : null;
 
     /// <summary>
     /// The statement that creates a table with its columns and its key. Apart from how a

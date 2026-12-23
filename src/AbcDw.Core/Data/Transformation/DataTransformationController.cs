@@ -24,6 +24,12 @@ namespace AbcDw;
 /// transformation's table is empty until the transformation is refreshed.
 /// </para>
 /// <para>
+/// A transformation whose SQL holds the tags of incremental SQL has two objects more, the view
+/// of its incremental query and the procedure that adds and changes rows from it, as
+/// <see cref="DataTransformationIncrementalFragment"/> describes. They are made, made again,
+/// and dropped with the incremental SQL, by registering, changing, and removing.
+/// </para>
+/// <para>
 /// A transformation has validations, which <see cref="DataValidationController"/> keeps.
 /// Registering gives it the first one, <see cref="DataValidation.HasRows"/>, and more can be
 /// added. Their views read the transformation's table, so they are made again when the table
@@ -96,8 +102,18 @@ public sealed class DataTransformationController(ISqlDbController sql)
             [],
             context,
             cancellationToken);
+        var fragments = await ReadAllAsync(
+            DataTransformationRegistry.IncrementalFragments,
+            DataTransformationRegistry.RevisionIs(id, revision),
+            [],
+            context,
+            cancellationToken);
         return DataTransformationRegistry.ToTransformation(
-            rows[0], revisions[0], columns, identity.Count == 0 ? null : DataTransformationRegistry.IdentityColumnOf(identity[0]));
+            rows[0],
+            revisions[0],
+            columns,
+            identity.Count == 0 ? null : DataTransformationRegistry.IdentityColumnOf(identity[0]),
+            fragments);
     }
 
     /// <summary>
@@ -132,12 +148,20 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 context,
                 cancellationToken))
             .ToDictionary(DataTransformationRegistry.RevisionOf, DataTransformationRegistry.IdentityColumnOf);
+        var fragments = (await ReadAllAsync(
+                DataTransformationRegistry.IncrementalFragments,
+                DataTransformationRegistry.OfTransformation(id),
+                [],
+                context,
+                cancellationToken))
+            .ToLookup(DataTransformationRegistry.RevisionOf);
         return revisions
             .OrderByDescending(DataTransformationRegistry.RevisionOf)
             .Select(row => DataTransformationRegistry.ToRevision(
                 row,
                 columns[DataTransformationRegistry.RevisionOf(row)].ToArray(),
-                identities.TryGetValue(DataTransformationRegistry.RevisionOf(row), out var identity) ? identity : null))
+                identities.TryGetValue(DataTransformationRegistry.RevisionOf(row), out var identity) ? identity : null,
+                fragments[DataTransformationRegistry.RevisionOf(row)].ToArray()))
             .ToArray();
     }
 
@@ -285,10 +309,25 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// not recorded by the database as something a view reads. So a statement can use those,
     /// and they are not among what it is said to read.
     /// </para>
+    /// <para>
+    /// SQL that holds the tags of incremental SQL is looked at as its full query, which is the
+    /// SQL with every tag left out: that is what says which columns the transformation has. A
+    /// fault is at the same place in the SQL as in the full query. What the incremental query
+    /// reads besides is found when the transformation is registered or changed.
+    /// </para>
     /// </remarks>
     public Task<DataTransformationInspection> InspectAsync(
         string inputSql, SqlContext? context = null, CancellationToken cancellationToken = default) =>
-        InspectAsync(inputSql, "input", context, cancellationToken);
+        InspectAsync(FullSqlOf(inputSql), "input", context, cancellationToken);
+
+    /// <summary>The full query of SQL that someone wrote, which is the SQL itself when it has no tags.</summary>
+    /// <exception cref="ArgumentException">The SQL holds something that was meant to be a tag and is not written as one.</exception>
+    private static string FullSqlOf(string? inputSql)
+    {
+        // A tag that is not written as one would be left in, and the database would say something about braces.
+        DataTransformationIncrementalFragment.TagsIn(inputSql ?? "");
+        return DataTransformationIncrementalFragment.FullSqlOf(inputSql ?? "");
+    }
 
     /// <summary>
     /// Asks the database what a SELECT statement returns and what it reads, as
@@ -311,7 +350,23 @@ public sealed class DataTransformationController(ISqlDbController sql)
         await AbcDwRoles.RequireAsync(sql, context, cancellationToken);
         var columns = await sql.QueryAsync(new GetQueryColumnsQuery(inputSql), context, cancellationToken);
         var (_, reads) = await DescribeAsViewAsync(inputSql, context, cancellationToken);
+        return new DataTransformationInspection(
+            columns, await RequireManagedAsync(reads, reader, inputSql, context, cancellationToken));
+    }
 
+    /// <summary>
+    /// What a statement reads, as what each is to AbcDw, after checking that every one of them
+    /// is a registered dataset, a reference, or the table of a registered transformation.
+    /// </summary>
+    /// <param name="reads">The relations the statement reads, as the database tells them of its view.</param>
+    /// <param name="reader">What the statement is, as a refusal names it.</param>
+    /// <param name="inputSql">The statement, in which the place of what is refused is looked for.</param>
+    /// <param name="context">Who is asking and why.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <exception cref="SqlStatementException">The statement reads something else.</exception>
+    private async Task<IReadOnlyList<DataTransformationDependency>> RequireManagedAsync(
+        IReadOnlyList<SqlObjectName> reads, string reader, string inputSql, SqlContext? context, CancellationToken cancellationToken)
+    {
         var dependencies = new List<DataTransformationDependency>();
         var unmanaged = new List<SqlObjectName>();
         foreach (var relation in reads)
@@ -346,7 +401,136 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 [Label(first), sql.Dialect.Quote(first), $"{first.Schema}.{sql.Dialect.Quote(first.Name)}", first.Name]);
         }
 
-        return new DataTransformationInspection(columns, dependencies);
+        return dependencies;
+    }
+
+    /// <summary>
+    /// What a definition reads: what its full query reads, and, for one that can be refreshed
+    /// incrementally, what its incremental query reads besides, in name order. The incremental
+    /// query is looked at as the full query was, and has to return the same columns.
+    /// </summary>
+    /// <param name="transformation">The definition, which has passed <see cref="DataTransformation.Check"/>.</param>
+    /// <param name="full">What the database said about its full query.</param>
+    /// <param name="shaping">
+    /// The commands that give the transformation's table the columns the definition gives it,
+    /// in a database that does not have the table so yet. The incremental query may read that
+    /// table, so it is looked at with them done, in a transaction that is then undone.
+    /// </param>
+    /// <param name="context">Who is asking and why.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <exception cref="ArgumentException">The incremental query does not return the columns the full query returns.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The incremental query is not valid, is more than one statement, cannot be made into a
+    /// view, or reads something other than a registered dataset, a reference, the table of a
+    /// transformation, or the transformation's own table. Or a command that shapes the table
+    /// is refused, as it is while a refresh runs.
+    /// </exception>
+    /// <remarks>
+    /// The transformation's own table is not among what it reads: the incremental query reads
+    /// it to tell what the table already holds, and nothing is refreshed before itself. A fault
+    /// of the incremental query is told without its place, which would be a place in a text
+    /// nobody wrote as it stands.
+    /// </remarks>
+    private async Task<IReadOnlyList<DataTransformationDependency>> InspectIncrementalAsync(
+        DataTransformation transformation,
+        DataTransformationInspection full,
+        IReadOnlyList<ISqlCommand> shaping,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        if (transformation.IncrementalSql is not { } written)
+        {
+            return full.Dependencies;
+        }
+
+        var id = transformation.Id;
+        var incrementalSql = written.Trim();
+        var scratch = new SqlObjectName(DataTransformationInternalDefinition.InputSchema, $"v_inspect_{Guid.NewGuid():N}");
+        IReadOnlyList<SqlColumn> columns;
+        IReadOnlyList<SqlObjectName> reads;
+        await using (var batch = await sql.BeginBatchAsync(context, cancellationToken: cancellationToken))
+        {
+            foreach (var command in shaping)
+            {
+                await batch.ExecuteAsync(command, cancellationToken);
+            }
+
+            try
+            {
+                columns = await batch.QueryAsync(new GetQueryColumnsQuery(incrementalSql), cancellationToken);
+                await batch.ExecuteAsync(
+                    new CreateOrReplaceViewCommand(new SqlView { Name = scratch, Definition = incrementalSql }), cancellationToken);
+                reads = await batch.QueryAsync(new GetViewDependenciesQuery(scratch), cancellationToken);
+            }
+            catch (Exception refused) when (refused is InvalidOperationException or NotSupportedException or DbException)
+            {
+                throw new InvalidOperationException(
+                    $"The incremental query of transformation '{id}' cannot be used. {refused.Message}", refused);
+            }
+        }
+
+        if (!columns.Select(column => column.Name).SequenceEqual(full.Columns.Select(column => column.Name)))
+        {
+            throw new ArgumentException(
+                $"The incremental query of transformation '{id}' must return the columns its SQL returns without the " +
+                $"incremental SQL, in the same order: {Names(full.Columns)}. It returns {Names(columns)}.");
+        }
+
+        foreach (var (incremental, whole) in columns.Zip(full.Columns))
+        {
+            if (incremental.DataKind != whole.DataKind)
+            {
+                throw new ArgumentException(
+                    $"Column '{whole.Name.Name}' of transformation '{id}' holds {incremental.DataKind} values in its " +
+                    $"incremental query, and {whole.DataKind} values without the incremental SQL.");
+            }
+        }
+
+        // The batch is over by now: what is asked next is asked outside it, and waits for nothing it held.
+        var own = DataTransformationInternalDefinition.OutputTableOf(id);
+        IReadOnlyList<DataTransformationDependency> besides;
+        try
+        {
+            besides = await RequireManagedAsync(
+                reads.Where(read => read != own).ToArray(), "incremental query", incrementalSql, context, cancellationToken);
+        }
+        catch (SqlStatementException unmanaged)
+        {
+            throw new InvalidOperationException(unmanaged.Message);
+        }
+
+        return full.Dependencies
+            .Concat(besides)
+            .DistinctBy(dependency => dependency.Relation)
+            .OrderBy(dependency => dependency.Relation.Schema, StringComparer.Ordinal)
+            .ThenBy(dependency => dependency.Relation.Name, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Checks that transformations would not read each other in a circle with one of them
+    /// reading what is given, going by the record of what each reads as it is.
+    /// </summary>
+    /// <param name="id">The transformation.</param>
+    /// <param name="reads">What it is to read, what the foreign keys of its table refer to included.</param>
+    /// <param name="done">What is being done to it, as the refusal says it: <c>registered</c> or <c>changed</c>.</param>
+    /// <param name="context">Who is asking and why.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <exception cref="InvalidOperationException">They would.</exception>
+    private async Task RequireNoCircleAsync(
+        string id,
+        IReadOnlyList<DataTransformationDependency> reads,
+        string done,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var graph = (await GetGraphAsync(context, cancellationToken)).With(id, reads);
+        if (graph.GetCycle(id) is { Count: > 0 } circle)
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' cannot be {done} because transformations would then read each other " +
+                $"in a circle: {DataTransformationGraph.DescribeCycle(circle)}.");
+        }
     }
 
     /// <summary>
@@ -497,13 +681,15 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// Only SQL that passes <see cref="InspectAsync"/> is run, so it is one statement that
     /// reads nothing but registered datasets, references, and tables of transformations. It
     /// is run as a view that is made in a transaction and undone with it, and the statement
-    /// does run: one that reads another server reads it now.
+    /// does run: one that reads another server reads it now. Of SQL that holds the tags of
+    /// incremental SQL, the full query is run.
     /// </remarks>
     public async Task<SqlRowSet> PreviewRowsAsync(
         string inputSql, int limit, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        await InspectAsync(inputSql, context, cancellationToken);
-        return await ReadAsViewAsync(inputSql, limit, context, cancellationToken);
+        var fullSql = FullSqlOf(inputSql);
+        await InspectAsync(fullSql, "input", context, cancellationToken);
+        return await ReadAsViewAsync(fullSql, limit, context, cancellationToken);
     }
 
     /// <summary>
@@ -557,9 +743,10 @@ public sealed class DataTransformationController(ISqlDbController sql)
             }
 
             var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
-            var views = (await ReadValidationsAsync(transformation.Id, null, cancellationToken))
-                .Select(validation => DataValidationView.Of(validation).Name)
-                .Prepend(objects.InputView.Name);
+            var views = ViewsOf(objects)
+                .Select(view => view.Name)
+                .Concat((await ReadValidationsAsync(transformation.Id, null, cancellationToken))
+                    .Select(validation => DataValidationView.Of(validation).Name));
             foreach (var name in views)
             {
                 // A view that is missing is a problem of its own, which is said where the transformation is shown.
@@ -571,6 +758,10 @@ public sealed class DataTransformationController(ISqlDbController sql)
             }
 
             commands.Add(new CreateOrReplaceProcedureCommand(objects.LoadProcedure));
+            if (objects.UpsertProcedure is { } upsert)
+            {
+                commands.Add(new CreateOrReplaceProcedureCommand(upsert));
+            }
         }
 
         return commands;
@@ -581,7 +772,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// AbcDw generates them from what is registered: one that is missing, one whose body is
     /// another, as it is in a database whose procedures were made by a version of AbcDw that
     /// wrote them differently or changed by hand, and one that runs as another role. Each is
-    /// given as it is to be, in order of the transformations and then create, load, delete.
+    /// given as it is to be, in order of the transformations and then create, load, delete,
+    /// and last the one that adds and changes rows from an incremental query, where there is one.
     /// </summary>
     /// <remarks>
     /// Setting the database up makes them again, as <see cref="AbcDwDatabase.PlanSetUpAsync"/>
@@ -598,7 +790,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             }
 
             var objects = await ObjectsOfAsync(transformation, null, null, null, null, cancellationToken);
-            foreach (var procedure in new[] { objects.CreateProcedure, objects.LoadProcedure, objects.DeleteProcedure })
+            foreach (var procedure in ProceduresOf(objects))
             {
                 if (await GetDifferenceAsync(procedure, null, cancellationToken) is not null)
                 {
@@ -656,17 +848,24 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// is refreshed, and the validation has yet to be checked until then.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// The definition breaks a rule that <see cref="DataTransformation.Check"/> checks, or its
-    /// columns are not the ones its SQL returns, in the same order and of the same kinds.
+    /// The definition breaks a rule that <see cref="DataTransformation.Check"/> checks, its
+    /// columns are not the ones its SQL returns, in the same order and of the same kinds, or
+    /// its incremental query does not return those columns.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A transformation of that ID is registered already, something else has a name one of
     /// its objects would have, its SQL cannot be the input of a transformation, as
-    /// <see cref="InspectAsync"/> tells, or transformations would read each other in a circle
-    /// with it.
+    /// <see cref="InspectAsync"/> tells, its incremental query cannot be used, or
+    /// transformations would read each other in a circle with it.
     /// </exception>
     /// <exception cref="NotSupportedException">A column of the SQL has a type no data kind represents.</exception>
     /// <exception cref="SqlBatchException">The database refused a step, or a refresh is running.</exception>
+    /// <remarks>
+    /// A transformation that can be refreshed incrementally is given two objects more: the view
+    /// of its incremental query and the procedure that adds and changes rows from it. That
+    /// query may read the transformation's own table, which is not there yet, so it is looked
+    /// at in a transaction in which the table is created and which is then undone.
+    /// </remarks>
     public async Task RegisterAsync(
         DataTransformation transformation, SqlContext? context = null, CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(
@@ -693,12 +892,14 @@ public sealed class DataTransformationController(ISqlDbController sql)
         // What is recorded is the definition as its table has it: a column of the merge key
         // always has a value, and a text column of it has the size a key can have.
         var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+        var inputSql = transformation.InputSql.Trim();
         var registered = new DataTransformation
         {
             Id = id,
             Name = Given(transformation.Name),
             Description = Given(transformation.Description),
-            InputSql = objects.InputView.Definition,
+            InputSql = inputSql,
+            IncrementalFragments = DataTransformationIncrementalFragment.InOrder(inputSql, transformation.IncrementalFragments),
             Columns = objects.Columns,
             MergeKeyColumns = transformation.MergeKeyColumns,
             IdentityColumn = transformation.IdentityColumn,
@@ -711,19 +912,17 @@ public sealed class DataTransformationController(ISqlDbController sql)
         var hasRowsView = DataValidationView.Of(hasRows);
 
         await RequireNamesAreFreeAsync(id, objects, hasRowsView.Name, context, cancellationToken);
-        var inspection = await InspectAsync(registered.InputSql, context, cancellationToken);
+        var inspection = await InspectAsync(registered.FullSql, "input", context, cancellationToken);
         CheckColumns(registered, inspection.Columns);
+
+        // Its table is not there yet, and its incremental query may read it.
+        var reads = await InspectIncrementalAsync(
+            registered, inspection, [new CreateTableCommand(objects.OutputTable)], context, cancellationToken);
 
         // An input can only read the table of a transformation that is registered already, so
         // this cannot happen while the record of what each one reads is right. It is checked
         // all the same, against the record as it is.
-        var graph = (await GetGraphAsync(context, cancellationToken)).With(id, inspection.Dependencies);
-        if (graph.GetCycle(id) is { Count: > 0 } circle)
-        {
-            throw new InvalidOperationException(
-                $"Transformation '{id}' cannot be registered because transformations would then read each other " +
-                $"in a circle: {DataTransformationGraph.DescribeCycle(circle)}.");
-        }
+        await RequireNoCircleAsync(id, reads, "registered", context, cancellationToken);
 
         // Nothing is registered while a refresh runs. The procedure that creates the table
         // also creates the view of the validation, which reads the table.
@@ -732,14 +931,37 @@ public sealed class DataTransformationController(ISqlDbController sql)
         [
             DataRefreshRegistry.ShareLock(),
             new CreateOrReplaceViewCommand(objects.InputView),
-            .. DataTransformationRegistry.Insert(registered, inspection.Dependencies, context),
+            .. DataTransformationRegistry.Insert(registered, reads, context),
             new CreateOrReplaceProcedureCommand(made.CreateProcedure),
             new CreateOrReplaceProcedureCommand(objects.LoadProcedure),
             new CreateOrReplaceProcedureCommand(made.DeleteProcedure),
             new ExecuteProcedureCommand(made.CreateProcedure.Name),
+            .. MakeIncremental(objects),
             .. DataValidationRegistry.Insert(hasRows, DateTimeOffset.UtcNow, context),
         ]);
     }
+
+    /// <summary>
+    /// The commands that make the view of a transformation's incremental query and the
+    /// procedure that adds and changes rows from it, or make them again. None for a
+    /// transformation that is not refreshed incrementally. The view may read the
+    /// transformation's table, so they come once the table is there as it is to be.
+    /// </summary>
+    private static IEnumerable<ISqlCommand> MakeIncremental(DataTransformationInternalDefinition objects) =>
+        objects.IncrementalView is { } view
+            ? [new CreateOrReplaceViewCommand(view), new CreateOrReplaceProcedureCommand(objects.UpsertProcedure!)]
+            : [];
+
+    /// <summary>
+    /// The commands that drop the view of a transformation's incremental query and the
+    /// procedure that reads it. The view may read the transformation's table, so they come
+    /// before the table is deleted.
+    /// </summary>
+    private static IEnumerable<ISqlCommand> DropIncremental(string id) =>
+    [
+        new DropObjectCommand(DataTransformationInternalDefinition.UpsertProcedureOf(id), SqlObjectKind.Procedure),
+        new DropObjectCommand(DataTransformationInternalDefinition.IncrementalViewOf(id), SqlObjectKind.View),
+    ];
 
     /// <summary>
     /// Reads what was done to a registered transformation, the latest first: that it was
@@ -1630,7 +1852,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// <exception cref="SqlBatchException">The database refused a step, or a refresh is running.</exception>
     /// <remarks>
     /// <para>
-    /// A change to the SQL or the columns makes a new revision, and a change to the name or
+    /// A change to the SQL, the incremental SQL, or the columns makes a new revision, and a change to the name or
     /// the description alone does not. The ID cannot be changed: it is what the table is
     /// called, and what the transformations that read the table name.
     /// </para>
@@ -1696,7 +1918,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// <param name="cancellationToken">Cancels the reads.</param>
     /// <remarks>
     /// <para>
-    /// A table keeps its rows through a change of its name, its description, or its SQL, through
+    /// A table keeps its rows through a change of its name, its description, its SQL, or its
+    /// incremental SQL, through
     /// columns that are added after the ones it has, and through an identity key it is given
     /// when it has none. Any other change to its columns or its keys clears it: a column that is
     /// taken away, renamed, moved, or made to hold something else, a merge key of other columns,
@@ -1791,13 +2014,17 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         var keyed = current.IdentityColumn is null && objects.IdentityColumn is not null;
         var clears = reasons.Count > 0;
-        var isNewRevision = clears || added.Length > 0 || keyed || objects.InputView.Definition != current.InputSql;
+        var inputSql = transformation.InputSql.Trim();
+        var fragments = DataTransformationIncrementalFragment.InOrder(inputSql, transformation.IncrementalFragments);
+        var isNewRevision = clears || added.Length > 0 || keyed || inputSql != current.InputSql
+            || !fragments.SequenceEqual(current.IncrementalFragments);
         var changed = new DataTransformation
         {
             Id = id,
             Name = Given(transformation.Name),
             Description = Given(transformation.Description),
-            InputSql = objects.InputView.Definition,
+            InputSql = inputSql,
+            IncrementalFragments = fragments,
             Columns = columns,
             MergeKeyColumns = objects.MergeKeyColumns,
             IdentityColumn = transformation.IdentityColumn,
@@ -1825,17 +2052,21 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 $"{DataTransformationClearing.Joined(reasons)}. Allow its table to be cleared to make the change.");
         }
 
-        var inspection = await InspectAsync(changed.InputSql, context, cancellationToken);
+        var inspection = await InspectAsync(changed.FullSql, "input", context, cancellationToken);
         CheckColumns(changed, inspection.Columns);
 
         // What its foreign keys refer to, it still depends on.
-        var graph = (await GetGraphAsync(context, cancellationToken))
-            .With(id, [.. inspection.Dependencies, .. await ReadReferredToAsync(id, context, cancellationToken)]);
-        if (graph.GetCycle(id) is { Count: > 0 } circle)
+        await RequireNoCircleAsync(
+            id,
+            [.. inspection.Dependencies, .. await ReadReferredToAsync(id, context, cancellationToken)],
+            "changed",
+            context,
+            cancellationToken);
+
+        // The names of the two objects of an incremental query are taken from nothing that is not a transformation's.
+        if (changed.IsIncremental && !current.IsIncremental)
         {
-            throw new InvalidOperationException(
-                $"Transformation '{id}' cannot be changed because transformations would then read each other " +
-                $"in a circle: {DataTransformationGraph.DescribeCycle(circle)}.");
+            await RequireIncrementalNamesAreFreeAsync(id, "changed", context, cancellationToken);
         }
 
         return clears
@@ -1872,11 +2103,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 .ToArray()
             : [];
 
-        // The procedures are generated from the columns, so they are made again.
-        return new BatchCommand(
+        // What gives the table the columns it is to have.
+        ISqlCommand[] shaping =
         [
-            DataRefreshRegistry.ShareLock(),
-            new CreateOrReplaceViewCommand(objects.InputView),
             .. AddColumns(objects.OutputTable.Name, added),
 
             // The table keeps its rows, each of which is given a number, and its merge key stays unique.
@@ -1885,8 +2114,34 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 ? [new AddIdentityKeyCommand(objects.OutputTable.Name, objects.IdentityColumn!, objects.MergeKeyColumns)]
                 : Array.Empty<ISqlCommand>(),
             .. referring.Select(each => new CreateForeignKeyCommand(each.Table, each.ForeignKey.ToForeignKey())),
+        ];
+
+        // The incremental query may read a column the table is only now given, so it is looked
+        // at with the table as it is to be. That changes the table for a moment, which is not
+        // done while a refresh runs.
+        var reads = await InspectIncrementalAsync(
+            changed,
+            inspection,
+            shaping.Length > 0 ? [DataRefreshRegistry.ShareLock(), .. shaping] : [],
+            context,
+            cancellationToken);
+        if (changed.IsIncremental)
+        {
+            await RequireNoCircleAsync(
+                id, [.. reads, .. await ReadReferredToAsync(id, context, cancellationToken)], "changed", context, cancellationToken);
+        }
+
+        // The procedures are generated from the columns, so they are made again.
+        return new BatchCommand(
+        [
+            DataRefreshRegistry.ShareLock(),
+            new CreateOrReplaceViewCommand(objects.InputView),
+            .. shaping,
             .. validationViews.Select(view => new CreateOrReplaceViewCommand(view)),
-            .. DataTransformationRegistry.Change(changed, inspection.Dependencies, true, now, context),
+
+            // The view of the incremental query is made again once the table has its columns, and goes with the incremental SQL.
+            .. changed.IsIncremental ? MakeIncremental(objects) : current.IsIncremental ? DropIncremental(id) : [],
+            .. DataTransformationRegistry.Change(changed, reads, true, now, context),
             .. await RecordChangeAsync(current, changed, now, context, cancellationToken),
             new CreateOrReplaceProcedureCommand(objects.LoadProcedure),
             .. await RemakeTableProceduresAsync(changed, null, null, null, context, cancellationToken),
@@ -1925,8 +2180,16 @@ public sealed class DataTransformationController(ISqlDbController sql)
             ? []
             : await sql.QueryAsync(new GetViewColumnReadsQuery(table), context, cancellationToken);
         var views = new List<SqlView>();
-        foreach (var view in await sql.QueryAsync(new GetReadingViewsQuery(table), context, cancellationToken))
+        var reading = await sql.QueryAsync(new GetReadingViewsQuery(table), context, cancellationToken);
+        foreach (var view in reading)
         {
+            // The view of its own incremental query is made again from the incremental SQL it is
+            // to have, which is looked at below with the table as it is to be.
+            if (view == DataTransformationInternalDefinition.IncrementalViewOf(id))
+            {
+                continue;
+            }
+
             string reader;
             if (DataValidationView.Read(view) is { } validation)
             {
@@ -1945,10 +2208,12 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 }
             }
             else if (DataTransformationInternalDefinition.IdOfInputView(view) is { } other
-                && await GetAsync(other, context, cancellationToken) is { } readBy)
+                && await GetAsync(other, context, cancellationToken) is { } readBy
+                && ViewsOf(new DataTransformationInternalDefinition(readBy, sql.Dialect)).FirstOrDefault(each => each.Name == view)
+                    is { } theirs)
             {
                 reader = $"transformation '{other}'";
-                views.Add(new DataTransformationInternalDefinition(readBy, sql.Dialect).InputView);
+                views.Add(theirs);
             }
             else
             {
@@ -2055,6 +2320,35 @@ public sealed class DataTransformationController(ISqlDbController sql)
             indexes.Except(droppedIndexes).ToArray(),
             constraints.Except(droppedConstraints).ToArray(),
             await ReadValidationsAsync(id, context, cancellationToken));
+        var foreignKeys = referring
+            .Select(each => (Table: DataTransformationInternalDefinition.OutputTableOf(each.TransformationId), each.ForeignKey))
+            .ToArray();
+
+        // The incremental query may read the table, which is to have other columns. So it is
+        // looked at in a transaction in which an empty table with those columns stands in its
+        // place, with everything that reads the table or refers to it out of the way, and
+        // which is then undone. That is not done while a refresh runs.
+        var dependencies = await InspectIncrementalAsync(
+            changed,
+            inspection,
+            [
+                DataRefreshRegistry.ShareLock(),
+                .. foreignKeys.Select(each => new DropForeignKeyCommand(each.Table, each.ForeignKey.Name)),
+                .. reading.Select(view => new DropObjectCommand(view, SqlObjectKind.View)),
+                new DropObjectCommand(table, SqlObjectKind.Table),
+                new CreateTableCommand(objects.OutputTable),
+            ],
+            context,
+            cancellationToken);
+        if (changed.IsIncremental)
+        {
+            await RequireNoCircleAsync(
+                id,
+                [.. dependencies, .. await ReadReferredToAsync(id, context, cancellationToken)],
+                "changed",
+                context,
+                cancellationToken);
+        }
 
         // The change is an entry, and each index and constraint that goes is one after it.
         var (entries, sequence) = await RecordEntryAsync(changed, DataTransformationChangeKind.Changed, now, context, cancellationToken);
@@ -2076,9 +2370,6 @@ public sealed class DataTransformationController(ISqlDbController sql)
             dropped.Add(DataTransformationRegistry.DropConstraint(id, constraint.Name, after));
         }
 
-        var foreignKeys = referring
-            .Select(each => (Table: DataTransformationInternalDefinition.OutputTableOf(each.TransformationId), each.ForeignKey))
-            .ToArray();
         var plan = new BatchCommand(
         [
             DataRefreshRegistry.ShareLock(),
@@ -2093,14 +2384,18 @@ public sealed class DataTransformationController(ISqlDbController sql)
             }),
             .. foreignKeys.Select(each => new DropForeignKeyCommand(each.Table, each.ForeignKey.Name)),
             .. views.Select(view => new DropObjectCommand(view.Name, SqlObjectKind.View)),
+
+            // The view of its incremental query reads the table, so it goes before the table does.
+            .. current.IsIncremental ? DropIncremental(id) : [],
             new CreateOrReplaceProcedureCommand(made.CreateProcedure),
             new CreateOrReplaceProcedureCommand(made.LoadProcedure),
             new CreateOrReplaceProcedureCommand(made.DeleteProcedure),
             new ExecuteProcedureCommand(made.DeleteProcedure.Name),
             new ExecuteProcedureCommand(made.CreateProcedure.Name),
+            .. MakeIncremental(made),
             .. foreignKeys.Select(each => new CreateForeignKeyCommand(each.Table, each.ForeignKey.ToForeignKey())),
             .. views.Select(view => new CreateOrReplaceViewCommand(view)),
-            .. DataTransformationRegistry.Change(changed, inspection.Dependencies, true, now, context),
+            .. DataTransformationRegistry.Change(changed, dependencies, true, now, context),
             .. entries,
             .. dropped,
             DataTransformationRegistry.RecordClearing(id, sequence, [id, .. cleared]),
@@ -2155,7 +2450,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
     /// <summary>
     /// Removes a transformation: drops the views of its validations, its table with every row
-    /// in it, its three procedures, and its input view, and removes the record of it, of what
+    /// in it, its three procedures, its input view, and the view and the procedure of its
+    /// incremental query when it has one, and removes the record of it, of what
     /// its table held, and of its validations with what checking them found. What its input
     /// reads is left as it is, and so are the runs that refreshed it, which keep saying what
     /// they did.
@@ -2184,7 +2480,14 @@ public sealed class DataTransformationController(ISqlDbController sql)
         var validationViews = (await ReadValidationsAsync(id, context, cancellationToken))
             .Select(validation => DataValidationView.Of(validation).Name)
             .ToArray();
-        var readers = await GetReadersAsync(table, validationViews, context, cancellationToken);
+
+        // Neither is the view of its own incremental query, which may read the table too.
+        var isIncremental = (await GetAsync(id, context, cancellationToken))?.IsIncremental == true;
+        var readers = await GetReadersAsync(
+            table,
+            [.. validationViews, DataTransformationInternalDefinition.IncrementalViewOf(id)],
+            context,
+            cancellationToken);
         if (readers.Count > 0)
         {
             throw new InvalidOperationException(
@@ -2224,6 +2527,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             DataRefreshRegistry.ShareLock(),
             .. validationViews.Select(view => new DropObjectCommand(view, SqlObjectKind.View)),
             .. DataValidationRegistry.Delete(DataValidationSubject.Transformation(id)),
+            .. isIncremental ? DropIncremental(id) : [],
             deleteTable,
             new DropObjectCommand(DataTransformationInternalDefinition.CreateProcedureOf(id), SqlObjectKind.Procedure),
             new DropObjectCommand(DataTransformationInternalDefinition.LoadProcedureOf(id), SqlObjectKind.Procedure),
@@ -2249,6 +2553,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// that the table is there with the registered columns and key, and with the indexes and
     /// the constraints it was given; and that the three procedures are there and are the ones AbcDw generates. A procedure that is not is made
     /// again when the database is set up, as <see cref="AbcDwDatabase.PlanSetUpAsync"/> describes.
+    /// Of a transformation that can be refreshed incrementally, the view of its incremental
+    /// query is looked at as its input view is, and the procedure that reads it as the other
+    /// three are.
     /// </para>
     /// <para>
     /// The rows of the table are not looked at, and neither are the transformation's
@@ -2268,7 +2575,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         var objects = await ObjectsOfAsync(transformation, indexes, constraints, null, context, cancellationToken);
 
         var problems = new List<string>();
-        await AddViewProblemsAsync(transformation, objects.InputView, problems, context, cancellationToken);
+        await AddViewProblemsAsync(transformation, objects, problems, context, cancellationToken);
         await AddTableProblemsAsync(
             transformation,
             objects,
@@ -2280,9 +2587,12 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         (SqlProcedure Procedure, string Does)[] procedures =
         [
-            (objects.CreateProcedure, "creates"),
-            (objects.LoadProcedure, "loads"),
-            (objects.DeleteProcedure, "deletes"),
+            (objects.CreateProcedure, "creates its table"),
+            (objects.LoadProcedure, "loads its table"),
+            (objects.DeleteProcedure, "deletes its table"),
+            .. objects.UpsertProcedure is { } upsert
+                ? [(upsert, "adds and changes the rows of its incremental query")]
+                : Array.Empty<(SqlProcedure, string)>(),
         ];
         foreach (var (procedure, does) in procedures)
         {
@@ -2290,7 +2600,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             if (await GetDifferenceAsync(procedure, context, cancellationToken) is { } difference)
             {
                 problems.Add(
-                    $"The procedure that {does} its table, {Label(procedure.Name)}, {difference} " +
+                    $"The procedure that {does}, {Label(procedure.Name)}, {difference} " +
                     "Setting up the database on the Administration page makes it again.");
             }
         }
@@ -2300,69 +2610,122 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
     private async Task AddViewProblemsAsync(
         DataTransformation transformation,
-        SqlView view,
+        DataTransformationInternalDefinition objects,
         List<string> problems,
         SqlContext? context,
         CancellationToken cancellationToken)
     {
-        var name = Label(view.Name);
-        if (!await sql.QueryAsync(new ObjectExistsQuery(view.Name, SqlObjectKind.View), context, cancellationToken))
-        {
-            problems.Add($"Its input view, {name}, is missing.");
-            return;
-        }
+        // The input view first, and then the view of the incremental query, which is looked at
+        // the same way. Without the input view nothing more is told.
+        (SqlView View, string Its, string ItsSql)[] views =
+        [
+            (objects.InputView, "input view", "registered SQL"),
+            .. objects.IncrementalView is { } incremental
+                ? [(incremental, "incremental view", "incremental query")]
+                : Array.Empty<(SqlView, string, string)>(),
+        ];
+        var readNow = new List<(SqlObjectName Relation, string By)>();
+        var allRead = true;
 
-        // Whom the view belongs to says what it may read.
-        if (sql.Dialect.RunsAsRoles
-            && view.Owner is { } owner
-            && (await sql.QueryAsync(new GetViewQuery(view.Name), context, cancellationToken))?.Owner != owner)
+        // Said last, after what the views read.
+        var redefined = new List<string>();
+        foreach (var (view, its, itsSql) in views)
         {
-            problems.Add($"Its input view, {name}, does not belong to role {owner}, so it reads with the rights of another.");
-        }
-
-        // What the view returns now. Not every engine stops what a view reads from being
-        // dropped or changed, so the view may no longer work at all.
-        try
-        {
-            var returned = await sql.QueryAsync(
-                new GetQueryColumnsQuery($"SELECT * FROM {sql.Dialect.Quote(view.Name)}"), context, cancellationToken);
-            if (!returned.Select(column => column.Name).SequenceEqual(transformation.Columns.Select(column => column.Name)))
+            var name = Label(view.Name);
+            if (!await sql.QueryAsync(new ObjectExistsQuery(view.Name, SqlObjectKind.View), context, cancellationToken))
             {
-                problems.Add($"Its input view, {name}, no longer returns the registered columns. It returns {Names(returned)}.");
+                problems.Add($"Its {its}, {name}, is missing.");
+                if (view == objects.InputView)
+                {
+                    return;
+                }
+
+                allRead = false;
+                continue;
             }
-            else
+
+            // Whom the view belongs to says what it may read.
+            if (sql.Dialect.RunsAsRoles
+                && view.Owner is { } owner
+                && (await sql.QueryAsync(new GetViewQuery(view.Name), context, cancellationToken))?.Owner != owner)
             {
-                problems.AddRange(returned
-                    .Zip(transformation.Columns)
-                    .Where(pair => pair.First.DataKind != pair.Second.DataKind)
-                    .Select(pair =>
-                        $"Column '{pair.First.Name.Name}' of its input view now holds {pair.First.DataKind} values. " +
-                        $"It was registered as {pair.Second.DataKind}."));
+                problems.Add($"Its {its}, {name}, does not belong to role {owner}, so it reads with the rights of another.");
             }
-        }
-        catch (Exception unreadable) when (unreadable is InvalidOperationException or NotSupportedException)
-        {
-            problems.Add($"Its input view, {name}, can no longer be read. {unreadable.Message}");
+
+            // What the view returns now. Not every engine stops what a view reads from being
+            // dropped or changed, so the view may no longer work at all.
+            try
+            {
+                var returned = await sql.QueryAsync(
+                    new GetQueryColumnsQuery($"SELECT * FROM {sql.Dialect.Quote(view.Name)}"), context, cancellationToken);
+                if (!returned.Select(column => column.Name).SequenceEqual(transformation.Columns.Select(column => column.Name)))
+                {
+                    problems.Add($"Its {its}, {name}, no longer returns the registered columns. It returns {Names(returned)}.");
+                }
+                else
+                {
+                    problems.AddRange(returned
+                        .Zip(transformation.Columns)
+                        .Where(pair => pair.First.DataKind != pair.Second.DataKind)
+                        .Select(pair =>
+                            $"Column '{pair.First.Name.Name}' of its {its} now holds {pair.First.DataKind} values. " +
+                            $"It was registered as {pair.Second.DataKind}."));
+                }
+            }
+            catch (Exception unreadable) when (unreadable is InvalidOperationException or NotSupportedException)
+            {
+                problems.Add($"Its {its}, {name}, can no longer be read. {unreadable.Message}");
+            }
+
+            // What the view reads now. The incremental view may read the transformation's own
+            // table, which is no part of what was recorded.
+            try
+            {
+                readNow.AddRange((await sql.QueryAsync(new GetViewDependenciesQuery(view.Name), context, cancellationToken))
+                    .Where(relation => relation != objects.OutputTable.Name || view == objects.InputView)
+                    .Select(relation => (relation, its)));
+            }
+            catch (NotSupportedException unfollowed)
+            {
+                problems.Add($"What its {its} reads can no longer be told. {unfollowed.Message}");
+                allRead = false;
+            }
+
+            // Whether the view is the one the registered SQL defines. An engine can keep a view's
+            // definition in words of its own, so what is compared is what the database makes of
+            // the registered SQL now with what it holds for the view.
+            try
+            {
+                var (definition, _) = await DescribeAsViewAsync(view.Definition, context, cancellationToken);
+                var actual = await sql.QueryAsync(new GetViewQuery(view.Name), context, cancellationToken);
+                if (actual is not null && actual.Definition != definition)
+                {
+                    redefined.Add($"Its {its}, {name}, is not the view its {itsSql} defines. It was changed outside AbcDw.");
+                }
+            }
+            catch (Exception invalid) when (invalid is InvalidOperationException or NotSupportedException)
+            {
+                redefined.Add($"Its {itsSql} can no longer be made into a view. {invalid.Message}");
+            }
         }
 
-        // What the view reads now, against what was recorded.
+        // What the views read now, against what was recorded, which is what both read taken together.
         var recorded = await GetDependenciesAsync(transformation.Id, context, cancellationToken);
-        try
+        if (allRead)
         {
-            var reads = await sql.QueryAsync(new GetViewDependenciesQuery(view.Name), context, cancellationToken);
             problems.AddRange(recorded
-                .Where(dependency => !reads.Contains(dependency.Relation))
-                .Select(dependency =>
-                    $"Its input view no longer reads {Label(dependency.Relation)}, which it did when it was registered."));
-            problems.AddRange(reads
-                .Where(relation => recorded.All(dependency => dependency.Relation != relation))
-                .Select(relation =>
-                    $"Its input view now reads {Label(relation)}, which it did not when it was registered."));
+                .Where(dependency => readNow.All(read => read.Relation != dependency.Relation))
+                .Select(dependency => views.Length == 1
+                    ? $"Its input view no longer reads {Label(dependency.Relation)}, which it did when it was registered."
+                    : $"Neither its input view nor its incremental view reads {Label(dependency.Relation)} any more, " +
+                      "which one of them did when it was registered."));
         }
-        catch (NotSupportedException unfollowed)
-        {
-            problems.Add($"What its input view reads can no longer be told. {unfollowed.Message}");
-        }
+
+        problems.AddRange(readNow
+            .Where(read => recorded.All(dependency => dependency.Relation != read.Relation))
+            .DistinctBy(read => read.Relation)
+            .Select(read =>
+                $"Its {read.By} now reads {Label(read.Relation)}, which it did not when it was registered."));
 
         foreach (var dependency in recorded)
         {
@@ -2379,22 +2742,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             }
         }
 
-        // Whether the view is the one the registered SQL defines. An engine can keep a view's
-        // definition in words of its own, so what is compared is what the database makes of
-        // the registered SQL now with what it holds for the view.
-        try
-        {
-            var (definition, _) = await DescribeAsViewAsync(view.Definition, context, cancellationToken);
-            var actual = await sql.QueryAsync(new GetViewQuery(view.Name), context, cancellationToken);
-            if (actual is not null && actual.Definition != definition)
-            {
-                problems.Add($"Its input view, {name}, is not the view its registered SQL defines. It was changed outside AbcDw.");
-            }
-        }
-        catch (Exception invalid) when (invalid is InvalidOperationException or NotSupportedException)
-        {
-            problems.Add($"Its registered SQL can no longer be made into a view. {invalid.Message}");
-        }
+        problems.AddRange(redefined);
     }
 
     private async Task AddTableProblemsAsync(
@@ -2806,7 +3154,49 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 $"Transformation '{id}' cannot be registered because {Label(existing)} already exists and is not " +
                 "part of a transformation.");
         }
+
+        if (objects.IncrementalView is not null)
+        {
+            await RequireIncrementalNamesAreFreeAsync(id, "registered", context, cancellationToken);
+        }
     }
+
+    /// <summary>
+    /// Checks that nothing has the name of the view of a transformation's incremental query, or
+    /// of the procedure that reads it, before a transformation that had neither is given them.
+    /// </summary>
+    /// <param name="id">The transformation.</param>
+    /// <param name="done">What is being done to it, as the refusal says it: <c>registered</c> or <c>changed</c>.</param>
+    /// <param name="context">Who is asking and why.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    private async Task RequireIncrementalNamesAreFreeAsync(
+        string id, string done, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var view = DataTransformationInternalDefinition.IncrementalViewOf(id);
+        var procedure = DataTransformationInternalDefinition.UpsertProcedureOf(id);
+        var taken = await sql.QueryAsync(new GetRelationColumnsQuery(view), context, cancellationToken) is not null ? view
+            : await sql.QueryAsync(new ObjectExistsQuery(procedure, SqlObjectKind.Procedure), context, cancellationToken) ? procedure
+            : (SqlObjectName?)null;
+        if (taken is { } existing)
+        {
+            throw new InvalidOperationException(
+                $"Transformation '{id}' cannot be {done} with incremental SQL because {Label(existing)} already " +
+                "exists and is not part of a transformation.");
+        }
+    }
+
+    /// <summary>
+    /// The procedures of a transformation: the ones that create, load, and delete its table,
+    /// and last the one that adds and changes rows from its incremental query, when it has one.
+    /// </summary>
+    private static IEnumerable<SqlProcedure> ProceduresOf(DataTransformationInternalDefinition objects) =>
+        objects.UpsertProcedure is { } upsert
+            ? [objects.CreateProcedure, objects.LoadProcedure, objects.DeleteProcedure, upsert]
+            : [objects.CreateProcedure, objects.LoadProcedure, objects.DeleteProcedure];
+
+    /// <summary>The views that hold the SQL of a transformation: its input view, and the view of its incremental query when it has one.</summary>
+    private static IEnumerable<SqlView> ViewsOf(DataTransformationInternalDefinition objects) =>
+        objects.IncrementalView is { } incremental ? [objects.InputView, incremental] : [objects.InputView];
 
     /// <summary>Checks that the columns of a definition are the ones its SQL returns.</summary>
     private static void CheckColumns(DataTransformation transformation, IReadOnlyList<SqlColumn> returned)

@@ -127,7 +127,14 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
     // rows that are there in another, and adds the new ones in a third, so the three are made
     // one unit here. A transaction of the procedure's own inside
     // the caller's only counts along: the caller's is the one that is kept or undone.
-    public string LoadSql(SqlObjectName from, SqlTable into)
+    //
+    // A load that only adds and changes is the same statements without the one that deletes.
+    public string LoadSql(SqlObjectName from, SqlTable into) => LoadSql(from, into, deletes: true);
+
+    public string UpsertSql(SqlObjectName from, SqlTable into) => LoadSql(from, into, deletes: false);
+
+    /// <summary>The statements of a load, which deletes the rows the relation does not return only when it is told to.</summary>
+    private string LoadSql(SqlObjectName from, SqlTable into, bool deletes)
     {
         var source = $"{from.Schema}.{from.Name}";
         var target = $"{into.Name.Schema}.{into.Name.Name}";
@@ -149,7 +156,9 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         {
             "SET NOCOUNT ON;",
             "SET XACT_ABORT ON;",
-            "DECLARE @refused nvarchar(2048), @read bigint, @added bigint, @changed bigint = 0, @deleted bigint;",
+            deletes
+                ? "DECLARE @refused nvarchar(2048), @read bigint, @added bigint, @changed bigint = 0, @deleted bigint;"
+                : "DECLARE @refused nvarchar(2048), @read bigint, @added bigint, @changed bigint = 0, @deleted bigint = 0;",
             "-- Read the input once, so that the rows that are checked are the rows that are loaded.",
             $"CREATE TABLE {LoadStage} ({string.Join(", ", into.Columns.Select(StageColumnSql))});",
             $"INSERT INTO {LoadStage} ({columnList}) SELECT {columnList} FROM {Quote(from)};",
@@ -185,9 +194,17 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
         lines.Add(refuse);
 
         lines.Add("BEGIN TRANSACTION;");
-        lines.Add("-- Delete the rows whose key the input no longer returns.");
-        lines.Add($"DELETE t FROM {table} AS t WHERE NOT EXISTS (SELECT 1 FROM {LoadStage} AS s WHERE {sameKey});");
-        lines.Add("SET @deleted = ROWCOUNT_BIG();");
+        if (deletes)
+        {
+            lines.Add("-- Delete the rows whose key the input no longer returns.");
+            lines.Add($"DELETE t FROM {table} AS t WHERE NOT EXISTS (SELECT 1 FROM {LoadStage} AS s WHERE {sameKey});");
+            lines.Add("SET @deleted = ROWCOUNT_BIG();");
+        }
+        else
+        {
+            lines.Add("-- No row is deleted: the rows whose key the input does not return stay as they are.");
+        }
+
         if (others.Count > 0)
         {
             // EXCEPT tells two rows apart also where one of them holds null.

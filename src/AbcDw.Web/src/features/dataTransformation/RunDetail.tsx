@@ -7,7 +7,7 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon } from '../../components/icons'
 import { ExecutionsTable } from './ExecutionsTable'
 import { StatusBadge } from './StatusBadge'
-import { scopeText, took, when } from './runText'
+import { coverageText, scopeText, took, when } from './runText'
 
 /** One refresh run: how it stands, and what each transformation of it did. It keeps up with a run that is going on. */
 export function RunDetail() {
@@ -62,7 +62,12 @@ export function RunDetail() {
           </Link>
           <div className="detail-title">
             <h2>Run of {when(data.startedAt)}</h2>
-            <span className="badge">{data.type}</span>
+            <span className="badge" title="How it was asked to refresh. What each transformation did is under Load.">
+              {data.type}
+            </span>
+            <span className="badge" title="How many of the transformations it covers">
+              {coverageText[data.coverage]}
+            </span>
             <StatusBadge status={data.status} />
           </div>
           <p className="muted">
@@ -102,7 +107,9 @@ export function RunDetail() {
           Each transformation is published in a transaction of its own. One that fails leaves its table as it was,
           and the ones that read it are skipped. The rows of a table are counted before anything is done to it
           and again when its rows are published. Once they are published, the validations of the transformation
-          are checked against them, and what they find stops nothing.
+          are checked against them, and what they find stops nothing. In an incremental run, a transformation is
+          reloaded when it has no incremental SQL, when its table is empty, and when its definition changed since
+          its table was last published.
         </p>
       </div>
     </div>

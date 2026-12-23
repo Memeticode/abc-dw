@@ -125,6 +125,8 @@ public sealed class PostgresDataTransformationConstraintTests(PostgresFixture po
 public sealed class PostgresDataTransformationForeignKeyTests(PostgresFixture postgres) : DataTransformationForeignKeyContractTests(postgres);
 public sealed class PostgresDataTransformationRebuildTests(PostgresFixture postgres) : DataTransformationRebuildContractTests(postgres);
 
+public sealed class PostgresDataTransformationIncrementalTests(PostgresFixture postgres) : DataTransformationIncrementalContractTests(postgres);
+
 public sealed class PostgresDataRefreshRunTests(PostgresFixture postgres) : DataRefreshRunContractTests(postgres);
 
 public sealed class PostgresDataRefreshScheduleTests(PostgresFixture postgres) : DataRefreshScheduleContractTests(postgres);
@@ -140,3 +142,5 @@ public sealed class PostgresDataValidationAggregateTests(PostgresFixture postgre
 public sealed class PostgresDataValidationChangeTests(PostgresFixture postgres) : DataValidationChangeContractTests(postgres);
 
 public sealed class PostgresDataTransformationChangeTests(PostgresFixture postgres) : DataTransformationChangeContractTests(postgres);
+
+public sealed class PostgresPopulationCubeTests(PostgresFixture postgres) : PopulationCubeContractTests(postgres);

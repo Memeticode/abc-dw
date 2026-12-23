@@ -214,7 +214,14 @@ internal sealed partial class PostgresSqlDialect(Func<string> shapeSchema) : ISq
     // the table runs beside it. A statement can say so from PostgreSQL 17 on.
     //
     // The procedure runs as one statement, so it is one unit by itself.
-    public string LoadSql(SqlObjectName from, SqlTable into)
+    //
+    // A load that only adds and changes is the same statement without the part that deletes.
+    public string LoadSql(SqlObjectName from, SqlTable into) => LoadSql(from, into, deletes: true);
+
+    public string UpsertSql(SqlObjectName from, SqlTable into) => LoadSql(from, into, deletes: false);
+
+    /// <summary>The statements of a load, which deletes the rows the relation does not return only when it is told to.</summary>
+    private string LoadSql(SqlObjectName from, SqlTable into, bool deletes)
     {
         var source = $"{from.Schema}.{from.Name}";
         var target = $"{into.Name.Schema}.{into.Name.Name}";
@@ -247,7 +254,7 @@ internal sealed partial class PostgresSqlDialect(Func<string> shapeSchema) : ISq
             "  read$ bigint;",
             "  added$ bigint;",
             "  changed$ bigint;",
-            "  deleted$ bigint;",
+            deletes ? "  deleted$ bigint;" : "  deleted$ bigint := 0;",
             "BEGIN",
             "  -- Read the input once, so that the rows that are checked are the rows that are loaded.",
             $"  CREATE TEMPORARY TABLE {LoadStage} (" +
@@ -292,21 +299,33 @@ internal sealed partial class PostgresSqlDialect(Func<string> shapeSchema) : ISq
             : $"WHEN MATCHED AND ({string.Join(", ", others.Select(column => Compared("t$", column)))}) IS DISTINCT FROM " +
               $"({string.Join(", ", others.Select(column => Compared("s$", column)))}) " +
               $"THEN UPDATE SET {string.Join(", ", others.Select(column => $"{column} = s$.{column}"))} ";
-        lines.Add(others.Count == 0
-            ? "  -- Add the rows whose key is not in the table yet, and delete the ones the input no longer returns."
-            : "  -- Add the rows whose key is not in the table yet, change the ones that are there and differ, " +
-              "and delete the ones the input no longer returns.");
+        if (deletes)
+        {
+            lines.Add(others.Count == 0
+                ? "  -- Add the rows whose key is not in the table yet, and delete the ones the input no longer returns."
+                : "  -- Add the rows whose key is not in the table yet, change the ones that are there and differ, " +
+                  "and delete the ones the input no longer returns.");
+        }
+        else
+        {
+            lines.Add(others.Count == 0
+                ? "  -- Add the rows whose key is not in the table yet. No row is deleted."
+                : "  -- Add the rows whose key is not in the table yet, and change the ones that are there and differ. " +
+                  "No row is deleted.");
+        }
+
         lines.Add(
             $"  WITH applied$ AS (MERGE INTO {Quote(into.Name)} AS t$ USING {LoadStage} AS s$ " +
             $"ON {string.Join(" AND ", keys.Select(key => $"t$.{key} = s$.{key}"))} " +
             whenMatched +
             $"WHEN NOT MATCHED THEN INSERT ({columnList}) " +
             $"VALUES ({string.Join(", ", columns.Select(column => $"s$.{column}"))}) " +
-            "WHEN NOT MATCHED BY SOURCE THEN DELETE " +
+            (deletes ? "WHEN NOT MATCHED BY SOURCE THEN DELETE " : "") +
             "RETURNING merge_action() AS action$) " +
-            "SELECT count(*) FILTER (WHERE action$ = 'INSERT'), count(*) FILTER (WHERE action$ = 'UPDATE'), " +
-            "count(*) FILTER (WHERE action$ = 'DELETE') " +
-            "INTO added$, changed$, deleted$ FROM applied$;");
+            "SELECT count(*) FILTER (WHERE action$ = 'INSERT'), count(*) FILTER (WHERE action$ = 'UPDATE')" +
+            (deletes
+                ? ", count(*) FILTER (WHERE action$ = 'DELETE') INTO added$, changed$, deleted$ FROM applied$;"
+                : " INTO added$, changed$ FROM applied$;"));
         lines.Add($"  DROP TABLE {LoadStage};");
         lines.Add("  -- Tell the transaction the procedure is run in how many rows it read, added, changed, and deleted.");
         lines.Add(

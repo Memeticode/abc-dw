@@ -1,0 +1,200 @@
+namespace AbcDw.Semantic;
+
+/// <summary>
+/// A function an expression can apply: what it takes, what it gives, and whether it makes
+/// one of many.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <see cref="All"/> is every function there is. Adding one there is how expressions come to
+/// say more: the tree keeps its three kinds of piece.
+/// </para>
+/// <para>
+/// A function of many, such as <c>sum</c>, takes one step from many to one each time it is
+/// applied. Given a list or a map, it works on the innermost one: the sum of a list of numbers
+/// is a number, and the sum of a list of lists is a list, of the sum of each. Given one value
+/// that each member has, it works on the members and gives one value for all of them. So the
+/// sum of the sum of a list each member has adds up each member's list, and then the members.
+/// </para>
+/// <para>
+/// One value that is already of all the members is as far as it goes: nothing is added up
+/// twice. Every other function gives something of the level it was given.
+/// </para>
+/// </remarks>
+public sealed class ExpressionFunction
+{
+    private readonly Func<ExpressionFunction, IReadOnlyList<ExpressionResult>, ExpressionResult> _gives;
+
+    private ExpressionFunction(
+        string id,
+        string does,
+        bool isOfMany,
+        Func<ExpressionFunction, IReadOnlyList<ExpressionResult>, ExpressionResult> gives)
+    {
+        Id = id;
+        Does = does;
+        IsOfMany = isOfMany;
+        _gives = gives;
+    }
+
+    /// <summary>The ID by which a <see cref="FunctionExpression"/> names the function.</summary>
+    public string Id { get; }
+
+    /// <summary>What the function does, in a sentence.</summary>
+    public string Does { get; }
+
+    /// <summary>
+    /// Whether it makes one of many: of the values of a list or a map, or of what each member
+    /// has, which gives one value for all the members together.
+    /// </summary>
+    public bool IsOfMany { get; }
+
+    /// <summary>What the function gives when it is applied to arguments that give these.</summary>
+    /// <exception cref="ArgumentException">The function does not take these arguments.</exception>
+    public ExpressionResult Gives(IReadOnlyList<ExpressionResult> arguments) => _gives(this, arguments);
+
+    /// <summary>Every function there is.</summary>
+    public static IReadOnlyList<ExpressionFunction> All { get; } =
+    [
+        new("equals", "Whether two values are the same.", false, (f, a) => Compare(f, a, inOrder: false)),
+        new("not-equals", "Whether two values differ.", false, (f, a) => Compare(f, a, inOrder: false)),
+        new("less-than", "Whether the first value comes before the second.", false, (f, a) => Compare(f, a, inOrder: true)),
+        new("less-than-or-equals", "Whether the first value comes before the second or is the same.", false,
+            (f, a) => Compare(f, a, inOrder: true)),
+        new("greater-than", "Whether the first value comes after the second.", false, (f, a) => Compare(f, a, inOrder: true)),
+        new("greater-than-or-equals", "Whether the first value comes after the second or is the same.", false,
+            (f, a) => Compare(f, a, inOrder: true)),
+        new("and", "Whether every one of two or more conditions holds.", false, (f, a) => Combine(f, a, atLeast: 2)),
+        new("or", "Whether at least one of two or more conditions holds.", false, (f, a) => Combine(f, a, atLeast: 2)),
+        new("not", "Whether a condition does not hold.", false, (f, a) => Combine(f, a, atLeast: 1)),
+        new("count", "How many members there are, or how many values a list or a map holds.", true, Count),
+        new("sum", "What the numbers of a list or a map, or a number each member has, come to added up.", true,
+            (f, a) => Aggregate(f, a, numbers: true)),
+        new("average", "The average of the numbers of a list or a map, or of a number each member has.", true, Average),
+        new("minimum", "The smallest or earliest of the values of a list or a map, or of a value each member has.", true,
+            (f, a) => Aggregate(f, a, numbers: false)),
+        new("maximum", "The largest or latest of the values of a list or a map, or of a value each member has.", true,
+            (f, a) => Aggregate(f, a, numbers: false)),
+    ];
+
+    /// <summary>The function with an ID, or null when there is none.</summary>
+    public static ExpressionFunction? Find(string id) => All.FirstOrDefault(function => function.Id == id);
+
+    private static ArgumentException Refusal(ExpressionFunction function, string why) =>
+        new($"The function '{function.Id}' {why}");
+
+    private static bool IsNumber(ValueKind? kind) => kind is ValueKind.WholeNumber or ValueKind.Number;
+
+    /// <summary>The level several arguments share. A stated value has none and goes with either.</summary>
+    private static ExpressionLevel? LevelOf(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments)
+    {
+        var levels = arguments.Where(argument => argument.Level is not null).Select(argument => argument.Level).Distinct().ToArray();
+        return levels.Length > 1
+            ? throw Refusal(function, "cannot set something each member has beside something of all the members together.")
+            : levels.FirstOrDefault();
+    }
+
+    private static ExpressionResult Compare(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments, bool inOrder)
+    {
+        if (arguments.Count != 2)
+        {
+            throw Refusal(function, $"takes two values, and was given {arguments.Count}.");
+        }
+
+        if (arguments.FirstOrDefault(argument => !argument.IsOneValue) is { } other)
+        {
+            throw Refusal(function, $"takes plain values, and was given {other.InWords}.");
+        }
+
+        var (first, second) = (arguments[0], arguments[1]);
+        if (first.Kind != second.Kind && !(IsNumber(first.Kind) && IsNumber(second.Kind)))
+        {
+            throw Refusal(function, $"cannot set {first.InWords} beside {second.InWords}.");
+        }
+
+        if (inOrder && first.Kind is ValueKind.Boolean)
+        {
+            throw Refusal(function, "cannot put values that are true or false in an order.");
+        }
+
+        return new() { Level = LevelOf(function, arguments), Kind = ValueKind.Boolean };
+    }
+
+    private static ExpressionResult Combine(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments, int atLeast)
+    {
+        if (atLeast == 1 ? arguments.Count != 1 : arguments.Count < atLeast)
+        {
+            throw Refusal(
+                function,
+                $"takes {(atLeast == 1 ? "one condition" : "two or more conditions")}, and was given {arguments.Count}.");
+        }
+
+        if (arguments.FirstOrDefault(argument => !argument.IsOneValue || argument.Kind is not ValueKind.Boolean) is { } other)
+        {
+            throw Refusal(function, $"takes conditions, which are true or false, and was given {other.InWords}.");
+        }
+
+        return new() { Level = LevelOf(function, arguments), Kind = ValueKind.Boolean };
+    }
+
+    /// <summary>What is left of a list or a map when its innermost form is made into one.</summary>
+    private static IReadOnlyList<ValueForm> WithoutInnermost(ExpressionResult many) => many.Forms.Take(many.Forms.Count - 1).ToArray();
+
+    private static ExpressionResult Count(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments)
+    {
+        if (arguments.Count == 0)
+        {
+            return new() { Level = ExpressionLevel.Set, Kind = ValueKind.WholeNumber };
+        }
+
+        if (arguments.Count > 1)
+        {
+            throw Refusal(function, $"takes nothing or one list or map, and was given {arguments.Count}.");
+        }
+
+        var many = arguments[0];
+        return many.Forms.Count > 0
+            ? new() { Level = many.Level, Kind = ValueKind.WholeNumber, Forms = WithoutInnermost(many) }
+            : throw Refusal(
+                function,
+                $"counts the members when it is given nothing, or the values of a list or a map, and was given {many.InWords}.");
+    }
+
+    private static ExpressionResult Aggregate(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments, bool numbers)
+    {
+        if (arguments.Count != 1)
+        {
+            throw Refusal(function, $"takes one list or map, or one thing each member has, and was given {arguments.Count}.");
+        }
+
+        var many = arguments[0];
+        if (many.Kind is null || many.Kind is ValueKind.JSON || (numbers ? !IsNumber(many.Kind) : many.Kind is ValueKind.Boolean))
+        {
+            throw Refusal(
+                function,
+                $"takes {(numbers ? "numbers" : "values that can be put in an order")}, and was given {many.InWords}.");
+        }
+
+        // A list or a map: the innermost one is made into one value, at the level it is at.
+        if (many.Forms.Count > 0)
+        {
+            return new() { Level = many.Level, Kind = many.Kind, Forms = WithoutInnermost(many) };
+        }
+
+        // One value: it has to be one each member has, and the members are made into one.
+        return many.Level switch
+        {
+            ExpressionLevel.Member => new() { Level = ExpressionLevel.Set, Kind = many.Kind },
+            ExpressionLevel.Set => throw Refusal(
+                function, "was given one value that is already of all the members together, and there is nothing more to make one of."),
+            _ => throw Refusal(function, "takes a list or a map, or something each member has, and was given a stated value."),
+        };
+    }
+
+    /// <summary>An average takes what a sum takes, and may have a fraction whatever it was given.</summary>
+    private static ExpressionResult Average(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments)
+    {
+        var sum = Aggregate(function, arguments, numbers: true);
+        return new() { Level = sum.Level, Kind = ValueKind.Number, Forms = sum.Forms };
+    }
+}

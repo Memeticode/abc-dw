@@ -31,7 +31,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         Assert.Equal((DataRefreshScope.SelectedWithUpstream, DataRefreshStatus.Succeeded), (run.Scope, run.Status));
 
         // One transformation was asked for, and with what it reads the run covers two, so it is a partial one.
-        Assert.Equal(DataRefreshType.Partial, run.Type);
+        Assert.Equal(DataRefreshCoverage.Some, run.Coverage);
         Assert.Equal(
             [(sales.Id, 0, false, DataRefreshStatus.Succeeded), (activity.Id, 1, true, DataRefreshStatus.Succeeded)],
             Outline(run));
@@ -61,8 +61,8 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         // What reads the sales, and what reads that, comes after them, and says that it was not asked for.
         Assert.Equal(
-            (DataRefreshScope.SelectedWithDownstream, DataRefreshType.Partial, DataRefreshStatus.Succeeded),
-            (downstream.Scope, downstream.Type, downstream.Status));
+            (DataRefreshScope.SelectedWithDownstream, DataRefreshCoverage.Some, DataRefreshStatus.Succeeded),
+            (downstream.Scope, downstream.Coverage, downstream.Status));
         Assert.Equal(
             [
                 (sales.Id, 0, true, DataRefreshStatus.Succeeded),
@@ -74,8 +74,8 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         // Both ways at once: what it reads before it, and what reads it after it.
         Assert.Equal(
-            (DataRefreshScope.SelectedWithUpstreamAndDownstream, DataRefreshType.Partial, DataRefreshStatus.Succeeded),
-            (both.Scope, both.Type, both.Status));
+            (DataRefreshScope.SelectedWithUpstreamAndDownstream, DataRefreshCoverage.Some, DataRefreshStatus.Succeeded),
+            (both.Scope, both.Coverage, both.Status));
         Assert.Equal(
             [
                 (sales.Id, 0, false, DataRefreshStatus.Succeeded),
@@ -86,7 +86,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         // A transformation that nothing reads is refreshed by itself, and the run is a single one.
         Assert.Equal(
-            (DataRefreshScope.SelectedWithDownstream, DataRefreshType.Single), (nothingReadsIt.Scope, nothingReadsIt.Type));
+            (DataRefreshScope.SelectedWithDownstream, DataRefreshCoverage.Single), (nothingReadsIt.Scope, nothingReadsIt.Coverage));
         Assert.Equal([(report.Id, 0, true, DataRefreshStatus.Succeeded)], Outline(nothingReadsIt));
 
         // The record says how each run was asked for, also in the longest of its words.
@@ -264,8 +264,8 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         // A run of everything is a full one, however many transformations that is.
         Assert.Equal(
-            [DataRefreshType.Full, DataRefreshType.Full, DataRefreshType.Full],
-            new[] { nothing, one, run }.Select(each => each.Type));
+            [DataRefreshCoverage.All, DataRefreshCoverage.All, DataRefreshCoverage.All],
+            new[] { nothing, one, run }.Select(each => each.Coverage));
         Assert.Single(one.Executions);
 
         // So is one that names them all, or names some whose dependencies, or what reads them,
@@ -273,13 +273,13 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
         // asked for.
         Assert.All(
             new[] { named, withWhatTheyRead, withWhatReadsThem },
-            each => Assert.Equal((DataRefreshType.Full, DataRefreshScope.All), (each.Type, each.Scope)));
+            each => Assert.Equal((DataRefreshCoverage.All, DataRefreshScope.All), (each.Coverage, each.Scope)));
         Assert.All(new[] { named, withWhatTheyRead, withWhatReadsThem }, each => Assert.Equal(Outline(run), Outline(each)));
 
         // Two of the three are a partial run. The one that was the only one there was, and was
         // asked for by its name, is a single run all the same.
-        Assert.Equal((DataRefreshType.Partial, DataRefreshScope.Selected), (twoOfThree.Type, twoOfThree.Scope));
-        Assert.Equal((DataRefreshType.Single, DataRefreshScope.Selected), (onlyOne.Type, onlyOne.Scope));
+        Assert.Equal((DataRefreshCoverage.Some, DataRefreshScope.Selected), (twoOfThree.Coverage, twoOfThree.Scope));
+        Assert.Equal((DataRefreshCoverage.Single, DataRefreshScope.Selected), (onlyOne.Coverage, onlyOne.Scope));
 
         // By their IDs alone the activity would come first. It reads the sales, so it comes after them.
         Assert.Equal((DataRefreshScope.All, DataRefreshStatus.Succeeded, "ada"), (run.Scope, run.Status, run.RequestedBy));
@@ -325,8 +325,8 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         // Each is refreshed once, after the ones among them that it reads, and each was asked for.
         Assert.Equal(
-            (DataRefreshType.Partial, DataRefreshScope.Selected, DataRefreshStatus.Succeeded, "ada", "Three of four"),
-            (chosen.Type, chosen.Scope, chosen.Status, chosen.RequestedBy, chosen.Comment));
+            (DataRefreshCoverage.Some, DataRefreshScope.Selected, DataRefreshStatus.Succeeded, "ada", "Three of four"),
+            (chosen.Coverage, chosen.Scope, chosen.Status, chosen.RequestedBy, chosen.Comment));
         Assert.Equal(
             [
                 (sales.Id, 0, true, DataRefreshStatus.Succeeded),
@@ -341,7 +341,7 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         // What the named ones read is part of the run, and says that it was not asked for.
         Assert.Equal(
-            (DataRefreshType.Partial, DataRefreshScope.SelectedWithUpstream), (withWhatTheyRead.Type, withWhatTheyRead.Scope));
+            (DataRefreshCoverage.Some, DataRefreshScope.SelectedWithUpstream), (withWhatTheyRead.Coverage, withWhatTheyRead.Scope));
         Assert.Equal(
             [
                 (sales.Id, 0, false, DataRefreshStatus.Succeeded),
@@ -352,8 +352,8 @@ public abstract class DataRefreshRunContractTests(SqlEngineFixture engine) : Ref
 
         // A run that covers one transformation is a single one, however it was asked for.
         Assert.Equal(
-            [(DataRefreshType.Single, DataRefreshScope.Selected), (DataRefreshType.Single, DataRefreshScope.SelectedWithUpstream)],
-            new[] { alone, nothingToRead }.Select(each => (each.Type, each.Scope)));
+            [(DataRefreshCoverage.Single, DataRefreshScope.Selected), (DataRefreshCoverage.Single, DataRefreshScope.SelectedWithUpstream)],
+            new[] { alone, nothingToRead }.Select(each => (each.Coverage, each.Scope)));
 
         // A run that names nothing, or something that is not registered, is not recorded at all.
         Assert.Equal("No transformation was named to refresh.", none.Message);

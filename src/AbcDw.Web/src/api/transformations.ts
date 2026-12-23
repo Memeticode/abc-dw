@@ -203,7 +203,20 @@ export interface RefreshExecution {
   validationErrors: number | null
   /** What that comes to. Null like `validations`, and when there were none. */
   validationStatus: ValidationStatus | null
+  /**
+   * Which load it ran, or was running when it ended without publishing. Null when it did not
+   * get as far as choosing, and for one that was recorded before the two were told apart.
+   */
+  load: RefreshType | null
+  /** Why it reloaded although its run was asked to refresh incrementally. Null when it did what its run was asked. */
+  reloadReason: ReloadReason | null
 }
+
+/**
+ * Why a transformation was reloaded in an incremental run: it has no incremental SQL, its table
+ * held no rows, or the rows its table held were not published by its current definition.
+ */
+export type ReloadReason = 'NoIncrementalSql' | 'EmptyTable' | 'DefinitionChanged'
 
 /**
  * What a run was asked to refresh: the transformations that were chosen, with what they read
@@ -218,17 +231,26 @@ export type RefreshScope =
   | 'All'
 
 /**
- * What kind of run one is: Full when it covers every transformation there was, whether
- * everything was asked for or the several that were named came to all of them, Single when
- * it covers one transformation that was asked for, and Partial when it covers several but
- * not all.
+ * How a refresh brings a table up to date. A reload brings it to exactly what the
+ * transformation's SQL returns: rows are added, changed, and deleted. An incremental refresh
+ * adds and changes the rows the transformation's incremental SQL lets through, and deletes none.
  */
-export type RefreshType = 'Full' | 'Partial' | 'Single'
+export type RefreshType = 'Reload' | 'Incremental'
+
+/**
+ * How many of the transformations a run covers: All when it covers every transformation there
+ * was, whether everything was asked for or the several that were named came to all of them,
+ * Single when it covers one transformation that was asked for, and Some when it covers several
+ * but not all.
+ */
+export type RefreshCoverage = 'All' | 'Some' | 'Single'
 
 /** One refresh that was asked for, with what came of it for each transformation it covered. */
 export interface RefreshRun {
   id: string
+  /** How it was asked to refresh. What each transformation did is its execution's `load`. */
   type: RefreshType
+  coverage: RefreshCoverage
   scope: RefreshScope
   requestedBy: string | null
   comment: string | null
@@ -316,9 +338,13 @@ export interface Page<T> {
  * transformation they depend on and every transformation that depends on them. A request has
  * to say one of the two.
  */
-export type RefreshRequest =
+export type RefreshRequest = (
   | { all: true }
   | { transformationIds: string[]; withUpstream?: boolean; withDownstream?: boolean }
+) & {
+  /** Incremental when left out. */
+  type?: RefreshType
+}
 
 const path = (id: string) => `/transformations/${encodeURIComponent(id)}`
 

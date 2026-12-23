@@ -43,19 +43,28 @@ public sealed record DataRefreshRun(
     IReadOnlyList<DataRefreshExecution> Executions)
 {
     /// <summary>
-    /// What kind of run it is: full when it covers every transformation there was, single when
-    /// it covers one transformation that was asked for, and partial when it covers several
-    /// but not all.
+    /// How the run was asked to bring its tables up to date: by a reload, or incrementally.
+    /// It is what was asked for the run as a whole. What each transformation of it did is told
+    /// by <see cref="DataRefreshExecution.Load"/>, since a transformation that cannot be
+    /// refreshed incrementally is reloaded in an incremental run. A run that was recorded
+    /// before the two were told apart was a reload.
+    /// </summary>
+    public DataRefreshType Type { get; init; } = DataRefreshType.Reload;
+
+    /// <summary>
+    /// How many of the transformations the run covers: all when it covers every transformation
+    /// there was, single when it covers one transformation that was asked for, and some when
+    /// it covers several but not all.
     /// </summary>
     /// <remarks>
     /// It is worked out from the run's scope and from how many transformations it covers, and
     /// recorded nowhere by itself. So one transformation that was asked for with what it reads
-    /// makes a single run when it reads no other transformation, a partial run when it reads
-    /// some, and a full run when what it reads is all the others there are.
+    /// makes a run of a single one when it reads no other transformation, of some when it reads
+    /// some, and of all when what it reads is all the others there are.
     /// </remarks>
-    public DataRefreshType Type => Scope is DataRefreshScope.All
-        ? DataRefreshType.Full
-        : Executions.Count > 1 ? DataRefreshType.Partial : DataRefreshType.Single;
+    public DataRefreshCoverage Coverage => Scope is DataRefreshScope.All
+        ? DataRefreshCoverage.All
+        : Executions.Count > 1 ? DataRefreshCoverage.Some : DataRefreshCoverage.Single;
 
     /// <summary>
     /// What the run came to, at a glance: how many transformations ended in which way, how
@@ -163,6 +172,21 @@ public sealed record DataRefreshExecution(
     /// What the validations came to when they were checked against what the execution
     /// published. Null when they were not all checked, and for a transformation without any.
     /// </summary>
+    /// <summary>
+    /// Which load the execution ran, or was running when it ended without publishing: a reload,
+    /// which leaves the table holding exactly what the full query returns, or an incremental
+    /// one, which adds and changes the rows the incremental query returns and deletes none.
+    /// Null for an execution that did not get as far as choosing, and for one that was recorded
+    /// before the two were told apart, which was a reload.
+    /// </summary>
+    public DataRefreshType? Load { get; init; }
+
+    /// <summary>
+    /// Why the execution reloaded its table although its run was asked to refresh
+    /// incrementally. Null when it did what its run was asked.
+    /// </summary>
+    public DataRefreshReloadReason? ReloadReason { get; init; }
+
     public DataValidationStatus? ValidationStatus => Validations is not { } total
         ? null
         : new DataValidationSummary(
@@ -211,20 +235,59 @@ public enum DataRefreshStatus
     Interrupted,
 }
 
-/// <summary>What kind of refresh run one is, going by what was asked and what it covers.</summary>
+/// <summary>The two ways a refresh brings the table of a transformation up to date.</summary>
 public enum DataRefreshType
+{
+    /// <summary>
+    /// The table is brought to exactly what the transformation's full query returns: rows are
+    /// added, changed, and deleted. It is no emptying of the table: a row that stays keeps its
+    /// place and its identity key.
+    /// </summary>
+    Reload,
+
+    /// <summary>
+    /// The rows the transformation's incremental query returns are added to the table or
+    /// changed in it, and no row is deleted. It takes a transformation that has incremental
+    /// SQL, whose table holds rows that its current definition published. Any other
+    /// transformation of an incremental run is reloaded, and its execution says why.
+    /// </summary>
+    Incremental,
+}
+
+/// <summary>Why a transformation was reloaded in a run that was asked to refresh incrementally.</summary>
+public enum DataRefreshReloadReason
+{
+    /// <summary>The transformation has no incremental SQL, so there is nothing else it can do.</summary>
+    NoIncrementalSql,
+
+    /// <summary>
+    /// Its table held no rows: it was never refreshed, a change cleared it, or its input
+    /// returned nothing so far. An incremental query that compares with what the table holds
+    /// has nothing to compare with then.
+    /// </summary>
+    EmptyTable,
+
+    /// <summary>
+    /// The rows its table held were not published by its current definition: the definition
+    /// was changed since, so rows that are in the table may no longer be what it returns.
+    /// </summary>
+    DefinitionChanged,
+}
+
+/// <summary>How many of the transformations a refresh run covers, going by what was asked and what that came to.</summary>
+public enum DataRefreshCoverage
 {
     /// <summary>
     /// Every registered transformation: because everything was asked for, however many that
     /// was, or because the several that were named came to all there were.
     /// </summary>
-    Full,
+    All,
 
     /// <summary>
     /// Several transformations, and not all there were: the ones that were named, with every
     /// transformation they read where that was asked.
     /// </summary>
-    Partial,
+    Some,
 
     /// <summary>One transformation that was asked for by itself, also when it was the only one there was.</summary>
     Single,

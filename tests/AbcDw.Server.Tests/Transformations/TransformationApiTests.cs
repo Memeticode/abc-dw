@@ -128,6 +128,78 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode);
     }
 
+    [Fact]
+    public async Task ATransformationIsRegisteredReadAndChangedWithIncrementalSql()
+    {
+        var dataset = await CreateOrdersAsync();
+        var id = Unique("sales");
+        var path = $"/api/transformations/{id}";
+        var tagged = $"SELECT order_id, customer, amount FROM {dataset} {{incremental}}";
+        string Piece(string comparison) =>
+            $"WHERE order_id {comparison} (SELECT COALESCE(MAX(held.order_id), 0) FROM warehouse.{id} held)";
+        object Incremental(params object[] incremental) => new
+        {
+            id,
+            sql = tagged,
+            columns = new object[]
+            {
+                new { name = "order_id", dataKind = "Int64" },
+                new { name = "customer", dataKind = "String", isNullable = false, maxLength = 40 },
+                new { name = "amount", dataKind = "Decimal", precision = 12, scale = 2 },
+            },
+            mergeKeyColumns = new[] { "order_id" },
+            incremental,
+        };
+
+        // SQL with a tag is looked at as its full query, and a tag needs its piece.
+        var inspection = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations/inspect", new { sql = tagged }), HttpStatusCode.OK);
+        var unreadable = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations/inspect", new { sql = $"SELECT 1 AS one {{incremental[x]}}" }),
+            HttpStatusCode.BadRequest);
+        var untold = await ReadAsync(await Client.PostAsJsonAsync("/api/transformations", Incremental()), HttpStatusCode.BadRequest);
+
+        var created = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/transformations", Incremental(new { sql = Piece(">=") })), HttpStatusCode.Created);
+        var read = await ReadAsync(await Client.GetAsync(path), HttpStatusCode.OK);
+        var changed = await ReadAsync(
+            await Client.PutAsJsonAsync(path, Incremental(new { name = (string?)null, sql = Piece(">") })), HttpStatusCode.OK);
+        var revisions = await ReadAsync(await Client.GetAsync($"{path}/revisions"), HttpStatusCode.OK);
+
+        // A caller that knows nothing of incremental SQL sends the SQL without its pieces, and is told so.
+        var halfway = await ReadAsync(
+            await Client.PutAsJsonAsync(path, Sales(id, dataset, where: " {incremental}")), HttpStatusCode.BadRequest);
+        var plain = await ReadAsync(await Client.PutAsJsonAsync(path, Sales(id, dataset)), HttpStatusCode.OK);
+
+        Assert.Equal(["order_id", "customer", "amount"], inspection["columns"]!.AsArray().Select(column => column!["name"]!.GetValue<string>()));
+        Assert.StartsWith("'{incremental[x]}' is not a tag that can be read. ", unreadable["detail"]!.GetValue<string>());
+        Assert.StartsWith($"The SQL of transformation '{id}' has the tag {{incremental}}, ", untold["detail"]!.GetValue<string>());
+
+        Assert.Equal(tagged, created["sql"]!.GetValue<string>());
+        var piece = Assert.Single(created["incremental"]!.AsArray())!;
+        Assert.Null(piece["name"]);
+        Assert.Equal(Piece(">="), piece["sql"]!.GetValue<string>());
+        Assert.Equal(
+            $"SELECT order_id, customer, amount FROM {dataset} \n{Piece(">=")}", created["incrementalSql"]!.GetValue<string>());
+        Assert.Equal(created.ToJsonString(), read.ToJsonString());
+        Assert.Empty(read["problems"]!.AsArray());
+
+        // Its own table is nothing it reads, as far as what it depends on goes.
+        Assert.Equal("SourceDataset", Assert.Single(read["reads"]!.AsArray())!["kind"]!.GetValue<string>());
+
+        Assert.Equal(2, changed["revision"]!.GetValue<int>());
+        Assert.Equal(Piece(">"), changed["incremental"]![0]!["sql"]!.GetValue<string>());
+        Assert.Equal(
+            [Piece(">"), Piece(">=")],
+            revisions.AsArray().Select(revision => revision!["incremental"]![0]!["sql"]!.GetValue<string>()));
+
+        Assert.StartsWith($"The SQL of transformation '{id}' has the tag {{incremental}}, ", halfway["detail"]!.GetValue<string>());
+        Assert.Equal(3, plain["revision"]!.GetValue<int>());
+        Assert.Empty(plain["incremental"]!.AsArray());
+        Assert.Null(plain["incrementalSql"]);
+        Assert.Empty(plain["problems"]!.AsArray());
+    }
+
     /// <summary>The sales of a dataset with an identity key of the name given, or without one.</summary>
     private static object KeyedSales(string id, string dataset, string? identityColumn) => new
     {
@@ -603,7 +675,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
             StatusOf(started), started["scope"]!.GetValue<string>(), started["requestedBy"]!.GetValue<string>(),
             started["comment"]!.GetValue<string>()));
         Assert.Equal("Pending", StatusOf(Assert.Single(started["executions"]!.AsArray())!));
-        Assert.Equal("Single", started["type"]!.GetValue<string>());
+        Assert.Equal("Single", started["coverage"]!.GetValue<string>());
 
         Assert.Equal("Succeeded", StatusOf(ended));
         var execution = Assert.Single(ended["executions"]!.AsArray())!;
@@ -659,6 +731,36 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task ARefreshIsIncrementalUnlessAReloadIsAskedForAndEachExecutionSaysWhichLoadItRan()
+    {
+        var (id, _) = await RegisterSalesAsync();
+        async Task<JsonNode> RefreshedAsync(object request) => await ReadOnceEndedAsync(
+            Client,
+            (await ReadAsync(await Client.PostAsJsonAsync("/api/refreshes", request), HttpStatusCode.Accepted))["id"]!.GetValue<string>());
+
+        var untold = await RefreshedAsync(new { transformationIds = new[] { id } });
+        var reload = await RefreshedAsync(new { transformationIds = new[] { id }, type = "Reload" });
+        var incremental = await RefreshedAsync(new { transformationIds = new[] { id }, type = "incremental" });
+        var neither = await Client.PostAsJsonAsync("/api/refreshes", new { transformationIds = new[] { id }, type = "Sideways" });
+
+        // The transformation has no incremental SQL, so an incremental run reloads it, and says so.
+        Assert.Equal(("Incremental", "Succeeded"), (untold["type"]!.GetValue<string>(), StatusOf(untold)));
+        Assert.Equal(
+            ("Reload", "NoIncrementalSql"),
+            (untold["executions"]![0]!["load"]!.GetValue<string>(), untold["executions"]![0]!["reloadReason"]!.GetValue<string>()));
+        Assert.Equal("Reload", reload["type"]!.GetValue<string>());
+        Assert.Equal("Reload", reload["executions"]![0]!["load"]!.GetValue<string>());
+        Assert.Null(reload["executions"]![0]!["reloadReason"]);
+        Assert.Equal("Incremental", incremental["type"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.BadRequest, neither.StatusCode);
+
+        // The executions of the transformation say it too.
+        var executions = await ReadAsync(await Client.GetAsync($"/api/transformations/{id}/executions"), HttpStatusCode.OK);
+        Assert.Equal(
+            ["Reload", "Reload", "Reload"], executions["items"]!.AsArray().Select(execution => execution!["load"]!.GetValue<string>()));
+    }
+
+    [Fact]
     public async Task ARefreshCanTakeWhatReadsTheNamedTransformationsAlong()
     {
         var (sales, _) = await RegisterSalesAsync();
@@ -688,7 +790,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         await ReadOnceEndedAsync(Client, both["id"]!.GetValue<string>());
 
         Assert.Equal(
-            ("Partial", "SelectedWithDownstream"), (started["type"]!.GetValue<string>(), started["scope"]!.GetValue<string>()));
+            ("Some", "SelectedWithDownstream"), (started["coverage"]!.GetValue<string>(), started["scope"]!.GetValue<string>()));
         Assert.Equal("Succeeded", StatusOf(ended));
         Assert.Equal(
             [(sales, true), (totals, false)],
@@ -733,7 +835,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         var listed = await ReadAsync(await Client.GetAsync("/api/refreshes?limit=2"), HttpStatusCode.OK);
 
         // The two that were named, in one run, each with what its table held before and after.
-        Assert.Equal(("Partial", "Selected"), (chosen["type"]!.GetValue<string>(), chosen["scope"]!.GetValue<string>()));
+        Assert.Equal(("Some", "Selected"), (chosen["coverage"]!.GetValue<string>(), chosen["scope"]!.GetValue<string>()));
         Assert.Equal("Succeeded", StatusOf(chosenEnded));
         Assert.Equal(
             new[] { first, second }.Order(StringComparer.Ordinal),
@@ -743,17 +845,17 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
             (each!["rowsBefore"]!.GetValue<long>(), each["rowsAfter"]!.GetValue<long>(), each["rowsDeleted"]!.GetValue<long>())));
 
         // Everything, which is the two of this test and whatever other tests registered.
-        Assert.Equal(("Full", "All"), (everything["type"]!.GetValue<string>(), everything["scope"]!.GetValue<string>()));
+        Assert.Equal(("All", "All"), (everything["coverage"]!.GetValue<string>(), everything["scope"]!.GetValue<string>()));
         Assert.NotEqual("Running", StatusOf(everythingEnded));
         Assert.Contains(
             everythingEnded["executions"]!.AsArray(), each => each!["transformationId"]!.GetValue<string>() == first);
 
         // Naming every transformation is asking for everything, and the run says so.
-        Assert.Equal(("Full", "All"), (allNamed["type"]!.GetValue<string>(), allNamed["scope"]!.GetValue<string>()));
+        Assert.Equal(("All", "All"), (allNamed["coverage"]!.GetValue<string>(), allNamed["scope"]!.GetValue<string>()));
         Assert.Equal(registered.Length, allNamed["executions"]!.AsArray().Count);
 
         // The list of runs says the kind of each, the newest first.
-        Assert.Equal(["Full", "Full"], listed["items"]!.AsArray().Select(run => run!["type"]!.GetValue<string>()));
+        Assert.Equal(["All", "All"], listed["items"]!.AsArray().Select(run => run!["coverage"]!.GetValue<string>()));
 
         // A request has to say one of the two, so one that names nothing refreshes nothing.
         Assert.Equal(

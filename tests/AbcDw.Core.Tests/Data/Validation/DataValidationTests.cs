@@ -187,6 +187,8 @@ public sealed class DataValidationTests
 
         public string LoadSql(SqlObjectName from, SqlTable into) => throw new NotSupportedException();
 
+        public string UpsertSql(SqlObjectName from, SqlTable into) => throw new NotSupportedException();
+
         public bool IsSystemSchema(string schema) => false;
 
         public bool IsSameObject(SqlObjectName one, SqlObjectName other) => one == other;

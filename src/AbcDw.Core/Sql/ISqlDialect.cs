@@ -106,6 +106,24 @@ public interface ISqlDialect
     string LoadSql(SqlObjectName from, SqlTable into);
 
     /// <summary>
+    /// The statements that add the rows a relation returns to a table and change the rows of
+    /// the table it returns with other values, written as the body of a procedure that takes
+    /// no parameters. They are the statements of <see cref="LoadSql"/> in everything but one:
+    /// no row is deleted. A row of the table whose key the relation does not return stays as
+    /// it is, so a relation that returns no rows leaves the table as it was.
+    /// </summary>
+    /// <param name="from">
+    /// The relation to read. It has a column for each column of the table, under the same
+    /// name. It may read the table itself: it is read once, before anything is written.
+    /// </param>
+    /// <param name="into">The table to add to and change, as <see cref="LoadSql"/> takes it.</param>
+    /// <remarks>
+    /// The rows are read, checked, refused, and counted as <see cref="LoadSql"/> describes, and
+    /// the count of rows deleted is always 0.
+    /// </remarks>
+    string UpsertSql(SqlObjectName from, SqlTable into);
+
+    /// <summary>
     /// The expression for the moment it is evaluated, as a <see cref="SqlDataKind.DateTimeOffset"/> value.
     /// </summary>
     /// <summary>

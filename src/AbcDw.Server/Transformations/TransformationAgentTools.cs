@@ -384,12 +384,18 @@ internal static class TransformationAgentTools
                     ("transformationIds", Texts("The IDs of the transformations to refresh, when not all of them.")),
                     ("withUpstream", Flag("True to refresh, before the ones named, every transformation they read.")),
                     ("withDownstream", Flag("True to refresh, after the ones named, every transformation that reads them.")),
+                    ("type", Text("'Incremental', which it is when left out, or 'Reload'.")),
                 ]))
         {
             CommentIn = AgentToolComment.Body,
             Details =
-                "It reads the sources, replaces what the tables hold, and can take long. Confirmed, the run is started and " +
-                "goes on by itself: you are told its ID, and refresh_get says how it went. Only one run goes on at a time.",
+                "It reads the sources, changes what the tables hold, and can take long. Confirmed, the run is started and " +
+                "goes on by itself: you are told its ID, and refresh_get says how it went. Only one run goes on at a time. " +
+                "An incremental run adds and changes the rows the incremental SQL of a transformation lets through and " +
+                "deletes none, and reloads every transformation that has no incremental SQL, whose table is empty, or " +
+                "whose definition changed since it was last loaded: each of a run's 'executions' says which 'load' it ran " +
+                "and, under 'reloadReason', why it reloaded. A reload brings every table to exactly what its SQL returns, " +
+                "rows that left the source deleted. Ask for a reload when rows may have been deleted at the source.",
         },
 
         new(

@@ -1,4 +1,4 @@
-import type { RefreshExecution, RefreshScope } from '../../api/transformations'
+import type { RefreshCoverage, RefreshExecution, RefreshScope, ReloadReason } from '../../api/transformations'
 
 // How moments, durations, counts of rows, and what a run was asked for are put in words.
 
@@ -31,6 +31,26 @@ export function scopeText(scope: RefreshScope, requested: string[]): string {
     default:
       return what
   }
+}
+
+/** How many of the transformations a run covers, as it is shown. */
+export const coverageText: Record<RefreshCoverage, string> = { All: 'All', Some: 'Some', Single: 'Single' }
+
+/** Why a transformation was reloaded in an incremental run, in a few words and as a sentence. */
+export const reloadReasonText: Record<ReloadReason, { short: string; sentence: string }> = {
+  NoIncrementalSql: {
+    short: 'no incremental SQL',
+    sentence: 'It was reloaded because it has no incremental SQL.',
+  },
+  EmptyTable: {
+    short: 'its table was empty',
+    sentence: 'It was reloaded because its table held no rows: an incremental refresh adds to what a table holds.',
+  },
+  DefinitionChanged: {
+    short: 'its definition changed',
+    sentence:
+      'It was reloaded because its definition was changed since its table was last published, so rows the table held may no longer be what it returns.',
+  },
 }
 
 /** A count of rows as it is shown, or a dash for one that was not taken. */

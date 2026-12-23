@@ -125,6 +125,8 @@ public sealed class SqlServerDataTransformationConstraintTests(SqlServerFixture 
 public sealed class SqlServerDataTransformationForeignKeyTests(SqlServerFixture sqlServer) : DataTransformationForeignKeyContractTests(sqlServer);
 public sealed class SqlServerDataTransformationRebuildTests(SqlServerFixture sqlServer) : DataTransformationRebuildContractTests(sqlServer);
 
+public sealed class SqlServerDataTransformationIncrementalTests(SqlServerFixture sqlServer) : DataTransformationIncrementalContractTests(sqlServer);
+
 public sealed class SqlServerDataRefreshRunTests(SqlServerFixture sqlServer) : DataRefreshRunContractTests(sqlServer);
 
 public sealed class SqlServerDataRefreshScheduleTests(SqlServerFixture sqlServer) : DataRefreshScheduleContractTests(sqlServer);
@@ -140,3 +142,5 @@ public sealed class SqlServerDataValidationAggregateTests(SqlServerFixture sqlSe
 public sealed class SqlServerDataValidationChangeTests(SqlServerFixture sqlServer) : DataValidationChangeContractTests(sqlServer);
 
 public sealed class SqlServerDataTransformationChangeTests(SqlServerFixture sqlServer) : DataTransformationChangeContractTests(sqlServer);
+
+public sealed class SqlServerPopulationCubeTests(SqlServerFixture sqlServer) : PopulationCubeContractTests(sqlServer);

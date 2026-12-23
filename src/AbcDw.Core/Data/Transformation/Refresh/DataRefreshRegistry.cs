@@ -27,6 +27,8 @@ internal static class DataRefreshRegistry
     public static readonly SqlObjectName Publications = new(DataTransformationRegistry.Schema, "transformation_publication");
 
     public static readonly SqlObjectName CancelRequests = new(DataTransformationRegistry.Schema, "refresh_cancel_request");
+    public static readonly SqlObjectName RunTypes = new(DataTransformationRegistry.Schema, "refresh_run_type");
+    public static readonly SqlObjectName ExecutionLoads = new(DataTransformationRegistry.Schema, "refresh_execution_load");
 
     /// <summary>
     /// The name of the lock that a refresh run holds for itself while it runs, and that
@@ -62,6 +64,9 @@ internal static class DataRefreshRegistry
     private static readonly SqlColumnName PublishedAt = new("published_at");
     private static readonly SqlColumnName RowCount = new("row_count");
     private static readonly SqlColumnName RequestedAt = new("requested_at");
+    private static readonly SqlColumnName Type = new("type");
+    private static readonly SqlColumnName Load = new("load");
+    private static readonly SqlColumnName ReloadReason = new("reload_reason");
 
     /// <summary>The tables, each after the ones its foreign keys refer to. They come after the tables of the transformations.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
@@ -204,6 +209,70 @@ internal static class DataRefreshRegistry
                 },
             ],
         },
+
+        // At most one row for a run: how it was asked to refresh, by a reload or incrementally.
+        // A run without a row was recorded before the two were told apart, and was a reload.
+        // A table of its own because it came later than the table of the runs, and setting a
+        // database up creates a table that is missing and never changes one that is there.
+        new SqlTable
+        {
+            Name = RunTypes,
+            Columns =
+            [
+                new SqlColumn { Name = RunId, DataKind = SqlDataKind.Uuid, IsNullable = false },
+                Text(Type, 40),
+            ],
+            KeyColumns = [RunId],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_refresh_run_type_refresh_run",
+                    Columns = [RunId],
+                    ReferencedTable = Runs,
+                    ReferencedColumns = [Id],
+                },
+            ],
+        },
+
+        // At most one row for an execution: which load it ran, and why it reloaded when its run
+        // was asked to refresh incrementally. An execution without a row did not get as far as
+        // choosing, or was recorded before the two were told apart. It holds what the
+        // executions are found by, a run or a transformation, so that the rows of a list of
+        // executions are read in one go.
+        new SqlTable
+        {
+            Name = ExecutionLoads,
+            Columns =
+            [
+                new SqlColumn { Name = ExecutionId, DataKind = SqlDataKind.Uuid, IsNullable = false },
+                new SqlColumn { Name = RunId, DataKind = SqlDataKind.Uuid, IsNullable = false },
+                new SqlColumn { Name = RunStartedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                Text(Load, 40),
+                Text(ReloadReason, 40, isNullable: true),
+            ],
+            KeyColumns = [ExecutionId],
+            Indexes =
+            [
+                new SqlIndex { Name = "ix_refresh_execution_load_run", KeyColumns = [new SqlSort(RunId)] },
+                new SqlIndex
+                {
+                    Name = "ix_refresh_execution_load_transformation",
+                    KeyColumns = [new SqlSort(TransformationId), new SqlSort(RunStartedAt)],
+                },
+            ],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_refresh_execution_load_refresh_execution",
+                    Columns = [ExecutionId],
+                    ReferencedTable = Executions,
+                    ReferencedColumns = [Id],
+                },
+            ],
+        },
     ];
 
     private static SqlColumn Text(SqlColumnName name, int maxLength, bool isNullable = false) =>
@@ -229,6 +298,7 @@ internal static class DataRefreshRegistry
                 run.Id, run.Scope.ToString(), run.RequestedBy, run.Comment, run.Status.ToString(),
                 run.StartedAt, run.CompletedAt,
             ]]);
+        yield return new InsertRowsCommand(RunTypes, [RunId, Type], [[run.Id, run.Type.ToString()]]);
 
         var executions = run.Executions
             .Select(execution => (IReadOnlyList<object?>)
@@ -309,6 +379,20 @@ internal static class DataRefreshRegistry
         Filters = [Is(Id, executionId), StatusIs(DataRefreshStatus.Running)],
         ExpectedRowCount = 1,
     };
+
+    /// <summary>
+    /// The command that records which load an execution runs, and why it reloads when its run
+    /// was asked to refresh incrementally. Recording it again changes nothing, so it can be
+    /// recorded with the rows it publishes and again when those were undone.
+    /// </summary>
+    public static UpsertRowsCommand RecordLoad(
+        DataRefreshExecution execution, DataRefreshType load, DataRefreshReloadReason? reloadReason) => new(
+        ExecutionLoads,
+        [ExecutionId, RunId, RunStartedAt, TransformationId, Load, ReloadReason],
+        [[
+            execution.Id, execution.RunId, execution.RunStartedAt, execution.TransformationId, load.ToString(),
+            reloadReason?.ToString(),
+        ]]);
 
     /// <summary>
     /// The command that records how an execution that did not publish ended. It changes an
@@ -477,9 +561,17 @@ internal static class DataRefreshRegistry
     /// <summary>The ID of the run a row of the run table records.</summary>
     public static Guid RunIdOf(RegistryRow run) => (Guid)run[Id]!;
 
-    /// <summary>The run a row of the run table records, with the executions that belong to it.</summary>
+    /// <summary>
+    /// The run a row of the run table records, with the executions that belong to it, the row
+    /// that says how it was asked to refresh, when it has one, and the rows that say which load
+    /// its executions ran.
+    /// </summary>
     public static DataRefreshRun ToRun(
-        RegistryRow row, IEnumerable<RegistryRow> executions, DateTimeOffset? cancelRequestedAt) => new(
+        RegistryRow row,
+        IEnumerable<RegistryRow> executions,
+        DateTimeOffset? cancelRequestedAt,
+        RegistryRow? type = null,
+        IEnumerable<RegistryRow>? loads = null) => new(
         (Guid)row[Id]!,
         Enum.Parse<DataRefreshScope>(row.Text(Scope)),
         (string?)row[RequestedBy],
@@ -488,7 +580,36 @@ internal static class DataRefreshRegistry
         (DateTimeOffset)row[StartedAt]!,
         (DateTimeOffset?)row[CompletedAt],
         cancelRequestedAt,
-        executions.Select(ToExecution).ToArray());
+        ToExecutions(executions, loads ?? []))
+    {
+        Type = type is null ? DataRefreshType.Reload : Enum.Parse<DataRefreshType>(type.Text(Type)),
+    };
+
+    /// <summary>The executions that rows of the execution table record, each with the row that says which load it ran, when it has one.</summary>
+    public static IReadOnlyList<DataRefreshExecution> ToExecutions(IEnumerable<RegistryRow> executions, IEnumerable<RegistryRow> loads)
+    {
+        var loadOf = loads.ToDictionary(load => (Guid)load[ExecutionId]!);
+        return executions
+            .Select(row => ToExecution(row) is var execution && loadOf.TryGetValue(execution.Id, out var load)
+                ? execution with
+                {
+                    Load = Enum.Parse<DataRefreshType>(load.Text(Load)),
+                    ReloadReason = load[ReloadReason] is string reason ? Enum.Parse<DataRefreshReloadReason>(reason) : null,
+                }
+                : execution)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// The filter that finds the rows that say which load the executions of one transformation
+    /// ran, in runs that started between two moments, both included.
+    /// </summary>
+    public static SqlFilter[] LoadsOfTransformationBetween(string transformationId, DateTimeOffset from, DateTimeOffset to) =>
+    [
+        new SqlFilter(TransformationId, SqlFilterOperator.Equal, transformationId),
+        new SqlFilter(RunStartedAt, SqlFilterOperator.GreaterThanOrEqual, from),
+        new SqlFilter(RunStartedAt, SqlFilterOperator.LessThanOrEqual, to),
+    ];
 
     /// <summary>When a row of the table of cancel requests says its run was asked to stop.</summary>
     public static DateTimeOffset CancelRequestedAt(RegistryRow request) => (DateTimeOffset)request[RequestedAt]!;

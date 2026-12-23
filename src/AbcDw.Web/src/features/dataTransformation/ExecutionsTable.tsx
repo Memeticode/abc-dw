@@ -3,7 +3,7 @@ import type { RefreshExecution, RefreshScope } from '../../api/transformations'
 import { pathOf, validationsPathOf } from './paths'
 import { useInclusionOf, type Inclusion } from './refreshPlan'
 import { StatusBadge } from './StatusBadge'
-import { rowCount, took, when } from './runText'
+import { reloadReasonText, rowCount, took, when } from './runText'
 import { ValidationStatusBadge } from './ValidationBadges'
 import { summaryOfExecution, summaryText } from './validationText'
 
@@ -36,7 +36,7 @@ const inclusionText: Record<Exclude<Inclusion, 'chosen'>, { label: string; title
 }
 
 /**
- * What refreshing did to the table of each transformation: how it ended, how its validations
+ * What refreshing did to the table of each transformation: how it ended, which load it ran, how its validations
  * went when they were checked against what it published, how many rows the table held before
  * and after, how many rows the load read, added and changed, how long it took, and why when
  * it did not succeed.
@@ -57,6 +57,7 @@ export function ExecutionsTable({ executions, by, scope }: ExecutionsTableProps)
               <th scope="col"><span className="th-label">Run</span></th>
             )}
             <th scope="col"><span className="th-label">Status</span></th>
+            <th scope="col"><span className="th-label">Load</span></th>
             <th scope="col"><span className="th-label">Validations</span></th>
             {by === 'run' && <th scope="col"><span className="th-label">Revision</span></th>}
             <th scope="col" className="num"><span className="th-label">Rows before</span></th>
@@ -89,6 +90,9 @@ export function ExecutionsTable({ executions, by, scope }: ExecutionsTableProps)
                 <StatusBadge status={execution.status} />
               </td>
               <td>
+                <Load execution={execution} />
+              </td>
+              <td>
                 <Validations execution={execution} />
               </td>
               {by === 'run' && <td>{execution.revision}</td>}
@@ -107,6 +111,23 @@ export function ExecutionsTable({ executions, by, scope }: ExecutionsTableProps)
         </tbody>
       </table>
     </div>
+  )
+}
+
+/**
+ * Which load the execution ran. One that reloaded in an incremental run says why when it is
+ * pointed at, and in a word when the reason is one that could not be told beforehand: that
+ * its table was empty, or its definition changed. Nothing for one that did not get as far.
+ */
+function Load({ execution }: { execution: RefreshExecution }) {
+  if (execution.load === null) return '–'
+  if (execution.reloadReason === null) return execution.load
+  const why = reloadReasonText[execution.reloadReason]
+  return (
+    <span title={why.sentence}>
+      Reload
+      {execution.reloadReason !== 'NoIncrementalSql' && <span className="muted"> · {why.short}</span>}
+    </span>
   )
 }
 

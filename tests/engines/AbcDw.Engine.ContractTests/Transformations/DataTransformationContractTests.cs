@@ -1222,6 +1222,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_column",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_revision_column",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_identity_column",
+                "Delete the rows filtered on transformation_id of table transformation_registry.transformation_incremental_fragment",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_revision",
                 "Delete the rows filtered on id of table transformation_registry.transformation",
             ],

@@ -5,7 +5,7 @@ namespace AbcDw;
 /// <summary>
 /// The tables that record the transformations, in the <see cref="Schema"/> schema: each
 /// transformation, every change that was made to it, the SQL of each revision of its
-/// definition, the columns of its table, and what its input reads. And how a row of each is
+/// definition with its incremental SQL, the columns of its table, and what its input reads. And how a row of each is
 /// written and read.
 /// </summary>
 /// <remarks>
@@ -29,6 +29,7 @@ internal static class DataTransformationRegistry
     public static readonly SqlObjectName Columns = new(Schema, "transformation_column");
     public static readonly SqlObjectName Dependencies = new(Schema, "transformation_dependency");
     public static readonly SqlObjectName IdentityColumns = new(Schema, "transformation_identity_column");
+    public static readonly SqlObjectName IncrementalFragments = new(Schema, "transformation_incremental_fragment");
     public static readonly SqlObjectName Indexes = new(Schema, "transformation_index");
     public static readonly SqlObjectName IndexColumns = new(Schema, "transformation_index_column");
     public static readonly SqlObjectName Constraints = new(Schema, "transformation_constraint");
@@ -72,6 +73,7 @@ internal static class DataTransformationRegistry
     private static readonly SqlColumnName Length = new("length");
     private static readonly SqlColumnName OtherColumn = new("other_column");
     private static readonly SqlColumnName ClearedTransformationId = new("cleared_transformation_id");
+    private static readonly SqlColumnName FragmentSql = new("fragment_sql");
 
     /// <summary>The columns of an entry in the record of a transformation's changes, in order.</summary>
     private static readonly SqlColumnName[] ChangeColumns =
@@ -212,6 +214,25 @@ internal static class DataTransformationRegistry
             ],
             KeyColumns = [TransformationId, Revision],
             ForeignKeys = [ToTransformation("fk_transformation_identity_column_transformation")],
+        },
+
+        // The incremental SQL of a transformation that is refreshed incrementally: for each
+        // revision that had any, the piece that stands for each tag of its SQL, in the order
+        // the tags first stand there. The tag without a name has no name here. A revision
+        // without rows here had none. A table of its own, as the one of the identity key is.
+        new SqlTable
+        {
+            Name = IncrementalFragments,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = Position, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Name, DataTransformationIncrementalFragment.MaxNameLength, isNullable: true),
+                new SqlColumn { Name = FragmentSql, DataKind = SqlDataKind.String, IsNullable = false },
+            ],
+            KeyColumns = [TransformationId, Revision, Position],
+            ForeignKeys = [ToTransformation("fk_transformation_incremental_fragment_transformation")],
         },
 
         // The indexes a transformation's table was given, each under the name AbcDw made up for
@@ -487,6 +508,23 @@ internal static class DataTransformationRegistry
         {
             yield return new InsertRowsCommand(
                 IdentityColumns, [TransformationId, Revision, Name], [[transformation.Id, transformation.Revision, identity.Name]]);
+        }
+
+        if (transformation.IsIncremental)
+        {
+            yield return new InsertRowsCommand(
+                IncrementalFragments,
+                [TransformationId, Revision, Position, Name, FragmentSql],
+                transformation.IncrementalFragments
+                    .Select((fragment, position) => (IReadOnlyList<object?>)
+                    [
+                        transformation.Id,
+                        transformation.Revision,
+                        position,
+                        fragment.Name.Length == 0 ? null : fragment.Name,
+                        fragment.Sql,
+                    ])
+                    .ToArray());
         }
 
         var ids = transformation.MergeKeyColumns.ToList();
@@ -772,6 +810,7 @@ internal static class DataTransformationRegistry
         yield return new DeleteRowsCommand(Columns) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(RevisionColumns) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(IdentityColumns) { Filters = OfTransformation(id) };
+        yield return new DeleteRowsCommand(IncrementalFragments) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Revisions) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(Transformations)
         {
@@ -831,12 +870,18 @@ internal static class DataTransformationRegistry
 
     /// <summary>
     /// The definition that a row of the transformation table records, with the SQL of its
-    /// current revision, its columns, and the identity key that revision has, when it has one.
+    /// current revision, its columns, the identity key that revision has, when it has one, and
+    /// its incremental SQL, when it has any.
     /// </summary>
     public static DataTransformation ToTransformation(
-        RegistryRow row, RegistryRow revision, IReadOnlyList<RegistryRow> columns, SqlColumnName? identityColumn) => new()
+        RegistryRow row,
+        RegistryRow revision,
+        IReadOnlyList<RegistryRow> columns,
+        SqlColumnName? identityColumn,
+        IReadOnlyList<RegistryRow> fragments) => new()
     {
         IdentityColumn = identityColumn,
+        IncrementalFragments = ToFragments(fragments),
         Id = row.Text(Id),
         Name = (string?)row[Name],
         Description = (string?)row[Description],
@@ -856,7 +901,10 @@ internal static class DataTransformationRegistry
     /// table that belong to it. Without such rows its columns are not known.
     /// </summary>
     public static DataTransformationRevision ToRevision(
-        RegistryRow row, IReadOnlyList<RegistryRow> columns, SqlColumnName? identityColumn = null) => new(
+        RegistryRow row,
+        IReadOnlyList<RegistryRow> columns,
+        SqlColumnName? identityColumn = null,
+        IReadOnlyList<RegistryRow>? fragments = null) => new(
         (int)row[Revision]!,
         row.Text(InputSql),
         (DateTimeOffset)row[CreatedAt]!,
@@ -868,12 +916,27 @@ internal static class DataTransformationRegistry
             .OrderBy(column => (int)column[MergeKeyPosition]!)
             .Select(column => new SqlColumnName(column.Text(Name)))
             .ToArray(),
-        identityColumn);
+        identityColumn)
+    {
+        IncrementalFragments = ToFragments(fragments ?? []),
+    };
 
     /// <summary>The name of the identity key a row of the identity column table records.</summary>
     public static SqlColumnName IdentityColumnOf(RegistryRow row) => new(row.Text(Name));
 
-    /// <summary>The revision a row of the revision table, the revision column table, or the identity column table belongs to.</summary>
+    /// <summary>
+    /// The incremental SQL that rows of the incremental fragment table record of one revision,
+    /// in the order the tags first stand in the revision's SQL.
+    /// </summary>
+    public static IReadOnlyList<DataTransformationIncrementalFragment> ToFragments(IEnumerable<RegistryRow> rows) => rows
+        .OrderBy(row => (int)row[Position]!)
+        .Select(row => new DataTransformationIncrementalFragment((string?)row[Name] ?? "", row.Text(FragmentSql)))
+        .ToArray();
+
+    /// <summary>
+    /// The revision a row of the revision table, the revision column table, the identity column
+    /// table, or the incremental fragment table belongs to.
+    /// </summary>
     public static int RevisionOf(RegistryRow row) => (int)row[Revision]!;
 
     /// <summary>When the transformation that a row of the transformation table records was registered.</summary>
