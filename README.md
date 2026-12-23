@@ -464,7 +464,7 @@ Source freshness should be reported as live access or as of the most recent succ
 
 #### Schedules
 
-A refresh can be scheduled: a schedule says what to refresh, which is what a refresh that is asked for by hand can be, and when it is due, again and again, as a cron expression in the time of a time zone. The host starts the runs that are due. Schedules are the second tab of the Refresh page under Data Transformation, beside the runs, and the agent proposes them in the chat.
+A refresh can be scheduled: a schedule says what to refresh, which is what a refresh that is asked for by hand can be, and when it is due, again and again, as a cron expression in the time of a time zone. The host starts the runs that are due. Schedules are the first tab of the Refresh page under Data Transformation, before the runs, and the agent proposes them in the chat.
 
 The cron expression is the one of a Unix system: five fields for the minute, the hour, the day of the month, the month, and the day of the week, each `*`, a value, a range such as `8-17`, a step such as `*/15`, or a list of those. Months and days of the week can be named, as `JAN` and `MON`, and Sunday is 0 or 7. There are no seconds, no words such as `@daily`, and none of the letters other schedulers add. An expression that names days of the month and days of the week both is due on a day that is either, as cron has always had it. An expression is said in words wherever it is shown:
 
