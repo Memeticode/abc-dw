@@ -169,6 +169,7 @@ public static class AbcDwApi
         api.MapConnectionEndpoints();
         api.MapDataSourceEndpoints();
         api.MapTransformationEndpoints();
+        api.MapRefreshScheduleEndpoints();
         api.MapValidationEndpoints();
 
         // A path under /api that no endpoint handles is an error, not a page of the front end.

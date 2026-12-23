@@ -64,7 +64,7 @@ export function TransformationList() {
   }
 
   // The refresh history is the runs and each run, which is also what the feature opens on.
-  const inHistory = /^\/data-transformation(\/runs\/.*)?\/?$/.test(location.pathname)
+  const inHistory = /^\/data-transformation(\/runs\/.*|\/schedules)?\/?$/.test(location.pathname)
 
   return (
     <aside className="list-pane" aria-label="Data transformation">

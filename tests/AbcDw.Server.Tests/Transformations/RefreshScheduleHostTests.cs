@@ -37,6 +37,8 @@ public sealed class RefreshScheduleHostTests(ApiFixture api) : ApiTests(api)
             await Task.Delay(TimeSpan.FromSeconds(1));
 
             Assert.Equal(0, (await ReadAsync(await idle.Client.GetAsync("/api/refreshes"), HttpStatusCode.OK))["totalCount"]!.GetValue<long>());
+            Assert.False(
+                (await ReadAsync(await idle.Client.GetAsync("/api/refresh-schedules"), HttpStatusCode.OK))["hostStartsSchedules"]!.GetValue<bool>());
             Assert.Contains(idle.Log.Messages, message => message.Contains("This host starts no refresh for a schedule"));
         }
 
@@ -56,6 +58,11 @@ public sealed class RefreshScheduleHostTests(ApiFixture api) : ApiTests(api)
         var came = Assert.Single(await new DataRefreshScheduleController(own.Sql).ListOccurrencesAsync("every_minute"));
         Assert.Equal((DataRefreshScheduleOutcome.Started, run["id"]!.GetValue<string>()), (came.Outcome, came.RunId.ToString()));
         Assert.Contains(own.Log.Messages, message => message.Contains($"Refresh run {came.RunId} was started for a schedule."));
+
+        // And the list of schedules says that this host starts them, with what came of the moment.
+        var listed = await ReadAsync(await own.Client.GetAsync("/api/refresh-schedules"), HttpStatusCode.OK);
+        Assert.True(listed["hostStartsSchedules"]!.GetValue<bool>());
+        Assert.Equal(run["id"]!.GetValue<string>(), listed["schedules"]![0]!["latestMoment"]!["runId"]!.GetValue<string>());
     }
 
     [Theory]

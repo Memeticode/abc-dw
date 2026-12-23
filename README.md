@@ -464,7 +464,7 @@ Source freshness should be reported as live access or as of the most recent succ
 
 #### Schedules
 
-A refresh can be scheduled: a schedule says what to refresh, which is what a refresh that is asked for by hand can be, and when it is due, again and again, as a cron expression in the time of a time zone. The host starts the runs that are due. So far a schedule is made through the core only: the API and the page have no schedules yet.
+A refresh can be scheduled: a schedule says what to refresh, which is what a refresh that is asked for by hand can be, and when it is due, again and again, as a cron expression in the time of a time zone. The host starts the runs that are due. Schedules are the second tab of the Refresh page under Data Transformation, beside the runs, and the agent proposes them in the chat.
 
 The cron expression is the one of a Unix system: five fields for the minute, the hour, the day of the month, the month, and the day of the week, each `*`, a value, a range such as `8-17`, a step such as `*/15`, or a list of those. Months and days of the week can be named, as `JAN` and `MON`, and Sunday is 0 or 7. There are no seconds, no words such as `@daily`, and none of the letters other schedulers add. An expression that names days of the month and days of the week both is due on a day that is either, as cron has always had it. An expression is said in words wherever it is shown:
 
@@ -491,6 +491,19 @@ The host looks through the schedules as it starts and every half minute from the
 | Not started | Its owner is no longer a user, may no longer sign in, or has been made a consumer, or what it names is no longer there. The schedule stays as it is, and says so each time it is due, until someone saves it and so takes it over. |
 
 So a schedule that is switched on again, or saved at ten, is not due for the six o'clock that has passed, and a host that comes back after a night does not start what the night missed. A moment that was waiting when its host stopped is found late like any other when a host comes back. What is recorded of a moment and the run that is started for it are written together, and only for a moment that still waits, so two hosts over one database start one run. Of the moments of a schedule the latest 500 are kept. The runs they started are kept like any other run.
+
+On the page a schedule is created and changed in a form: what it refreshes, the cron expression, with a few to start from, and its time zone, which is chosen by typing a part of its name and is the browser's own to begin with. While the expression is typed the form says it back in words and as its next moments, which it asks the server for, so that the form, the agent, and what starts the runs never read an expression differently. Saving shows what the change does and asks why, like other changes, and says who owns the schedule from then on. A schedule in the list opens to the next five moments it is due at, in its own time zone, to what came of the latest twenty, each with the run it started or why it started none, and to its history: who did what to it, when, and why, with what each change changed. A consumer reads the schedules, and an engineer changes them.
+
+| Request | What it does |
+| --- | --- |
+| `GET /api/refresh-schedules` | Lists the schedules, each with when it is due in words (`says`), when it is next due, who owns it, and what came of the latest moment it was due, and says whether this host starts schedules (`hostStartsSchedules`). |
+| `POST /api/refresh-schedules` | Creates a schedule, with `id`, `cron`, `timeZone` (UTC when left out), and `all` or `transformationIds` with `withUpstream` and `withDownstream`, and optionally `description`, `isEnabled`, and a `comment` that says why. |
+| `GET /api/refresh-schedules/{id}` | Reads one schedule, with its next five moments, what came of its latest twenty, and what was done to it. |
+| `PUT /api/refresh-schedules/{id}` | Changes a schedule: it becomes what is given, whole, and whoever changes it owns it from then on. |
+| `DELETE /api/refresh-schedules/{id}` | Removes a schedule, with what was done to it and what came of its moments. The runs it started stay. |
+| `GET /api/refresh-schedule-times?cron=…&timeZone=…` | Says an expression in words and as its next five moments, and keeps nothing. What is no expression, or no time zone, is answered 400 with what is wrong. |
+
+The three that change something say what they would do when asked with `?preview=true`.
 
 A host that is given the setting `AbcDw:Schedules:Enabled` as `false`, which is the variable `AbcDw__Schedules__Enabled`, starts no refresh for a schedule, and says so in its log as it starts. That is for a host whose database is a copy of another deployment's, whose schedules are not its to run. A host that is told nothing starts them.
 
@@ -877,7 +890,7 @@ Eight change something, are listed to engineers and administrators, and are prop
 
 A source on another server names its connection by ID. The agent has no tool that makes or changes a connection: a connection takes a password, which is typed on the pages and never into a chat.
 
-The tools for transformations are the endpoints under `/api/transformations` that are not about a validation, `/api/transformation-graph`, and those under `/api/refreshes`, defined beside those endpoints in `src/AbcDw.Server/Transformations`. Eleven read, and every user has them:
+The tools for transformations are the endpoints under `/api/transformations` that are not about a validation, `/api/transformation-graph`, those under `/api/refreshes`, and those for the schedules of refreshes, defined beside those endpoints in `src/AbcDw.Server/Transformations`. Fourteen read, and every user has them:
 
 | Tool | What it does |
 | --- | --- |
@@ -888,6 +901,8 @@ The tools for transformations are the endpoints under `/api/transformations` tha
 | `transformation_rows` | Reads a page of the rows a transformation's table holds, sorted and filtered, and counts the rows that match. |
 | `transformation_executions` | Reads the times a transformation was refreshed and how each went. |
 | `refresh_list`, `refresh_get` | Reads the refresh runs, and one run as it stands. |
+| `refresh_schedule_list`, `refresh_schedule_get` | Lists the schedules of refreshes, and reads one with its next moments, what came of the latest ones, and what was done to it. |
+| `refresh_schedule_times` | Says a cron expression in words and as the next moments it is due at, so that one is checked before it is proposed. |
 
 Two carry SQL, change nothing, and are listed to engineers and administrators, as the endpoints they stand for ask:
 
@@ -896,7 +911,7 @@ Two carry SQL, change nothing, and are listed to engineers and administrators, a
 | `transformation_inspect_sql` | Says what a SELECT statement returns and reads, without running it. |
 | `transformation_try_sql` | Runs such a statement and answers with its first rows and how many it returns in all. |
 
-Nine change something, are listed to engineers and administrators, and are proposed:
+Twelve change something, are listed to engineers and administrators, and are proposed:
 
 | Tool | What it proposes |
 | --- | --- |
@@ -904,6 +919,7 @@ Nine change something, are listed to engineers and administrators, and are propo
 | `transformation_add_index`, `transformation_drop_index` | An index on a transformation's table, and taking one away. |
 | `transformation_add_constraint`, `transformation_drop_constraint` | A constraint on it (unique, check, or foreign key), and taking one away. |
 | `refresh_start`, `refresh_cancel` | Starting a refresh run, of everything or of the transformations named, and cancelling one that is going on. |
+| `refresh_schedule_create`, `refresh_schedule_change`, `refresh_schedule_remove` | A schedule that starts refresh runs by itself, changing one whole, and removing one. Whoever confirms the proposal owns the schedule from then on. |
 
 The tools for validations are the endpoints under `/api/transformations/{id}/validations` and the one that lists the validations an execution checked, defined in `src/AbcDw.Server/Validations`. Six read (`validation_list`, `validation_get`, `validation_rows`, `validation_checks`, `validation_changes`, `validation_checks_of_execution`), two carry SQL and change nothing (`validation_inspect_sql`, `validation_try_sql`), and five are proposed: `validation_add`, `validation_change`, `validation_remove`, `validation_check`, and `validation_check_all`.
 

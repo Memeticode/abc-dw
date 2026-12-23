@@ -35,8 +35,9 @@ internal static class TransformationAgentTools
     public static AgentToolArea Area { get; } = new(
         AreaName,
         "Transformations: each one SELECT statement whose result is kept as a table of the warehouse, with its columns, " +
-        "merge key, indexes, and constraints, the history of its definition, the rows its table holds, and the refresh " +
-        "runs that load those tables in the order they read each other. A transformation reads datasets, references, " +
+        "merge key, indexes, and constraints, the history of its definition, the rows its table holds, the refresh " +
+        "runs that load those tables in the order they read each other, and the schedules that start such runs by " +
+        "themselves. A transformation reads datasets, references, " +
         $"and the tables of other transformations, and nothing else. In SQL, its table is its ID in the schema {Table}, " +
         $"such as {Table}.customer_orders.");
 
@@ -86,6 +87,33 @@ internal static class TransformationAgentTools
         ("mergeKeyColumns", Texts("The columns that together tell one row from another, by which a refresh matches the rows the SQL returns with the rows of the table. At least one.")),
         ("identityColumn", Text("The name of an identity key to give the table: a column the database numbers, which is the table's primary key and which the SQL does not return. Left out, the table has none.")),
     ];
+
+    private static (string, JsonObject) ScheduleId => ("id", Text("The ID of the schedule, as refresh_schedule_list gives it."));
+
+    private static (string, JsonObject) Cron => (
+        "cron",
+        Text("When it is due, as a cron expression of five fields: minute, hour, day of the month, month, day of the week, such as 0 6 * * MON-FRI. No seconds, and no words such as @daily."));
+
+    private static (string, JsonObject) TimeZone => (
+        "timeZone",
+        Text("The time zone whose time of day and days the expression names, as the tz database calls it, such as Europe/Oslo. Left out, UTC."));
+
+    /// <summary>What a schedule is made of, which creating one and changing one both take whole.</summary>
+    private static (string, JsonObject)[] Schedule =>
+    [
+        ("description", Text("What the schedule is for, in plain text.")),
+        Cron,
+        TimeZone,
+        ("all", Flag("True to refresh every transformation. Given, or transformationIds, never both.")),
+        ("transformationIds", Texts("The IDs of the transformations to refresh, when not all of them.")),
+        ("withUpstream", Flag("True to refresh, before the ones named, every transformation they read.")),
+        ("withDownstream", Flag("True to refresh, after the ones named, every transformation that reads them.")),
+        ("isEnabled", Flag("False to keep the schedule switched off, so that it is never due. Left out, it is switched on.")),
+    ];
+
+    private const string OwnerNote =
+        "Whoever confirms it becomes the schedule's owner: the runs it starts are started as them, and only while " +
+        "they may refresh.";
 
     private static AgentToolBinding Reads(string name, string route, string summary, string takes) =>
         new(name, AreaName, "GET", route, summary, takes);
@@ -371,5 +399,72 @@ internal static class TransformationAgentTools
             "/refreshes/{id:guid}/cancel",
             "Asks for a refresh run that is going on to be cancelled: the load it is at is undone, and the transformations whose turn had not come are not loaded.",
             Takes([RunId], "id")),
+
+        // The schedules that start refresh runs by themselves
+
+        Reads(
+            "refresh_schedule_list",
+            "/refresh-schedules",
+            "Lists the schedules of refreshes: what each refreshes, when it is due as a cron expression and in words, when it is next due, who owns it, whether it is switched on, and what came of the latest moment it was due.",
+            Takes([])) with
+        {
+            Details =
+                "'hostStartsSchedules' is false for a host that was told to start none: its schedules are kept and nothing " +
+                "comes of them. 'latestMoment' has an 'outcome' (Started, StartedLate, Waiting, Skipped, NotStarted), the " +
+                "'runId' of the run that was started, which refresh_get reads, and a 'note' that says why none was.",
+        },
+
+        Reads(
+            "refresh_schedule_get",
+            "/refresh-schedules/{id}",
+            "Reads one schedule, with the next moments it is due at, what came of the latest moments it was due, and what was done to it by whom and why.",
+            Takes([ScheduleId], "id")),
+
+        Reads(
+            "refresh_schedule_times",
+            "/refresh-schedule-times",
+            "Says a cron expression in the time of a time zone in words, and as the next moments it is due at, without keeping anything. What is no expression is answered with what is wrong with it.",
+            Takes([Cron, TimeZone], "cron")) with
+        {
+            Details = "Use it before proposing a schedule, to be sure the expression is due when the person means, and tell them what it says.",
+        },
+
+        Changes(
+            "refresh_schedule_create",
+            "POST",
+            "/refresh-schedules",
+            "Creates a schedule, which starts a refresh run by itself each time it is due: of every transformation, or of the ones named.",
+            Takes(
+                [("id", Text($"The schedule's ID: lower-case letters, digits, and underscores, starting with a letter or underscore, at most {DataRefreshSchedule.MaxIdLength} characters.")), .. Schedule],
+                "id",
+                "cron")) with
+        {
+            Details =
+                OwnerNote + " A run is started within half a minute of the moment it is due, waits for a refresh that is " +
+                "going on, and is skipped when its next moment comes first. Check the expression with refresh_schedule_times.",
+        },
+
+        Changes(
+            "refresh_schedule_change",
+            "PUT",
+            "/refresh-schedules/{id}",
+            "Changes a schedule: it becomes what is given, whole. What is left out is taken away or goes back to what it is when nothing is said, not kept.",
+            Takes([ScheduleId, .. Schedule], "id", "cron")) with
+        {
+            Details =
+                "Read the schedule with refresh_schedule_get first and give everything it has that is to stay. To switch one " +
+                "off, give it as it is with isEnabled false. " + OwnerNote + " A moment that was waiting to start is " +
+                "dropped by the change, and none before the change is made up for.",
+        },
+
+        Changes(
+            "refresh_schedule_remove",
+            "DELETE",
+            "/refresh-schedules/{id}",
+            "Removes a schedule, with the record of what was done to it and of what came of its moments. The runs it started stay.",
+            Takes([ScheduleId], "id")) with
+        {
+            CommentIn = AgentToolComment.None,
+        },
     ];
 }

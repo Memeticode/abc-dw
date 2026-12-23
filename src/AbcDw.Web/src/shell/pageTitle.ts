@@ -47,6 +47,7 @@ const views: View[] = [
   { path: '/data-sources/connections/this-database', says: () => ['This database'] },
   { path: '/data-sources/connections/:connectionId', says: ({ connectionId }) => [connectionId] },
   { path: '/data-transformation', says: () => ['Refresh'] },
+  { path: '/data-transformation/schedules', says: () => ['Refresh schedules'] },
   { path: '/data-transformation/graph', says: () => ['Graph'] },
   { path: '/data-transformation/new', says: () => ['New transformation'] },
   { path: '/data-transformation/runs/:runId', says: () => ['Refresh run'] },

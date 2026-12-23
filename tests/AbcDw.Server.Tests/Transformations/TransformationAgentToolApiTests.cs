@@ -60,8 +60,16 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
                 Use("r10", "refresh_list", """{"limit":5}"""),
                 Use("r11", "refresh_get", $$"""{"id":"{{run}}"}"""),
                 Use("t1", "transformation_inspect_sql", $$"""{"sql":"{{Sql}}"}"""),
-                Use("t2", "transformation_try_sql", $$"""{"sql":"{{Sql}}","limit":1}"""))
+                Use("t2", "transformation_try_sql", $$"""{"sql":"{{Sql}}","limit":1}"""),
+                Use("s1", "refresh_schedule_list"),
+                Use("s2", "refresh_schedule_get", """{"id":"new_year"}"""),
+                Use("s3", "refresh_schedule_times", """{"cron":"0 0 1 1 *","timeZone":"Europe/Oslo"}"""))
             .Says("There is one transformation, and it was refreshed.");
+
+        // A schedule that is next due at the turn of the year, so that it says the same whenever it is asked.
+        await new DataRefreshScheduleController(own.Sql).CreateAsync(
+            new DataRefreshSchedule { Id = "new_year", Cron = "0 0 1 1 *", TimeZone = "Europe/Oslo", All = true },
+            new SqlContext { User = ApiFixture.UserName });
 
         var chat = await AskAsync(own.Client, "What transformations are there?");
 
@@ -125,6 +133,22 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
         Assert.Equal(await PostAsync("/api/transformations/inspect/rows?limit=1", new { sql = Sql }), read[12].Content);
         var tried = JsonNode.Parse(read[12].Content)!;
         Assert.Equal((1, 2), (tried["rows"]!.AsArray().Count, tried["totalRowCount"]!.GetValue<int>()));
+
+        // The schedules are read as the API answers them, and an expression is said in words without keeping anything.
+        string[] schedulePaths =
+        [
+            "/api/refresh-schedules",
+            "/api/refresh-schedules/new_year",
+            "/api/refresh-schedule-times?cron=0%200%201%201%20*&timeZone=Europe/Oslo",
+        ];
+        for (var at = 0; at < schedulePaths.Length; at++)
+        {
+            Assert.False(read[13 + at].IsError, $"{schedulePaths[at]}: {read[13 + at].Content}");
+            Assert.Equal(await own.Client.GetStringAsync(schedulePaths[at]), read[13 + at].Content);
+        }
+
+        Assert.EndsWith("(Europe/Oslo)", JsonNode.Parse(read[15].Content)!["says"]!.GetValue<string>());
+        Assert.Equal(5, JsonNode.Parse(read[15].Content)!["nextDueAt"]!.AsArray().Count);
 
         // The chat shows them as tools that were used, not as changes to decide.
         var shown = chat["messages"]![3]!["calls"]!.AsArray();
@@ -271,6 +295,29 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
 
         Assert.Equal("Cancelled", cancelled["status"]!.GetValue<string>());
         Assert.NotNull(cancelled["cancelRequestedAt"]);
+
+        // A schedule is created for it, with why, and is whoever confirmed it's. Changed, it becomes what is given, whole.
+        var scheduled = await MakeAsync(
+            "refresh_schedule_create",
+            """{"id":"sales_mornings","description":"Before work.","cron":"0 6 * * MON-FRI","timeZone":"Europe/Oslo","transformationIds":["sales"],"withDownstream":true}""");
+        Assert.Equal(("Plan", true), (scheduled["preview"]!.GetValue<string>(), scheduled["keepsWhy"]!.GetValue<bool>()));
+        var schedule = await ReadOkAsync("/api/refresh-schedules/sales_mornings");
+        Assert.Equal(
+            ("Monday to Friday at 06:00 (Europe/Oslo)", ApiFixture.UserName, "Before work.", true),
+            (schedule["schedule"]!["says"]!.GetValue<string>(), schedule["schedule"]!["owner"]!.GetValue<string>(),
+                schedule["schedule"]!["description"]!.GetValue<string>(), schedule["schedule"]!["withDownstream"]!.GetValue<bool>()));
+        Assert.StartsWith("Step ", Assert.Single(schedule["changes"]!.AsArray())!["comment"]!.GetValue<string>());
+        await MakeAsync("refresh_schedule_change", """{"id":"sales_mornings","cron":"30 7 * * *","all":true,"isEnabled":false}""");
+        schedule = await ReadOkAsync("/api/refresh-schedules/sales_mornings");
+        Assert.Equal(
+            ("Every day at 07:30 (UTC)", true, false, false),
+            (schedule["schedule"]!["says"]!.GetValue<string>(), schedule["schedule"]!["all"]!.GetValue<bool>(),
+                schedule["schedule"]!["isEnabled"]!.GetValue<bool>(), schedule["schedule"]!["withDownstream"]!.GetValue<bool>()));
+        Assert.Null(schedule["schedule"]!["description"]);
+        Assert.Equal(["Changed", "Created"], schedule["changes"]!.AsArray().Select(change => change!["kind"]!.GetValue<string>()));
+        var unscheduled = await MakeAsync("refresh_schedule_remove", """{"id":"sales_mornings"}""");
+        Assert.Equal(("Plan", false), (unscheduled["preview"]!.GetValue<string>(), unscheduled["keepsWhy"]!.GetValue<bool>()));
+        await ReadAsync(await own.Client.GetAsync("/api/refresh-schedules/sales_mornings"), HttpStatusCode.NotFound);
 
         // The transformation is removed, which keeps no reason.
         var removed = await MakeAsync("transformation_remove", """{"id":"sales"}""");

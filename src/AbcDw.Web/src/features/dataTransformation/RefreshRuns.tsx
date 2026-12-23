@@ -7,6 +7,7 @@ import { ChevronRightIcon } from '../../components/icons'
 import { Pager } from '../../components/Pager'
 import { ExecutionsTable } from './ExecutionsTable'
 import { RefreshControls } from './RefreshControls'
+import { RefreshTabs } from './RefreshTabs'
 import { StatusBadge } from './StatusBadge'
 import { loadText, rowCount, scopeText, took, when } from './runText'
 import { ValidationStatusBadge } from './ValidationBadges'
@@ -105,6 +106,7 @@ export function RefreshRuns() {
         </div>
         <RefreshControls />
       </header>
+      <RefreshTabs />
 
       {runs.isPending ? (
         <Loading label="Loading the runs…" />

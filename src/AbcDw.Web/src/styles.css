@@ -4163,6 +4163,99 @@ ins.sql-diff-key {
   white-space: normal;
 }
 
+/* The tabs of refreshing stand between the heading and what is under it, which then needs no line of its own. */
+.tabs + .detail-body {
+  border-top: none;
+}
+
+/* The schedules of refreshes: what a row says can take more than a line, and a row opens to
+   its next moments, what came of the latest ones, and what was done to it, side by side. */
+.grid.schedules > tbody > tr > td {
+  max-width: 320px;
+  overflow: visible;
+  white-space: normal;
+  vertical-align: top;
+}
+
+.grid.schedules > tbody > tr > td .muted {
+  font-size: 12px;
+}
+
+.schedule-more {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(280px, 2fr) minmax(280px, 2fr);
+  gap: 20px;
+  padding-top: 4px;
+}
+
+.schedule-more h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.schedule-more .timeline ul,
+.schedule-times {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.schedule-more .timeline p {
+  margin: 4px 0 0;
+}
+
+@media (max-width: 1100px) {
+  .schedule-more {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* In the form of a schedule: expressions to start from under the field, what the server says
+   the expression means under those, and the transformations that are chosen under their choice. */
+.schedule-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.schedule-says {
+  min-height: 44px;
+  margin-top: 8px;
+}
+
+.schedule-says p {
+  margin: 0 0 2px;
+}
+
+.schedule-chosen {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 0 24px;
+}
+
+/* What a schedule refreshes is one question with two answers, said as the other fields are. */
+.schedule-what {
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+}
+
+.schedule-what > legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.schedule-what .check-field {
+  font-weight: 400;
+}
+
+.grid.schedules > tbody > tr > td.actions {
+  white-space: nowrap;
+}
+
 /* Choosing some of the transformations to refresh: a list to tick, under a way to find one. */
 .search.choose-search {
   margin: 0 0 8px;

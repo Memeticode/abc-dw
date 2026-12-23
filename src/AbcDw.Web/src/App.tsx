@@ -20,6 +20,7 @@ import { RelationPreview } from './features/dataSources/RelationPreview'
 import { DataTransformationPage } from './features/dataTransformation/DataTransformationPage'
 import { TransformationGraphView } from './features/dataTransformation/TransformationGraphView'
 import { RefreshRuns } from './features/dataTransformation/RefreshRuns'
+import { RefreshSchedules } from './features/dataTransformation/RefreshSchedules'
 import { RunDetail } from './features/dataTransformation/RunDetail'
 import { TransformationDetail } from './features/dataTransformation/TransformationDetail'
 import { ChangeTransformation, NewTransformation } from './features/dataTransformation/TransformationEditor'
@@ -101,6 +102,7 @@ function Shell() {
               </Route>
               <Route path="data-transformation" element={<DataTransformationPage />}>
                 <Route index element={<RefreshRuns />} />
+                <Route path="schedules" element={<RefreshSchedules />} />
                 <Route path="graph" element={<TransformationGraphView />} />
                 <Route
                   path="new"
