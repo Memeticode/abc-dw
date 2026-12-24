@@ -12,6 +12,7 @@ import {
 } from '../../api/transformations'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { PlusIcon, TrashIcon } from '../../components/icons'
+import { Section } from '../../components/Section'
 import { AddTransformationConstraintDialog } from './AddTransformationConstraintDialog'
 import { constraintKindLabels, describeNewConstraint } from './constraintText'
 
@@ -48,68 +49,71 @@ export function TransformationConstraints({ transformation }: { transformation: 
 
   return (
     <div className="transformation-constraints">
-      <div className="heading-with-action">
-        <h3>Constraints</h3>
-        <button type="button" className="button small for-change" aria-label="Add a constraint" onClick={() => setChoosing(true)}>
-          <PlusIcon />
-          Add
-        </button>
-      </div>
-
-      <div className="panel">
-        <table className="grid plain definition">
-          <thead>
-            <tr>
-              <th scope="col">
-                <span className="th-label">Kind</span>
-              </th>
-              <th scope="col">
-                <span className="th-label">Columns</span>
-              </th>
-              <th scope="col">
-                <span className="th-label">Rule</span>
-              </th>
-              <th scope="col" className="actions">
-                <span className="visually-hidden">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Primary key</td>
-              <td className="mono wrap">{identityColumn ?? mergeKeyColumns.join(', ')}</td>
-              <td className="muted">{identityColumn === null ? 'The merge key' : 'The identity key'}</td>
-              <td className="actions" />
-            </tr>
-            {identityColumn !== null && (
+      {/* The dialogs stand outside the part that folds, so that Add opens one while the part is folded. */}
+      <Section
+        title="Constraints"
+        actions={
+          <button type="button" className="button small for-change" aria-label="Add a constraint" onClick={() => setChoosing(true)}>
+            <PlusIcon />
+            Add
+          </button>
+        }
+      >
+        <div className="panel">
+          <table className="grid plain definition">
+            <thead>
               <tr>
-                <td>Unique</td>
-                <td className="mono wrap">{mergeKeyColumns.join(', ')}</td>
-                <td className="muted">The merge key</td>
+                <th scope="col">
+                  <span className="th-label">Kind</span>
+                </th>
+                <th scope="col">
+                  <span className="th-label">Columns</span>
+                </th>
+                <th scope="col">
+                  <span className="th-label">Rule</span>
+                </th>
+                <th scope="col" className="actions">
+                  <span className="visually-hidden">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Primary key</td>
+                <td className="mono wrap">{identityColumn ?? mergeKeyColumns.join(', ')}</td>
+                <td className="muted">{identityColumn === null ? 'The merge key' : 'The identity key'}</td>
                 <td className="actions" />
               </tr>
-            )}
-            {transformation.constraints.map((constraint) => (
-              <tr key={constraint.name}>
-                <td>{constraintKindLabels[constraint.kind]}</td>
-                <td className="mono wrap">{constraint.columns.join(', ')}</td>
-                <td className="wrap">{constraint.kind === 'Unique' ? 'No two rows hold the same' : constraint.description}</td>
-                <td className="actions">
-                  <button
-                    type="button"
-                    className="icon-button danger for-change"
-                    aria-label={`Drop the constraint that ${constraint.description}`}
-                    title="Drop"
-                    onClick={() => setDropping(constraint)}
-                  >
-                    <TrashIcon />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+              {identityColumn !== null && (
+                <tr>
+                  <td>Unique</td>
+                  <td className="mono wrap">{mergeKeyColumns.join(', ')}</td>
+                  <td className="muted">The merge key</td>
+                  <td className="actions" />
+                </tr>
+              )}
+              {transformation.constraints.map((constraint) => (
+                <tr key={constraint.name}>
+                  <td>{constraintKindLabels[constraint.kind]}</td>
+                  <td className="mono wrap">{constraint.columns.join(', ')}</td>
+                  <td className="wrap">{constraint.kind === 'Unique' ? 'No two rows hold the same' : constraint.description}</td>
+                  <td className="actions">
+                    <button
+                      type="button"
+                      className="icon-button danger for-change"
+                      aria-label={`Drop the constraint that ${constraint.description}`}
+                      title="Drop"
+                      onClick={() => setDropping(constraint)}
+                    >
+                      <TrashIcon />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Section>
 
       {choosing && (
         <AddTransformationConstraintDialog

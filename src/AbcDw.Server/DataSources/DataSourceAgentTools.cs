@@ -180,7 +180,9 @@ internal static class DataSourceAgentTools
             Details =
                 "A column has 'comment', which users of AbcDw gave it, and 'sourceComment', which the database behind it keeps. " +
                 "'problems' says what no longer agrees between the dataset and the relation it reads, and 'readRefusal' says why " +
-                "the SQL of a transformation cannot read the dataset, when it cannot.",
+                "the SQL of a transformation cannot read the dataset, when it cannot. Which transformations read the dataset is " +
+                "not part of the answer: transformation_graph_of_dataset, among the tools for transformations, says that, and " +
+                "transformation_graph_of_source says it for every dataset of a source at once.",
         },
 
         Reads(

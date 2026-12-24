@@ -27,6 +27,7 @@ test('the application opens on reference data and lists its features', async ({ 
     'Reference Data',
     'Data Sources',
     'Data Transformation',
+    'Semantic Layer',
   ])
   await expect(features.getByText('e2e_admin')).toBeVisible()
 })
@@ -35,7 +36,7 @@ test('every feature opens its own page', async ({ page }) => {
   await page.goto('/')
   const features = page.getByRole('navigation', { name: 'Features' })
 
-  for (const feature of ['Administration', 'Reference Data', 'Data Sources', 'Data Transformation']) {
+  for (const feature of ['Administration', 'Reference Data', 'Data Sources', 'Data Transformation', 'Semantic Layer']) {
     await features.getByRole('link', { name: feature, exact: true }).click()
 
     await expect(page.getByRole('heading', { level: 1, name: feature })).toBeVisible()

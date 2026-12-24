@@ -39,7 +39,7 @@ export function RunDetail() {
   if (run.isError) {
     return run.error instanceof ApiError && run.error.status === 404 ? (
       <EmptyState title="There is no such run">
-        <Link to="/data-transformation">See the refresh runs.</Link>
+        <Link to="/data-transformation/runs">See the refresh runs.</Link>
       </EmptyState>
     ) : (
       <div className="pad">
@@ -56,7 +56,7 @@ export function RunDetail() {
     <div className="detail">
       <header className="detail-header">
         <div>
-          <Link className="back-link" to="/data-transformation">
+          <Link className="back-link" to="/data-transformation/runs">
             <ChevronLeftIcon />
             Refresh history
           </Link>

@@ -41,11 +41,18 @@ public static class DefinitionRules
     /// </param>
     /// <param name="id">The ID.</param>
     /// <exception cref="ArgumentException">
-    /// The ID is empty, is longer than <see cref="MaxIdLength"/>, or does not match
-    /// <see cref="IdPattern"/>.
+    /// The ID is empty, is longer than <see cref="MaxIdLength"/>, does not match
+    /// <see cref="IdPattern"/>, or is <c>true</c> or <c>false</c>, which an expression reads
+    /// as values.
     /// </exception>
     public static void CheckId(string what, string id)
     {
+        if (id is "true" or "false")
+        {
+            throw new ArgumentException(
+                $"'{id}' cannot be the ID of {what}, because an expression reads true and false as values.");
+        }
+
         if (string.IsNullOrEmpty(id) || id.Length > MaxIdLength || !Regex.IsMatch(id, IdPattern))
         {
             throw new ArgumentException(

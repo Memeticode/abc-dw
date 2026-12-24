@@ -5,8 +5,8 @@ namespace AbcDw.Server;
 
 /// <summary>
 /// The agent's tools for transformations and for refreshing them: every endpoint under
-/// <c>/transformations</c> that is not about a validation, <c>/transformation-graph</c>, and
-/// those under <c>/refreshes</c>, each under a name, with what it does and what it takes.
+/// <c>/transformations</c> that is not about a validation, <c>/transformation-graph</c> and
+/// what is under it, and those under <c>/refreshes</c>, each under a name, with what it does and what it takes.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -205,6 +205,47 @@ internal static class TransformationAgentTools
             "/transformation-graph",
             "Reads every transformation with everything any of them reads, and which reads which.",
             Takes([])),
+
+        Reads(
+            "transformation_graph_of_dataset",
+            "/transformation-graph/datasets/{sourceId}/{datasetId}",
+            "Reads what is built on one dataset of a data source: the transformations that read it, every transformation built on those, and which reads which.",
+            Takes(
+                [
+                    ("sourceId", Text("The ID of the data source the dataset belongs to.")),
+                    ("datasetId", Text("The ID of the dataset, as the tools for data sources give it for its source.")),
+                ],
+                "sourceId",
+                "datasetId")) with
+        {
+            Details =
+                "'nodes' has the dataset first, then the transformations, the nearest first. The transformations that read " +
+                "the dataset themselves are the readers in 'edges' of what the dataset is read as. With the dataset alone " +
+                "in 'nodes', no transformation reads it.",
+        },
+
+        Reads(
+            "transformation_graph_of_source",
+            "/transformation-graph/sources/{sourceId}",
+            "Reads what is built on a data source as a whole: its datasets that a transformation reads, the transformations that read them, every transformation built on those, and which reads which.",
+            Takes([("sourceId", Text("The ID of the data source."))], "sourceId")) with
+        {
+            Details =
+                "'nodes' has the datasets first, then the transformations. A dataset of the source that is not in 'nodes' " +
+                "is read by no transformation, and with no 'nodes' at all nothing reads the source.",
+        },
+
+        Reads(
+            "transformation_graph_of_reference",
+            "/transformation-graph/references/{id}",
+            "Reads what is built on one reference: the transformations that read its table or the table that records its changes, or refer to it by a foreign key, every transformation built on those, and which reads which.",
+            Takes([("id", Text("The ID of the reference, as the tools for reference data give it."))], "id")) with
+        {
+            Details =
+                "'nodes' has the table of the reference first, then the table that records its changes when a transformation " +
+                "reads that, then the transformations, the nearest first. With the table of the reference alone in 'nodes', " +
+                "no transformation is built on it.",
+        },
 
         Reads(
             "transformation_revisions",

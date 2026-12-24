@@ -59,15 +59,21 @@ public sealed record TransformationReadDto(
 /// <summary>
 /// Transformations and what they read, as a graph: either all of them, or one with the chains
 /// it is part of, which is everything it is built on, however many transformations lie
-/// between, and every transformation that is built on it.
+/// between, and every transformation that is built on it, or a dataset, the datasets of a
+/// data source, or a reference, with every transformation that is built on them.
 /// </summary>
 /// <param name="Nodes">
 /// Of one transformation: itself first, then what it is built on, the nearest first, then what
-/// is built on it. Of all: the transformations, then the datasets and references they read.
+/// is built on it. Of a dataset: itself first, then what is built on it, the nearest first.
+/// Of a data source: its datasets that a transformation reads, in name order, then the
+/// transformations that read one of them, then those built on these. Of a reference: its
+/// table first, then the table that records its changes when a transformation reads that,
+/// then what is built on them.
+/// Of all: the transformations, then the datasets and references they read.
 /// </param>
 /// <param name="Edges">
-/// Which of them reads which. Of one transformation, what a transformation built on it reads
-/// besides is left out.
+/// Which of them reads which. Of one transformation, one dataset, one data source, or one
+/// reference, what a transformation built on it reads besides is left out.
 /// </param>
 public sealed record TransformationGraphDto(IReadOnlyList<TransformationReadDto> Nodes, IReadOnlyList<TransformationGraphEdgeDto> Edges)
 {
@@ -117,18 +123,76 @@ public sealed record TransformationGraphDto(IReadOnlyList<TransformationReadDto>
             edges.AddRange(graph.GetUpstream(reader).Select(read => TransformationGraphEdgeDto.From(read.Relation, TableOf(reader))));
         }
 
-        // Of what the transformations built on this one read, only what is on the way back to it.
-        var onTheWay = downstream.Select(TableOf).Append(TableOf(id)).ToHashSet();
-        foreach (var reader in downstream)
-        {
-            edges.AddRange(graph.GetUpstream(reader)
-                .Where(read => onTheWay.Contains(read.Relation))
-                .Select(read => TransformationGraphEdgeDto.From(read.Relation, TableOf(reader))));
-        }
-
+        edges.AddRange(BackTo(graph, [TableOf(id)], downstream));
         return new(
             upstream.Prepend(NodeOf(id)).Concat(downstream.Select(NodeOf)).Select(TransformationReadDto.From).ToArray(),
             edges);
+    }
+
+    /// <summary>
+    /// Things that are only read, datasets as it is, with every transformation built on them:
+    /// those that read one of them, in order of their IDs, then those that read these, and so on.
+    /// </summary>
+    /// <param name="graph">The transformations and what they read.</param>
+    /// <param name="reads">What is read, which comes first in the answer, in the order given, whether anything reads it or not.</param>
+    public static TransformationGraphDto Below(DataTransformationGraph graph, IReadOnlyList<DataTransformationDependency> reads)
+    {
+        var downstream = reads
+            .SelectMany(read => graph.GetDownstream(read.Relation))
+            .Order(StringComparer.Ordinal)
+            .Concat(reads.SelectMany(read => graph.GetDownstream(read.Relation, transitive: true)))
+            .Distinct()
+            .ToArray();
+        return new(
+            reads
+                .Concat(downstream.Select(id => new DataTransformationDependency(
+                    DataTransformationDependencyKind.Transformation, DataTransformationInternalDefinition.OutputTableOf(id))))
+                .Select(TransformationReadDto.From)
+                .ToArray(),
+            BackTo(graph, reads.Select(read => read.Relation), downstream));
+    }
+
+    /// <summary>
+    /// The datasets of a data source that a transformation reads, in name order, with every
+    /// transformation built on them. A dataset nothing reads is not part of it.
+    /// </summary>
+    public static TransformationGraphDto BelowSource(DataTransformationGraph graph, string sourceId) =>
+        Below(
+            graph,
+            graph.TransformationIds
+                .SelectMany(id => graph.GetUpstream(id))
+                .Where(read => read.Kind is DataTransformationDependencyKind.SourceDataset && read.SourceId == sourceId)
+                .Distinct()
+                .OrderBy(read => read.Relation.Name, StringComparer.Ordinal)
+                .ToArray());
+
+    /// <summary>
+    /// A reference with every transformation built on it: its table, whether anything reads
+    /// it or not, then the table that records its changes when a transformation reads that.
+    /// A transformation whose foreign key refers to the reference counts as reading it.
+    /// </summary>
+    public static TransformationGraphDto BelowReference(DataTransformationGraph graph, string id)
+    {
+        var changes = ReferenceData.AuditTableOf(id);
+        return Below(
+            graph,
+            new[] { ReferenceData.TableOf(id) }
+                .Concat(graph.GetDownstream(changes).Count > 0 ? [changes] : Array.Empty<SqlObjectName>())
+                .Select(table => new DataTransformationDependency(DataTransformationDependencyKind.Reference, table))
+                .ToArray());
+    }
+
+    /// <summary>Of what the transformations built on some relations read, only what is on the way back to those.</summary>
+    private static List<TransformationGraphEdgeDto> BackTo(
+        DataTransformationGraph graph, IEnumerable<SqlObjectName> relations, IReadOnlyList<string> downstream)
+    {
+        var onTheWay = downstream.Select(DataTransformationInternalDefinition.OutputTableOf).Concat(relations).ToHashSet();
+        return downstream
+            .SelectMany(reader => graph.GetUpstream(reader)
+                .Where(read => onTheWay.Contains(read.Relation))
+                .Select(read => TransformationGraphEdgeDto.From(
+                    read.Relation, DataTransformationInternalDefinition.OutputTableOf(reader))))
+            .ToList();
     }
 }
 

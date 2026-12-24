@@ -43,7 +43,7 @@ test('the datasets of a source are drawn as tables with their keys, joined by th
 
   await page.goto('/data-sources/sources/shop')
   const views = page.getByRole('navigation', { name: 'Views of the source' })
-  await expect(views.getByRole('link')).toHaveText(['Datasets', 'Diagram', 'History'])
+  await expect(views.getByRole('link')).toHaveText(['Datasets', 'Diagram', 'Dependencies', 'History'])
   await views.getByRole('link', { name: 'Diagram' }).click()
   await expect(page).toHaveURL(/\/data-sources\/sources\/shop\?tab=diagram$/)
   await expect(page).toHaveTitle('shop · Diagram · Data Sources · AbcDw')

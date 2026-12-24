@@ -87,6 +87,11 @@ public sealed class EntityMappingTests
             Label + "names a dataset, 'warehouse.sales orders', whose name cannot be one.",
             Refusal(Mapping(dataset: new SqlObjectName("warehouse", "sales orders"))));
         Assert.Equal(
+            Label + "names dataset 'access_registry.user_password', which is in a schema AbcDw keeps for itself. Only data " +
+            "of the warehouse and of its sources is mapped.",
+            Refusal(Mapping(dataset: new SqlObjectName("access_registry", "user_password"))));
+        Mapping(dataset: new SqlObjectName("reference", "currencies")).Check(Model);
+        Assert.Equal(
             Label + "reads field 'order-number' from a column, 'order id', whose name cannot be one.",
             Refusal(Mapping(fields: [new("order-number", new("order id"))])));
     }

@@ -8,6 +8,10 @@ namespace AbcDw.Core.Tests.Semantic;
 /// built on the rest of the core without the rest being built on it. Nothing but this test
 /// holds that: a reference the other way would compile.
 /// </summary>
+/// <remarks>
+/// One file is let to name it: the list of every schema and table AbcDw keeps, which names
+/// each registry so that setting a database up creates them all.
+/// </remarks>
 public sealed class SeparationTests
 {
     /// <summary>What a file that refers to the semantic layer has in it: its namespace, in full or from inside <c>AbcDw</c>.</summary>
@@ -21,6 +25,7 @@ public sealed class SeparationTests
         var files = new[] { "AbcDw.Core", "engines", "agents" }
             .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(source, folder), "*.cs", SearchOption.AllDirectories))
             .Where(file => !file.StartsWith(ownFolder, StringComparison.OrdinalIgnoreCase) && !IsBuilt(file))
+            .Where(file => !file.EndsWith(Path.Combine("AbcDw.Core", "Database", "AbcDwDatabase.cs"), StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
         Assert.True(files.Length > 100, "The source files were not found where they are expected.");

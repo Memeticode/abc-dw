@@ -709,6 +709,197 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task WhatIsBuiltOnADatasetIsReadAsAGraphFromTheDataset()
+    {
+        // The dataset is read by sales, sales by middle and by aside, and middle by top. Lone reads another dataset.
+        var (sales, dataset) = await RegisterSalesAsync();
+        var (lone, unread) = await RegisterSalesAsync();
+        var (middle, top, aside) = (Unique("middle"), Unique("top"), Unique("aside"));
+        foreach (var (id, reads) in new[] { (middle, sales), (aside, sales), (top, middle) })
+        {
+            await ReadAsync(
+                await Client.PostAsJsonAsync("/api/transformations", Sales(id, $"warehouse.{reads}")), HttpStatusCode.Created);
+        }
+
+        static string Path(string relation) =>
+            $"/api/transformation-graph/datasets/{relation.Split('.')[0][DataSource.SchemaPrefix.Length..]}/{relation.Split('.')[1]}";
+        static string Name(JsonNode relation) => $"{relation["schema"]!.GetValue<string>()}.{relation["name"]!.GetValue<string>()}";
+
+        var graph = await ReadAsync(await Client.GetAsync(Path(dataset)), HttpStatusCode.OK);
+        var nodes = graph["nodes"]!.AsArray().Select(node => Name(node!["relation"]!)).ToArray();
+        var edges = graph["edges"]!.AsArray().Select(edge => $"{Name(edge!["read"]!)} > {Name(edge["reader"]!)}").ToArray();
+
+        // The dataset first, as what it is, then what reads it, and what is built on that, the nearest first.
+        Assert.Equal("SourceDataset", graph["nodes"]![0]!["kind"]!.GetValue<string>());
+        Assert.Equal(dataset, nodes[0]);
+        Assert.Equal($"warehouse.{sales}", nodes[1]);
+        Assert.Equal(new[] { $"warehouse.{aside}", $"warehouse.{middle}" }, nodes[2..4].Order(StringComparer.Ordinal));
+        Assert.Equal([$"warehouse.{top}"], nodes[4..]);
+        Assert.Equal(
+            new[]
+            {
+                $"{dataset} > warehouse.{sales}",
+                $"warehouse.{middle} > warehouse.{top}",
+                $"warehouse.{sales} > warehouse.{aside}",
+                $"warehouse.{sales} > warehouse.{middle}",
+            }.Order(StringComparer.Ordinal),
+            edges.Order(StringComparer.Ordinal));
+
+        // What reads another dataset is no part of it, and a dataset nothing reads stands alone.
+        Assert.DoesNotContain($"warehouse.{lone}", nodes);
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"/api/transformations/{lone}")).StatusCode);
+        var alone = await ReadAsync(await Client.GetAsync(Path(unread)), HttpStatusCode.OK);
+        Assert.Equal([unread], alone["nodes"]!.AsArray().Select(node => Name(node!["relation"]!)));
+        Assert.Empty(alone["edges"]!.AsArray());
+
+        // A dataset that is not registered is not found, and neither is one of a source that is not.
+        var source = dataset.Split('.')[0][DataSource.SchemaPrefix.Length..];
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await Client.GetAsync($"/api/transformation-graph/datasets/{source}/not_registered")).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await Client.GetAsync("/api/transformation-graph/datasets/no_such_source/orders")).StatusCode);
+    }
+
+    [Fact]
+    public async Task WhatIsBuiltOnADataSourceIsReadAsAGraphOfItsDatasetsThatAreRead()
+    {
+        // A source with three datasets: sales reads the orders, refunds the returns, and nothing the spares.
+        // Net reads sales and refunds, and outside reads the dataset of another source and sales.
+        var source = new DataSource { Id = Unique("erp") };
+        var sources = new DataSourceController(Api.Sql);
+        await sources.CreateAsync(source);
+        var schema = Unique("landed");
+        await Api.Sql.ExecuteAsync(new CreateSchemaCommand(schema));
+        foreach (var name in new[] { "orders", "returns", "spares" })
+        {
+            var table = new SqlObjectName(schema, name);
+            await Api.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
+            {
+                Name = table,
+                Columns =
+                [
+                    new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.Int64, IsNullable = false },
+                    new SqlColumn { Name = new("customer"), DataKind = SqlDataKind.String, MaxLength = 40, IsNullable = false },
+                    new SqlColumn { Name = new("amount"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2 },
+                ],
+                KeyColumns = [new("order_id")],
+            }));
+            await sources.RegisterAsync(source.Id, name, table, OrderColumns);
+        }
+
+        var (other, elsewhere) = await RegisterSalesAsync();
+        var (sales, refunds, net, outside) = (Unique("sales"), Unique("refunds"), Unique("net"), Unique("outside"));
+        var orders = $"source_{source.Id}.orders";
+        var returns = $"source_{source.Id}.returns";
+        foreach (var (id, from) in new[]
+        {
+            (sales, orders),
+            (refunds, returns),
+            (net, $"warehouse.{sales} WHERE order_id IN (SELECT order_id FROM warehouse.{refunds})"),
+            (outside, $"{elsewhere} WHERE order_id IN (SELECT order_id FROM warehouse.{sales})"),
+        })
+        {
+            await ReadAsync(await Client.PostAsJsonAsync("/api/transformations", Sales(id, from)), HttpStatusCode.Created);
+        }
+
+        static string Name(JsonNode relation) => $"{relation["schema"]!.GetValue<string>()}.{relation["name"]!.GetValue<string>()}";
+
+        var graph = await ReadAsync(await Client.GetAsync($"/api/transformation-graph/sources/{source.Id}"), HttpStatusCode.OK);
+        var nodes = graph["nodes"]!.AsArray().Select(node => Name(node!["relation"]!)).ToArray();
+        var edges = graph["edges"]!.AsArray().Select(edge => $"{Name(edge!["read"]!)} > {Name(edge["reader"]!)}").ToArray();
+
+        // The datasets that are read, in name order, and not the one nothing reads. Then the transformations
+        // that read one of them, in order of their IDs, then those built on these.
+        Assert.Equal([orders, returns], nodes[..2]);
+        Assert.Equal(new[] { refunds, sales }.Order(StringComparer.Ordinal).Select(id => $"warehouse.{id}"), nodes[2..4]);
+        Assert.Equal(new[] { $"warehouse.{net}", $"warehouse.{outside}" }, nodes[4..].Order(StringComparer.Ordinal));
+        Assert.Equal(["SourceDataset", "SourceDataset", "Transformation"], graph["nodes"]!.AsArray().Take(3).Select(node => node!["kind"]!.GetValue<string>()));
+
+        // What a transformation built on the source reads elsewhere is left out, and so is what only reads elsewhere.
+        Assert.Equal(
+            new[]
+            {
+                $"{orders} > warehouse.{sales}",
+                $"{returns} > warehouse.{refunds}",
+                $"warehouse.{refunds} > warehouse.{net}",
+                $"warehouse.{sales} > warehouse.{net}",
+                $"warehouse.{sales} > warehouse.{outside}",
+            }.Order(StringComparer.Ordinal),
+            edges.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain($"warehouse.{other}", nodes);
+        Assert.DoesNotContain(elsewhere, nodes);
+
+        // A source nothing reads has nothing, and one that does not exist is not found.
+        var unread = new DataSource { Id = Unique("idle") };
+        await sources.CreateAsync(unread);
+        var nothing = await ReadAsync(await Client.GetAsync($"/api/transformation-graph/sources/{unread.Id}"), HttpStatusCode.OK);
+        Assert.Empty(nothing["nodes"]!.AsArray());
+        Assert.Empty(nothing["edges"]!.AsArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync("/api/transformation-graph/sources/no_such_source")).StatusCode);
+    }
+
+    [Fact]
+    public async Task WhatIsBuiltOnAReferenceIsReadAsAGraphFromTheReference()
+    {
+        // Ranked reads the reference and top reads ranked. Elsewhere reads another reference.
+        var countries = await CreateCountriesAsync();
+        var others = await CreateCountriesAsync();
+        var (ranked, top, logged, elsewhere) = (Unique("ranked"), Unique("top"), Unique("logged"), Unique("elsewhere"));
+        object Ranks(string id, string sql) => new
+        {
+            id,
+            sql,
+            columns = new object[] { new { name = "rank", dataKind = "Int32" } },
+            mergeKeyColumns = new[] { "rank" },
+        };
+        foreach (var (id, sql) in new[]
+        {
+            (ranked, $"SELECT rank FROM reference.{countries}"),
+            (top, $"SELECT rank FROM warehouse.{ranked}"),
+            (elsewhere, $"SELECT rank FROM reference.{others}"),
+        })
+        {
+            await ReadAsync(await Client.PostAsJsonAsync("/api/transformations", Ranks(id, sql)), HttpStatusCode.Created);
+        }
+
+        static string Name(JsonNode relation) => $"{relation["schema"]!.GetValue<string>()}.{relation["name"]!.GetValue<string>()}";
+        static string[] Nodes(JsonNode graph) => graph["nodes"]!.AsArray().Select(node => Name(node!["relation"]!)).ToArray();
+        static string[] Edges(JsonNode graph) => graph["edges"]!.AsArray()
+            .Select(edge => $"{Name(edge!["read"]!)} > {Name(edge["reader"]!)}")
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        // The table of the reference first, as what it is, then what reads it and what is built on that.
+        var graph = await ReadAsync(await Client.GetAsync($"/api/transformation-graph/references/{countries}"), HttpStatusCode.OK);
+        Assert.Equal([$"reference.{countries}", $"warehouse.{ranked}", $"warehouse.{top}"], Nodes(graph));
+        Assert.Equal(("Reference", countries), (graph["nodes"]![0]!["kind"]!.GetValue<string>(), graph["nodes"]![0]!["id"]!.GetValue<string>()));
+        Assert.Equal(
+            new[] { $"reference.{countries} > warehouse.{ranked}", $"warehouse.{ranked} > warehouse.{top}" }.Order(StringComparer.Ordinal),
+            Edges(graph));
+
+        // The table that records its changes is part of it once a transformation reads that, as the reference too.
+        await ReadAsync(
+            await Client.PostAsJsonAsync(
+                "/api/transformations",
+                Ranks(logged, $"SELECT CAST(count(*) AS integer) AS rank FROM reference.{countries}__audit")),
+            HttpStatusCode.Created);
+        var withChanges = await ReadAsync(await Client.GetAsync($"/api/transformation-graph/references/{countries}"), HttpStatusCode.OK);
+        Assert.Equal([$"reference.{countries}", $"reference.{countries}__audit"], Nodes(withChanges)[..2]);
+        Assert.Equal(countries, withChanges["nodes"]![1]!["id"]!.GetValue<string>());
+        Assert.Contains($"reference.{countries}__audit > warehouse.{logged}", Edges(withChanges));
+        Assert.Equal(5, Nodes(withChanges).Length);
+
+        // A reference nothing reads stands alone, and one that does not exist is not found.
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"/api/transformations/{elsewhere}")).StatusCode);
+        var alone = await ReadAsync(await Client.GetAsync($"/api/transformation-graph/references/{others}"), HttpStatusCode.OK);
+        Assert.Equal([$"reference.{others}"], Nodes(alone));
+        Assert.Empty(alone["edges"]!.AsArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync("/api/transformation-graph/references/no_such_reference")).StatusCode);
+    }
+
+    [Fact]
     public async Task ARefreshIsStartedAnsweredAtOnceAndBroughtToItsEndByTheHost()
     {
         var (id, _) = await RegisterSalesAsync();

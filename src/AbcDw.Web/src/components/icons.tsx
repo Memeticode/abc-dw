@@ -60,6 +60,13 @@ export const TableIcon = () => (
   </Icon>
 )
 
+/** Sheets lying on one another, for what is laid over the data. */
+export const LayersIcon = () => (
+  <Icon>
+    <path d="M8 2 2 5l6 3 6-3-6-3ZM2 8l6 3 6-3M2 11l6 3 6-3" />
+  </Icon>
+)
+
 export const ServerIcon = () => (
   <Icon>
     <rect x="2" y="2.5" width="12" height="4.5" rx="1.25" />

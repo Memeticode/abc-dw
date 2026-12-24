@@ -44,16 +44,11 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
         AttributeFields = [new() { Id = "count", Kind = ValueKind.Integer }],
     };
 
-    /// <summary>Runs a test over a database of its own that has been set up with the semantic layer's tables too.</summary>
+    /// <summary>Runs a test over a database of its own, set up unless the test is of one that is not, and disposes it afterwards.</summary>
     private async Task WithDatabaseAsync(Func<ISqlDbController, SemanticController, Task> test, bool withTables = true)
     {
-        var database = await engine.CreateSetUpDatabaseAsync();
+        var database = withTables ? await engine.CreateSetUpDatabaseAsync() : await engine.CreateEmptyDatabaseAsync();
         await using var disposal = database as IAsyncDisposable;
-        if (withTables)
-        {
-            await new AbcDwDatabase(database, [SemanticController.OwnSchema], SemanticController.OwnTables).SetUpAsync();
-        }
-
         await test(database, new SemanticController(database));
     }
 

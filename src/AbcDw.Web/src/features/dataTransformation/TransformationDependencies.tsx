@@ -58,7 +58,7 @@ export function TransformationDependencies({ transformation }: { transformation:
             </div>
             <DependencyGraph
               graph={graph.data}
-              transformationId={id}
+              of={transformation.table}
               layout={layout}
               label={`What ${id} is built on and what is built on it`}
             />

@@ -46,14 +46,18 @@ const views: View[] = [
   },
   { path: '/data-sources/connections/this-database', says: () => ['This database'] },
   { path: '/data-sources/connections/:connectionId', says: ({ connectionId }) => [connectionId] },
-  { path: '/data-transformation', says: () => ['Refresh'] },
+  // The address that leads on to the graph, which the feature opens on.
+  { path: '/data-transformation', says: () => [] },
   { path: '/data-transformation/schedules', says: () => ['Refresh schedules'] },
+  { path: '/data-transformation/runs', says: () => ['Refresh runs'] },
   { path: '/data-transformation/graph', says: () => ['Graph'] },
   { path: '/data-transformation/new', says: () => ['New transformation'] },
   { path: '/data-transformation/runs/:runId', says: () => ['Refresh run'] },
   { path: '/data-transformation/transformations/:id', says: ({ id }) => [id], tabbed: true },
   { path: '/data-transformation/transformations/:id/change', says: ({ id }) => [id, 'Change'] },
   { path: '/reference-data/:id', says: ({ id }) => [id], tabbed: true },
+  { path: '/semantic-layer/entities/:id', says: ({ id }) => [id], tabbed: true },
+  { path: '/semantic-layer/populations/:id', says: ({ id }) => [id], tabbed: true },
 ]
 
 /**

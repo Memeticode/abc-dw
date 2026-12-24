@@ -26,6 +26,10 @@ import { TransformationDetail } from './features/dataTransformation/Transformati
 import { ChangeTransformation, NewTransformation } from './features/dataTransformation/TransformationEditor'
 import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
 import { ReferenceDetail } from './features/referenceData/ReferenceDetail'
+import { EntityDetail } from './features/semanticLayer/EntityDetail'
+import { PopulationDetail } from './features/semanticLayer/PopulationDetail'
+import { SemanticGraphView } from './features/semanticLayer/SemanticGraph'
+import { SemanticLayerPage } from './features/semanticLayer/SemanticLayerPage'
 import { AgentDock } from './features/agent/AgentDock'
 import { DocumentTitle } from './shell/DocumentTitle'
 import { FeatureNav } from './shell/FeatureNav'
@@ -101,8 +105,10 @@ function Shell() {
                 <Route path="connections/:connectionId" element={<ConnectionDetail />} />
               </Route>
               <Route path="data-transformation" element={<DataTransformationPage />}>
-                <Route index element={<RefreshRuns />} />
+                {/* The feature opens on the graph: every transformation, what it reads, and how it stands. */}
+                <Route index element={<Navigate to="/data-transformation/graph" replace />} />
                 <Route path="schedules" element={<RefreshSchedules />} />
+                <Route path="runs" element={<RefreshRuns />} />
                 <Route path="graph" element={<TransformationGraphView />} />
                 <Route
                   path="new"
@@ -133,6 +139,11 @@ function Shell() {
                   }
                 />
                 <Route path=":id" element={<ReferenceDetail />} />
+              </Route>
+              <Route path="semantic-layer" element={<SemanticLayerPage />}>
+                <Route index element={<SemanticGraphView />} />
+                <Route path="entities/:id" element={<EntityDetail />} />
+                <Route path="populations/:id" element={<PopulationDetail />} />
               </Route>
               <Route
                 path="*"

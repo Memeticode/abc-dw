@@ -31,6 +31,9 @@ public sealed class PopulationAggregateDatasetMappingTests
         Assert.Equal(
             Label + "names a dataset, 'warehouse.sales orders', whose name cannot be one.",
             Refusal(CubeFixture.Mapping(dataset: new SqlObjectName("warehouse", "sales orders"))));
+        Assert.StartsWith(
+            Label + "names dataset 'semantic_registry.object', which is in a schema AbcDw keeps for itself.",
+            Refusal(CubeFixture.Mapping(dataset: new SqlObjectName("semantic_registry", "object"))));
         Assert.Equal(
             Label + "reads no attribute field, so the dataset has nothing to say.", Refusal(CubeFixture.Mapping(attributes: [])));
     }

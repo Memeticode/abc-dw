@@ -51,10 +51,7 @@ public sealed class PopulationAggregateDatasetMapping
             ?? throw new ArgumentException($"A mapping names population '{Population}', which the model does not have.");
         var label = $"The mapping of population '{Population}'";
 
-        if (!IsIdentifier(Dataset.Schema) || !IsIdentifier(Dataset.Name))
-        {
-            throw new ArgumentException($"{label} names a dataset, '{Dataset.Schema}.{Dataset.Name}', whose name cannot be one.");
-        }
+        MappingRules.CheckDataset(label, Dataset);
 
         if (Attributes.Count == 0)
         {

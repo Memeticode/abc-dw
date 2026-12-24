@@ -26,12 +26,14 @@ import { Section } from '../../components/Section'
 import { DescriptionHistory } from './DescriptionHistory'
 import { RegisterDatasetDialog } from './RegisterDatasetDialog'
 import { RegisterManyDialog } from './RegisterManyDialog'
+import { SourceDependencies } from './SourceDependencies'
 import { SourceDiagram } from './SourceDiagram'
 
 // The datasets come first and are what the view opens on, with what the source is for above them.
 const tabs = [
   { id: 'datasets', label: 'Datasets' },
   { id: 'diagram', label: 'Diagram' },
+  { id: 'dependencies', label: 'Dependencies' },
   { id: 'history', label: 'History' },
 ] as const
 
@@ -166,6 +168,8 @@ function Loaded({ source }: { source: DataSource }) {
       </nav>
 
       {tab === 'diagram' && <SourceDiagram source={source} />}
+
+      {tab === 'dependencies' && <SourceDependencies source={source} />}
 
       {tab === 'history' && (
         <div className="detail-body">

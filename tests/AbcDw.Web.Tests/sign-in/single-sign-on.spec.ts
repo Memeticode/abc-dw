@@ -164,7 +164,7 @@ test('an administrator adds a sign-in method, and someone they added signs in th
   await expect(page).toHaveURL(/\/data-sources$/)
   await expect(page.getByRole('heading', { level: 1, name: 'Data Sources' })).toBeVisible()
   await expect(features(page).getByText(ana.name, { exact: true })).toBeVisible()
-  await expect(features(page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation'])
+  await expect(features(page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation', 'Semantic Layer'])
 
   // She has no password here to change: what she signs in with is the provider's.
   await features(page).getByRole('button', { name: ana.name, exact: true }).click()
@@ -208,7 +208,7 @@ test('someone the provider vouches for whom nobody added is not let in, and is t
   await page.getByRole('link', { name: 'Sign in with Keycloak' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Reference Data' })).toBeVisible()
   await expect(features(page).getByText(ben.name, { exact: true })).toBeVisible()
-  await expect(features(page).getByRole('link')).toHaveText(['Reference Data', 'Data Sources', 'Data Transformation'])
+  await expect(features(page).getByRole('link')).toHaveText(['Reference Data', 'Data Sources', 'Data Transformation', 'Semantic Layer'])
   await context.close()
 })
 
@@ -301,7 +301,7 @@ test('a method that goes by the groups of the provider lets in whoever is in one
   await anas.page.getByRole('link', { name: 'Sign in with Keycloak' }).click()
   await signInAtTheProvider(anas.page, ana)
   await expect(anas.page.getByRole('heading', { level: 1, name: 'Data Sources' })).toBeVisible()
-  await expect(features(anas.page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation'])
+  await expect(features(anas.page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation', 'Semantic Layer'])
   await anas.context.close()
 
   // Ben is in none of the groups: he is not let in, is told why, and is made no user.

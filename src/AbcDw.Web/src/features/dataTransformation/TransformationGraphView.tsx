@@ -9,7 +9,7 @@ import { pathOf, readPath } from './paths'
 /**
  * Every transformation with what it reads, drawn, each saying how its last refresh went and
  * what its validations come to. It keeps up with a run that is going on, and with the checks
- * that follow it, as the list of transformations does.
+ * that follow it, as the list of transformations does. This is what the feature opens on.
  */
 export function TransformationGraphView() {
   const transformations = useQuery({

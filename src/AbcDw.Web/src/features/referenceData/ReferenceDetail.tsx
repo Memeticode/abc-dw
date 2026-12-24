@@ -15,12 +15,14 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { TrashIcon } from '../../components/icons'
 import { DefinitionTab } from './DefinitionTab'
 import { HistoryTab } from './HistoryTab'
+import { ReferenceDependencies } from './ReferenceDependencies'
 import { RowsTab } from './RowsTab'
 
 // The definition comes first and is what the view opens on: it says what the rows are made of.
 const tabs = [
   { id: 'definition', label: 'Definition' },
   { id: 'rows', label: 'Rows' },
+  { id: 'dependencies', label: 'Dependencies' },
   { id: 'history', label: 'History' },
 ] as const
 
@@ -95,6 +97,7 @@ function Loaded({ reference }: { reference: Reference }) {
 
       {tab === 'definition' && <DefinitionTab key={shape} reference={reference} />}
       {tab === 'rows' && <RowsTab key={shape} reference={reference} />}
+      {tab === 'dependencies' && <ReferenceDependencies reference={reference} />}
       {tab === 'history' && <HistoryTab key={shape} reference={reference} />}
 
       {dropping && (

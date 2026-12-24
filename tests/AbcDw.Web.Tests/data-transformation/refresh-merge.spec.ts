@@ -64,7 +64,7 @@ test('a refresh of a transformation without incremental SQL deletes the rows tha
   await expect(page.locator('.detail-header .badge', { hasText: 'Incremental' })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: 'Load' })).toBeVisible()
   await expect(page.locator('tbody tr', { hasText: 'sales' }).getByTitle('It was reloaded because it has no incremental SQL.')).toHaveText('Reload')
-  await page.goto('/data-transformation')
+  await page.goto('/data-transformation/runs')
   await expect(page.getByRole('columnheader', { name: 'Transformations', exact: true })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: 'Type' })).toBeVisible()
   await expect(page.locator('tbody tr').first()).toContainText(/Single\s*Incremental/)
@@ -141,6 +141,6 @@ test('a transformation with incremental SQL is refreshed incrementally until a r
   expect(await orders()).toEqual(['1', '3', '4'])
 
   // The history of runs says how each was asked to refresh, the newest first.
-  await page.goto('/data-transformation')
+  await page.goto('/data-transformation/runs')
   await expect(page.locator('tbody tr td:nth-child(4)')).toHaveText(['Reload', 'Incremental', 'Incremental'])
 })

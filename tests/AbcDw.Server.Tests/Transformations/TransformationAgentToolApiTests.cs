@@ -63,13 +63,19 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
                 Use("t2", "transformation_try_sql", $$"""{"sql":"{{Sql}}","limit":1}"""),
                 Use("s1", "refresh_schedule_list"),
                 Use("s2", "refresh_schedule_get", """{"id":"new_year"}"""),
-                Use("s3", "refresh_schedule_times", """{"cron":"0 0 1 1 *","timeZone":"Europe/Oslo"}"""))
+                Use("s3", "refresh_schedule_times", """{"cron":"0 0 1 1 *","timeZone":"Europe/Oslo"}"""),
+                Use("d1", "transformation_graph_of_dataset", """{"sourceId":"erp","datasetId":"orders"}"""),
+                Use("d2", "transformation_graph_of_source", """{"sourceId":"erp"}"""),
+                Use("d3", "transformation_graph_of_reference", """{"id":"countries"}"""))
             .Says("There is one transformation, and it was refreshed.");
 
         // A schedule that is next due at the turn of the year, so that it says the same whenever it is asked.
         await new DataRefreshScheduleController(own.Sql).CreateAsync(
             new DataRefreshSchedule { Id = "new_year", Cron = "0 0 1 1 *", TimeZone = "Europe/Oslo", All = true },
             new SqlContext { User = ApiFixture.UserName });
+
+        // A reference that nothing reads, to ask what is built on it.
+        await ReadAsync(await own.Client.PostAsJsonAsync("/api/references", Countries("countries")), HttpStatusCode.Created);
 
         var chat = await AskAsync(own.Client, "What transformations are there?");
 
@@ -148,6 +154,25 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
             Assert.False(read[13 + at].IsError, $"{schedulePaths[at]}: {read[13 + at].Content}");
             Assert.Equal(await own.Client.GetStringAsync(schedulePaths[at]), read[13 + at].Content);
         }
+
+        // What is built on a dataset is read from the dataset's side: the dataset, and the transformation that reads it.
+        Assert.False(read[16].IsError, read[16].Content);
+        Assert.Equal(await own.Client.GetStringAsync("/api/transformation-graph/datasets/erp/orders"), read[16].Content);
+        Assert.Equal(
+            ["SourceDataset orders", "Transformation sales"],
+            JsonNode.Parse(read[16].Content)!["nodes"]!.AsArray().Select(node => $"{node!["kind"]} {node["id"]}"));
+
+        // And from the side of the source as a whole, which has that one dataset.
+        Assert.False(read[17].IsError, read[17].Content);
+        Assert.Equal(await own.Client.GetStringAsync("/api/transformation-graph/sources/erp"), read[17].Content);
+        Assert.Equal(read[16].Content, read[17].Content);
+
+        // And of a reference, here one that no transformation reads: its table alone.
+        Assert.False(read[18].IsError, read[18].Content);
+        Assert.Equal(await own.Client.GetStringAsync("/api/transformation-graph/references/countries"), read[18].Content);
+        Assert.Equal(
+            ["Reference countries"],
+            JsonNode.Parse(read[18].Content)!["nodes"]!.AsArray().Select(node => $"{node!["kind"]} {node["id"]}"));
 
         Assert.EndsWith("(Europe/Oslo)", JsonNode.Parse(read[15].Content)!["says"]!.GetValue<string>());
         Assert.Equal(5, JsonNode.Parse(read[15].Content)!["nextDueAt"]!.AsArray().Count);

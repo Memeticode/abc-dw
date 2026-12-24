@@ -182,7 +182,7 @@ test('an administrator adds a user, who chooses a password of their own and is o
 
   // As a consumer he reads what the warehouse holds, and is offered no way to change it.
   await expect(ben.getByRole('heading', { level: 2, name: 'currency' })).toBeVisible()
-  await expect(features(ben).getByRole('link')).toHaveText(['Reference Data', 'Data Sources', 'Data Transformation'])
+  await expect(features(ben).getByRole('link')).toHaveText(['Reference Data', 'Data Sources', 'Data Transformation', 'Semantic Layer'])
   await expect(features(ben).getByText('ben', { exact: true })).toBeVisible()
   await expect(ben.getByRole('group', { name: 'Description' })).toContainText('It has no description.')
   await ben.waitForLoadState('networkidle')

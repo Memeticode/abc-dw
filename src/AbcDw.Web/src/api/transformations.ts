@@ -34,7 +34,11 @@ export interface TransformationReadable extends TransformationRead {
 /**
  * Transformations and what they read, as a graph. Of one transformation it is the chains it
  * is part of: itself first, then everything it is built on, then every transformation built
- * on it. Of all of them it is every transformation, then the datasets and references they read.
+ * on it. Of a dataset it is the dataset first, then every transformation built on it, the
+ * nearest first. Of a data source it is its datasets that a transformation reads, then the
+ * transformations built on them. Of a reference it is its table, then the table that records
+ * its changes when a transformation reads that, then what is built on them. Of all of them it is every transformation, then the datasets
+ * and references they read.
  */
 export interface TransformationGraph {
   nodes: TransformationRead[]
@@ -398,6 +402,20 @@ export const getWholeGraph = () => api.get<TransformationGraph>('/transformation
 export const getTransformationGraph = (id: string) =>
   api.get<TransformationGraph>(`/transformations/${encodeURIComponent(id)}/graph`)
 
+/** A dataset of a data source with every transformation built on it, to draw as a graph. */
+export const getDatasetGraph = (sourceId: string, datasetId: string) =>
+  api.get<TransformationGraph>(
+    `/transformation-graph/datasets/${encodeURIComponent(sourceId)}/${encodeURIComponent(datasetId)}`,
+  )
+
+/** The datasets of a data source that a transformation reads, with every transformation built on them, to draw as a graph. */
+export const getSourceGraph = (sourceId: string) =>
+  api.get<TransformationGraph>(`/transformation-graph/sources/${encodeURIComponent(sourceId)}`)
+
+/** A reference with every transformation built on it, to draw as a graph. */
+export const getReferenceGraph = (id: string) =>
+  api.get<TransformationGraph>(`/transformation-graph/references/${encodeURIComponent(id)}`)
+
 /** The revisions of a transformation, the newest first. */
 export const listRevisions = (id: string) =>
   api.get<TransformationRevision[]>(`/transformations/${encodeURIComponent(id)}/revisions`)
@@ -507,6 +525,15 @@ export const transformationKeys = {
   one: (id: string) => ['transformations', id] as const,
   readable: ['transformations', 'inspect', 'readable'] as const,
   graph: (id: string) => ['transformations', id, 'graph'] as const,
+  /**
+   * What is built on a dataset. It is kept with the transformations, so it is read again when
+   * one is registered, changed or removed. No transformation has an ID with a hyphen in it.
+   */
+  datasetGraph: (sourceId: string, datasetId: string) => ['transformations', 'graph-of-dataset', sourceId, datasetId] as const,
+  /** What is built on the datasets of a data source, kept with the transformations for the same reason. */
+  sourceGraph: (sourceId: string) => ['transformations', 'graph-of-source', sourceId] as const,
+  /** What is built on a reference, kept with the transformations for the same reason. */
+  referenceGraph: (id: string) => ['transformations', 'graph-of-reference', id] as const,
   /**
    * The whole graph, as it is for the transformations there are. What is registered is part of
    * the key, so the graph is read again when a transformation is added, changed or removed.

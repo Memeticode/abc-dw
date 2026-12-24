@@ -155,7 +155,7 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
             // Nothing that describes the data or the deployment, and not the linked tables behind a source's views.
             foreach (var schema in new[]
             {
-                "data_source_registry", "transformation_registry", "validation_registry", "reference_registry",
+                "data_source_registry", "transformation_registry", "validation_registry", "reference_registry", "semantic_registry",
                 "deployment_registry", "access_registry", "agent_registry", _source.LinkedSchema,
             })
             {

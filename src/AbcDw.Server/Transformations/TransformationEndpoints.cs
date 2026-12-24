@@ -25,6 +25,9 @@ namespace AbcDw.Server;
 /// <item><term>GET /transformations/{id}/rows</term><description>Reads a page of the rows its table holds, with <c>limit</c>, <c>offset</c>, <c>sort</c>, and <c>filter</c> as for a dataset's rows.</description></item>
 /// <item><term>GET /transformations/{id}/executions</term><description>Reads a page of its executions, the newest first, with <c>limit</c> (50 unless given) and <c>offset</c>.</description></item>
 /// <item><term>GET /transformation-graph</term><description>Reads every transformation with everything any of them reads, and which reads which.</description></item>
+/// <item><term>GET /transformation-graph/datasets/{sourceId}/{datasetId}</term><description>Reads what is built on a dataset of a data source: the dataset, the transformations that read it, every transformation built on those, and which reads which.</description></item>
+/// <item><term>GET /transformation-graph/sources/{sourceId}</term><description>Reads what is built on a data source: its datasets that a transformation reads, those transformations, every transformation built on them, and which reads which.</description></item>
+/// <item><term>GET /transformation-graph/references/{id}</term><description>Reads what is built on a reference: its table, the table that records its changes when a transformation reads that, the transformations that read them or refer to the reference by a foreign key, every transformation built on those, and which reads which.</description></item>
 /// <item><term>GET /refreshes</term><description>Reads a page of the refresh runs, the newest first, with <c>limit</c> and <c>offset</c>.</description></item>
 /// <item><term>POST /refreshes</term><description>Starts a refresh run, of everything or of the transformations the request names, with what they read (<c>withUpstream</c>) and what reads them (<c>withDownstream</c>) where it asks, and answers 202 with the run as it was recorded. Its <c>type</c> is <c>Incremental</c>, which it is when left out, or <c>Reload</c>. The run goes on in the host.</description></item>
 /// <item><term>GET /refreshes/{id}</term><description>Reads a run as it stands.</description></item>
@@ -67,6 +70,9 @@ internal static class TransformationEndpoints
 
         // Not under /transformations, where the word after it is the ID of one.
         api.MapGet("/transformation-graph", GetWholeGraphAsync);
+        api.MapGet("/transformation-graph/datasets/{sourceId}/{datasetId}", GetDatasetGraphAsync);
+        api.MapGet("/transformation-graph/sources/{sourceId}", GetSourceGraphAsync);
+        api.MapGet("/transformation-graph/references/{id}", GetReferenceGraphAsync);
 
         var refreshes = api.MapGroup("/refreshes");
         refreshes.MapGet("/", ListRunsAsync);
@@ -191,6 +197,46 @@ internal static class TransformationEndpoints
     {
         var graph = await new DataTransformationController(sql).GetGraphAsync(ApiUser.Context(http), cancellationToken);
         return graph.Contains(id) ? Results.Ok(TransformationGraphDto.From(graph, id)) : NoSuchTransformation(id);
+    }
+
+    private static async Task<IResult> GetDatasetGraphAsync(
+        string sourceId, string datasetId, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http);
+        if (await new DataSourceController(sql).GetDatasetAsync(sourceId, datasetId, context, cancellationToken) is not { } dataset)
+        {
+            return ApiErrors.NotFound($"Dataset '{datasetId}' of data source '{sourceId}' is not registered.");
+        }
+
+        var graph = await new DataTransformationController(sql).GetGraphAsync(context, cancellationToken);
+        return Results.Ok(TransformationGraphDto.Below(
+            graph, [new DataTransformationDependency(DataTransformationDependencyKind.SourceDataset, dataset.Relation)]));
+    }
+
+    private static async Task<IResult> GetSourceGraphAsync(
+        string sourceId, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http);
+        if (await new DataSourceController(sql).GetAsync(sourceId, context, cancellationToken) is null)
+        {
+            return ApiErrors.NotFound($"Data source '{sourceId}' does not exist.");
+        }
+
+        var graph = await new DataTransformationController(sql).GetGraphAsync(context, cancellationToken);
+        return Results.Ok(TransformationGraphDto.BelowSource(graph, sourceId));
+    }
+
+    private static async Task<IResult> GetReferenceGraphAsync(
+        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var context = ApiUser.Context(http);
+        if (await new ReferenceDataController(sql).GetAsync(id, context, cancellationToken) is null)
+        {
+            return ApiErrors.NotFound($"Reference '{id}' does not exist.");
+        }
+
+        var graph = await new DataTransformationController(sql).GetGraphAsync(context, cancellationToken);
+        return Results.Ok(TransformationGraphDto.BelowReference(graph, id));
     }
 
     private static async Task<IResult> ListRevisionsAsync(

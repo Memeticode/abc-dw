@@ -70,6 +70,11 @@ export interface LayeredOptions {
    * laid out down, between one box and the one beside it.
    */
   gapInLayer?: number
+  /**
+   * Laid out across, the room between one layer and the next, when it has to hold more than
+   * the lines, such as what is written on them.
+   */
+  gapBetweenLayers?: number
 }
 
 /**
@@ -85,7 +90,7 @@ export interface LayeredOptions {
 export function layOutLayers(
   given: readonly LayeredNode[],
   givenEdges: readonly LayeredEdge[],
-  { layout, mirrored = false, sameWidthInLayer = false, gapInLayer }: LayeredOptions,
+  { layout, mirrored = false, sameWidthInLayer = false, gapInLayer, gapBetweenLayers = columnGap }: LayeredOptions,
 ): LayeredLayout {
   const nodes = new Map(given.map((node) => [node.key, node]))
   if (nodes.size === 0) {
@@ -124,7 +129,12 @@ export function layOutLayers(
     }
   }
 
-  const columnCount = Math.max(...columnOf.values()) + 1
+  // Where a circle was cut, what was found first stands a layer further on than it needs to, and
+  // the first layer can be left with nothing in it. The layers that hold something are counted anew.
+  const used = [...new Set(columnOf.values())].sort((a, b) => a - b)
+  for (const [key, column] of columnOf) columnOf.set(key, used.indexOf(column))
+
+  const columnCount = used.length
   const columns: string[][] = Array.from({ length: columnCount }, () => [])
   for (const key of [...nodes.keys()].sort()) columns[columnOf.get(key)!].push(key)
 
@@ -188,7 +198,7 @@ export function layOutLayers(
     (column) => column.reduce((sum, key) => sum + placeHeightOf(key), 0) + (column.length - 1) * under,
   )
   const height = Math.max(...columnHeights) + margin * 2
-  const width = widths.reduce((sum, each) => sum + each, 0) + (columnCount - 1) * columnGap + margin * 2
+  const width = widths.reduce((sum, each) => sum + each, 0) + (columnCount - 1) * gapBetweenLayers + margin * 2
 
   let x = margin
   columns.forEach((column, index) => {
@@ -206,7 +216,7 @@ export function layOutLayers(
       })
       y += placeHeightOf(key) + under
     }
-    x += widths[index] + columnGap
+    x += widths[index] + gapBetweenLayers
   })
 
   return { boxes, width, height }

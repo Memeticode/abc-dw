@@ -37,11 +37,7 @@ public sealed class EntityMapping
             ?? throw new ArgumentException($"A mapping names entity '{Entity}', which the model does not have.");
         var label = $"The mapping of entity '{Entity}'";
 
-        if (!MappingRules.IsIdentifier(Core.Dataset.Schema) || !MappingRules.IsIdentifier(Core.Dataset.Name))
-        {
-            throw new ArgumentException(
-                $"{label} names a dataset, '{Core.Dataset.Schema}.{Core.Dataset.Name}', whose name cannot be one.");
-        }
+        MappingRules.CheckDataset(label, Core.Dataset);
 
         var fields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var mapped in Core.Fields)

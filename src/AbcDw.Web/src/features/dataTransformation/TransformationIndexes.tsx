@@ -12,6 +12,7 @@ import {
 } from '../../api/transformations'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { PlusIcon, TrashIcon } from '../../components/icons'
+import { Section } from '../../components/Section'
 import { AddIndexDialog } from '../referenceData/AddIndexDialog'
 import { orderedBy } from './indexText'
 
@@ -45,53 +46,56 @@ export function TransformationIndexes({ transformation }: { transformation: Tran
 
   return (
     <div className="transformation-indexes">
-      <div className="heading-with-action">
-        <h3>Indexes</h3>
-        <button type="button" className="button small for-change" aria-label="Add an index" onClick={() => setChoosing(true)}>
-          <PlusIcon />
-          Add
-        </button>
-      </div>
-
-      {transformation.indexes.length === 0 ? (
-        <p className="muted">
-          Its table has no index beyond the {transformation.identityColumn === null ? 'one that keeps' : 'ones that keep'} its
-          key{transformation.identityColumn !== null && ' and its merge key'}.
-        </p>
-      ) : (
-        <div className="panel">
-          <table className="grid plain definition">
-            <thead>
-              <tr>
-                <th scope="col">
-                  <span className="th-label">Ordered by</span>
-                </th>
-                <th scope="col" className="actions">
-                  <span className="visually-hidden">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {transformation.indexes.map((index) => (
-                <tr key={index.name}>
-                  <td className="wrap mono">{orderedBy(index.columns)}</td>
-                  <td className="actions">
-                    <button
-                      type="button"
-                      className="icon-button danger for-change"
-                      aria-label={`Drop the index on ${orderedBy(index.columns)}`}
-                      title="Drop"
-                      onClick={() => setDropping(index)}
-                    >
-                      <TrashIcon />
-                    </button>
-                  </td>
+      {/* The dialogs stand outside the part that folds, so that Add opens one while the part is folded. */}
+      <Section
+        title="Indexes"
+        actions={
+          <button type="button" className="button small for-change" aria-label="Add an index" onClick={() => setChoosing(true)}>
+            <PlusIcon />
+            Add
+          </button>
+        }
+      >
+        {transformation.indexes.length === 0 ? (
+          <p className="muted">
+            Its table has no index beyond the {transformation.identityColumn === null ? 'one that keeps' : 'ones that keep'} its
+            key{transformation.identityColumn !== null && ' and its merge key'}.
+          </p>
+        ) : (
+          <div className="panel">
+            <table className="grid plain definition">
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <span className="th-label">Ordered by</span>
+                  </th>
+                  <th scope="col" className="actions">
+                    <span className="visually-hidden">Actions</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {transformation.indexes.map((index) => (
+                  <tr key={index.name}>
+                    <td className="wrap mono">{orderedBy(index.columns)}</td>
+                    <td className="actions">
+                      <button
+                        type="button"
+                        className="icon-button danger for-change"
+                        aria-label={`Drop the index on ${orderedBy(index.columns)}`}
+                        title="Drop"
+                        onClick={() => setDropping(index)}
+                      >
+                        <TrashIcon />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
 
       {choosing && (
         <AddIndexDialog

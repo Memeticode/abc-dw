@@ -19,15 +19,6 @@ namespace AbcDw.Semantic;
 /// </remarks>
 public sealed class SemanticController(ISqlDbController sql)
 {
-    /// <summary>The schema the semantic layer is kept in, for the database to be set up with.</summary>
-    public static AbcDwSchema OwnSchema { get; } = new(
-        SemanticRegistry.Schema,
-        AbcDwSchemaGroup.Catalog,
-        "The semantic layer: its entities, its populations, and their mappings to datasets, each with every revision of it.");
-
-    /// <summary>The tables the semantic layer is kept in, for the database to be set up with.</summary>
-    public static IReadOnlyList<SqlTable> OwnTables => SemanticRegistry.Tables;
-
     /// <summary>Reads everything the semantic layer holds now.</summary>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
     public async Task<SemanticLayer> GetAsync(SqlContext? context = null, CancellationToken cancellationToken = default)

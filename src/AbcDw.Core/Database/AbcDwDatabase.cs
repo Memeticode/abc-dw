@@ -49,6 +49,9 @@ public sealed class AbcDwDatabase
         new(ReferenceDataRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "What was done to the definition of each reference, with who did it, when, and why, and the columns " +
             "and the description it had after each change, and the condition of each check it was given."),
+        new(Semantic.SemanticRegistry.Schema, AbcDwSchemaGroup.Catalog,
+            "The semantic layer: its entities, its populations, and their mappings to datasets, each with every " +
+            "revision of it."),
         new(DeploymentRegistry.Schema, AbcDwSchemaGroup.Deployment,
             "What the deployment calls itself: every revision of its name, its environment tag, and its colour."),
         new(AccessRegistry.Schema, AbcDwSchemaGroup.Deployment,
@@ -72,6 +75,7 @@ public sealed class AbcDwDatabase
         .. DataRefreshScheduleRegistry.Tables,
         .. DataValidationRegistry.Tables,
         .. ReferenceDataRegistry.Tables,
+        .. Semantic.SemanticRegistry.Tables,
         .. DeploymentRegistry.Tables,
         .. AccessRegistry.Tables,
         .. AgentRegistry.Tables,

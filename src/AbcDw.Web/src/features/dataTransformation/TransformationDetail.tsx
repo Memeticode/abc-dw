@@ -18,6 +18,7 @@ import { failing } from '../../api/validations'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { Pager } from '../../components/Pager'
+import { Section } from '../../components/Section'
 import { TrashIcon } from '../../components/icons'
 import { PagedRows } from '../dataSources/PagedRows'
 import { ExecutionsTable } from './ExecutionsTable'
@@ -218,11 +219,12 @@ function Loaded({ transformation }: { transformation: Transformation }) {
             </dl>
           </div>
 
-          <h3>SQL</h3>
-          <pre className="sql-text">{transformation.sql}</pre>
+          {/* Each part of the definition folds away under its heading, as those of a dataset and of a reference do. */}
+          <Section title="SQL">
+            <pre className="sql-text">{transformation.sql}</pre>
+          </Section>
           {transformation.incremental.length > 0 && (
-            <>
-              <h3>Incremental SQL</h3>
+            <Section title="Incremental SQL">
               <p className="field-hint">
                 What stands where the tag is when the transformation is refreshed incrementally. Such a refresh adds
                 and changes the rows the SQL then returns, and deletes none.
@@ -237,45 +239,46 @@ function Loaded({ transformation }: { transformation: Transformation }) {
                 <summary>The incremental query</summary>
                 <pre className="sql-text">{transformation.incrementalSql}</pre>
               </details>
-            </>
+            </Section>
           )}
 
-          <h3>Columns</h3>
-          <div className="panel">
-            <table className="grid plain">
-              <thead>
-                <tr>
-                  <th scope="col"><span className="th-label">Column</span></th>
-                  <th scope="col"><span className="th-label">Kind of value</span></th>
-                  <th scope="col"><span className="th-label">Must have a value</span></th>
-                  <th scope="col"><span className="th-label">Merge key</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {transformation.identityColumn !== null && (
+          <Section title="Columns">
+            <div className="panel">
+              <table className="grid plain">
+                <thead>
                   <tr>
-                    <td>
-                      <span className="mono">{transformation.identityColumn}</span>
-                      <span className="badge identity-key" title="The primary key of the table. The SQL does not return it.">
-                        Identity key
-                      </span>
-                    </td>
-                    <td>Int64, numbered by the database</td>
-                    <td>Yes</td>
-                    <td></td>
+                    <th scope="col"><span className="th-label">Column</span></th>
+                    <th scope="col"><span className="th-label">Kind of value</span></th>
+                    <th scope="col"><span className="th-label">Must have a value</span></th>
+                    <th scope="col"><span className="th-label">Merge key</span></th>
                   </tr>
-                )}
-                {transformation.columns.map((column) => (
-                  <tr key={column.name}>
-                    <td className="mono">{column.name}</td>
-                    <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
-                    <td>{column.isNullable ? 'No' : 'Yes'}</td>
-                    <td>{transformation.mergeKeyColumns.includes(column.name) ? 'Yes' : ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {transformation.identityColumn !== null && (
+                    <tr>
+                      <td>
+                        <span className="mono">{transformation.identityColumn}</span>
+                        <span className="badge identity-key" title="The primary key of the table. The SQL does not return it.">
+                          Identity key
+                        </span>
+                      </td>
+                      <td>Int64, numbered by the database</td>
+                      <td>Yes</td>
+                      <td></td>
+                    </tr>
+                  )}
+                  {transformation.columns.map((column) => (
+                    <tr key={column.name}>
+                      <td className="mono">{column.name}</td>
+                      <td>{kindAndSize(column.dataKind, column.maxLength, column.precision, column.scale)}</td>
+                      <td>{column.isNullable ? 'No' : 'Yes'}</td>
+                      <td>{transformation.mergeKeyColumns.includes(column.name) ? 'Yes' : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
 
           <TransformationIndexes transformation={transformation} />
 

@@ -4091,14 +4091,6 @@ a.er-box:focus-visible .er-frame,
   border-left: 3px solid var(--border);
 }
 
-/* A heading with the button that adds to what is under it, at the heading's far end. */
-.heading-with-action {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 /* That a column is the identity key of a transformation's table, said beside its name. */
 .badge.identity-key {
   margin-left: 8px;
@@ -5049,4 +5041,296 @@ a.list-pane-heading.active .tree-toggle {
  */
 .detail-body.editor .field-row .field {
   align-content: start;
+}
+
+/*
+ * The semantic layer. Its graph is drawn as the diagram of a data source is, with the boxes of
+ * the entities: what follows is what a box has beyond that of a table.
+ */
+
+/* Whether something is mapped to data: a full dot when it is, and a ring when it is not yet. */
+.mapped-dot {
+  fill: var(--surface);
+  stroke: var(--muted);
+  stroke-width: 1.25;
+}
+
+.mapped-dot.mapped {
+  fill: var(--ok);
+  stroke: var(--ok);
+}
+
+.graph-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.graph-legend svg:not(:first-child) {
+  margin-left: 10px;
+}
+
+/* The control in the heading of a box that shows and hides its fields. */
+.semantic-graph .box-toggle {
+  cursor: pointer;
+  outline: none;
+}
+
+.semantic-graph .box-toggle rect {
+  fill: transparent;
+}
+
+.semantic-graph .box-toggle:hover rect,
+.semantic-graph .box-toggle:focus-visible rect {
+  fill: var(--border);
+}
+
+.semantic-graph .box-toggle path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The name of an entity and the row of a population each lead to a page. */
+.semantic-graph a {
+  cursor: pointer;
+  outline: none;
+  text-decoration: none;
+}
+
+.semantic-graph a:hover .er-title,
+.semantic-graph a:focus-visible .er-title,
+.semantic-graph a:hover .er-column,
+.semantic-graph a:focus-visible .er-column {
+  fill: var(--accent);
+}
+
+.semantic-graph .row-reach {
+  fill: transparent;
+}
+
+.semantic-graph a:hover .row-reach,
+.semantic-graph a:focus-visible .row-reach {
+  fill: var(--accent-soft);
+}
+
+/* The rule between the populations of a box and its fields. */
+.semantic-graph .box-rule {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+/* What a population says of all its members is a dashed line. */
+.semantic-graph .er-line.of-population .course {
+  stroke-dasharray: 5 4;
+}
+
+/* The name of the field a line stands for, on the line, readable over whatever passes under it. */
+.semantic-graph .line-label {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.semantic-graph .line-label.emphasized {
+  fill: var(--accent);
+}
+
+/* What stands beside the heading of the graph: a button and a choice, level with each other. */
+.detail-actions.level {
+  align-items: center;
+}
+
+/* The two things that say which things are members of a population. */
+.values.members {
+  margin: 0;
+}
+
+.values.members > div {
+  grid-template-columns: 120px minmax(0, 1fr);
+}
+
+/*
+ * The fields of a definition in the form that defines it: a table for each kind of field. The
+ * ID and the name share the room that is left once the narrower columns have what they need,
+ * and what does not fit a cell is on lines of its own under the field.
+ */
+.field-drafts {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+  margin: 18px 0 0;
+  padding: 0;
+  border: none;
+}
+
+.field-drafts legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field-drafts > p {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.field-drafts table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.field-drafts th {
+  padding: 4px 6px 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.field-drafts th.for-kind {
+  width: 142px;
+}
+
+.field-drafts th.for-target {
+  width: 190px;
+}
+
+.field-drafts th.for-key {
+  width: 40px;
+  text-align: center;
+}
+
+.field-drafts th.for-remove {
+  width: 36px;
+}
+
+.field-drafts td {
+  padding: 3px 6px 3px 0;
+}
+
+.field-drafts td.check {
+  text-align: center;
+}
+
+.field-drafts tr.under td {
+  padding-top: 0;
+}
+
+/* Such a line says what it holds before its field, since a field that is filled in no longer does. */
+.field-drafts tr.under label {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* A little room between one field and the next. */
+.field-drafts tbody + tbody tr:first-child td {
+  padding-top: 10px;
+}
+
+.field-drafts td input[type='text'],
+.field-drafts td select,
+.field-drafts td textarea {
+  width: 100%;
+}
+
+.field-drafts + .comment-field {
+  margin-top: 18px;
+}
+
+/* How an expression is written, folded away under the condition until it is asked for. */
+.expression-help {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.expression-help > summary {
+  width: fit-content;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.expression-help > p {
+  max-width: 78ch;
+  margin: 8px 0;
+}
+
+.expression-help code {
+  font-family: var(--mono);
+  font-size: 0.95em;
+}
+
+.expression-help .values > div {
+  grid-template-columns: 170px minmax(0, 1fr);
+}
+
+/* A column of a mapping's form takes what room the narrower ones leave it. */
+.field-drafts th.for-column {
+  width: 38%;
+}
+
+.mapping-drafts td {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* Something that is not mapped yet says so, with the way to map it under its words. */
+.not-mapped {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  max-width: 78ch;
+  font-size: 13px;
+}
+
+/* The values of the segments to ask a population about, side by side, each under the segment's ID. */
+.segment-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.segment-choice {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.segment-choice select {
+  min-width: 160px;
+  font-weight: 400;
+}
+
+/* What is on screen while what was asked for next is being read. */
+.panel.stale {
+  opacity: 0.6;
+}
+
+/* A box that stands directly in a tab and is as tall as what it holds, with room around that. */
+.panel.fitted {
+  flex: none;
+  padding: 16px 20px;
+}
+
+/* What a tab of data says of where its rows come from, over the rows. */
+.tab-note.data-note {
+  margin-bottom: 10px;
+  font-size: 13px;
 }

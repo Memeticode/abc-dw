@@ -62,7 +62,7 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
     ];
 
     /// <summary>The areas the tools fall into, in the order they are listed.</summary>
-    protected static readonly string[] Areas = ["reference_data", "data_sources", "transformations", "validations"];
+    protected static readonly string[] Areas = ["reference_data", "data_sources", "transformations", "validations", "semantic_layer"];
 
     /// <summary>The tools for transformations and refreshes that read, which every role has.</summary>
     protected static readonly string[] TransformationReadingTools =
@@ -70,6 +70,7 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
         "transformation_list", "transformation_get", "transformation_readable", "transformation_graph", "transformation_graph_all",
         "transformation_revisions", "transformation_changes", "transformation_rows", "transformation_executions",
         "refresh_list", "refresh_get", "refresh_schedule_list", "refresh_schedule_get", "refresh_schedule_times",
+        "transformation_graph_of_dataset", "transformation_graph_of_source", "transformation_graph_of_reference",
     ];
 
     /// <summary>The tools that carry SQL to look at or to try, which change nothing and take an engineer.</summary>

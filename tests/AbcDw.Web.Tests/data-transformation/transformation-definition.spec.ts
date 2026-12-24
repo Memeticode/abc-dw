@@ -431,3 +431,40 @@ test('a foreign key to another transformation is added on the Definition tab, an
   await page.goto('/data-transformation/transformations/customers?tab=dependencies')
   await expect(page.locator('.two-lists > div').nth(1).getByRole('link', { name: 'sales', exact: true })).toBeVisible()
 })
+
+test('the parts of a definition fold away under their headings, and a folded part still takes an addition', async ({ page, request }) => {
+  const registered = await request.post('/api/transformations', {
+    data: {
+      id: 'sales',
+      sql: 'SELECT CAST(1 AS bigint) AS id {incremental}',
+      incremental: [{ sql: 'WHERE 1 > (SELECT COALESCE(MAX(held.id), 0) FROM warehouse.sales held)' }],
+      columns: [{ name: 'id', dataKind: 'Int64', isNullable: false }],
+      mergeKeyColumns: ['id'],
+    },
+  })
+  expect(registered.status(), await registered.text()).toBe(201)
+  await page.goto('/data-transformation/transformations/sales')
+  const part = (title: string) =>
+    page.locator('.detail-body details.section').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+
+  // Each of the five is open at first, and its heading folds it away and brings it back.
+  for (const title of ['SQL', 'Incremental SQL', 'Columns', 'Indexes', 'Constraints']) {
+    const body = part(title).locator('.section-body')
+    await expect(body, title).toBeVisible()
+    await part(title).getByRole('heading', { name: title, exact: true }).click()
+    await expect(body, title).toBeHidden()
+  }
+  await part('SQL').getByRole('heading', { name: 'SQL', exact: true }).click()
+  await expect(part('SQL').locator('pre.sql-text')).toBeVisible()
+  await expect(part('SQL').locator('pre.sql-text')).toHaveText('SELECT CAST(1 AS bigint) AS id {incremental}')
+
+  // Add beside a folded heading opens its form and leaves the part folded.
+  await part('Indexes').getByRole('button', { name: 'Add an index' }).click()
+  const form = page.getByRole('dialog', { name: 'Add an index' })
+  await expect(form).toBeVisible()
+  await expect(part('Indexes').locator('.section-body')).toBeHidden()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await part('Constraints').getByRole('button', { name: 'Add a constraint' }).click()
+  await expect(page.getByRole('dialog', { name: 'Add a constraint' })).toBeVisible()
+  await expect(part('Constraints').locator('.section-body')).toBeHidden()
+})

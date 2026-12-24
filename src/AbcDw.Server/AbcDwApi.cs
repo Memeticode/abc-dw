@@ -171,6 +171,7 @@ public static class AbcDwApi
         api.MapTransformationEndpoints();
         api.MapRefreshScheduleEndpoints();
         api.MapValidationEndpoints();
+        api.MapSemanticEndpoints();
 
         // A path under /api that no endpoint handles is an error, not a page of the front end.
         api.MapFallback(() => ApiErrors.NotFound("There is no such endpoint."));

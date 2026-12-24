@@ -1,6 +1,9 @@
 import { Link, useLocation } from 'react-router'
 
-/** The two views of refreshing: the schedules that start runs by themselves, and the runs there were. */
+/**
+ * The two views of refreshing: the schedules that start runs by themselves, which come first
+ * and are what Refresh opens on, and the runs there were.
+ */
 export function RefreshTabs() {
   const onSchedules = useLocation().pathname.replace(/\/$/, '').endsWith('/schedules')
   return (
@@ -12,7 +15,11 @@ export function RefreshTabs() {
       >
         Schedules
       </Link>
-      <Link to="/data-transformation" className={onSchedules ? undefined : 'active'} aria-current={onSchedules ? undefined : 'page'}>
+      <Link
+        to="/data-transformation/runs"
+        className={onSchedules ? undefined : 'active'}
+        aria-current={onSchedules ? undefined : 'page'}
+      >
         Runs
       </Link>
     </nav>

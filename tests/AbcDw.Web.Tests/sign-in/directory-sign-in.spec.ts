@@ -240,7 +240,7 @@ test('someone in none of the groups, a wrong password, and a password that has t
   await signInWithContoso(page, { name: 'ABCDW\\Ana', password: ana.password })
   await expect(page.getByRole('heading', { level: 1, name: 'Reference Data' })).toBeVisible()
   await expect(features(page).getByText(ana.name, { exact: true })).toBeVisible()
-  await expect(features(page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation'])
+  await expect(features(page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation', 'Semantic Layer'])
   await visitor.context.close()
 })
 
@@ -372,7 +372,7 @@ test('someone signed in to Windows comes in with nothing typed, and a browser th
   await pc.page.goto('/reference-data')
   await expect(pc.page.getByRole('heading', { level: 1, name: 'Reference Data' })).toBeVisible()
   await expect(features(pc.page).getByText('dee', { exact: true })).toBeVisible()
-  await expect(features(pc.page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation'])
+  await expect(features(pc.page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation', 'Semantic Layer'])
 
   // The same ticket shown again lets nobody in: a ticket is taken once.
   const again = await newVisitor(browser, app.url)

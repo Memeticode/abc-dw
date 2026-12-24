@@ -20,6 +20,7 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronLeftIcon, TrashIcon } from '../../components/icons'
 import { ConstraintsAndIndexes } from './ConstraintsAndIndexes'
 import { DatasetColumns } from './DatasetColumns'
+import { DatasetDependencies } from './DatasetDependencies'
 import { DatasetHistory } from './DatasetHistory'
 import { PagedRows } from './PagedRows'
 
@@ -27,6 +28,7 @@ import { PagedRows } from './PagedRows'
 const tabs = [
   { id: 'definition', label: 'Definition' },
   { id: 'rows', label: 'Rows' },
+  { id: 'dependencies', label: 'Dependencies' },
   { id: 'history', label: 'History' },
 ] as const
 
@@ -232,6 +234,8 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
           )}
         </div>
       )}
+
+      {tab === 'dependencies' && <DatasetDependencies dataset={dataset} />}
 
       {tab === 'history' && <DatasetHistory dataset={dataset} />}
 

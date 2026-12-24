@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { relationText } from '../../api/dataSources'
+import { relationText, type RelationName } from '../../api/dataSources'
 import type { RefreshStatus, TransformationGraph, TransformationRead } from '../../api/transformations'
 import type { ValidationSummary } from '../../api/validations'
 import { boxHeight, layOutLayers, type GraphLayout } from '../../components/layeredLayout'
@@ -101,8 +101,12 @@ interface DependencyGraphProps {
   graph: TransformationGraph
   /** What the drawing is of, for those who cannot see it. */
   label: string
-  /** The transformation the graph is of, which is drawn apart from the rest. Left out when it is of all of them. */
-  transformationId?: string
+  /**
+   * What the graph is of, by where it is in the database: the table of a transformation or the
+   * view of a dataset. It is drawn apart from the rest and leads nowhere, as the page is its
+   * own. Left out when the graph is of all the transformations.
+   */
+  of?: RelationName
   /**
    * How the last refresh of a transformation went, or null when it has never been refreshed.
    * When given, each transformation says so in its box, in words and with a dot of the colour
@@ -150,7 +154,7 @@ type Pointed = { box: string } | { from: string; to: string }
 export function DependencyGraph({
   graph,
   label,
-  transformationId,
+  of,
   statusOf,
   validationsOf,
   layout = 'horizontal',
@@ -159,7 +163,8 @@ export function DependencyGraph({
   const navigate = useNavigate()
   const twoStandings = validationsOf !== undefined
   const { boxes, lines, width, height } = useMemo(() => layOut(graph, layout, twoStandings), [graph, layout, twoStandings])
-  const isOwn = (box: Box) => box.node.kind === 'Transformation' && box.node.id === transformationId
+  const ownKey = of === undefined ? null : relationText(of)
+  const isOwn = (box: Box) => box.key === ownKey
   const own = boxes.find(isOwn)
 
   // The pointer comes before the keyboard: while it is over something, that is what stands out.

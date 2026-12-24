@@ -9,6 +9,26 @@ internal static class MappingRules
     public static bool IsIdentifier(string? name) =>
         !string.IsNullOrEmpty(name) && name.Length <= SqlIdentifier.MaxLength && Regex.IsMatch(name, SqlIdentifier.Pattern);
 
+    /// <summary>
+    /// Checks that a dataset is named as one can be, and is none of the tables AbcDw keeps of
+    /// itself: what is mapped is read by everyone the semantic layer is shown to, and the
+    /// registries hold what is not for them, such as who may sign in.
+    /// </summary>
+    public static void CheckDataset(string label, SqlObjectName dataset)
+    {
+        if (!IsIdentifier(dataset.Schema) || !IsIdentifier(dataset.Name))
+        {
+            throw new ArgumentException($"{label} names a dataset, '{dataset.Schema}.{dataset.Name}', whose name cannot be one.");
+        }
+
+        if (AbcDwDatabase.OwnSchemas.Any(own =>
+                own.Group is not AbcDwSchemaGroup.Warehouse && string.Equals(own.Name, dataset.Schema, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new ArgumentException(
+                $"{label} names {NameOf(dataset)}, which is in a schema AbcDw keeps for itself. Only data of the warehouse and of its sources is mapped.");
+        }
+    }
+
     /// <summary>A dataset as a message names it.</summary>
     public static string NameOf(SqlObjectName dataset) => $"dataset '{dataset.Schema}.{dataset.Name}'";
 

@@ -74,8 +74,8 @@ function SingleOutcome({ execution }: { execution: RefreshExecution }) {
  * The refresh history: the runs, the newest first, with a way to refresh everything or some.
  * Each run says whether it covered all, some, or a single one of the transformations, how it
  * was asked to refresh, incrementally or by a reload, and how many transformations it covered. A run of several opens to what it did
- * to each of them, and a run of one names it and says what it did in its own row. This is
- * what the feature opens on.
+ * to each of them, and a run of one names it and says what it did in its own row. It stands
+ * beside the schedules, which are what Refresh opens on.
  */
 export function RefreshRuns() {
   const [page, setPage] = useState(0)

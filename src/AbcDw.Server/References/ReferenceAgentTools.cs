@@ -112,7 +112,12 @@ internal static class ReferenceAgentTools
             "reference_get",
             "/references/{id}",
             "Reads the definition of one reference: its description, its columns with their data kinds and comments, its key, and its indexes, foreign keys, and checks.",
-            Takes([Id], "id")),
+            Takes([Id], "id")) with
+        {
+            Details =
+                "Which transformations read the reference is not part of the answer: transformation_graph_of_reference, " +
+                "among the tools for transformations, says that.",
+        },
 
         Reads(
             "reference_rows",

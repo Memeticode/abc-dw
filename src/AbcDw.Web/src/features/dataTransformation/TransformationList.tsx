@@ -63,11 +63,37 @@ export function TransformationList() {
     setValidationWanted(null)
   }
 
-  // The refresh history is the runs and each run, which is also what the feature opens on.
-  const inHistory = /^\/data-transformation(\/runs\/.*|\/schedules)?\/?$/.test(location.pathname)
+  // Refreshing is the schedules, the runs, and each run.
+  const inHistory = /^\/data-transformation\/(runs(\/.*)?|schedules)\/?$/.test(location.pathname)
 
   return (
     <aside className="list-pane" aria-label="Data transformation">
+      {/* The two views of all the transformations come first, and the list of them after. */}
+      <h2 className="list-pane-section">
+        <NavLink
+          to="/data-transformation/graph"
+          className={({ isActive }) => (isActive ? 'active list-pane-heading' : 'list-pane-heading')}
+        >
+          <span className="tree-toggle">
+            <HierarchyIcon />
+          </span>
+          Graph
+        </NavLink>
+      </h2>
+
+      <h2 className="list-pane-section">
+        <Link
+          to="/data-transformation/schedules"
+          className={inHistory ? 'active list-pane-heading' : 'list-pane-heading'}
+          aria-current={inHistory ? 'page' : undefined}
+        >
+          <span className="tree-toggle">
+            <HistoryIcon />
+          </span>
+          Refresh
+        </Link>
+      </h2>
+
       <section className="list-pane-section">
         <header className="list-pane-header">
           <h2>
@@ -181,31 +207,6 @@ export function TransformationList() {
           )}
         </div>
       </section>
-
-      <h2 className="list-pane-section">
-        <NavLink
-          to="/data-transformation/graph"
-          className={({ isActive }) => (isActive ? 'active list-pane-heading' : 'list-pane-heading')}
-        >
-          <span className="tree-toggle">
-            <HierarchyIcon />
-          </span>
-          Graph
-        </NavLink>
-      </h2>
-
-      <h2 className="list-pane-section">
-        <Link
-          to="/data-transformation"
-          className={inHistory ? 'active list-pane-heading' : 'list-pane-heading'}
-          aria-current={inHistory ? 'page' : undefined}
-        >
-          <span className="tree-toggle">
-            <HistoryIcon />
-          </span>
-          Refresh
-        </Link>
-      </h2>
     </aside>
   )
 }

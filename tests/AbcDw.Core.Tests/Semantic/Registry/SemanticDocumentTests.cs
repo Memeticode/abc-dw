@@ -182,6 +182,44 @@ public sealed class SemanticDocumentTests
     }
 
     [Fact]
+    public void ForAPersonAnExpressionIsWrittenAsALineOfTextAndReadFromEither()
+    {
+        var forReading = SemanticDocument.WriteForReading(OpenSalesOrders);
+
+        Assert.Contains("""  "condition": "equals(status, \"open\")",""", forReading);
+        Assert.Contains("      \"expression\": \"customer\"", forReading);
+        Assert.Contains("      \"expression\": \"sum(sum(amounts))\"", forReading);
+        Assert.DoesNotContain("piece", forReading);
+
+        // What is read from the lines is the same definition, and is saved as the trees.
+        Assert.Equal(SemanticDocument.Write(OpenSalesOrders), SemanticDocument.Write(SemanticDocument.ReadPopulation(forReading)));
+        Assert.Contains("\"piece\": \"function\"", SemanticDocument.Write(OpenSalesOrders));
+
+        // A line may stand beside a tree in the same definition.
+        var mixed = SemanticDocument.ReadPopulation(
+            """
+            {
+              "id": "open-sales-orders", "comprisedOf": "sales-order",
+              "condition": "equals(status, \"open\")",
+              "attributeFields": [{ "id": "orders", "kind": "integer", "expression": { "piece": "function", "function": "count" } }]
+            }
+            """);
+        Assert.Equal("equals", Assert.IsType<FunctionExpression>(mixed.Condition).Function);
+        Assert.Equal("count", Assert.IsType<FunctionExpression>(mixed.AttributeFields[0].Expression).Function);
+    }
+
+    [Fact]
+    public void ALineThatIsNoExpressionIsRefusedInItsOwnWords()
+    {
+        var refusal = Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulation(
+            """{ "id": "p", "comprisedOf": "e", "condition": "equals(status, " }"""));
+
+        Assert.Equal(
+            "'equals(status, ' is not an expression. A field, a value or a function is missing at the end. (At character 16.)",
+            refusal.Message);
+    }
+
+    [Fact]
     public void WhatIsReadStillHasToPassItsOwnCheck()
     {
         var entity = SemanticDocument.ReadEntity("""{ "id": "Customer", "keyFields": [] }""");

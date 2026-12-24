@@ -21,6 +21,11 @@ namespace AbcDw.Semantic;
 /// or leaves out what it must say, is refused. What is read still has to pass its own
 /// <c>Check</c>: reading tells that the text is a definition, not that the definition holds.
 /// </para>
+/// <para>
+/// An expression is written as its tree. For a person it can be written as the line of text
+/// <see cref="ExpressionText"/> gives instead, and reading takes either: a definition that was
+/// typed says <c>"condition": "equals(status, \"open\")"</c>, and what is saved is the tree.
+/// </para>
 /// </remarks>
 public static class SemanticDocument
 {
@@ -36,11 +41,21 @@ public static class SemanticDocument
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { AsADefinitionSaysIt } },
     };
 
+    /// <summary>The same, with an expression read from its tree or from its line of text, and written as the line.</summary>
+    private static readonly JsonSerializerOptions WithExpressionsAsText = new(Options) { Converters = { new ExpressionAsText() } };
+
     /// <summary>Writes a definition or a mapping as text.</summary>
     public static string Write(Entity entity) => JsonSerializer.Serialize(entity, Options);
 
     /// <inheritdoc cref="Write(Entity)"/>
     public static string Write(Population population) => JsonSerializer.Serialize(population, Options);
+
+    /// <summary>
+    /// Writes a population for a person to read: as <see cref="Write(Population)"/> does, but
+    /// with each expression as the line of text <see cref="ExpressionText"/> gives. This is
+    /// not what is saved.
+    /// </summary>
+    public static string WriteForReading(Population population) => JsonSerializer.Serialize(population, WithExpressionsAsText);
 
     /// <inheritdoc cref="Write(Entity)"/>
     public static string Write(EntityMapping mapping) => JsonSerializer.Serialize(mapping, Options);
@@ -70,13 +85,25 @@ public static class SemanticDocument
         ArgumentNullException.ThrowIfNull(text);
         try
         {
-            return JsonSerializer.Deserialize<T>(text, Options)
+            return JsonSerializer.Deserialize<T>(text, WithExpressionsAsText)
                 ?? throw new ArgumentException($"The text is not {what}: it says nothing.");
         }
         catch (JsonException refusal)
         {
             throw new ArgumentException($"The text is not {what}. {refusal.Message}");
         }
+    }
+
+    /// <summary>An expression as a line of text where a tree would be.</summary>
+    private sealed class ExpressionAsText : JsonConverter<Expression>
+    {
+        public override Expression? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            reader.TokenType is JsonTokenType.String
+                ? ExpressionText.Read(reader.GetString()!)
+                : JsonSerializer.Deserialize<Expression>(ref reader, Options);
+
+        public override void Write(Utf8JsonWriter writer, Expression value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(ExpressionText.Write(value));
     }
 
     /// <summary>
@@ -93,7 +120,8 @@ public static class SemanticDocument
             }
         }
 
-        if (type.Type == typeof(Expression))
+        // With expressions as text, a converter stands where the tree would be described.
+        if (type.Type == typeof(Expression) && type.Kind is JsonTypeInfoKind.Object)
         {
             type.PolymorphismOptions = new JsonPolymorphismOptions
             {

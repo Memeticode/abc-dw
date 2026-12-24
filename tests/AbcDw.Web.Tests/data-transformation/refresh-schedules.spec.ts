@@ -12,13 +12,29 @@ test('a schedule is created from a cron expression said in words, opened, change
   })
   expect(registered.status()).toBe(201)
 
-  // Refreshing has two views: the runs there were, and the schedules.
+  // The feature opens on the graph, and its list has the graph first, then refreshing, then the transformations.
   await page.goto('/data-transformation')
+  await expect(page).toHaveURL(/\/data-transformation\/graph$/)
+  const list = page.getByRole('complementary', { name: 'Data transformation' })
+  await expect(list.locator('.list-pane-heading')).toHaveText(['Graph', 'Refresh', 'Transformations'])
+  await expect(list.getByRole('link', { name: 'Graph', exact: true })).toHaveAttribute('aria-current', 'page')
+
+  // Refreshing has two views: the schedules, which Refresh opens on, and the runs there were.
+  await list.getByRole('link', { name: 'Refresh', exact: true }).click()
   const tabs = page.getByRole('navigation', { name: 'Views of refreshing' })
-  await expect(tabs.getByRole('link', { name: 'Runs' })).toHaveAttribute('aria-current', 'page')
-  await tabs.getByRole('link', { name: 'Schedules' }).click()
   await expect(page).toHaveURL(/\/data-transformation\/schedules$/)
   await expect(page).toHaveTitle(/^Refresh schedules/)
+  await expect(tabs.getByRole('link', { name: 'Schedules' })).toHaveAttribute('aria-current', 'page')
+  await tabs.getByRole('link', { name: 'Runs' }).click()
+  await expect(page).toHaveURL(/\/data-transformation\/runs$/)
+  await expect(page).toHaveTitle(/^Refresh runs/)
+  await expect(tabs.getByRole('link', { name: 'Runs' })).toHaveAttribute('aria-current', 'page')
+
+  // The feature in the menu leads to the graph again, and Refresh in the list to the schedules.
+  await page.getByRole('link', { name: 'Data Transformation', exact: true }).click()
+  await expect(page).toHaveURL(/\/data-transformation\/graph$/)
+  await list.getByRole('link', { name: 'Refresh', exact: true }).click()
+  await expect(page).toHaveURL(/\/data-transformation\/schedules$/)
   await expect(tabs.getByRole('link', { name: 'Schedules' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: 'Nothing is scheduled yet' })).toBeVisible()
 

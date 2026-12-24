@@ -58,12 +58,14 @@ internal sealed class AgentTools(
     private static readonly AgentToolArea[] Areas =
     [
         ReferenceAgentTools.Area, DataSourceAgentTools.Area, TransformationAgentTools.Area, ValidationAgentTools.Area,
+        SemanticAgentTools.Area,
     ];
 
     /// <summary>The tools, each bound to its endpoint, in the order they are listed.</summary>
     private static readonly AgentToolBinding[] Bindings =
     [
         .. ReferenceAgentTools.Tools, .. DataSourceAgentTools.Tools, .. TransformationAgentTools.Tools, .. ValidationAgentTools.Tools,
+        .. SemanticAgentTools.Tools,
     ];
 
     private readonly Lazy<Bound> _bound = new(() => Bind(endpoints));
