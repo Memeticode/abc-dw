@@ -146,3 +146,5 @@ public sealed class PostgresDataTransformationChangeTests(PostgresFixture postgr
 public sealed class PostgresPopulationCubeTests(PostgresFixture postgres) : PopulationCubeContractTests(postgres);
 
 public sealed class PostgresEntityMappingTests(PostgresFixture postgres) : EntityMappingContractTests(postgres);
+
+public sealed class PostgresSemanticControllerTests(PostgresFixture postgres) : SemanticControllerContractTests(postgres);

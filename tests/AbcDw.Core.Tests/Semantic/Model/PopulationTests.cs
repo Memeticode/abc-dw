@@ -34,7 +34,7 @@ public sealed class PopulationTests
         ComprisedOf = comprisedOf,
         SegmentFields = segmentFields
             ?? [SegmentField("status", ValueKind.Text, "open", "shipped", "cancelled"), SegmentFieldOf("customer", "customer")],
-        AttributeFields = attributeFields ?? [AttributeField("count", ValueKind.WholeNumber), AttributeField("total-amount")],
+        AttributeFields = attributeFields ?? [AttributeField("count", ValueKind.Integer), AttributeField("total-amount")],
         RelationFields = relationFields ?? [RelationField("largest", "sales-order")],
     };
 
@@ -85,7 +85,7 @@ public sealed class PopulationTests
             "The description of field 'status' of population 'sales-orders' says nothing. Leave it out instead.",
             Refusal(SalesOrders(segmentFields: [status])));
 
-        var count = new PopulationAttributeField { Id = "count", Kind = ValueKind.WholeNumber, Name = new string('n', 201) };
+        var count = new PopulationAttributeField { Id = "count", Kind = ValueKind.Integer, Name = new string('n', 201) };
         Assert.StartsWith(
             "The name of field 'count' of population 'sales-orders' has 201 characters.",
             Refusal(SalesOrders(attributeFields: [count])));
@@ -158,15 +158,15 @@ public sealed class PopulationTests
     {
         SalesOrders(segmentFields:
         [
-            SegmentField("year", ValueKind.WholeNumber, "2025", "2026"),
+            SegmentField("year", ValueKind.Integer, "2025", "2026"),
             SegmentField("is-returned", ValueKind.Boolean, "true", "false"),
             SegmentField("quarter-start", ValueKind.Date, "2026-01-01", "2026-04-01"),
         ]).Check();
 
         Assert.Equal(
             "Field 'year' of population 'sales-orders' lists the value 'this year', which does not read as a value " +
-            "of kind WholeNumber. Write a whole number such as 42.",
-            Refusal(SalesOrders(segmentFields: [SegmentField("year", ValueKind.WholeNumber, "2025", "this year")])));
+            "of kind Integer. Write an integer such as 42.",
+            Refusal(SalesOrders(segmentFields: [SegmentField("year", ValueKind.Integer, "2025", "this year")])));
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public sealed class PopulationTests
         var largest = AttributeField("largest-amounts", ValueKind.Number, ValueForm.List);
         var byMonth = AttributeField("amounts-by-month", ValueKind.Number, ValueForm.Map, ValueForm.List);
 
-        SalesOrders(attributeFields: [AttributeField("count", ValueKind.WholeNumber), largest, byMonth]).Check();
+        SalesOrders(attributeFields: [AttributeField("count", ValueKind.Integer), largest, byMonth]).Check();
 
         Assert.True(AttributeField("count").IsSingle);
         Assert.False(largest.IsSingle);

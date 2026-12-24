@@ -17,7 +17,7 @@ public abstract class PopulationCubeContractTests(SqlEngineFixture engine) : Sql
             new()
             {
                 Id = "customer",
-                AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.WholeNumber }],
+                AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.Integer }],
                 KeyFields = ["customer-number"],
             },
             new()
@@ -43,7 +43,7 @@ public abstract class PopulationCubeContractTests(SqlEngineFixture engine) : Sql
                 ],
                 AttributeFields =
                 [
-                    new() { Id = "count", Kind = ValueKind.WholeNumber },
+                    new() { Id = "count", Kind = ValueKind.Integer },
                     new() { Id = "total-amount", Kind = ValueKind.Number },
                 ],
             },
@@ -231,7 +231,7 @@ public abstract class PopulationCubeContractTests(SqlEngineFixture engine) : Sql
             Segments = [new("status", new("customer_id"))],
             Attributes = cube.Attributes,
         }.CheckAgainstDatasetAsync(Model, Controller));
-        var aFractionForAWholeNumber = await Assert.ThrowsAsync<ArgumentException>(() => new PopulationAggregateDatasetMapping
+        var aFractionForAInteger = await Assert.ThrowsAsync<ArgumentException>(() => new PopulationAggregateDatasetMapping
         {
             Population = cube.Population,
             Dataset = cube.Dataset,
@@ -242,8 +242,8 @@ public abstract class PopulationCubeContractTests(SqlEngineFixture engine) : Sql
             $"'warehouse.{cube.Dataset.Name}', which holds String values.", textForANumber.Message);
         Assert.EndsWith("reads field 'status', which is Text, from column 'customer_id' of dataset " +
             $"'warehouse.{cube.Dataset.Name}', which holds Int32 values.", aNumberForText.Message);
-        Assert.EndsWith("reads field 'count', which is WholeNumber, from column 'total_amount' of dataset " +
-            $"'warehouse.{cube.Dataset.Name}', which holds Decimal values.", aFractionForAWholeNumber.Message);
+        Assert.EndsWith("reads field 'count', which is Integer, from column 'total_amount' of dataset " +
+            $"'warehouse.{cube.Dataset.Name}', which holds Decimal values.", aFractionForAInteger.Message);
     }
 
     [Fact]

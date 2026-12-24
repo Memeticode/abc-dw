@@ -16,7 +16,7 @@ public abstract class EntityMappingContractTests(SqlEngineFixture engine) : SqlC
             new()
             {
                 Id = "customer",
-                AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.WholeNumber }],
+                AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.Integer }],
                 KeyFields = ["customer-number"],
             },
             new()
@@ -146,7 +146,7 @@ public abstract class EntityMappingContractTests(SqlEngineFixture engine) : SqlC
             $"reads field 'status' from column 'state', which dataset 'warehouse.{orders.Core.Dataset.Name}' does not have.",
             noColumn.Message);
         Assert.EndsWith(
-            $"reads field 'customer', which is WholeNumber, from column 'status' of dataset 'warehouse.{orders.Core.Dataset.Name}', " +
+            $"reads field 'customer', which is Integer, from column 'status' of dataset 'warehouse.{orders.Core.Dataset.Name}', " +
             "which holds String values.",
             otherKind.Message);
     }

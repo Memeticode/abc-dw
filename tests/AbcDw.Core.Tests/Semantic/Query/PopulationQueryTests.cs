@@ -75,7 +75,7 @@ public sealed class PopulationQueryTests
             Refusal(Values(null, ("ordered-on", "2026-03-01"))));
         Assert.Equal(
             "Segment 'customer' of population 'sales-orders' cannot take that value. 'acme' does not read as a value of " +
-            "kind WholeNumber. Write a whole number such as 42.",
+            "kind Integer. Write an integer such as 42.",
             Refusal(Values(null, ("customer", "acme"))));
         Assert.Equal(
             "The query asks about population 'open-orders', and the mapping is of population 'sales-orders'.",

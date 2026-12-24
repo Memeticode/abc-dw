@@ -35,7 +35,7 @@ public sealed class PopulationExpressionTests
             new() { Id = "status", Kind = ValueKind.Text },
             new() { Id = "ordered-on", Kind = ValueKind.Date },
             new() { Id = "amount", Kind = ValueKind.Number },
-            new() { Id = "lines", Kind = ValueKind.WholeNumber },
+            new() { Id = "lines", Kind = ValueKind.Integer },
             new() { Id = "amounts", Kind = ValueKind.Number, Forms = [ValueForm.List] },
         ],
         RelationFields = [new() { Id = "customer", Target = "customer" }],
@@ -57,7 +57,7 @@ public sealed class PopulationExpressionTests
         SegmentFields = segmentFields ?? [],
         AttributeFields =
         [
-            new() { Id = "count", Kind = ValueKind.WholeNumber, Expression = count },
+            new() { Id = "count", Kind = ValueKind.Integer, Expression = count },
             new() { Id = "total-amount", Kind = ValueKind.Number, Expression = total },
             .. more,
         ],
@@ -87,7 +87,7 @@ public sealed class PopulationExpressionTests
         {
             Id = "key-customers",
             ComprisedOf = "customer",
-            Condition = Apply("greater-than", Field("orders", "count"), Value(ValueKind.WholeNumber, "10")),
+            Condition = Apply("greater-than", Field("orders", "count"), Value(ValueKind.Integer, "10")),
         };
 
         Model(SalesOrders(), open, keyCustomers).Check();
@@ -120,7 +120,7 @@ public sealed class PopulationExpressionTests
         Assert.Equal(must + "Text for each member.", Refusal(Model(SalesOrders(condition: Field("status")))));
         Assert.Equal(
             must + "Boolean for all the members together.",
-            Refusal(Model(SalesOrders(condition: Apply("greater-than", Apply("count"), Value(ValueKind.WholeNumber, "10"))))));
+            Refusal(Model(SalesOrders(condition: Apply("greater-than", Apply("count"), Value(ValueKind.Integer, "10"))))));
         Assert.Equal(must + "entity 'customer' for each member.", Refusal(Model(SalesOrders(condition: Field("customer")))));
     }
 
@@ -165,7 +165,7 @@ public sealed class PopulationExpressionTests
             "expression gives Number for each member.",
             Refusal(Model(SalesOrders(total: Field("amount")))));
         Assert.Equal(
-            "Field 'count' of population 'sales-orders' is WholeNumber for all the members together, and its " +
+            "Field 'count' of population 'sales-orders' is Integer for all the members together, and its " +
             "expression gives Number for all the members together.",
             Refusal(Model(SalesOrders(count: Apply("sum", Field("amount"))))));
 
@@ -216,7 +216,7 @@ public sealed class PopulationExpressionTests
     {
         var keyOrders = SalesOrders(
             id: "key-orders",
-            condition: Apply("greater-than", Field("customer", "key-orders", "count"), Value(ValueKind.WholeNumber, "0")));
+            condition: Apply("greater-than", Field("customer", "key-orders", "count"), Value(ValueKind.Integer, "0")));
         var model = new SemanticModel
         {
             Entities =

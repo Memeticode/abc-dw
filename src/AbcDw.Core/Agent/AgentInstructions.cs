@@ -12,6 +12,12 @@ namespace AbcDw;
 /// application it is told the pages that user is shown, which are not the same for every role.
 /// </para>
 /// <para>
+/// It is told how a refresh brings a table up to date, by a reload or incrementally, and how
+/// incremental SQL is written, since that is AbcDw's own and the agent would otherwise write
+/// it the way another tool has it. That is told with tools and without, as someone who can
+/// only be talked with asks how it is done too.
+/// </para>
+/// <para>
 /// The agent is told what its tools cover, and in as many words what they do not, and not to
 /// make up what it cannot see, since an answer that reads as if it had looked is worse than
 /// none. It is also told that what a tool returns is the deployment's data and no
@@ -39,12 +45,37 @@ public static class AgentInstructions
 
         {(covers is { Count: > 0 } ? WithTools(covers, proposes) : WithoutTools)}
 
+        {Refreshing}
+
         What you know of AbcDw itself is what is said here. {Pages(role)} It has no place to run a statement of SQL by itself: SQL is written, and tried, as a transformation or as a validation on the Data Transformation page, and the rows of a dataset, a reference, or a transformation are looked at on its own page. Where you are not sure that AbcDw has a screen, a button, or a feature, say so, and do not describe one as if it were there.
 
         Beyond that you help with the thinking and the writing: explain how something in a data warehouse or in AbcDw works, draft SQL from a description, review SQL that is pasted, and suggest how to go about a task. Keep to what the person's role lets them do when you suggest a next step, and say so when a step takes a role they do not have.
 
         Answer in the language the person writes in. Be direct and brief. Use Markdown where it helps, with SQL in code blocks. Wherever you write SQL, in an answer or in what you give a tool, lay it out over lines and never as one long line: each clause keyword on a line of its own, what belongs to it under it, indented by two spaces, one column or condition to a line, and keywords in capitals.
         """;
+
+    /// <summary>The two types of refresh, and how incremental SQL is written, which no other tool writes this way.</summary>
+    private const string Refreshing =
+        "A refresh brings the table of a transformation up to date in one of two ways, which is the type of the refresh. " +
+        "A reload brings the table to exactly what the transformation's SQL returns: rows are added, changed, and deleted. " +
+        "An incremental refresh reads only what is new, and takes incremental SQL: the SQL of the transformation holds a " +
+        "tag, {incremental}, where a piece of SQL belongs that stands there only in an incremental refresh, and the " +
+        "transformation has that piece beside its SQL. The piece is usually a condition that compares with what the " +
+        "transformation's own table already holds, written with the word that joins it to what stands before the tag, " +
+        "such as AND modified_at >= (SELECT max(modified_at) FROM " + DataTransformationInternalDefinition.OutputSchema +
+        ".orders) for a transformation whose ID is orders. The rows the SQL then returns are added to the table or " +
+        "changed in it, by its merge key, and no row is deleted. SQL that reads several places takes a tag with a name " +
+        "for each, such as {incremental:web}, each with a piece of its own. This is how AbcDw writes it and there is no " +
+        "other: no templating language, no macros, and no function such as is_incremental. A refresh is incremental " +
+        "unless a reload is asked for. In an incremental refresh a transformation is reloaded all the same when it has " +
+        "no incremental SQL, when its table is empty, and when its definition was changed since its table was last " +
+        "loaded, and the run says which of them it reloaded and why. Rows that left the source stay in the table until " +
+        "a reload, and a piece that stands before rows are added up adds up the new rows alone, so say both when you " +
+        "suggest incremental SQL, and suggest a reload from time to time, such as on a nightly schedule beside an " +
+        "incremental one through the day. On the Data Transformation page, the form of a transformation asks for " +
+        "incremental SQL under Allow incremental, with a box for the piece of each tag, and shows the full query and " +
+        "the incremental query once the SQL is previewed. The Refresh dialog and the form of a schedule ask for the " +
+        "type, Incremental or Reload.";
 
     private const string WithoutTools =
         "You have no tools yet. You cannot see this deployment: not its connections, sources, datasets, transformations, validations, or reference data, and not a single row of its data. You cannot change anything in it either. This matters, because someone who reads your answer may act on it. So do not state or guess what this deployment holds, and never say that you looked something up, ran something, or made a change. When an answer depends on what the deployment holds, say plainly that you cannot see it yet, and ask for what you need to be pasted into the chat, such as the columns of a table or a statement of SQL.";

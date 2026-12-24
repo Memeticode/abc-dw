@@ -12,11 +12,11 @@ internal static class MappingRules
     /// <summary>A dataset as a message names it.</summary>
     public static string NameOf(SqlObjectName dataset) => $"dataset '{dataset.Schema}.{dataset.Name}'";
 
-    /// <summary>Whether a column of a data kind can hold values of a kind of the semantic layer. A whole number is a number too.</summary>
+    /// <summary>Whether a column of a data kind can hold values of a kind of the semantic layer. An integer is a number too.</summary>
     public static bool CanHold(SqlDataKind column, ValueKind kind) => kind switch
     {
         ValueKind.Text => column is SqlDataKind.String,
-        ValueKind.WholeNumber => column is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64,
+        ValueKind.Integer => column is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64,
         ValueKind.Number => column is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64
             or SqlDataKind.Decimal or SqlDataKind.Float32 or SqlDataKind.Float64,
         ValueKind.Boolean => column is SqlDataKind.Boolean,

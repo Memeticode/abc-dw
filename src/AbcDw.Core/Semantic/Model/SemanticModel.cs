@@ -319,9 +319,9 @@ public sealed class SemanticModel
         _ => $"{result.InWords}, the same whatever the member",
     };
 
-    /// <summary>Whether what an expression gives can stand for a field of a kind in a row of forms. A whole number is a number too.</summary>
+    /// <summary>Whether what an expression gives can stand for a field of a kind in a row of forms. An integer is a number too.</summary>
     private static bool Fits(ValueKind kind, IReadOnlyList<ValueForm> forms, ExpressionResult result) =>
-        (result.Kind == kind || (kind is ValueKind.Number && result.Kind is ValueKind.WholeNumber))
+        (result.Kind == kind || (kind is ValueKind.Number && result.Kind is ValueKind.Integer))
         && result.Forms.SequenceEqual(forms);
 
     private static void CheckIsNew(HashSet<string> ids, string id)

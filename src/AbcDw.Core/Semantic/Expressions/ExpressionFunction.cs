@@ -83,7 +83,7 @@ public sealed class ExpressionFunction
     private static ArgumentException Refusal(ExpressionFunction function, string why) =>
         new($"The function '{function.Id}' {why}");
 
-    private static bool IsNumber(ValueKind? kind) => kind is ValueKind.WholeNumber or ValueKind.Number;
+    private static bool IsNumber(ValueKind? kind) => kind is ValueKind.Integer or ValueKind.Number;
 
     /// <summary>The level several arguments share. A stated value has none and goes with either.</summary>
     private static ExpressionLevel? LevelOf(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments)
@@ -144,7 +144,7 @@ public sealed class ExpressionFunction
     {
         if (arguments.Count == 0)
         {
-            return new() { Level = ExpressionLevel.Set, Kind = ValueKind.WholeNumber };
+            return new() { Level = ExpressionLevel.Set, Kind = ValueKind.Integer };
         }
 
         if (arguments.Count > 1)
@@ -154,7 +154,7 @@ public sealed class ExpressionFunction
 
         var many = arguments[0];
         return many.Forms.Count > 0
-            ? new() { Level = many.Level, Kind = ValueKind.WholeNumber, Forms = WithoutInnermost(many) }
+            ? new() { Level = many.Level, Kind = ValueKind.Integer, Forms = WithoutInnermost(many) }
             : throw Refusal(
                 function,
                 $"counts the members when it is given nothing, or the values of a list or a map, and was given {many.InWords}.");

@@ -202,7 +202,7 @@ public sealed class EntityTests
             Refusal(SalesOrder(attributeFields: [AttributeField("order_number", ValueKind.Text, ValueForm.List)])));
         Assert.Equal(
             because + "a list or a map.",
-            Refusal(SalesOrder(attributeFields: [AttributeField("order_number", ValueKind.WholeNumber, ValueForm.Map)])));
+            Refusal(SalesOrder(attributeFields: [AttributeField("order_number", ValueKind.Integer, ValueForm.Map)])));
         Assert.Equal(
             because + "JSON, which is never looked into.",
             Refusal(SalesOrder(attributeFields: [AttributeField("order_number", ValueKind.JSON)])));
@@ -214,7 +214,7 @@ public sealed class EntityTests
         var position = new Entity
         {
             Id = "stock_position",
-            AttributeFields = [AttributeField("on_hand", ValueKind.WholeNumber)],
+            AttributeFields = [AttributeField("on_hand", ValueKind.Integer)],
             RelationFields = [RelationField("warehouse", "warehouse"), RelationField("product", "product")],
             KeyFields = ["warehouse", "product"],
         };

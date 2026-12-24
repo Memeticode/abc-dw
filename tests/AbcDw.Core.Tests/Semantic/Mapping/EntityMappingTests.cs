@@ -15,7 +15,7 @@ public sealed class EntityMappingTests
             new()
             {
                 Id = "customer",
-                AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.WholeNumber }],
+                AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.Integer }],
                 KeyFields = ["customer-number"],
             },
             new()
@@ -39,7 +39,7 @@ public sealed class EntityMappingTests
             new()
             {
                 Id = "sales-order-line",
-                AttributeFields = [new() { Id = "line-number", Kind = ValueKind.WholeNumber }],
+                AttributeFields = [new() { Id = "line-number", Kind = ValueKind.Integer }],
                 RelationFields = [new() { Id = "order", Target = "sales-order" }],
                 KeyFields = ["order", "line-number"],
             },
@@ -170,7 +170,7 @@ public sealed class EntityMappingTests
             Refusal(new() { Entity = "sales-order", Where = new Dictionary<string, string> { ["tags"] = "vip" } }));
         Assert.Equal(
             "Field 'customer' of entity 'sales-order' cannot take that value. 'acme' does not read as a value of kind " +
-            "WholeNumber. Write a whole number such as 42.",
+            "Integer. Write an integer such as 42.",
             Refusal(new() { Entity = "sales-order", Where = new Dictionary<string, string> { ["customer"] = "acme" } }));
         Assert.Equal(
             "The query asks about entity 'customer', and the mapping is of entity 'sales-order'.",

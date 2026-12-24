@@ -146,3 +146,5 @@ public sealed class SqlServerDataTransformationChangeTests(SqlServerFixture sqlS
 public sealed class SqlServerPopulationCubeTests(SqlServerFixture sqlServer) : PopulationCubeContractTests(sqlServer);
 
 public sealed class SqlServerEntityMappingTests(SqlServerFixture sqlServer) : EntityMappingContractTests(sqlServer);
+
+public sealed class SqlServerSemanticControllerTests(SqlServerFixture sqlServer) : SemanticControllerContractTests(sqlServer);

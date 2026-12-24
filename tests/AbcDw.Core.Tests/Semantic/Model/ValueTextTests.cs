@@ -9,8 +9,8 @@ public sealed class ValueTextTests
     [Theory]
     [InlineData(ValueKind.Text, "open")]
     [InlineData(ValueKind.Text, "")]
-    [InlineData(ValueKind.WholeNumber, "42")]
-    [InlineData(ValueKind.WholeNumber, "-7")]
+    [InlineData(ValueKind.Integer, "42")]
+    [InlineData(ValueKind.Integer, "-7")]
     [InlineData(ValueKind.Number, "1234.5")]
     [InlineData(ValueKind.Number, "-0.25")]
     [InlineData(ValueKind.Number, "42")]
@@ -25,10 +25,10 @@ public sealed class ValueTextTests
     }
 
     [Theory]
-    [InlineData(ValueKind.WholeNumber, "")]
-    [InlineData(ValueKind.WholeNumber, "4.2")]
-    [InlineData(ValueKind.WholeNumber, "1,000")]
-    [InlineData(ValueKind.WholeNumber, " 42")]
+    [InlineData(ValueKind.Integer, "")]
+    [InlineData(ValueKind.Integer, "4.2")]
+    [InlineData(ValueKind.Integer, "1,000")]
+    [InlineData(ValueKind.Integer, " 42")]
     [InlineData(ValueKind.Number, "1,234.5")]
     [InlineData(ValueKind.Number, "1e3")]
     [InlineData(ValueKind.Number, "twelve")]
@@ -58,6 +58,6 @@ public sealed class ValueTextTests
         Assert.True(ValueText.Reads(ValueKind.Date, "2026-03-01"));
         Assert.True(ValueText.Reads(ValueKind.DateTime, "2026-03-01T14:30:00"));
         Assert.True(ValueText.Reads(ValueKind.Number, "1234.5"));
-        Assert.True(ValueText.Reads(ValueKind.WholeNumber, "42"));
+        Assert.True(ValueText.Reads(ValueKind.Integer, "42"));
     }
 }

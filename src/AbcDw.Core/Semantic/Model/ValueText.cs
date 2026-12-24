@@ -20,7 +20,7 @@ public static class ValueText
     public static bool Reads(ValueKind kind, string text) => kind switch
     {
         ValueKind.Text => true,
-        ValueKind.WholeNumber => long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _),
+        ValueKind.Integer => long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _),
         ValueKind.Number => decimal.TryParse(
             text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out _),
         ValueKind.Boolean => text is "true" or "false",
@@ -39,7 +39,7 @@ public static class ValueText
     public static object Parse(ValueKind kind, string text) => Reads(kind, text)
         ? kind switch
         {
-            ValueKind.WholeNumber => long.Parse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture),
+            ValueKind.Integer => long.Parse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture),
             ValueKind.Number => decimal.Parse(
                 text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture),
             ValueKind.Boolean => text is "true",
@@ -52,7 +52,7 @@ public static class ValueText
     /// <summary>How a value of a kind is written, for a message that refuses one.</summary>
     public static string WritingOf(ValueKind kind) => kind switch
     {
-        ValueKind.WholeNumber => "a whole number such as 42",
+        ValueKind.Integer => "an integer such as 42",
         ValueKind.Number => "a number such as 1234.5",
         ValueKind.Boolean => "true or false",
         ValueKind.Date => "a date such as 2026-03-01",

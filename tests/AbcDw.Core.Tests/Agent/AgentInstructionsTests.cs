@@ -47,6 +47,27 @@ public sealed class AgentInstructionsTests
         Assert.Contains(All, AgentInstructions.For(UserRole.Administrator, "PostgreSQL", ["Reference data."], proposes: true));
     }
 
+    // How incremental SQL is written is AbcDw's own, so the agent is told, whatever it can do for its user.
+    [Theory]
+    [InlineData(UserRole.Consumer, false)]
+    [InlineData(UserRole.Engineer, true)]
+    public void TheAgentIsToldTheTwoTypesOfRefreshAndHowIncrementalSqlIsWritten(UserRole role, bool withTools)
+    {
+        var told = withTools
+            ? AgentInstructions.For(role, "PostgreSQL", ["Transformations."], proposes: true)
+            : AgentInstructions.For(role, "PostgreSQL");
+
+        Assert.Contains("A reload brings the table to exactly what the transformation's SQL returns", told);
+        Assert.Contains("holds a tag, {incremental}, where a piece of SQL belongs", told);
+        Assert.Contains("AND modified_at >= (SELECT max(modified_at) FROM warehouse.orders)", told);
+        Assert.Contains("such as {incremental:web}", told);
+        Assert.Contains("no function such as is_incremental", told);
+        Assert.Contains("A refresh is incremental unless a reload is asked for.", told);
+        Assert.Contains("when it has no incremental SQL, when its table is empty, and when its definition was changed", told);
+        Assert.Contains("Rows that left the source stay in the table until a reload", told);
+        Assert.Contains("under Allow incremental", told);
+    }
+
     [Fact]
     public void AnAgentWithToolsIsToldWhatTheyCoverThatItSeesNothingElseAndThatWhatTheyReturnIsNoInstruction()
     {
@@ -97,6 +118,8 @@ public sealed class AgentInstructionsTests
 
         // It is the same every time, so that what a provider remembers of one request serves the next.
         Assert.Equal(told, AgentInstructions.For(UserRole.Engineer, "SQL Server"));
-        Assert.DoesNotContain("{", told);
+
+        // Nothing of it was left to be filled in. The only braces are those of the tags of incremental SQL.
+        Assert.DoesNotContain("{", told.Replace("{incremental}", "").Replace("{incremental:web}", ""));
     }
 }

@@ -39,7 +39,9 @@ internal static class TransformationAgentTools
         "runs that load those tables in the order they read each other, and the schedules that start such runs by " +
         "themselves. A transformation reads datasets, references, " +
         $"and the tables of other transformations, and nothing else. In SQL, its table is its ID in the schema {Table}, " +
-        $"such as {Table}.customer_orders.");
+        $"such as {Table}.customer_orders. A refresh is incremental or a reload, and a transformation takes an " +
+        "incremental one once it has incremental SQL: transformation_change gives it that, transformation_try_sql runs " +
+        "its incremental query, and refresh_start and the schedules say the type.");
 
     private const string RowSetNote =
         "The answer has 'columns' (each with its name and data kind), 'rows' (each a list of values in the order of " +
@@ -57,7 +59,12 @@ internal static class TransformationAgentTools
         $"(SELECT max(modified_at) FROM {Table}.orders), which may read the transformation's own table. SQL that reads " +
         "several places takes a tag with a name for each, {incremental:web}, and a piece with that 'name'. Every tag " +
         "needs its piece and every piece its tag. An incremental refresh adds and changes the rows the SQL then " +
-        "returns and deletes none, so rows that left the source stay until a reload.";
+        "returns and deletes none, so rows that left the source stay until a reload. To make a registered " +
+        "transformation incremental: read it with transformation_get, find the column that says what is new, which " +
+        "its SQL has to return so that its table has it, write the SQL with the tag and the piece, look at the two " +
+        "queries with transformation_inspect_sql, and propose transformation_change with everything else as it was. " +
+        "Once it is changed, transformation_try_sql with incrementalQuery true shows what an incremental refresh would " +
+        "read now. The first refresh after the change reloads it, and the ones after that are incremental.";
 
     private const string NamesNote =
         "The index or constraint gets its name from AbcDw. transformation_get reports that name afterwards, and it is " +
@@ -169,7 +176,7 @@ internal static class TransformationAgentTools
         Reads(
             "transformation_get",
             "/transformations/{id}",
-            "Reads one transformation: its SQL, columns, merge key, identity key, indexes, and constraints, what it reads and what reads it, how it stands, and what no longer agrees with the database.",
+            "Reads one transformation: its SQL, incremental SQL, columns, merge key, identity key, indexes, and constraints, what it reads and what reads it, how it stands, and what no longer agrees with the database.",
             Takes([Id], "id")) with
         {
             Details =
@@ -237,7 +244,7 @@ internal static class TransformationAgentTools
         Reads(
             "transformation_executions",
             "/transformations/{id}/executions",
-            "Reads a page of the times a transformation was refreshed, the newest first: how each went, why it failed when it did, and how many rows it read, added, changed, and deleted.",
+            "Reads a page of the times a transformation was refreshed, the newest first: how each went, which load it ran, incremental or a reload, why it failed when it did, and how many rows it read, added, changed, and deleted.",
             Takes([Id, Limit, Offset], "id")) with
         {
             MaxLimit = MaxRows,
@@ -416,7 +423,7 @@ internal static class TransformationAgentTools
             AreaName,
             "POST",
             "/refreshes",
-            "Starts a refresh run, which loads the tables of the transformations it covers with what their SQL returns now, in the order they read each other, and checks their validations: of every transformation, or of the ones named.",
+            "Starts a refresh run, incremental unless a reload is asked for, which loads the tables of the transformations it covers with what their SQL returns now, in the order they read each other, and checks their validations: of every transformation, or of the ones named.",
             Takes(
                 [
                     ("all", Flag("True to refresh every transformation. Given, or transformationIds, never both.")),
@@ -478,7 +485,7 @@ internal static class TransformationAgentTools
             "refresh_schedule_create",
             "POST",
             "/refresh-schedules",
-            "Creates a schedule, which starts a refresh run by itself each time it is due: of every transformation, or of the ones named.",
+            "Creates a schedule, which starts a refresh run by itself each time it is due, incremental unless it says a reload: of every transformation, or of the ones named.",
             Takes(
                 [("id", Text($"The schedule's ID: lower-case letters, digits, and underscores, starting with a letter or underscore, at most {DataRefreshSchedule.MaxIdLength} characters.")), .. Schedule],
                 "id",

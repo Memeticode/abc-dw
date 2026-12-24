@@ -14,7 +14,7 @@ internal static class CubeFixture
             new()
             {
                 Id = "customer",
-                AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.WholeNumber }],
+                AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.Integer }],
                 KeyFields = ["customer-number"],
             },
             new()
@@ -23,7 +23,7 @@ internal static class CubeFixture
                 AttributeFields =
                 [
                     new() { Id = "order-number", Kind = ValueKind.Text },
-                    new() { Id = "line-number", Kind = ValueKind.WholeNumber },
+                    new() { Id = "line-number", Kind = ValueKind.Integer },
                     new() { Id = "amount", Kind = ValueKind.Number },
                 ],
                 RelationFields = [new() { Id = "customer", Target = "customer" }],
@@ -45,7 +45,7 @@ internal static class CubeFixture
                 ],
                 AttributeFields =
                 [
-                    new() { Id = "count", Kind = ValueKind.WholeNumber },
+                    new() { Id = "count", Kind = ValueKind.Integer },
                     new() { Id = "total-amount", Kind = ValueKind.Number },
                     new() { Id = "largest-amounts", Kind = ValueKind.Number, Forms = [ValueForm.List] },
                     new() { Id = "average-amount", Kind = ValueKind.Number, Expression = Average },

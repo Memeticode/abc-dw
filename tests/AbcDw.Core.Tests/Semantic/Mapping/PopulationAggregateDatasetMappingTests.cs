@@ -67,7 +67,7 @@ public sealed class PopulationAggregateDatasetMappingTests
             Refusal(CubeFixture.Mapping(segments: [new("ordered-on", new("ordered_on"), All: "ALL")])));
         Assert.Equal(
             Label + "says segment 'customer' is marked 'ALL' for all members, which does not read as a value of kind " +
-            "WholeNumber. Write a whole number such as 42.",
+            "Integer. Write an integer such as 42.",
             Refusal(CubeFixture.Mapping(segments: [new("customer", new("customer_id"), All: "ALL")])));
     }
 

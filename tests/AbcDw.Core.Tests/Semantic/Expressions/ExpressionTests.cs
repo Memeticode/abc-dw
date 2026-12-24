@@ -31,7 +31,7 @@ public sealed class ExpressionTests
                     new() { Id = "status", Kind = ValueKind.Text },
                     new() { Id = "ordered-on", Kind = ValueKind.Date },
                     new() { Id = "amount", Kind = ValueKind.Number },
-                    new() { Id = "lines", Kind = ValueKind.WholeNumber },
+                    new() { Id = "lines", Kind = ValueKind.Integer },
                     new() { Id = "is-returned", Kind = ValueKind.Boolean },
                     new() { Id = "tracking", Kind = ValueKind.JSON },
                     new() { Id = "amounts", Kind = ValueKind.Number, Forms = [ValueForm.List] },
@@ -52,7 +52,7 @@ public sealed class ExpressionTests
                 SegmentFields = [new() { Id = "status", Kind = ValueKind.Text }],
                 AttributeFields =
                 [
-                    new() { Id = "count", Kind = ValueKind.WholeNumber },
+                    new() { Id = "count", Kind = ValueKind.Integer },
                     new() { Id = "total-amount", Kind = ValueKind.Number },
                     new() { Id = "largest-amounts", Kind = ValueKind.Number, Forms = [ValueForm.List] },
                 ],
@@ -125,7 +125,7 @@ public sealed class ExpressionTests
 
         Assert.Equal("sales-order", Model.ResultOf(Customer, Field("orders", "largest")).Entity);
         Assert.Equal([ValueForm.List], Model.ResultOf(Customer, Field("orders", "largest-amounts")).Forms);
-        Assert.Equal(ValueKind.WholeNumber, Model.ResultOf(SalesOrder, Field("customer", "orders", "count")).Kind);
+        Assert.Equal(ValueKind.Integer, Model.ResultOf(SalesOrder, Field("customer", "orders", "count")).Kind);
     }
 
     [Fact]
@@ -173,8 +173,8 @@ public sealed class ExpressionTests
         Assert.Null(open.Level);
         Assert.Equal(ValueKind.Text, open.Kind);
         Assert.Equal(
-            "'ten' does not read as a value of kind WholeNumber. Write a whole number such as 42.",
-            Refusal(SalesOrder, Value(ValueKind.WholeNumber, "ten")));
+            "'ten' does not read as a value of kind Integer. Write an integer such as 42.",
+            Refusal(SalesOrder, Value(ValueKind.Integer, "ten")));
         Assert.StartsWith("'{}' does not read as a value of kind JSON.", Refusal(SalesOrder, Value(ValueKind.JSON, "{}")));
     }
 
@@ -188,7 +188,7 @@ public sealed class ExpressionTests
         Assert.Equal(ExpressionLevel.Member, isOpen.Level);
         Assert.Equal(ValueKind.Boolean, isOpen.Kind);
 
-        var large = Model.ResultOf(SalesOrder, Apply("greater-than", Field("amount"), Value(ValueKind.WholeNumber, "100")));
+        var large = Model.ResultOf(SalesOrder, Apply("greater-than", Field("amount"), Value(ValueKind.Integer, "100")));
         Assert.Equal(ValueKind.Boolean, large.Kind);
         Assert.Equal(
             ValueKind.Boolean,
@@ -248,14 +248,14 @@ public sealed class ExpressionTests
 
         Assert.Equal(ExpressionLevel.Set, total.Level);
         Assert.Equal(ValueKind.Number, total.Kind);
-        Assert.Equal(ValueKind.WholeNumber, Model.ResultOf(SalesOrder, Apply("sum", Field("lines"))).Kind);
+        Assert.Equal(ValueKind.Integer, Model.ResultOf(SalesOrder, Apply("sum", Field("lines"))).Kind);
         Assert.Equal(ValueKind.Number, Model.ResultOf(SalesOrder, Apply("average", Field("lines"))).Kind);
         Assert.Equal(ValueKind.Date, Model.ResultOf(SalesOrder, Apply("maximum", Field("ordered-on"))).Kind);
         Assert.Equal(ValueKind.Text, Model.ResultOf(SalesOrder, Apply("minimum", Field("customer", "country"))).Kind);
 
         var count = Model.ResultOf(SalesOrder, Apply("count"));
         Assert.Equal(ExpressionLevel.Set, count.Level);
-        Assert.Equal(ValueKind.WholeNumber, count.Kind);
+        Assert.Equal(ValueKind.Integer, count.Kind);
     }
 
     [Fact]
@@ -294,7 +294,7 @@ public sealed class ExpressionTests
             Refusal(SalesOrder, Apply("greater-than", Field("amount"), Apply("average", Field("amount")))));
 
         var manyOrders = Model.ResultOf(
-            SalesOrder, Apply("greater-than", Apply("count"), Value(ValueKind.WholeNumber, "10")));
+            SalesOrder, Apply("greater-than", Apply("count"), Value(ValueKind.Integer, "10")));
         Assert.Equal(ExpressionLevel.Set, manyOrders.Level);
         Assert.Equal(ValueKind.Boolean, manyOrders.Kind);
     }
@@ -303,7 +303,7 @@ public sealed class ExpressionTests
     public void WhatAPopulationSaysOfAThingsOwnMembersIsAValueOfThatThing()
     {
         var bigCustomers = Model.ResultOf(
-            Customer, Apply("greater-than", Field("orders", "count"), Value(ValueKind.WholeNumber, "10")));
+            Customer, Apply("greater-than", Field("orders", "count"), Value(ValueKind.Integer, "10")));
 
         Assert.Equal(ExpressionLevel.Member, bigCustomers.Level);
         Assert.Equal(ValueKind.Boolean, bigCustomers.Kind);
@@ -327,7 +327,7 @@ public sealed class ExpressionTests
 
         var howMany = Model.ResultOf(Customer, Apply("count", Field("tags")));
         Assert.Equal(ExpressionLevel.Member, howMany.Level);
-        Assert.Equal(ValueKind.WholeNumber, howMany.Kind);
+        Assert.Equal(ValueKind.Integer, howMany.Kind);
         Assert.True(howMany.IsOneValue);
     }
 
@@ -366,7 +366,7 @@ public sealed class ExpressionTests
 
         var lengths = Model.ResultOf(SalesOrder, Apply("count", Field("matrix")));
         Assert.Equal([ValueForm.List], lengths.Forms);
-        Assert.Equal(ValueKind.WholeNumber, lengths.Kind);
+        Assert.Equal(ValueKind.Integer, lengths.Kind);
     }
 
     [Fact]

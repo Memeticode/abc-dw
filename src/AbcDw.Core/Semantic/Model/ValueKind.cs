@@ -22,7 +22,7 @@ public enum ValueKind
     Text,
 
     /// <summary>A number with no fraction, such as a count.</summary>
-    WholeNumber,
+    Integer,
 
     /// <summary>A number that may have a fraction, such as an amount.</summary>
     Number,
