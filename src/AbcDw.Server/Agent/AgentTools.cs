@@ -27,10 +27,13 @@ namespace AbcDw.Server;
 /// listed to a user and what the endpoint lets them do cannot come apart.
 /// </para>
 /// <para>
-/// A tool that reads is run when the agent uses it. A tool that changes something is not: the
-/// agent's use of it is looked over, by the endpoint's own preview where it has one, and
-/// answered as a proposal. The change is made when the user confirms the proposal, by the
-/// same endpoint, as their own request.
+/// A tool that reads is run when the agent uses it. A tool that changes something is looked
+/// over first, by the endpoint's own preview where it has one, so that a change that cannot
+/// be made is told to the agent at once. What follows is the chat's to say, by its mode. In
+/// manual mode the use is answered as a proposal, and the change is made when the user
+/// confirms it, by the same endpoint, as their own request. In auto mode the change is made
+/// then and there, by the same endpoint, as the same user, with what its preview warned of
+/// accepted, and the agent is told that it was made.
 /// </para>
 /// <para>
 /// Whether a tool changes something is told by the method of its endpoint: a GET reads, and
@@ -54,6 +57,14 @@ internal sealed class AgentTools(
         "Nothing has been changed. The change was put to the person as a proposal, and is made only if they confirm " +
         "it. Say briefly what you proposed and end your answer: you will be told what they decided.";
 
+    /// <summary>What the agent is told, with every change that was made in auto mode, of what that is.</summary>
+    private const string MadeNote =
+        "This change was made, at once and under the person's name, because the chat is in auto mode. Nothing was put " +
+        "to the person first. Go on with what they asked, and say in your answer what you changed.";
+
+    /// <summary>How the reason of a change the agent made in auto mode begins, where the deployment keeps a reason.</summary>
+    public const string AutoReason = "Agent, auto mode";
+
     /// <summary>The areas the tools fall into, in the order they are listed.</summary>
     private static readonly AgentToolArea[] Areas =
     [
@@ -73,11 +84,8 @@ internal sealed class AgentTools(
     /// <summary>The tools there are, for the agent to list and to use.</summary>
     public AgentToolCatalog Catalog => _bound.Value.Catalog;
 
-    /// <summary>What runs the tools for a user, as that user.</summary>
-    public IAgentToolRunner RunnerFor(string userName) => new Runner(this, userName);
-
-    /// <summary>The tools of a chat with a user: what there is, and what runs it as them.</summary>
-    public AgentChatTools For(string userName) => new(Catalog, RunnerFor(userName));
+    /// <summary>The tools of a chat of a user: what there is, and what runs it as them, by the mode the chat is in.</summary>
+    public AgentChatTools For(string userName, Guid chatId) => new(Catalog, new Runner(this, userName, chatId));
 
     /// <summary>How a tool is bound to the API, or null for a name that is no tool's.</summary>
     public AgentToolBinding? Find(string name) =>
@@ -298,10 +306,14 @@ internal sealed class AgentTools(
         : said[..MaxResultLength] +
           $"\n[The answer was longer than {MaxResultLength:N0} characters and is cut off here. Ask for less at a time: fewer rows, or a filter.]";
 
-    /// <summary>Runs tools for the agent in one user's chat: a tool that reads is asked, and one that changes is proposed.</summary>
-    private sealed class Runner(AgentTools tools, string userName) : IAgentToolRunner
+    /// <summary>
+    /// Runs tools for the agent in one chat of a user: a tool that reads is asked, and one
+    /// that changes is proposed or made, by the mode the chat is in at that moment.
+    /// </summary>
+    private sealed class Runner(AgentTools tools, string userName, Guid chatId) : IAgentToolRunner
     {
-        public async Task<AgentToolOutcome> RunAsync(AgentToolEntry tool, string input, CancellationToken cancellationToken = default)
+        public async Task<AgentToolOutcome> RunAsync(
+            AgentToolEntry tool, string input, string? why, CancellationToken cancellationToken = default)
         {
             if (tools.Find(tool.Name) is not { } binding)
             {
@@ -325,7 +337,12 @@ internal sealed class AgentTools(
                     return read.IsDone ? new AgentToolOutcome(Cut(read.Said.Length == 0 ? "Done." : read.Said)) : Refused(read.Why);
                 }
 
-                return await ProposeAsync(binding, input, user, cancellationToken);
+                // The mode is asked with every change: a chat that was set back to manual while an
+                // answer is written has its next change proposed, and not made.
+                var mode = await new AgentChatController(tools._sql).GetModeAsync(chatId, userName, cancellationToken);
+                return mode == AgentChatMode.Auto
+                    ? await MakeAsync(binding, input, why, user, cancellationToken)
+                    : await ProposeAsync(binding, input, user, cancellationToken);
             }
             catch (BadHttpRequestException unreadable)
             {
@@ -344,53 +361,113 @@ internal sealed class AgentTools(
         }
 
         /// <summary>
-        /// Answers the use of a tool that changes something: nothing is changed. Where the
-        /// endpoint can say what the change would do, it is asked, so that a change that
-        /// cannot be made is told to the agent at once and never put to the user.
+        /// Answers the use of a tool that changes something in a chat in manual mode: nothing
+        /// is changed. Where the endpoint can say what the change would do, it is asked, so
+        /// that a change that cannot be made is told to the agent at once and never put to
+        /// the user.
         /// </summary>
         private async Task<AgentToolOutcome> ProposeAsync(
             AgentToolBinding binding, string input, User user, CancellationToken cancellationToken)
         {
             var proposal = new JsonObject { ["proposed"] = true };
-            if (binding.Preview != AgentToolPreview.None)
+            if (await LookOverAsync(binding, input, user, proposal, "wouldDo", cancellationToken) is { } refusal)
             {
-                var previewed = await tools.SendAsync(binding.Name, input, user, preview: true, cancellationToken: cancellationToken);
-                if (!previewed.IsDone)
-                {
-                    return Refused(previewed.Why);
-                }
-
-                var would = JsonNode.Parse(previewed.Said) as JsonObject ?? [];
-                if (binding.Preview == AgentToolPreview.Plan)
-                {
-                    if (would["wouldSucceed"]?.GetValue<bool>() != true)
-                    {
-                        return Refused($"This change cannot be made. {would["failureReason"]?.GetValue<string>()}");
-                    }
-
-                    proposal["wouldDo"] = new JsonArray(
-                        (would["steps"] as JsonArray ?? []).Select(step => (JsonNode?)step?["description"]?.GetValue<string>()).ToArray());
-                    if (would["warnings"] is JsonArray { Count: > 0 } warnings)
-                    {
-                        proposal["warnings"] = warnings.DeepClone();
-                    }
-                }
-                else
-                {
-                    if (would["problems"] is JsonArray { Count: > 0 } problems)
-                    {
-                        return Refused($"This import cannot be made. What keeps it from being made: {problems.ToJsonString()}");
-                    }
-
-                    foreach (var count in new[] { "rows", "added", "changed", "unchanged", "removed" })
-                    {
-                        proposal[count] = would[count]?.DeepClone();
-                    }
-                }
+                return refusal;
             }
 
             proposal["note"] = ProposalNote;
             return new AgentToolOutcome(proposal.ToJsonString()) { IsProposal = true };
+        }
+
+        /// <summary>
+        /// Answers the use of a tool that changes something in a chat in auto mode: the change
+        /// is made, as the user, by the endpoint the tool stands for. It is looked over first
+        /// as a proposal is, so that the agent is told the same of a change that cannot be
+        /// made, and what the preview warned of is accepted, since nobody is asked.
+        /// </summary>
+        private async Task<AgentToolOutcome> MakeAsync(
+            AgentToolBinding binding, string input, string? why, User user, CancellationToken cancellationToken)
+        {
+            var change = new JsonObject { ["made"] = true };
+            if (await LookOverAsync(binding, input, user, change, "did", cancellationToken) is { } refusal)
+            {
+                return refusal;
+            }
+
+            var made = await tools.SendAsync(
+                binding.Name, input, user, comment: ReasonOf(why), acceptWarnings: true, cancellationToken: cancellationToken);
+            if (!made.IsDone)
+            {
+                return Refused(made.Why);
+            }
+
+            tools._log.LogInformation("The agent made the change {Tool} for {User} in auto mode.", binding.Name, userName);
+            change["answered"] = Cut(made.Said.Length == 0 ? "Done." : made.Said);
+            change["note"] = MadeNote;
+            return new AgentToolOutcome(change.ToJsonString()) { IsChange = true };
+        }
+
+        /// <summary>
+        /// Asks the endpoint what a change would do, where it can say, and writes that into
+        /// what the agent is answered. Answers with a refusal for a change that cannot be
+        /// made, and with nothing for one that can.
+        /// </summary>
+        /// <param name="said">What the agent is answered, which is added to.</param>
+        /// <param name="stepsAs">The name under which the steps of the change are written.</param>
+        private async Task<AgentToolOutcome?> LookOverAsync(
+            AgentToolBinding binding, string input, User user, JsonObject said, string stepsAs, CancellationToken cancellationToken)
+        {
+            if (binding.Preview == AgentToolPreview.None)
+            {
+                return null;
+            }
+
+            var previewed = await tools.SendAsync(binding.Name, input, user, preview: true, cancellationToken: cancellationToken);
+            if (!previewed.IsDone)
+            {
+                return Refused(previewed.Why);
+            }
+
+            var would = JsonNode.Parse(previewed.Said) as JsonObject ?? [];
+            if (binding.Preview == AgentToolPreview.Plan)
+            {
+                if (would["wouldSucceed"]?.GetValue<bool>() != true)
+                {
+                    return Refused($"This change cannot be made. {would["failureReason"]?.GetValue<string>()}");
+                }
+
+                said[stepsAs] = new JsonArray(
+                    (would["steps"] as JsonArray ?? []).Select(step => (JsonNode?)step?["description"]?.GetValue<string>()).ToArray());
+                if (would["warnings"] is JsonArray { Count: > 0 } warnings)
+                {
+                    said["warnings"] = warnings.DeepClone();
+                }
+
+                return null;
+            }
+
+            if (would["problems"] is JsonArray { Count: > 0 } problems)
+            {
+                return Refused($"This import cannot be made. What keeps it from being made: {problems.ToJsonString()}");
+            }
+
+            foreach (var count in new[] { "rows", "added", "changed", "unchanged", "removed" })
+            {
+                said[count] = would[count]?.DeepClone();
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Why a change that the agent made in auto mode is made, as the history keeps it: that
+        /// the agent made it, and what the agent said of why, as far as a reason has room for.
+        /// </summary>
+        private static string ReasonOf(string? why)
+        {
+            var said = string.Join(' ', (why ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            var reason = said.Length == 0 ? $"{AutoReason}." : $"{AutoReason}: {said}";
+            return reason.Length <= SqlContext.MaxCommentLength ? reason : reason[..SqlContext.MaxCommentLength];
         }
 
         private static AgentToolOutcome Refused(string why) => new(why, IsError: true);

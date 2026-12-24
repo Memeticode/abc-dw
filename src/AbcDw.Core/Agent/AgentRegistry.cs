@@ -5,7 +5,7 @@ namespace AbcDw;
 
 /// <summary>
 /// The tables that record the agent of a deployment, in the <see cref="Schema"/> schema: every
-/// revision of whether it is offered and which provider answers for it, and the chats users
+/// revision of whether it is offered and who may answer for it, and the chats users
 /// have with it, each with its messages. And how a row of each is written and read.
 /// </summary>
 /// <remarks>
@@ -29,9 +29,7 @@ internal static class AgentRegistry
     public static readonly SqlObjectName Messages = new(Schema, "chat_message");
 
     private static readonly SqlColumnName Revision = new("revision");
-    private static readonly SqlColumnName IsEnabled = new("is_enabled");
     private static readonly SqlColumnName Provider = new("provider");
-    private static readonly SqlColumnName Secret = new("secret");
     private static readonly SqlColumnName Document = new("settings");
     private static readonly SqlColumnName ChangedAt = new("changed_at");
     private static readonly SqlColumnName ChangedBy = new("changed_by");
@@ -39,6 +37,7 @@ internal static class AgentRegistry
     private static readonly SqlColumnName Id = new("id");
     private static readonly SqlColumnName UserName = new("user_name");
     private static readonly SqlColumnName Title = new("title");
+    private static readonly SqlColumnName Mode = new("mode");
     private static readonly SqlColumnName CreatedAt = new("created_at");
     private static readonly SqlColumnName ChatId = new("chat_id");
     private static readonly SqlColumnName Number = new("number");
@@ -55,6 +54,9 @@ internal static class AgentRegistry
     /// <summary>The longest name of a provider that is kept, which leaves room for providers to come.</summary>
     private const int MaxProviderLength = 40;
 
+    /// <summary>The longest name of a mode of a chat that is kept.</summary>
+    private const int MaxModeLength = 20;
+
     /// <summary>The longest name of who a message is said by that is kept.</summary>
     private const int MaxRoleLength = 20;
 
@@ -65,18 +67,15 @@ internal static class AgentRegistry
     public static IReadOnlyList<SqlTable> Tables { get; } =
     [
         // What the deployment said of its agent after each time that was changed. What it says
-        // now is its latest row. Whether the agent is offered, its provider, and the name of
-        // the secret that holds the provider's key have columns of their own. The rest is kept
-        // as one document, so that something more to say of a provider needs no other column.
+        // now is its latest row. All it says is kept as one document: whether the agent is
+        // offered, the providers it allows with their models and the names of the secrets that
+        // hold their keys, and the rest. So something more to say needs no other column.
         new SqlTable
         {
             Name = Settings,
             Columns =
             [
                 new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
-                new SqlColumn { Name = IsEnabled, DataKind = SqlDataKind.Boolean, IsNullable = false },
-                Text(Provider, MaxProviderLength, isNullable: true),
-                Text(Secret, SecretRules.MaxNameLength, isNullable: true),
                 new SqlColumn { Name = Document, DataKind = SqlDataKind.String, IsNullable = false },
                 new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
                 Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
@@ -85,7 +84,9 @@ internal static class AgentRegistry
             KeyColumns = [Revision],
         },
 
-        // The chats, each its user's. A user is not taken away while they have chats: those go first.
+        // The chats, each its user's, with the mode its user set it to and the model they chose
+        // to answer it, where they chose one. A user is not taken away while they have chats:
+        // those go first.
         new SqlTable
         {
             Name = Chats,
@@ -96,6 +97,9 @@ internal static class AgentRegistry
                 Text(Title, AgentChat.MaxTitleLength, isNullable: true),
                 new SqlColumn { Name = CreatedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
                 new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(Mode, MaxModeLength),
+                Text(Provider, MaxProviderLength, isNullable: true),
+                Text(Model, AgentSettings.MaxModelLength, isNullable: true),
             ],
             KeyColumns = [Id],
 
@@ -171,13 +175,10 @@ internal static class AgentRegistry
     /// </summary>
     public static InsertRowsCommand Record(AgentSettingsRevision revision) => new(
         Settings,
-        [Revision, IsEnabled, Provider, Secret, Document, ChangedAt, ChangedBy, Comment],
+        [Revision, Document, ChangedAt, ChangedBy, Comment],
         [[
             revision.Revision,
-            revision.Settings.IsEnabled,
-            revision.Settings.Provider?.ToString(),
-            revision.Settings.Secret,
-            JsonSerializer.Serialize(new SettingsDocument { Model = revision.Settings.Model }, DocumentFormat),
+            JsonSerializer.Serialize(SettingsDocument.Of(revision.Settings), DocumentFormat),
             revision.ChangedAt,
             revision.ChangedBy,
             revision.Comment,
@@ -188,8 +189,9 @@ internal static class AgentRegistry
 
     /// <summary>
     /// The revision a row of the table records. A provider that is not one this version
-    /// knows, which a later one may have kept, is read as none, and the agent as not offered:
-    /// this version has nothing to ask that provider with.
+    /// knows, which a later one may have kept, is left out of what is read: this version has
+    /// nothing to ask that provider with. An agent whose default model was that provider's is
+    /// read as not offered.
     /// </summary>
     /// <exception cref="InvalidOperationException">What the row says besides cannot be read by this version.</exception>
     public static AgentSettingsRevision ToRevision(RegistryRow row)
@@ -207,16 +209,9 @@ internal static class AgentRegistry
                 unreadable);
         }
 
-        var provider = ToProvider((string?)row[Provider]);
         return new AgentSettingsRevision(
             revision,
-            new AgentSettings
-            {
-                IsEnabled = (bool)row[IsEnabled]! && provider is not null,
-                Provider = provider,
-                Model = document.Model,
-                Secret = (string?)row[Secret],
-            },
+            document.ToSettings(),
             (DateTimeOffset)row[ChangedAt]!,
             (string?)row[ChangedBy],
             (string?)row[Comment]);
@@ -230,8 +225,32 @@ internal static class AgentRegistry
     /// <summary>The command that starts a chat.</summary>
     public static InsertRowsCommand Start(AgentChat chat) => new(
         Chats,
-        [Id, UserName, Title, CreatedAt, ChangedAt],
-        [[chat.Id, chat.UserName, chat.Title, chat.CreatedAt, chat.ChangedAt]]);
+        [Id, UserName, Title, CreatedAt, ChangedAt, Mode, Provider, Model],
+        [[
+            chat.Id, chat.UserName, chat.Title, chat.CreatedAt, chat.ChangedAt,
+            chat.Mode.ToString(), chat.Model?.Provider.ToString(), chat.Model?.Model,
+        ]]);
+
+    /// <summary>
+    /// The command that sets a chat of a user to a mode, and changes nothing else of it: a
+    /// message that is added at the same moment is not undone by it, and does not undo it.
+    /// </summary>
+    public static UpdateRowsCommand SetMode(Guid id, string userName, AgentChatMode mode) => new(
+        Chats,
+        [new(Mode, mode.ToString())])
+    {
+        Filters = ChatIs(id, userName),
+        ExpectedRowCount = 1,
+    };
+
+    /// <summary>The command that says which model answers a chat of a user, or that the default does, and changes nothing else of it.</summary>
+    public static UpdateRowsCommand SetModel(Guid id, string userName, AgentModelChoice? model) => new(
+        Chats,
+        [new(Provider, model?.Provider.ToString()), new(Model, model?.Model)])
+    {
+        Filters = ChatIs(id, userName),
+        ExpectedRowCount = 1,
+    };
 
     /// <summary>The command that gives a chat the title and the time of its last change that it is said to have now.</summary>
     public static UpdateRowsCommand Change(AgentChat chat) => new(
@@ -263,12 +282,30 @@ internal static class AgentRegistry
     public static SqlSort[] LatestChangedFirst { get; } = [new(ChangedAt, Descending: true), new(Id)];
 
     /// <summary>The chat a row of the table records.</summary>
-    public static AgentChat ToChat(RegistryRow row) => new(
-        (Guid)row[Id]!,
-        row.Text(UserName),
-        (string?)row[Title],
-        (DateTimeOffset)row[CreatedAt]!,
-        (DateTimeOffset)row[ChangedAt]!);
+    /// <exception cref="InvalidOperationException">The chat is in a mode, or is answered by a provider, that this version does not know.</exception>
+    public static AgentChat ToChat(RegistryRow row)
+    {
+        var id = (Guid)row[Id]!;
+        var mode = row.Text(Mode);
+        var provider = (string?)row[Provider];
+        return new AgentChat(
+            id,
+            row.Text(UserName),
+            (string?)row[Title],
+            (DateTimeOffset)row[CreatedAt]!,
+            (DateTimeOffset)row[ChangedAt]!)
+        {
+            Mode = Enum.TryParse<AgentChatMode>(mode, out var known) && Enum.IsDefined(known)
+                ? known
+                : throw new InvalidOperationException($"The chat '{id}' is in the mode '{mode}', which this version does not know."),
+            Model = provider is null
+                ? null
+                : new AgentModelChoice(
+                    ToProvider(provider) ?? throw new InvalidOperationException(
+                        $"The chat '{id}' is answered by the provider '{provider}', which this version does not know."),
+                    row.Text(Model)),
+        };
+    }
 
     // The messages
 
@@ -366,6 +403,7 @@ internal static class AgentRegistry
     private const string CallKind = "tool_call";
     private const string ResultKind = "tool_result";
     private const string OutcomeKind = "proposal_outcome";
+    private const string ModeKind = "mode_change";
 
     private static string PartsOf(AgentMessage message) => JsonSerializer.Serialize(
         message.Parts.Select(part => part switch
@@ -379,7 +417,9 @@ internal static class AgentRegistry
                 Content = result.Content,
                 IsError = result.IsError ? true : null,
                 IsProposal = result.IsProposal ? true : null,
+                IsChange = result.IsChange ? true : null,
             },
+            AgentModeChange change => new PartDocument { Kind = ModeKind, Mode = change.Mode.ToString() },
             AgentProposalOutcome outcome => new PartDocument
             {
                 Kind = OutcomeKind,
@@ -414,7 +454,13 @@ internal static class AgentRegistry
                 ResultKind => new AgentToolResult(part.Id ?? "", part.Content ?? "", part.IsError ?? false)
                 {
                     IsProposal = part.IsProposal ?? false,
+                    IsChange = part.IsChange ?? false,
                 },
+                ModeKind => new AgentModeChange(
+                    Enum.TryParse<AgentChatMode>(part.Mode, out var mode) && Enum.IsDefined(mode)
+                        ? mode
+                        : throw new InvalidOperationException(
+                            $"Message {number} of the chat says the mode '{part.Mode}', which this version does not know.")),
                 OutcomeKind => new AgentProposalOutcome(
                     part.Id ?? "",
                     part.Tool ?? "",
@@ -431,9 +477,76 @@ internal static class AgentRegistry
     }
 
     /// <summary>What the settings say besides what has a column of its own.</summary>
+    /// <summary>What a deployment says of its agent, as it is kept: a provider by its name.</summary>
     private sealed class SettingsDocument
     {
+        public bool IsEnabled { get; init; }
+
+        public bool? AllowsAuto { get; init; }
+
+        public int? MaxRounds { get; init; }
+
+        public ModelDocument? Default { get; init; }
+
+        public ProviderDocument[]? Providers { get; init; }
+
+        public static SettingsDocument Of(AgentSettings settings) => new()
+        {
+            IsEnabled = settings.IsEnabled,
+            AllowsAuto = settings.AllowsAuto ? true : null,
+            MaxRounds = settings.MaxRounds,
+            Default = settings.Default is { } choice
+                ? new ModelDocument { Provider = choice.Provider.ToString(), Model = choice.Model }
+                : null,
+            Providers = settings.Providers
+                .Select(provider => new ProviderDocument
+                {
+                    Kind = provider.Kind.ToString(),
+                    Secret = provider.Secret,
+                    Models = [.. provider.Models],
+                })
+                .ToArray(),
+        };
+
+        public AgentSettings ToSettings()
+        {
+            var providers = (Providers ?? [])
+                .Where(provider => ToProvider(provider.Kind) is not null)
+                .Select(provider => new AgentProviderSetup
+                {
+                    Kind = ToProvider(provider.Kind)!.Value,
+                    Secret = provider.Secret,
+                    Models = provider.Models ?? [],
+                })
+                .ToArray();
+            var choice = Default is { Model: { } model } && ToProvider(Default.Provider) is { } kind
+                ? new AgentModelChoice(kind, model)
+                : null;
+            return new AgentSettings
+            {
+                IsEnabled = IsEnabled && choice is not null,
+                AllowsAuto = AllowsAuto ?? false,
+                MaxRounds = MaxRounds ?? AgentSettings.UsualMaxRounds,
+                Default = choice,
+                Providers = providers,
+            };
+        }
+    }
+
+    private sealed class ModelDocument
+    {
+        public string? Provider { get; init; }
+
         public string? Model { get; init; }
+    }
+
+    private sealed class ProviderDocument
+    {
+        public string? Kind { get; init; }
+
+        public string? Secret { get; init; }
+
+        public string[]? Models { get; init; }
     }
 
     /// <summary>
@@ -458,6 +571,10 @@ internal static class AgentRegistry
 
         public bool? IsProposal { get; init; }
 
+        public bool? IsChange { get; init; }
+
         public string? Decision { get; init; }
+
+        public string? Mode { get; init; }
     }
 }

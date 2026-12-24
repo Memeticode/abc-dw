@@ -39,7 +39,11 @@ async function offer(request: APIRequestContext) {
   const kept = await request.put('/api/administration/secrets/claude_key', { data: { value: key } })
   expect(kept.status(), await kept.text()).toBe(200)
   const set = await request.put('/api/administration/agent', {
-    data: { isEnabled: true, provider: 'Claude', model: 'claude-opus-5-5', secret: 'claude_key' },
+    data: {
+      isEnabled: true,
+      providers: [{ kind: 'Claude', secret: 'claude_key', models: ['claude-opus-5-5'] }],
+      default: { provider: 'Claude', model: 'claude-opus-5-5' },
+    },
   })
   expect(set.status(), await set.text()).toBe(200)
 }

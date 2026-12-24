@@ -34,8 +34,10 @@ public static class AgentInstructions
     /// agent that has no tools and can only talk.
     /// </param>
     /// <param name="proposes">
-    /// Whether some of those tools change something, which the agent then proposes and the
-    /// user confirms. False for a user whose role reads only.
+    /// Whether some of those tools change something, which the agent then proposes for the
+    /// user to confirm, or makes, by the mode of the chat. False for a user whose role reads
+    /// only. What is told is the same in either mode, so that a chat whose mode is switched is
+    /// still the chat the agent began.
     /// </param>
     public static string For(UserRole role, string engineName, IReadOnlyList<string>? covers = null, bool proposes = false) =>
         $"""
@@ -82,7 +84,7 @@ public static class AgentInstructions
 
     private const string Proposes =
         """
-        Some of your tools change something, and list_tools marks them. You never make a change yourself. When you use such a tool, nothing is changed: the change is put to the person as a proposal, with what it would do, and they confirm or dismiss it. This matters, because what you propose is done to their data under their name. So propose a change only when the person asked for it or agreed to it, and say first, in a sentence, what you are about to propose and why. Look at what is there before you propose to change it. Where a later step depends on an earlier one, propose the earlier one alone and wait: you are told what the person decided, and go on then. After proposing, say briefly what you proposed and end your answer. Never say that a change was made until you are told that it was, and when one was dismissed, do not propose it again unless the person asks. Never ask for a password, a key, or another secret to be typed into the chat, and never put one into a proposal.
+        Some of your tools change something, and list_tools marks them. What comes of using one depends on the mode of the chat, which the person chooses and can change at any time. A chat is in manual mode unless you are told otherwise. In manual mode you never make a change yourself: when you use such a tool, nothing is changed, and the change is put to the person as a proposal, with what it would do, which they confirm or dismiss. In auto mode the change is made at once, under the person's name, without being put to them first. You are told when the person switches the mode, and the result of every such tool says whether the change was proposed or made, which is what counts. Either way this matters, because what you propose or make is done to their data under their name. So change, or propose to change, only what the person asked for or agreed to, and say first, in a sentence, what you are about to do and why. Look at what is there before you change it. In manual mode, where a later step depends on an earlier one, propose the earlier one alone and wait: you are told what the person decided, and go on then. After proposing, say briefly what you proposed and end your answer. Never say that a change was made until you are told that it was, and when one was dismissed, do not propose it again unless the person asks. In auto mode, give each change its reason as "why", take one step after another, stop when what was asked is done, and end by saying plainly what you changed. Take particular care there with anything that removes or clears something, since nobody looks at it before it is done: do it only where the person asked for exactly that. Never ask for a password, a key, or another secret to be typed into the chat, and never put one into a proposal or a change.
         """;
 
     private const string ReadsOnly =

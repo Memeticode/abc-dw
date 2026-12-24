@@ -97,10 +97,11 @@ public sealed record AgentRequest
         foreach (var message in Messages)
         {
             message.Check();
-            if (message.IsDecision)
+            if (message.IsDecision || message.IsModeChange)
             {
                 throw new ArgumentException(
-                    "What a user decided of a proposal is told to a provider in words. A request holds it as text.");
+                    "What a user decided of a proposal, and the mode they set a chat to, are told to a provider in " +
+                    "words. A request holds them as text.");
             }
 
             var called = before is { Role: AgentMessageRole.Agent }

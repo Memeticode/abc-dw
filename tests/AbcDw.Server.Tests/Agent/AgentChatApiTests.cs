@@ -26,7 +26,9 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
 
     private static readonly object Offered = new
     {
-        isEnabled = true, provider = "Claude", model = "claude-opus-5-5", secret = "claude_key",
+        isEnabled = true,
+        providers = new[] { new { kind = "Claude", secret = "claude_key", models = new[] { "claude-opus-5-5" } } },
+        @default = new { provider = "Claude", model = "claude-opus-5-5" },
     };
 
     private readonly string _folder = Directory.CreateTempSubdirectory("abcdw-agent-chat-").FullName;
@@ -177,7 +179,7 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
         async Task<(bool IsAvailable, string? Provider)> ReadAvailabilityAsync(HttpClient client)
         {
             var agent = await ReadAsync(await client.GetAsync(Path), HttpStatusCode.OK);
-            Assert.Equal(["isAvailable", "provider"], agent.AsObject().Select(property => property.Key));
+            Assert.Equal(["isAvailable", "provider", "default", "models", "allowsAuto"], agent.AsObject().Select(property => property.Key));
             return (agent["isAvailable"]!.GetValue<bool>(), agent["provider"]?.GetValue<string>());
         }
 
@@ -217,7 +219,8 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
 
         // No longer offered, it is gone again, and back with its chats when it is offered again.
         await ReadAsync(
-            await own.Client.PutAsJsonAsync(Settings, new { provider = "Claude", model = "claude-opus-5-5", secret = "claude_key" }),
+            await own.Client.PutAsJsonAsync(
+                Settings, new { providers = new[] { new { kind = "Claude", secret = "claude_key", models = new[] { "claude-opus-5-5" } } } }),
             HttpStatusCode.OK);
         Assert.Equal(nowhere, await ReadAvailabilityAsync(own.Client));
         await AssertNotAvailableAsync(await own.Client.GetAsync(Chats));
@@ -232,7 +235,12 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
         var (bare, _) = await StartAsync(null, offered: false);
         await using var disposal = bare;
         await new AgentSettingsController(bare.Sql).SetAsync(
-            new AgentSettings { IsEnabled = true, Provider = AgentProviderKind.Claude, Model = "claude-opus-5-5", Secret = "claude_key" });
+            new AgentSettings
+            {
+                IsEnabled = true,
+                Providers = [new AgentProviderSetup { Kind = AgentProviderKind.Claude, Secret = "claude_key", Models = ["claude-opus-5-5"] }],
+                Default = new AgentModelChoice(AgentProviderKind.Claude, "claude-opus-5-5"),
+            });
         Assert.False((await ReadAsync(await bare.Client.GetAsync(Path), HttpStatusCode.OK))["isAvailable"]!.GetValue<bool>());
         await AssertNotAvailableAsync(await bare.Client.GetAsync(Chats));
 
@@ -264,7 +272,7 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
         var started = await ana.PostAsJsonAsync(Chats, new { title = "  Orders by month " });
         var orders = await ReadAsync(started, HttpStatusCode.Created);
         Assert.Equal(
-            ["id", "title", "createdAt", "changedAt", "isAnswering"], orders.AsObject().Select(property => property.Key));
+            ["id", "title", "createdAt", "changedAt", "isAnswering", "mode", "model"], orders.AsObject().Select(property => property.Key));
         var id = orders["id"]!.GetValue<Guid>();
         Assert.Equal($"/api/agent/chats/{id}", started.Headers.Location?.OriginalString);
         Assert.Equal("Orders by month", orders["title"]!.GetValue<string>());
@@ -282,11 +290,11 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
         Assert.Equal("Where orders are", renamed["title"]!.GetValue<string>());
         var read = await ReadAsync(await ana.GetAsync($"{Chats}/{untitled}"), HttpStatusCode.OK);
         Assert.Equal(
-            ["id", "title", "createdAt", "changedAt", "isAnswering", "awaitsAnswer", "messages"],
+            ["id", "title", "createdAt", "changedAt", "isAnswering", "awaitsAnswer", "mode", "model", "messages"],
             read.AsObject().Select(property => property.Key));
         Assert.Equal("Where orders are", read["title"]!.GetValue<string>());
         Assert.Equal(
-            ["number", "role", "text", "addedAt", "end", "explanation", "calls", "results", "decisions"],
+            ["number", "role", "text", "addedAt", "end", "explanation", "calls", "results", "decisions", "mode"],
             read["messages"]![0]!.AsObject().Select(property => property.Key));
 
         // To anyone else the chat is not there, whatever their role, and they have none of their own for it.
@@ -533,6 +541,51 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
         Assert.Equal("Finished", (await events.UntilDoneAsync())["message"]!["end"]!.GetValue<string>());
         Assert.All(script.Requests, request => Assert.Equal(["Which datasets hold orders?"], request.Messages.Select(message => message.Text)));
         Assert.Equal(3, script.Requests.Count);
+    }
+
+    [Fact]
+    public async Task AnAnswerIsWrittenByTheDefaultModelAndUsesItsToolsAsOftenInARowAsTheDeploymentSays()
+    {
+        var script = Script();
+        for (var round = 1; round <= 3; round++)
+        {
+            script.Says(null, new AgentToolCall($"c{round}", AgentToolCatalog.ListTool, "{}"));
+        }
+
+        script.Says("There are five areas.");
+        var (own, _) = await StartAsync(script, offered: false);
+        await using var disposal = own;
+        await ReadAsync(
+            await own.Client.PutAsJsonAsync(
+                Settings,
+                new
+                {
+                    isEnabled = true,
+                    providers = new[] { new { kind = "Claude", secret = "claude_key", models = new[] { "claude-opus-5-5", "claude-sonnet-5-5" } } },
+                    @default = new { provider = "Claude", model = "claude-sonnet-5-5" },
+                    maxRounds = 2,
+                }),
+            HttpStatusCode.OK);
+        var chat = await StartChatAsync(own.Client);
+
+        // Twice in a row is as often as this deployment lets an answer use its tools: it ends there, and says so.
+        await ReadAsync(await SendAsync(own.Client, chat, "What can you do here?"), HttpStatusCode.Accepted);
+        var held = await ReadOnceAnsweredAsync(own.Client, chat);
+        Assert.True(held["awaitsAnswer"]!.GetValue<bool>());
+        Assert.Equal(("Agent", "", "Failed"), Said(held)[^1]);
+        Assert.Equal(
+            "The agent used its tools 2 times in a row without coming to an answer, which is as often as one answer may. Ask again to let it go on.",
+            held["messages"]!.AsArray()[^1]!["explanation"]!.GetValue<string>());
+        Assert.Equal(2, script.Requests.Count);
+
+        // Asked again, it goes on from what its tools came to, with as many rounds anew.
+        Assert.Equal(HttpStatusCode.Accepted, (await own.Client.PostAsync($"{Chats}/{chat}/answer", null)).StatusCode);
+        var answered = await ReadOnceAnsweredAsync(own.Client, chat);
+        Assert.Equal(("Agent", "There are five areas.", "Finished"), Said(answered)[^1]);
+
+        // Every request went to the model the deployment says is the default, with the key of its provider.
+        Assert.Equal(4, script.Requests.Count);
+        Assert.All(script.Requests, request => Assert.Equal(("claude-sonnet-5-5", Key), (request.Model, request.Key.Reveal())));
     }
 
     [Fact]

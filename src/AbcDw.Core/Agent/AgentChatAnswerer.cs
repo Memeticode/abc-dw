@@ -13,7 +13,7 @@ namespace AbcDw;
 /// as a message of the chat. When that calls tools, they are run for the user whose chat it
 /// is, their results are kept as the next message, and the provider is asked again, until it
 /// says what it has to say without calling anything, or the answer has taken as many rounds as
-/// one may.
+/// the deployment lets one take.
 /// </para>
 /// <para>
 /// An answer is kept however it ended. One that the provider gave whole is kept as the
@@ -30,33 +30,38 @@ namespace AbcDw;
 /// failure as something it said.
 /// </para>
 /// <para>
-/// A tool that changes something is not run for the agent: what runs the tools answers such a
-/// call with a proposal. What the user then decides of it is kept in the chat as theirs, and
-/// is told to the agent in words when the chat goes on.
+/// A tool that changes something is not run for the agent in a chat that is in manual mode:
+/// what runs the tools answers such a call with a proposal. What the user then decides of it
+/// is kept in the chat as theirs, and is told to the agent in words when the chat goes on. In
+/// a chat in auto mode the tool is run, and the result of the call says so.
+/// </para>
+/// <para>
+/// The mode is the chat's, and holds from the moment its user sets it, which can be while an
+/// answer is written. What runs the tools asks for it with every change, and the result of
+/// each says what became of it, so the agent is never told a change was made that was
+/// proposed, or the other way. The agent is told of the mode itself when an answer is next
+/// asked for: where the chat is in another mode than the agent was last told, that is kept
+/// in the chat as a message of its own, which is told to the agent in words.
 /// </para>
 /// </remarks>
 /// <param name="sql">The controller that reaches the deployment's database.</param>
 /// <param name="clock">What tells the time, or null for the time it is.</param>
 public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock = null)
 {
-    /// <summary>
-    /// The most rounds one answer may take: how often the provider is asked for it, each time
-    /// but the first with the results of the calls it made the time before.
-    /// </summary>
-    public const int MaxRounds = 25;
-
     private readonly AgentChatController _chats = new(sql, clock);
 
     /// <summary>
     /// Whether a chat waits for an answer: its last message is what its user wrote, an answer
     /// that was declined, stopped, or failed, which can be asked for again, or what is left
-    /// of an answer that was not brought to an end, such as calls and their results.
+    /// of an answer that was not brought to an end, such as calls and their results. What
+    /// the agent was told of the chat's mode asks for no answer: it is as if it were not there.
     /// </summary>
     public static bool AwaitsAnswer(IReadOnlyList<AgentChatMessage> messages)
     {
         ArgumentNullException.ThrowIfNull(messages);
-        return messages.Count > 0 && messages[^1] switch
+        return messages.LastOrDefault(message => !message.Message.IsModeChange) switch
         {
+            null => false,
             { Message.Role: AgentMessageRole.Agent, End: var end } =>
                 end == AgentAnswerEnd.CallsTools || AgentChatMessage.MaySayNothing(end),
             _ => true,
@@ -79,6 +84,12 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
     /// Stops the answer. What was written of it by then is kept, as an answer that was
     /// stopped, and nothing is thrown.
     /// </param>
+    /// <param name="maxRounds">
+    /// The most rounds the answer may take: how often the provider is asked for it, each time
+    /// but the first with the results of the calls it made the time before. A deployment says
+    /// it in <see cref="AgentSettings.MaxRounds"/>.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">The answer may take no round at all.</exception>
     /// <exception cref="InvalidOperationException">
     /// The user has no such chat, the user is no longer one, or the chat does not wait for an
     /// answer, as <see cref="AwaitsAnswer"/> says.
@@ -92,10 +103,12 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
         SqlSecret key,
         AgentChatTools? tools = null,
         IAgentAnswerFollower? follower = null,
-        CancellationToken stop = default)
+        CancellationToken stop = default,
+        int maxRounds = AgentSettings.UsualMaxRounds)
     {
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(key);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxRounds, 1);
 
         // What there is to answer is read, and the answer kept, whether or not it is stopped
         // meanwhile: stopping is about what the provider writes and what the tools do.
@@ -114,6 +127,19 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
             sql.EngineName,
             tools?.Catalog.AreasFor(user.Role).Select(area => area.About).ToArray() ?? [],
             tools?.Catalog.For(user.Role).Any(tool => tool.Changes) == true);
+
+        // The agent is told of the mode its user set the chat to, where that is not what it was
+        // told last. Not after an answer that is asked for again, which nothing is to follow.
+        var mode = await _chats.GetModeAsync(chatId, userName, CancellationToken.None);
+        var told = messages
+            .SelectMany(message => message.Message.Parts.OfType<AgentModeChange>())
+            .LastOrDefault()?.Mode ?? AgentChatMode.Manual;
+        if (mode != told && messages[^1].Message.Role != AgentMessageRole.Agent)
+        {
+            var noted = await _chats.AddAsync(chatId, userName, AgentMessage.OfMode(mode), cancellationToken: CancellationToken.None);
+            messages.Add(noted);
+            follower?.Kept(noted);
+        }
 
         // One round per pass: ask the provider, keep what it said, run the calls it made,
         // and ask again with their results, until it answers without calling anything.
@@ -157,7 +183,7 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
 
             // Stopped, or out of rounds: the answer ends here with a message that says
             // nothing, so that the chat shows how it ended and can be asked to go on.
-            if (stop.IsCancellationRequested || round >= MaxRounds)
+            if (stop.IsCancellationRequested || round >= maxRounds)
             {
                 var end = await _chats.AddAsync(
                     chatId,
@@ -166,7 +192,7 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
                     stop.IsCancellationRequested ? AgentAnswerEnd.Stopped : AgentAnswerEnd.Failed,
                     stop.IsCancellationRequested
                         ? null
-                        : $"The agent used its tools {MaxRounds} times in a row without coming to an answer, which is as often as one answer may. Ask again to let it go on.",
+                        : $"The agent used its tools {maxRounds:N0} times in a row without coming to an answer, which is as often as one answer may. Ask again to let it go on.",
                     CancellationToken.None);
                 follower?.Kept(end);
                 return end;
@@ -292,15 +318,19 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
         // An answer that another answer follows was asked for again, and one that nothing
         // follows is what is being asked for again now. Neither is what the agent said. An
         // answer that made calls is followed by their results, and stays.
-        // What the user decided of a proposal is told to the agent in words, as something the user said.
+        // What the user decided of a proposal, and the mode they set the chat to, are told to
+        // the agent in words, as something the user said.
         return said
             .Where((message, at) =>
                 message.Message.Role != AgentMessageRole.Agent
                 || (at + 1 < said.Count && said[at + 1].Message.Role != AgentMessageRole.Agent))
-            .Select(message => message.Message.IsDecision
-                ? AgentMessage.OfUser(string.Join(
-                    "\n", message.Message.Parts.OfType<AgentProposalOutcome>().Select(outcome => outcome.AsToldToTheAgent())))
-                : message.Message)
+            .Select(message => message.Message switch
+            {
+                { IsDecision: true } decided => AgentMessage.OfUser(string.Join(
+                    "\n", decided.Parts.OfType<AgentProposalOutcome>().Select(outcome => outcome.AsToldToTheAgent()))),
+                { IsModeChange: true } noted => AgentMessage.OfUser(noted.Parts.OfType<AgentModeChange>().First().AsToldToTheAgent()),
+                var plain => plain,
+            })
             .ToArray();
     }
 

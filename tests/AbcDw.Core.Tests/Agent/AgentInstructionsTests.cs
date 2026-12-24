@@ -82,12 +82,17 @@ public sealed class AgentInstructionsTests
 
         // A user whose role only reads has an agent that is told it changes nothing for them.
         Assert.Contains("You cannot change anything for this person", told);
-        Assert.DoesNotContain("You never make a change yourself.", told);
+        Assert.DoesNotContain("In manual mode you never make a change yourself", told);
 
-        // One whose role changes things has an agent that proposes, and is told what that means.
+        // One whose role changes things has an agent that proposes or makes changes, by the mode
+        // of the chat, and is told what each means. It is told the same in either mode.
         var proposing = AgentInstructions.For(UserRole.Engineer, "PostgreSQL", ["Reference data."], proposes: true);
-        Assert.Contains("You never make a change yourself.", proposing);
+        Assert.Contains("A chat is in manual mode unless you are told otherwise.", proposing);
+        Assert.Contains("In manual mode you never make a change yourself", proposing);
         Assert.Contains("the change is put to the person as a proposal", proposing);
+        Assert.Contains("In auto mode the change is made at once, under the person's name, without being put to them first.", proposing);
+        Assert.Contains("the result of every such tool says whether the change was proposed or made", proposing);
+        Assert.Contains("In auto mode, give each change its reason as \"why\"", proposing);
         Assert.Contains("Never say that a change was made until you are told that it was", proposing);
         Assert.Contains("Never ask for a password, a key, or another secret to be typed into the chat", proposing);
         Assert.DoesNotContain("You cannot change anything for this person", proposing);

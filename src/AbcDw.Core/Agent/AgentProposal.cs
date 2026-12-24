@@ -6,10 +6,12 @@ namespace AbcDw;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The agent changes nothing by itself. Where it uses a tool that would change something,
-/// nothing is done: the use is kept in the chat as a proposal, and the change is made when the
-/// chat's user confirms it, as a request of their own, under their name. So every change that
-/// comes of a chat is one a person saw and agreed to.
+/// In a chat in manual mode the agent changes nothing by itself. Where it uses a tool that
+/// would change something, nothing is done: the use is kept in the chat as a proposal, and the
+/// change is made when the chat's user confirms it, as a request of their own, under their
+/// name. So every change that comes of such a chat is one a person saw and agreed to. A chat
+/// that its user set to auto mode has no proposals: there the change is made when the agent
+/// uses the tool, as <see cref="AgentToolResult.IsChange"/> says.
 /// </para>
 /// <para>
 /// A proposal is open to be decided until its user decides it, or writes something else in
@@ -68,6 +70,10 @@ public sealed record AgentProposal(
                         }
                     }
 
+                    break;
+
+                // What the agent is told of the chat's mode is nothing its user wrote, and leaves a proposal open.
+                case AgentMessageRole.User when message.IsModeChange:
                     break;
 
                 // The user wrote something else: what was proposed and not decided has lapsed.

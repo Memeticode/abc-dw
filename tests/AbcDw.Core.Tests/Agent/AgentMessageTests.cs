@@ -152,4 +152,47 @@ public sealed class AgentMessageTests
         Assert.NotEqual(one, one with { Origin = Claude with { Model = "claude-sonnet-5-5" } });
         Assert.NotEqual(one, Answer(new AgentText("Let me look."), ReadColumns with { Input = "{}" }));
     }
+
+    [Fact]
+    public void TheModeAUserSetAChatToIsAMessageOfTheirsThatSaysNothingElse()
+    {
+        var auto = AgentMessage.OfMode(AgentChatMode.Auto);
+        auto.Check();
+        Assert.True(auto.IsModeChange);
+        Assert.False(auto.IsDecision);
+        Assert.Equal("", auto.Text);
+        Assert.False(AgentMessage.OfUser("Switch to auto.").IsModeChange);
+
+        // The agent is told in words what each mode means for a change it makes.
+        var told = Assert.IsType<AgentModeChange>(Assert.Single(auto.Parts)).AsToldToTheAgent();
+        Assert.StartsWith("[The person switched this chat to auto mode.", told);
+        Assert.Contains("is carried out at once, under their name, without being put to them first", told);
+        var back = new AgentModeChange(AgentChatMode.Manual).AsToldToTheAgent();
+        Assert.StartsWith("[The person switched this chat to manual mode.", back);
+        Assert.Contains("its use is put to the person as a proposal", back);
+
+        Assert.Equal(
+            "A message that says the mode of the chat says that, and nothing else.",
+            Assert.Throws<ArgumentException>(
+                (auto with { Parts = [new AgentModeChange(AgentChatMode.Auto), new AgentText("Go on.")] }).Check).Message);
+        Assert.Equal(
+            "'7' is not a mode a chat can be in.",
+            Assert.Throws<ArgumentException>(AgentMessage.OfMode((AgentChatMode)7).Check).Message);
+        Assert.Throws<ArgumentException>(
+            new AgentMessage { Role = AgentMessageRole.Tool, Parts = [new AgentModeChange(AgentChatMode.Auto)] }.Check);
+    }
+
+    [Fact]
+    public void AResultThatSaysAChangeWasMadeIsNeitherAnErrorNorAProposal()
+    {
+        var made = new AgentToolResult("call_1", """{"made":true}""") { IsChange = true };
+        new AgentMessage { Role = AgentMessageRole.Tool, Parts = [made] }.Check();
+
+        foreach (var both in new[] { made with { IsError = true }, made with { IsProposal = true } })
+        {
+            Assert.Equal(
+                "A change that was made was neither refused nor proposed.",
+                Assert.Throws<ArgumentException>(new AgentMessage { Role = AgentMessageRole.Tool, Parts = [both] }.Check).Message);
+        }
+    }
 }

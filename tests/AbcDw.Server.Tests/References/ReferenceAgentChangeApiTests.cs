@@ -57,7 +57,7 @@ public sealed class ReferenceAgentChangeApiTests(ApiFixture api) : AgentApiTests
         Assert.Equal(
             """{"proposed":true,"note":"Nothing has been changed. The change was put to the person as a proposal, and is made only if they confirm it. Say briefly what you proposed and end your answer: you will be told what they decided."}""",
             proposed.Content);
-        Assert.Contains("You never make a change yourself.", script.Requests[0].Instructions);
+        Assert.Contains("In manual mode you never make a change yourself", script.Requests[0].Instructions);
 
         // The chat shows the use as a proposal: a tool that changes, with what it would be given, and nothing made.
         var call = chat["messages"]![1]!["calls"]![0]!;
@@ -358,7 +358,7 @@ public sealed class ReferenceAgentChangeApiTests(ApiFixture api) : AgentApiTests
         var forEngineer = Results(script.Requests[3]);
         Assert.Equal([.. ReadingTools, .. ChangingTools], Listed(forEngineer[0].Content));
         Assert.True(forEngineer[1].IsProposal);
-        Assert.Contains("You never make a change yourself.", script.Requests[2].Instructions);
+        Assert.Contains("In manual mode you never make a change yourself", script.Requests[2].Instructions);
 
         // The proposal is the engineer's to decide: to anyone else the chat is not there.
         foreach (var other in new[] { consumer, own.Client })

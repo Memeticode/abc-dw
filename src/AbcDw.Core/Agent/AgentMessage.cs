@@ -40,6 +40,15 @@ public sealed record AgentMessage
     /// <summary>Whether the message is what the user decided of proposals of the agent, and nothing they wrote.</summary>
     public bool IsDecision => Role == AgentMessageRole.User && Parts.Any(part => part is AgentProposalOutcome);
 
+    /// <summary>
+    /// Whether the message is what the agent is told of the mode its user set the chat to,
+    /// and nothing they wrote.
+    /// </summary>
+    public bool IsModeChange => Role == AgentMessageRole.User && Parts.Any(part => part is AgentModeChange);
+
+    /// <summary>A message of the user that says the mode they set the chat to.</summary>
+    public static AgentMessage OfMode(AgentChatMode mode) => new() { Role = AgentMessageRole.User, Parts = [new AgentModeChange(mode)] };
+
     /// <summary>A message of the user that says the text.</summary>
     public static AgentMessage OfUser(string text) => new() { Role = AgentMessageRole.User, Parts = [new AgentText(text)] };
 
@@ -76,9 +85,14 @@ public sealed record AgentMessage
         switch (Role)
         {
             case AgentMessageRole.User:
-                if (Parts.Any(part => part is not (AgentText or AgentProposalOutcome)))
+                if (Parts.Any(part => part is not (AgentText or AgentProposalOutcome or AgentModeChange)))
                 {
                     throw new ArgumentException("What a user writes is text, and what they decide is of a proposal.");
+                }
+
+                if (Parts.Count > 1 && Parts.Any(part => part is AgentModeChange))
+                {
+                    throw new ArgumentException("A message that says the mode of the chat says that, and nothing else.");
                 }
 
                 if (Parts.Any(part => part is AgentText) && Parts.Any(part => part is AgentProposalOutcome))
@@ -262,11 +276,23 @@ public sealed record AgentToolResult(string CallId, string Content, bool IsError
     /// </summary>
     public bool IsProposal { get; init; }
 
+    /// <summary>
+    /// Whether the call changed something: the chat was in auto mode, and the change was made
+    /// at once, as the user, without being put to them first. The content says what the
+    /// deployment answered.
+    /// </summary>
+    public bool IsChange { get; init; }
+
     internal override void Check()
     {
         if (string.IsNullOrWhiteSpace(CallId))
         {
             throw new ArgumentException("The result of a call names the call by its ID.");
+        }
+
+        if (IsChange && (IsError || IsProposal))
+        {
+            throw new ArgumentException("A change that was made was neither refused nor proposed.");
         }
 
         if (Content is null)
@@ -329,6 +355,39 @@ public sealed record AgentProposalOutcome(
         if (IsError && Decision != AgentProposalDecision.Confirmed)
         {
             throw new ArgumentException("Only a change that was confirmed can have been refused by the deployment.");
+        }
+    }
+}
+
+/// <summary>
+/// The mode its user set a chat to, as the agent is told of it: a part of a message of the
+/// user, since it is the user's act, and nothing they wrote.
+/// </summary>
+/// <remarks>
+/// The mode of a chat is the chat's own, as <see cref="AgentChat.Mode"/> has it, and holds
+/// from the moment it is set. This is what the chat keeps of the agent having been told, which
+/// happens when an answer is next asked for.
+/// </remarks>
+/// <param name="Mode">The mode the chat is in from here on.</param>
+public sealed record AgentModeChange(AgentChatMode Mode) : AgentPart
+{
+    /// <summary>What the agent is told of the mode when the chat goes on.</summary>
+    public string AsToldToTheAgent() => Mode switch
+    {
+        AgentChatMode.Auto =>
+            "[The person switched this chat to auto mode. From now on a tool that changes something is carried out at " +
+            "once, under their name, without being put to them first. Change only what they asked for, say what you are " +
+            "about to change before you do, and say afterwards what was changed.]",
+        _ =>
+            "[The person switched this chat to manual mode. From now on a tool that changes something changes nothing: " +
+            "its use is put to the person as a proposal, which they confirm or dismiss.]",
+    };
+
+    internal override void Check()
+    {
+        if (!Enum.IsDefined(Mode))
+        {
+            throw new ArgumentException($"'{Mode}' is not a mode a chat can be in.");
         }
     }
 }

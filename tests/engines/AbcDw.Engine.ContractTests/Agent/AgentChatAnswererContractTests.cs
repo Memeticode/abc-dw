@@ -34,8 +34,9 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
         Action<string>? told = null,
         CancellationToken stop = default,
         AgentChatTools? tools = null,
-        List<AgentChatMessage>? kept = null) =>
-        new AgentChatAnswerer(database).AnswerAsync(chat, user, script, Model, Key, tools, new Follower(told, kept), stop);
+        List<AgentChatMessage>? kept = null,
+        int maxRounds = AgentSettings.UsualMaxRounds) =>
+        new AgentChatAnswerer(database).AnswerAsync(chat, user, script, Model, Key, tools, new Follower(told, kept), stop, maxRounds);
 
     /// <summary>Follows an answer for a test: what was told, and which messages were kept, in order.</summary>
     private sealed class Follower(Action<string>? told, List<AgentChatMessage>? kept) : IAgentAnswerFollower
@@ -87,7 +88,7 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
 
         public AgentChatTools AsTools() => new(Catalog, this);
 
-        public async Task<AgentToolOutcome> RunAsync(AgentToolEntry tool, string input, CancellationToken cancellationToken = default)
+        public async Task<AgentToolOutcome> RunAsync(AgentToolEntry tool, string input, string? why, CancellationToken cancellationToken = default)
         {
             Asked.Add((tool.Name, input));
             if (tool.Name == "reference_wait")
@@ -452,7 +453,7 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
         // What changes something is proposed, and each is told of that as their role has it.
         Assert.True(results[1].IsProposal);
         Assert.True(Assert.IsType<AgentToolResult>((await chats.GetMessagesAsync(hers.Id, Ana))[2].Message.Parts[1]).IsProposal);
-        Assert.Contains("You never make a change yourself.", script.Requests[3].Instructions);
+        Assert.Contains("In manual mode you never make a change yourself", script.Requests[3].Instructions);
         Assert.Contains("You cannot change anything for this person", script.Requests[0].Instructions);
 
         // What the user decides of it is kept as theirs, and told to the agent in words when it is asked to go on.
@@ -510,8 +511,10 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
     [Fact]
     public Task AnAnswerTakesOnlySoManyRoundsAndCallsThatWereNeverAnsweredAreNotSentAgain() => WithDatabaseAsync(async (database, chats, script) =>
     {
+        // As often as the deployment lets an answer use its tools in a row.
+        const int rounds = 4;
         var tools = new Tools();
-        for (var round = 1; round <= AgentChatAnswerer.MaxRounds; round++)
+        for (var round = 1; round <= rounds; round++)
         {
             script.Says(null, new AgentToolCall($"c{round}", AgentToolCatalog.ListTool, "{}"));
         }
@@ -520,14 +523,14 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
         await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Which countries are there?"));
 
         // An agent that goes on using its tools is held up: the answer fails, saying why, and can be asked for again.
-        var held = await AnswerAsync(database, script, chat.Id, tools: tools.AsTools());
+        var held = await AnswerAsync(database, script, chat.Id, tools: tools.AsTools(), maxRounds: rounds);
         Assert.Equal(AgentAnswerEnd.Failed, held.End);
         Assert.Equal(
-            "The agent used its tools 25 times in a row without coming to an answer, which is as often as one answer may. Ask again to let it go on.",
+            "The agent used its tools 4 times in a row without coming to an answer, which is as often as one answer may. Ask again to let it go on.",
             held.Explanation);
-        Assert.Equal(AgentChatAnswerer.MaxRounds, script.Requests.Count);
+        Assert.Equal(rounds, script.Requests.Count);
         Assert.Equal(0, script.Remaining);
-        Assert.Equal(2 + (2 * AgentChatAnswerer.MaxRounds), (await chats.GetMessagesAsync(chat.Id, Ana)).Count);
+        Assert.Equal(2 + (2 * rounds), (await chats.GetMessagesAsync(chat.Id, Ana)).Count);
 
         // A host that was ended in the middle of an answer can leave calls with no results. They are not
         // what the agent said: the chat waits for an answer, and the provider is not sent them.
@@ -551,5 +554,87 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
         Assert.Equal(["User: Which countries are there?"], SentInFull(script.Requests[^2]));
         Assert.Empty(script.Requests[^2].Tools);
         Assert.Equal("Tool: result c0 error You have no tools.", SentInFull(script.Requests[^1])[^1]);
+    });
+
+    // The mode of the chat
+
+    [Fact]
+    public Task TheAgentIsToldOfTheModeOfTheChatWhenAnAnswerIsNextAskedFor() => WithDatabaseAsync(async (database, chats, script) =>
+    {
+        await new AgentSettingsController(database).SetAsync(new AgentSettings { AllowsAuto = true });
+        script.Says("They are in two datasets.").Says("Norway is added.").Says("You are welcome.").Says("I have proposed Sweden.");
+        var chat = await chats.StartAsync(Ana);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Which datasets hold orders?"));
+
+        // A chat starts in manual mode, which the agent takes it to be in: nothing is said of it.
+        await AnswerAsync(database, script, chat.Id);
+        Assert.Equal(2, (await chats.GetMessagesAsync(chat.Id, Ana)).Count);
+
+        // Set to auto, the chat waits for no answer, and nothing is kept until one is asked for.
+        await chats.SetModeAsync(chat.Id, Ana, AgentChatMode.Auto);
+        var asBefore = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal(2, asBefore.Count);
+        Assert.False(AgentChatAnswerer.AwaitsAnswer(asBefore));
+
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Add Norway to the countries."));
+        var kept = new List<AgentChatMessage>();
+        await AnswerAsync(database, script, chat.Id, kept: kept);
+
+        // The agent is told in words, as something its user said, after what they wrote. The chat keeps that it was told.
+        var all = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal(5, all.Count);
+        Assert.Equal(AgentMessage.OfMode(AgentChatMode.Auto), all[3].Message);
+        Assert.Equal([4, 5], kept.Select(message => message.Number));
+        Assert.False(AgentChatAnswerer.AwaitsAnswer(all));
+        Assert.Equal(
+            [
+                (AgentMessageRole.User, "Which datasets hold orders?"),
+                (AgentMessageRole.Agent, "They are in two datasets."),
+                (AgentMessageRole.User, "Add Norway to the countries."),
+                (AgentMessageRole.User, new AgentModeChange(AgentChatMode.Auto).AsToldToTheAgent()),
+            ],
+            Sent(script.Requests[1]));
+
+        // It is told once: the next answer says nothing more of the mode, and is sent what was said before.
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Thanks."));
+        await AnswerAsync(database, script, chat.Id);
+        Assert.Equal(7, (await chats.GetMessagesAsync(chat.Id, Ana)).Count);
+        Assert.Equal(new AgentModeChange(AgentChatMode.Auto).AsToldToTheAgent(), Sent(script.Requests[2])[3].Text);
+
+        // Set back to manual, it is told that.
+        await chats.SetModeAsync(chat.Id, Ana, AgentChatMode.Manual);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("And Sweden."));
+        await AnswerAsync(database, script, chat.Id);
+        all = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal(10, all.Count);
+        Assert.Equal(AgentMessage.OfMode(AgentChatMode.Manual), all[8].Message);
+        Assert.Equal(new AgentModeChange(AgentChatMode.Manual).AsToldToTheAgent(), Sent(script.Requests[3])[^1].Text);
+    });
+
+    [Fact]
+    public Task AChatThatIsSetToAutoWhereThatIsNotAllowedOrWhoseAnswerIsAskedForAgainIsToldNothingOfIt() => WithDatabaseAsync(async (database, chats, script) =>
+    {
+        script.Says("They are in two datasets.").Declines("It is against the provider's policy.").Says("Norway is added.").Says("Done.");
+        var chat = await chats.StartAsync(Ana, mode: AgentChatMode.Auto);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Which datasets hold orders?"));
+
+        // The deployment does not allow auto mode, so the chat is in manual mode, as the agent takes it to be.
+        await AnswerAsync(database, script, chat.Id);
+        Assert.Equal(2, (await chats.GetMessagesAsync(chat.Id, Ana)).Count);
+
+        // Allowed now. An answer that was declined is asked for again with nothing after it.
+        await new AgentSettingsController(database).SetAsync(new AgentSettings { AllowsAuto = true });
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Add Norway to the countries."));
+        await AnswerAsync(database, script, chat.Id);
+        var declined = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal(AgentMessage.OfMode(AgentChatMode.Auto), declined[3].Message);
+        Assert.Equal(AgentAnswerEnd.Declined, declined[4].End);
+        Assert.True(AgentChatAnswerer.AwaitsAnswer(declined));
+
+        await AnswerAsync(database, script, chat.Id);
+        var all = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal(6, all.Count);
+        Assert.Single(all, message => message.Message.IsModeChange);
+        Assert.Equal("Norway is added.", all[5].Message.Text);
     });
 }

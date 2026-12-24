@@ -184,7 +184,7 @@ export function SecretsCard() {
                     )}
                     {secret.usedByAgent && (
                       <div>
-                        The <Link to="/administration/agents">agent</Link>, as its provider's key
+                        The <Link to="/administration/agents">agent</Link>, as a provider's key
                       </div>
                     )}
                   </td>
@@ -221,7 +221,7 @@ export function SecretsCard() {
                               : secret.usedBySignInMethods.length > 0
                                 ? 'A sign-in method is still let into its provider with it'
                                 : secret.usedByAgent
-                                  ? "The agent's settings still name it as its provider's key"
+                                  ? "The agent's settings still name it as a provider's key"
                                   : 'Delete'
                           }
                           disabled={secret.usedBy.length + secret.usedBySignInMethods.length > 0 || secret.usedByAgent}

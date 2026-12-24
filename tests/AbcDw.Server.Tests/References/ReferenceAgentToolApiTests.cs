@@ -92,7 +92,7 @@ public sealed class ReferenceAgentToolApiTests(ApiFixture api) : AgentApiTests(a
             [null, "CallsTools", null, "CallsTools", null, "CallsTools", null, "CallsTools", null, "Finished"],
             messages.Select(message => message!["end"]?.GetValue<string>()));
         Assert.Equal(
-            ["number", "role", "text", "addedAt", "end", "explanation", "calls", "results", "decisions"],
+            ["number", "role", "text", "addedAt", "end", "explanation", "calls", "results", "decisions", "mode"],
             messages[1]!.AsObject().Select(property => property.Key));
         Assert.Equal("Let me see what I can do.", messages[1]!["text"]!.GetValue<string>());
 
@@ -109,7 +109,7 @@ public sealed class ReferenceAgentToolApiTests(ApiFixture api) : AgentApiTests(a
         Assert.Empty(messages[5]!["results"]!.AsArray());
 
         var shown = messages[6]!["results"]!.AsArray();
-        Assert.Equal(["callId", "isError", "content", "isCut", "isProposal"], shown[0]!.AsObject().Select(property => property.Key));
+        Assert.Equal(["callId", "isError", "content", "isCut", "isProposal", "isChange"], shown[0]!.AsObject().Select(property => property.Key));
         Assert.Equal(["c3", "c4", "c5"], shown.Select(result => result!["callId"]!.GetValue<string>()));
         Assert.Equal(read[2].Content, shown[2]!["content"]!.GetValue<string>());
         Assert.All(shown, result => Assert.False(result!["isError"]!.GetValue<bool>() || result["isCut"]!.GetValue<bool>()));

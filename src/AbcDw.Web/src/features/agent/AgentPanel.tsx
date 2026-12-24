@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import type { AgentProviderKind } from '../../api/administration'
+import type { AgentModelChoice, AgentProviderKind } from '../../api/administration'
 import {
   agentKeys,
   askAgentAgain,
@@ -13,14 +13,19 @@ import {
   maxAgentMessageLength,
   renameAgentChat,
   sendAgentMessage,
+  setAgentChatMode,
+  setAgentChatModel,
   startAgentChat,
   stopAgentAnswer,
+  type AgentAvailability,
   type AgentChat,
   type AgentChatDetail,
   type AgentChatMessage,
+  type AgentChatMode,
   type AgentToolResult,
 } from '../../api/agent'
 import { ApiError } from '../../api/client'
+import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import {
   CloseIcon,
@@ -34,20 +39,28 @@ import {
 } from '../../components/icons'
 import { Markdown } from '../../components/Markdown'
 import { formatMoment } from '../referenceData/values'
+import { AgentChangeCard } from './AgentChange'
 import { AgentProposalCard } from './AgentProposal'
+import { changesMadeIn, isOfThePages } from './changes'
 import { setAgentPanel, useAgentPanel, type AgentDockSide } from './panelState'
 import { proposalsOf, type AgentProposalShown } from './proposals'
 import { sqlOf } from './toolInput'
 
 /** Whose a provider is, for the sentence that says where what is written goes. */
-const providerCompanies: Record<AgentProviderKind, string> = { Claude: 'Anthropic' }
+const providerCompanies: Record<AgentProviderKind, string> = { Claude: 'Anthropic', OpenAI: 'OpenAI' }
+
+/** What a provider is called beside its models, where a chat can be given models of more than one. */
+const providerNames: Record<AgentProviderKind, string> = { Claude: 'Claude', OpenAI: 'OpenAI' }
 
 /** What a chat is called where it has no title yet. */
 const untitled = 'Untitled chat'
 
+/** What tells a model from every other, as the list to choose one from has it. The default model has none. */
+const keyOf = (choice: AgentModelChoice | null) => (choice === null ? '' : `${choice.provider}:${choice.model}`)
+
 interface AgentPanelProps {
-  /** Which provider answers, or null when that is not known. */
-  provider: AgentProviderKind | null
+  /** Who answers, and what a chat can be set to: its models, and whether auto mode. */
+  availability: AgentAvailability
   /** The edge the panel is docked to. */
   side: AgentDockSide
   /** Whether there is room to dock it to either edge, so that the choice is offered. */
@@ -59,7 +72,7 @@ interface AgentPanelProps {
  * behind a button the list of their chats. Its head says which chat is open, starts a new
  * one, moves the panel to the other edge of the page, and closes it.
  */
-export function AgentPanel({ provider, side, canChooseSide }: AgentPanelProps) {
+export function AgentPanel({ availability, side, canChooseSide }: AgentPanelProps) {
   const { chatId } = useAgentPanel()
   const [listing, setListing] = useState(false)
   const headingId = useId()
@@ -123,6 +136,7 @@ export function AgentPanel({ provider, side, canChooseSide }: AgentPanelProps) {
           chats={chats.data}
           error={chats.error}
           openId={chatId}
+          allowsAuto={availability.allowsAuto}
           onOpen={(id) => {
             setAgentPanel({ chatId: id })
             setListing(false)
@@ -131,7 +145,7 @@ export function AgentPanel({ provider, side, canChooseSide }: AgentPanelProps) {
         />
       ) : (
         // A chat is read and followed from the start whenever another is opened.
-        <Conversation key={chatId ?? 'new'} chatId={chatId} provider={provider} />
+        <Conversation key={chatId ?? 'new'} chatId={chatId} availability={availability} />
       )}
     </aside>
   )
@@ -153,12 +167,17 @@ interface ChatListProps {
   error: unknown
   /** The chat that is open in the panel. */
   openId: string | null
+  /** Whether a chat can be in auto mode here, so that one that is says so. */
+  allowsAuto: boolean
   onOpen: (id: string) => void
   onRetry: () => void
 }
 
-/** The user's chats, the one that was last added to first: each opens, takes another title, and is deleted here. */
-function ChatList({ chats, error, openId, onOpen, onRetry }: ChatListProps) {
+/**
+ * The user's chats, the one that was last added to first: each opens, takes another title, and
+ * is deleted here. One that is in auto mode is marked.
+ */
+function ChatList({ chats, error, openId, allowsAuto, onOpen, onRetry }: ChatListProps) {
   const queryClient = useQueryClient()
   const notice = useNoticeOfUnavailability()
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null)
@@ -246,6 +265,7 @@ function ChatList({ chats, error, openId, onOpen, onRetry }: ChatListProps) {
                 <button type="button" className="agent-chat-open" onClick={() => onOpen(chat.id)}>
                   <span className="agent-chat-title">{chat.title ?? untitled}</span>
                   <span className="muted">
+                    {allowsAuto && chat.mode === 'Auto' && <span className="badge warn">Auto</span>}{' '}
                     {chat.isAnswering ? 'The agent is writing…' : formatMoment(chat.changedAt)}
                   </span>
                 </button>
@@ -286,22 +306,29 @@ interface Written {
 
 /**
  * One chat: what was said in it, the answer that is being written as it comes, and the box to
- * write in. A chat that is not started yet is started by what is first written in it.
+ * write in, with the mode the chat is in and the model that answers it beside it. A chat that
+ * is not started yet is started by what is first written in it, with what was chosen for it.
  *
  * The answer is written by the host whether or not this is shown. So what is shown of it is
  * what the host tells from where the answer is now: a page that is loaded again in the middle
  * of an answer has what there is so far at once, and then the rest.
  */
-function Conversation({ chatId, provider }: { chatId: string | null; provider: AgentProviderKind | null }) {
+function Conversation({ chatId, availability }: { chatId: string | null; availability: AgentAvailability }) {
   const queryClient = useQueryClient()
   const notice = useNoticeOfUnavailability()
   const formId = useId()
   const [draft, setDraft] = useState('')
   const [written, setWritten] = useState<Written>({ following: 0, text: '' })
   const [lost, setLost] = useState<string | null>(null)
+  /** What a chat that is not started yet is started with, as it was chosen beside the box to write in. */
+  const [chosen, setChosen] = useState<{ mode: AgentChatMode; model: AgentModelChoice | null }>({ mode: 'Manual', model: null })
+  /** Whether the user is being asked if the chat is to be in auto mode, which they are each time. */
+  const [askingForAuto, setAskingForAuto] = useState(false)
   const followings = useRef(0)
   /** A chat that was started for a message that was then not taken, which the next try writes to. */
-  const started = useRef<string | null>(null)
+  const started = useRef<AgentChat | null>(null)
+  /** How many changes the agent had made itself when the pages were last told to read again, or null before the chat is read. */
+  const changesSeen = useRef<number | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
 
@@ -315,6 +342,15 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
   })
   const isAnswering = chat.data?.isAnswering === true
   const messages = chat.data?.messages ?? []
+  const isRead = chat.data !== undefined
+
+  // The mode and the model are the chat's, and for a chat that is not started yet what was chosen for it.
+  // A chat that is set to auto where auto is not allowed is in manual mode, and is shown as that.
+  const { models, allowsAuto } = availability
+  const isOffered = (choice: AgentModelChoice) => models.some((each) => keyOf(each) === keyOf(choice))
+  const isAuto = allowsAuto && (chatId === null ? chosen.mode : chat.data?.mode) === 'Auto'
+  const model = chatId === null ? (chosen.model !== null && isOffered(chosen.model) ? chosen.model : null) : (chat.data?.model ?? null)
+  const isModelGone = model !== null && !isOffered(model)
 
   // A chat that is no longer there, such as one that was deleted elsewhere, gives way to a new one.
   const isGone = chat.error instanceof ApiError && chat.error.status === 404
@@ -372,14 +408,49 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
     return () => stopped.abort()
   }, [chatId, isAnswering, queryClient])
 
+  // A change the agent made itself changed what the pages beside the chat show, so they read it
+  // again. What a chat held when it was opened was made before the pages were read.
+  const changesMade = changesMadeIn(messages)
+  useEffect(() => {
+    if (!isRead) return
+    if (changesSeen.current !== null && changesMade > changesSeen.current) {
+      void queryClient.invalidateQueries({ predicate: isOfThePages })
+    }
+
+    changesSeen.current = Math.max(changesSeen.current ?? 0, changesMade)
+  }, [isRead, changesMade, queryClient])
+
+  /**
+   * What is refused may be refused for what the deployment no longer offers: the agent itself,
+   * the model of the chat, or auto mode. So what it offers is asked again, and shown as it is.
+   */
+  const refused = (error: unknown) => {
+    if (error instanceof ApiError && error.status === 409) {
+      void queryClient.invalidateQueries({ queryKey: agentKeys.availability })
+    }
+  }
+
+  /** The chat that what is written first goes to: started with what was chosen for it, or given that where an earlier try started it. */
+  const begin = async () => {
+    const mode: AgentChatMode = isAuto ? 'Auto' : 'Manual'
+    let begun = started.current ?? (started.current = await startAgentChat({ mode, model }))
+    if (begun.mode !== mode) begun = started.current = await setAgentChatMode(begun.id, mode)
+    if (keyOf(begun.model) !== keyOf(model)) begun = started.current = await setAgentChatModel(begun.id, model)
+    return begun
+  }
+
   const send = useMutation({
     mutationFn: async (text: string) => {
-      const id = chatId ?? started.current ?? (started.current = (await startAgentChat()).id)
+      const begun = chatId === null ? await begin() : null
+      const id = begun?.id ?? chatId ?? ''
       const message = await sendAgentMessage(id, text)
       queryClient.setQueryData<AgentChatDetail>(agentKeys.chat(id), (held) =>
-        held === undefined
-          ? held
-          : { ...held, isAnswering: true, awaitsAnswer: false, messages: [...held.messages, message] },
+        held !== undefined
+          ? { ...held, isAnswering: true, awaitsAnswer: false, messages: [...held.messages, message] }
+          : begun !== null
+            ? // A chat that was just started is shown as what is known of it, until it is read.
+              { ...begun, isAnswering: true, awaitsAnswer: false, messages: [message] }
+            : held,
       )
       void queryClient.invalidateQueries({ queryKey: agentKeys.chats })
       return id
@@ -390,7 +461,7 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
       atEnd.current = true
       if (id !== chatId) setAgentPanel({ chatId: id })
     },
-    onError: notice,
+    onError: refused,
   })
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: agentKeys.chats })
@@ -401,16 +472,46 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
       atEnd.current = true
       return refresh()
     },
-    onError: notice,
+    onError: refused,
   })
   const stop = useMutation({ mutationFn: () => stopAgentAnswer(chatId ?? ''), onSettled: refresh, onError: notice })
+
+  /** The chat is as it was set: shown so at once, here and in the list of chats. */
+  const set = (to: AgentChat) => {
+    queryClient.setQueryData<AgentChatDetail>(agentKeys.chat(to.id), (held) =>
+      held === undefined ? held : { ...held, mode: to.mode, model: to.model },
+    )
+    queryClient.setQueryData<AgentChat[]>(agentKeys.chats, (held) =>
+      held?.map((each) => (each.id === to.id ? { ...each, mode: to.mode, model: to.model } : each)),
+    )
+  }
+  const setMode = useMutation({
+    mutationFn: (mode: AgentChatMode) => setAgentChatMode(chatId ?? '', mode),
+    onSuccess: set,
+    onError: refused,
+  })
+  const setModel = useMutation({
+    mutationFn: (to: AgentModelChoice | null) => setAgentChatModel(chatId ?? '', to),
+    onSuccess: set,
+    onError: refused,
+  })
+
+  /** A chat that is there is set at once. One that is not started yet is started with what is chosen. */
+  const chooseMode = (mode: AgentChatMode) => {
+    if (chatId === null) setChosen((so) => ({ ...so, mode }))
+    else setMode.mutate(mode)
+  }
+  const chooseModel = (to: AgentModelChoice | null) => {
+    if (chatId === null) setChosen((so) => ({ ...so, model: to }))
+    else setModel.mutate(to)
+  }
 
   // What is new is scrolled to, unless the user has scrolled up to read what came before.
   const shownText = isAnswering ? written.text : ''
   useEffect(() => {
     const box = scroller.current
     if (box !== null && atEnd.current) box.scrollTop = box.scrollHeight
-  }, [messages.length, shownText, isAnswering])
+  }, [messages.length, shownText, isAnswering, isModelGone])
 
   const canSend = draft.trim() !== '' && !isAnswering && !send.isPending && !(chatId !== null && chat.isPending)
 
@@ -427,14 +528,28 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
     }
   }
 
+  // What is written goes to whoever has the model that answers the chat.
+  const provider = (model ?? availability.default)?.provider ?? availability.provider
   const company = provider === null ? 'its provider' : (providerCompanies[provider] ?? provider)
+
+  // A model is called by its name, and by its provider too where the models are not all of one.
+  const named = model === null ? models : [...models, model]
+  const severalProviders = new Set([...named, ...(availability.default === null ? [] : [availability.default])].map((each) => each.provider)).size > 1
+  const nameOf = (choice: AgentModelChoice) =>
+    severalProviders ? `${choice.model} of ${providerNames[choice.provider] ?? choice.provider}` : choice.model
+
+  // The mode is chosen where auto is allowed, and the model where there is more than one, or the chat has one that is gone.
+  const choosesModel = models.length > 1 || isModelGone
+  const isUnread = chatId !== null && !isRead
 
   // What the tools came to is kept in messages of its own, and shown with the calls it answers.
   const results = new Map(messages.flatMap((message) => message.results).map((result) => [result.callId, result]))
 
   // What the agent proposed, and what has become of each proposal. What was decided is shown with its proposal.
   const proposals = proposalsOf(messages)
-  const last = messages.length === 0 ? undefined : messages[messages.length - 1]
+
+  // What the agent was told of the chat's mode is as if it were not there, for what the chat ends with.
+  const last = messages.findLast((message) => message.mode === null)
 
   return (
     <>
@@ -456,8 +571,11 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
             </p>
             <p className="muted">
               It can look at the reference data, data sources, transformations, and validations of this deployment
-              for you, with the access you have, and propose changes to them, which are made only when you confirm
-              them. How the deployment is set up it cannot see yet.
+              for you, with the access you have, and{' '}
+              {isAuto
+                ? 'change them. This chat is in auto mode, so it makes each change at once, under your name, without asking you first.'
+                : 'propose changes to them, which are made only when you confirm them.'}{' '}
+              How the deployment is set up it cannot see yet.
             </p>
           </div>
         )}
@@ -490,6 +608,14 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
             <p>{lost}</p>
           </div>
         )}
+        {isModelGone && (
+          <div className="note warning" role="note">
+            <p>
+              This chat is answered by the model {nameOf(model)}, which is no longer offered here. Choose another model
+              for it, under the box you write in, before you write on.
+            </p>
+          </div>
+        )}
         {chat.data?.awaitsAnswer && !isAnswering && (
           <div className="agent-again">
             {last?.role === 'User' && <span className="muted">This was not answered.</span>}
@@ -502,8 +628,15 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
         {stop.isError && <ErrorNote error={stop.error} />}
       </div>
 
-      <form className="agent-write" onSubmit={submit}>
+      <form className={isAuto ? 'agent-write auto' : 'agent-write'} onSubmit={submit}>
         {send.isError && <ErrorNote error={send.error} />}
+        {setMode.isError && <ErrorNote error={setMode.error} />}
+        {setModel.isError && <ErrorNote error={setModel.error} />}
+        {isAuto && (
+          <p className="agent-auto" role="status">
+            <span className="badge warn">Auto mode</span> The agent makes changes under your name without asking.
+          </p>
+        )}
         <label className="visually-hidden" htmlFor={`${formId}-draft`}>
           Write to the agent
         </label>
@@ -517,6 +650,49 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={sendOnEnter}
         />
+        {(allowsAuto || choosesModel) && (
+          <div className="agent-choices">
+            {allowsAuto && (
+              <span className="agent-choice">
+                <label htmlFor={`${formId}-mode`}>Mode</label>
+                <select
+                  id={`${formId}-mode`}
+                  value={isAuto ? 'Auto' : 'Manual'}
+                  disabled={isUnread || setMode.isPending}
+                  onChange={(event) => {
+                    // Auto is asked about first, each time. Back to manual takes nothing that was not given.
+                    if (event.target.value === 'Auto') setAskingForAuto(true)
+                    else chooseMode('Manual')
+                  }}
+                >
+                  <option value="Manual">Manual</option>
+                  <option value="Auto">Auto</option>
+                </select>
+              </span>
+            )}
+            {choosesModel && (
+              <span className="agent-choice">
+                <label htmlFor={`${formId}-model`}>Model</label>
+                <select
+                  id={`${formId}-model`}
+                  value={keyOf(model)}
+                  disabled={isUnread || setModel.isPending}
+                  onChange={(event) => chooseModel(models.find((each) => keyOf(each) === event.target.value) ?? null)}
+                >
+                  <option value="">
+                    {availability.default === null ? 'Default' : `Default (${nameOf(availability.default)})`}
+                  </option>
+                  {models.map((each) => (
+                    <option key={keyOf(each)} value={keyOf(each)}>
+                      {nameOf(each)}
+                    </option>
+                  ))}
+                  {isModelGone && <option value={keyOf(model)}>{nameOf(model)} (no longer offered)</option>}
+                </select>
+              </span>
+            )}
+          </div>
+        )}
         <div className="agent-write-foot">
           <span className="muted" id={`${formId}-goes`}>
             What you write is sent to {company}, which answers for the agent.
@@ -532,6 +708,33 @@ function Conversation({ chatId, provider }: { chatId: string | null; provider: A
           )}
         </div>
       </form>
+
+      {askingForAuto && (
+        <Dialog title="Switch this chat to auto mode" onClose={() => setAskingForAuto(false)}>
+          <div className="dialog-body">
+            <p>
+              In auto mode the agent makes every change it decides on at once, under your name, without asking you
+              first. That includes a change that removes something or clears a table.
+            </p>
+            <p>You can switch the chat back to manual mode at any time. From then on each change is put to you before it is made.</p>
+          </div>
+          <footer className="dialog-footer">
+            <button type="button" className="button" onClick={() => setAskingForAuto(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => {
+                setAskingForAuto(false)
+                chooseMode('Auto')
+              }}
+            >
+              Switch to auto mode
+            </button>
+          </footer>
+        </Dialog>
+      )}
     </>
   )
 }
@@ -549,9 +752,18 @@ interface MessageProps {
 
 /**
  * One message of a chat: what the user wrote as they wrote it, or what the agent said, with the
- * tools it used and how it ended when that was not by itself.
+ * tools it used and how it ended when that was not by itself. What the agent was told of the
+ * chat's mode is a line between the messages, since nobody wrote it.
  */
 function Message({ chatId, message, results, proposals, isAnswering }: MessageProps) {
+  if (message.mode !== null) {
+    return (
+      <li className="agent-mode-note">
+        The agent was told that this chat is in {message.mode === 'Auto' ? 'auto' : 'manual'} mode.
+      </li>
+    )
+  }
+
   if (message.role === 'User') {
     return (
       <li className="agent-message from-user">
@@ -570,6 +782,14 @@ function Message({ chatId, message, results, proposals, isAnswering }: MessagePr
           {message.calls.map((call) => {
             const result = results.get(call.id)
             const proposal = proposals.get(call.id)
+            if (result?.isChange) {
+              return (
+                <li key={call.id}>
+                  <AgentChangeCard call={call} result={result} />
+                </li>
+              )
+            }
+
             if (proposal !== undefined) {
               return (
                 <li key={call.id}>

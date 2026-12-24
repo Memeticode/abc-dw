@@ -6,18 +6,18 @@ using Microsoft.AspNetCore.Routing;
 namespace AbcDw.Server;
 
 /// <summary>
-/// The endpoints that say whether the deployment offers its users an agent and which provider
-/// answers for it, and that ask a provider once to see that it does.
+/// The endpoints that say whether the deployment offers its users an agent and who may answer
+/// for it, and that ask a provider once to see that it does.
 /// </summary>
 /// <remarks>
 /// <list type="table">
-/// <item><term>GET /administration/agent</term><description>Reads the settings of the agent: whether it is offered, its provider, the model, and the name of the secret that holds the key, with who changed them last and when, and the providers this host can ask. Never a key.</description></item>
+/// <item><term>GET /administration/agent</term><description>Reads the settings of the agent: whether it is offered, the providers it allows, each with its models and the name of the secret that holds its key, the default model, and how often an answer may use its tools in a row, with who changed them last and when, and the providers this host can ask. Never a key.</description></item>
 /// <item><term>PUT /administration/agent</term><description>Gives the agent other settings, all of them at once: what is left out is taken away. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>POST /administration/agent/try</term><description>Asks a provider once, with the provider, the model, and the secret of the request, which need not be the ones that are kept, and answers with what it said. Nothing is kept of it.</description></item>
 /// </list>
 /// <para>
 /// The API knows no provider by itself. The host that runs it says which it can ask, each as
-/// an <see cref="IAgentProvider"/>, and the settings name one of those.
+/// an <see cref="IAgentProvider"/>, and the settings allow some of those.
 /// </para>
 /// <para>
 /// Trying asks the provider for a real answer, which the account of the key is charged for,
@@ -65,16 +65,17 @@ internal static class AgentSettingsEndpoints
         var settings = request.ToSettings();
         settings.Check();
         var kept = await agents.GetAsync(context, cancellationToken);
-        if (settings.Provider is { } kind)
+        var store = new SecretStore(sql, secrets);
+        foreach (var provider in settings.Providers)
         {
-            ProviderOf(kind, providers);
-        }
+            ProviderOf(provider.Kind, providers);
 
-        // A secret that has gone missing can stay named by an agent that is not offered, so that
-        // an agent whose key is gone can be kept from the users without first being given another.
-        if (settings.Secret is { } secret && (settings.IsEnabled || secret != kept.Secret))
-        {
-            await RequireSecretAsync(new SecretStore(sql, secrets), secret, context, cancellationToken);
+            // A secret that has gone missing can stay named by an agent that is not offered, so that
+            // an agent whose key is gone can be kept from the users without first being given another.
+            if (provider.Secret is { } secret && (settings.IsEnabled || secret != kept.Find(provider.Kind)?.Secret))
+            {
+                await RequireSecretAsync(store, secret, context, cancellationToken);
+            }
         }
 
         if (preview == true)
@@ -96,14 +97,15 @@ internal static class AgentSettingsEndpoints
         SecretStoreSettings secrets,
         CancellationToken cancellationToken)
     {
-        var settings = new SetAgentSettingsRequest(false, request.Provider, request.Model, request.Secret).ToSettings();
-        settings.Check();
-        if (settings is not { Provider: { } kind, Model: { } model, Secret: { } secret })
+        if (request.Provider is not { } kind || string.IsNullOrWhiteSpace(request.Model) || string.IsNullOrWhiteSpace(request.Secret))
         {
             return ApiErrors.BadRequest(
                 "To try the agent, name its provider, the model that is to answer, and the secret that holds the key.");
         }
 
+        var model = request.Model.Trim();
+        var secret = request.Secret.Trim();
+        new AgentProviderSetup { Kind = kind, Secret = secret, Models = [model] }.Check();
         var context = ApiUser.Context(http);
         var provider = ProviderOf(kind, providers);
         var store = new SecretStore(sql, secrets);

@@ -13,8 +13,9 @@ export interface AgentProposalShown {
 
 /**
  * The proposals of a chat, by the call that made each, with what has become of it: open until
- * its user decides it, or writes something else, after which it has lapsed. The server holds
- * a proposal to the same, whatever is shown here.
+ * its user decides it, or writes something else, after which it has lapsed. What the agent
+ * was told of the chat's mode is nothing its user wrote, and leaves a proposal open. The
+ * server holds a proposal to the same, whatever is shown here.
  */
 export function proposalsOf(messages: AgentChatMessage[]): Map<string, AgentProposalShown> {
   const proposals = new Map<string, AgentProposalShown>()
@@ -32,7 +33,7 @@ export function proposalsOf(messages: AgentChatMessage[]): Map<string, AgentProp
           })
         }
       }
-    } else if (message.role === 'User') {
+    } else if (message.role === 'User' && message.mode === null) {
       for (const [callId, proposal] of proposals) {
         if (proposal.state === 'Open') proposals.set(callId, { state: 'Lapsed', decision: null })
       }

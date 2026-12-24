@@ -3,8 +3,9 @@ import { expect, test } from '../support/app.ts'
 import { readEnvironment, sql } from '../support/environment.ts'
 
 // The agent's settings, under Agents on the Administration page: whether an agent is offered,
-// which provider answers for it, with which model, and the secret that holds its key. No test
-// here has a provider asked: where the page tries one, the test answers in the provider's place.
+// which providers may answer for it, each with its models and the secret that holds its key,
+// which model is the default, and how often an answer may use its tools. No test here has a
+// provider asked: where the page tries one, the test answers in the provider's place.
 
 /** What the tests keep as the provider's key. It lets nobody in anywhere. */
 const key = 'sk-ant-only-for-the-browser-tests'
@@ -15,10 +16,16 @@ const agents = (page: Page) => page.getByRole('region', { name: 'Agents', exact:
 /** The form under Agents. */
 const form = (page: Page) => page.locator('.agent-card')
 
+/** What the form says of Claude: whether it is allowed, its key, and its models. */
+const claude = (page: Page) => form(page).getByRole('group', { name: 'Claude, by Anthropic' })
+
+/** The box that holds the name of one of Claude's models, by the number of its row. */
+const model = (page: Page, row: number) => claude(page).getByRole('textbox', { name: `Model ${row} of Claude` })
+
 /** The section that keeps secrets. */
 const secrets = (page: Page) => page.locator('section[aria-labelledby="secrets"]')
 
-test('an agent is given a provider, a model, and a named key, and is offered once that is saved', async ({
+test('an agent is allowed a provider with a named key and its models, and is offered once that is saved', async ({
   app,
   page,
   request,
@@ -27,31 +34,31 @@ test('an agent is given a provider, a model, and a named key, and is offered onc
   expect(kept.status(), await kept.text()).toBe(200)
   await page.goto('/administration/agents')
 
-  // A deployment that was given nothing offers no agent, and has nothing to save or to try.
+  // A deployment that was given nothing offers no agent, allows no provider, and has nothing to save.
   await expect(page).toHaveTitle('Agents · Administration · AbcDw')
   await expect(agents(page)).toContainText("So far the agent reads what the warehouse holds for a user")
   await expect(form(page).getByLabel('Offer the agent to the users')).not.toBeChecked()
-  await expect(form(page).getByLabel('Provider')).toHaveValue('')
-  await expect(form(page).getByLabel('Model')).toBeDisabled()
-  await expect(form(page).getByLabel('Key')).toBeDisabled()
+  await expect(claude(page).getByLabel('Allow Claude, by Anthropic')).not.toBeChecked()
+  await expect(claude(page).getByLabel('Key')).toHaveCount(0)
+  await expect(form(page).getByLabel('Most tool rounds in one answer')).toHaveValue('200')
   await expect(form(page).getByRole('button', { name: 'Save' })).toBeDisabled()
-  await expect(form(page).getByRole('button', { name: 'Try' })).toBeDisabled()
   await expect(form(page)).toContainText('What the agent reads for a user is sent to the provider')
 
-  // The provider brings the model it suggests. Offered without a key, the agent cannot be saved.
-  await form(page).getByLabel('Provider').selectOption({ label: 'Claude, by Anthropic' })
-  await expect(form(page).getByLabel('Model')).toHaveValue('claude-opus-5-5')
+  // The provider brings the model it suggests, as the default. Offered without a key, the agent cannot be saved.
+  await claude(page).getByLabel('Allow Claude, by Anthropic').check()
+  await expect(model(page, 1)).toHaveValue('claude-opus-5-5')
+  await expect(claude(page).getByRole('radio', { name: 'Default: model 1 of Claude' })).toBeChecked()
   await form(page).getByLabel('Offer the agent to the users').check()
   await expect(form(page).getByRole('alert')).toHaveText(
-    'An agent that is offered names its provider, the model that answers, and the secret that holds the key.',
+    'An agent that is offered names, for each provider it allows, the secret that holds its key, and at least one model. Claude, by Anthropic lacks its key.',
   )
   await expect(form(page).getByRole('button', { name: 'Save' })).toBeDisabled()
-  await expect(form(page).getByRole('button', { name: 'Try' })).toBeDisabled()
+  await expect(claude(page).getByRole('button', { name: 'Try model 1 of Claude' })).toBeDisabled()
 
   // The key is named, never typed: the list holds the secrets there are.
-  await form(page).getByLabel('Key').selectOption('claude_key')
+  await claude(page).getByLabel('Key').selectOption('claude_key')
   await expect(form(page).getByRole('alert')).toHaveCount(0)
-  await expect(form(page).getByRole('button', { name: 'Try' })).toBeEnabled()
+  await expect(claude(page).getByRole('button', { name: 'Try model 1 of Claude' })).toBeEnabled()
   await form(page).getByRole('button', { name: 'Save' }).click()
 
   const saving = page.getByRole('dialog', { name: "Change the agent's settings" })
@@ -68,9 +75,9 @@ test('an agent is given a provider, a model, and a named key, and is offered onc
   const read = await request.get('/api/administration/agent')
   expect(await read.json()).toMatchObject({
     isEnabled: true,
-    provider: 'Claude',
-    model: 'claude-opus-5-5',
-    secret: 'claude_key',
+    providers: [{ kind: 'Claude', secret: 'claude_key', models: ['claude-opus-5-5'] }],
+    default: { provider: 'Claude', model: 'claude-opus-5-5' },
+    maxRounds: 200,
     changedBy: 'e2e_admin',
   })
   expect(await read.text()).not.toContain(key)
@@ -81,35 +88,77 @@ test('an agent is given a provider, a model, and a named key, and is offered onc
   // The secret says that the agent names it, and stays while it does.
   await page.getByRole('complementary', { name: 'Sections of Administration' }).getByRole('link', { name: 'Secrets' }).click()
   const row = secrets(page).locator('tbody tr', { hasText: 'claude_key' })
-  await expect(row).toContainText("The agent, as its provider's key")
+  await expect(row).toContainText("The agent, as a provider's key")
   await expect(row.getByRole('button', { name: 'Delete secret claude_key' })).toBeDisabled()
   await row.getByRole('link', { name: 'agent' }).click()
   await expect(page).toHaveURL(/\/administration\/agents$/)
 
   // What was changed and not saved is discarded, and the form says what is kept again.
-  await form(page).getByLabel('Model').fill('claude-sonnet-5-5')
+  await model(page, 1).fill('claude-sonnet-5-5')
   await form(page).getByLabel('Offer the agent to the users').uncheck()
   await form(page).getByRole('button', { name: 'Discard changes' }).click()
-  await expect(form(page).getByLabel('Model')).toHaveValue('claude-opus-5-5')
+  await expect(model(page, 1)).toHaveValue('claude-opus-5-5')
   await expect(form(page).getByLabel('Offer the agent to the users')).toBeChecked()
 
-  // No longer offered, the agent keeps what it says of its provider.
+  // A provider is allowed several models, each once, and any of them can be the default.
+  await claude(page).getByRole('button', { name: 'Add a model' }).click()
+  await model(page, 2).fill('claude-opus-5-5')
+  await expect(claude(page)).toContainText('The model claude-opus-5-5 is listed twice. A model is listed once.')
+  await expect(form(page).getByRole('button', { name: 'Save' })).toBeDisabled()
+  await model(page, 2).fill('claude sonnet')
+  await expect(claude(page)).toContainText('The name of a model has no blank in it.')
+  await expect(claude(page).getByRole('radio', { name: 'Default: model 2 of Claude' })).toBeDisabled()
+  await model(page, 2).fill('claude-sonnet-5-5')
+  await claude(page).getByRole('radio', { name: 'Default: model 2 of Claude' }).check()
+
+  // How often an answer may use its tools is a number in its range.
+  await form(page).getByLabel('Most tool rounds in one answer').fill('0')
+  await expect(form(page)).toContainText('A whole number from 1 to 1,000.')
+  await expect(form(page).getByRole('button', { name: 'Save' })).toBeDisabled()
+  await form(page).getByLabel('Most tool rounds in one answer').fill('50')
+
+  // Auto mode is not allowed until the deployment says so.
+  await expect(form(page).getByLabel('Allow auto mode')).not.toBeChecked()
+  await form(page).getByLabel('Allow auto mode').check()
+  await expect(form(page)).toContainText('the agent makes every such change at once, under their name, without asking first')
+  await form(page).getByRole('button', { name: 'Save' }).click()
+  await expect(saving).toContainText('The agent stays offered to the users')
+  await saving.getByRole('button', { name: 'Save' }).click()
+  await expect(saving).toBeHidden()
+  expect(await (await request.get('/api/administration/agent')).json()).toMatchObject({
+    isEnabled: true,
+    providers: [{ kind: 'Claude', secret: 'claude_key', models: ['claude-opus-5-5', 'claude-sonnet-5-5'] }],
+    default: { provider: 'Claude', model: 'claude-sonnet-5-5' },
+    maxRounds: 50,
+    allowsAuto: true,
+  })
+  await expect(form(page).getByLabel('Allow auto mode')).toBeChecked()
+
+  // A model that is taken away is the default no longer, and an agent that is offered has one.
+  await claude(page).getByRole('button', { name: 'Remove model 2 of Claude' }).click()
+  await expect(model(page, 2)).toHaveCount(0)
+  await expect(form(page).getByRole('alert')).toHaveText(
+    'An agent that is offered allows at least one model of a provider, and says which model is the default.',
+  )
+  await form(page).getByRole('button', { name: 'Discard changes' }).click()
+  await expect(model(page, 2)).toHaveValue('claude-sonnet-5-5')
+
+  // No longer offered, the agent keeps what it says of its providers.
   await form(page).getByLabel('Offer the agent to the users').uncheck()
   await form(page).getByRole('button', { name: 'Save' }).click()
-  await expect(saving).toContainText('The agent is no longer offered to the users. What is said of its provider is kept.')
+  await expect(saving).toContainText('The agent is no longer offered to the users. What is said of its providers is kept.')
   await saving.getByRole('button', { name: 'Save' }).click()
   await expect(saving).toBeHidden()
   await expect(form(page).getByLabel('Offer the agent to the users')).not.toBeChecked()
-  await expect(form(page).getByLabel('Key')).toHaveValue('claude_key')
+  await expect(claude(page).getByLabel('Key')).toHaveValue('claude_key')
   expect(await (await request.get('/api/administration/agent')).json()).toMatchObject({
     isEnabled: false,
-    provider: 'Claude',
-    model: 'claude-opus-5-5',
-    secret: 'claude_key',
+    providers: [{ kind: 'Claude', secret: 'claude_key', models: ['claude-opus-5-5', 'claude-sonnet-5-5'] }],
+    default: { provider: 'Claude', model: 'claude-sonnet-5-5' },
   })
 })
 
-test('trying asks for what the form says now, saved or not, and shows the answer or why there was none', async ({
+test('trying a model asks for what the form says now, saved or not, and shows the answer or why there was none', async ({
   page,
   request,
 }) => {
@@ -146,11 +195,11 @@ test('trying asks for what the form says now, saved or not, and shows the answer
   })
 
   await page.goto('/administration/agents')
-  await form(page).getByLabel('Provider').selectOption('Claude')
-  await form(page).getByLabel('Model').fill('claude-sonnet-5-5')
-  await form(page).getByLabel('Key').selectOption('claude_key')
+  await claude(page).getByLabel('Allow Claude, by Anthropic').check()
+  await model(page, 1).fill('claude-sonnet-5-5')
+  await claude(page).getByLabel('Key').selectOption('claude_key')
   await expect(form(page)).toContainText('The answer is a real one, which the account of the key is charged for')
-  await form(page).getByRole('button', { name: 'Try' }).click()
+  await claude(page).getByRole('button', { name: 'Try model 1 of Claude' }).click()
 
   const trying = page.getByRole('dialog', { name: "Try the agent's provider" })
   await expect(trying.getByRole('status')).toHaveText('The provider answered.')
@@ -164,10 +213,14 @@ test('trying asks for what the form says now, saved or not, and shows the answer
 
   // Nothing was saved by trying: the form still has what was typed, and the deployment has no settings.
   await expect(form(page).getByRole('button', { name: 'Save' })).toBeEnabled()
-  expect(await (await request.get('/api/administration/agent')).json()).toMatchObject({ provider: null, changedAt: null })
+  expect(await (await request.get('/api/administration/agent')).json()).toMatchObject({
+    providers: [],
+    default: null,
+    changedAt: null,
+  })
 
   // A provider that does not answer says why, and is asked again only when told to.
-  await form(page).getByRole('button', { name: 'Try' }).click()
+  await claude(page).getByRole('button', { name: 'Try model 1 of Claude' }).click()
   await expect(trying.getByRole('alert')).toContainText('Anthropic refused the key that the agent')
   expect(asked).toHaveLength(2)
 })
@@ -193,6 +246,6 @@ test('a database that was set up before the agent was kept says so, and has the 
   await page.getByRole('dialog', { name: 'Set up the database' }).getByRole('button', { name: 'Set up the database' }).click()
   await page.getByRole('complementary', { name: 'Sections of Administration' }).getByRole('link', { name: 'Agents' }).click()
 
-  await expect(form(page).getByLabel('Provider')).toBeVisible()
+  await expect(claude(page).getByLabel('Allow Claude, by Anthropic')).toBeVisible()
   await expect(form(page).getByLabel('Offer the agent to the users')).not.toBeChecked()
 })

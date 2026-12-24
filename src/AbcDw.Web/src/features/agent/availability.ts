@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { agentKeys, getAgentAvailability, type AgentAvailability } from '../../api/agent'
 
-const notAvailable: AgentAvailability = { isAvailable: false, provider: null }
+const notAvailable: AgentAvailability = { isAvailable: false, provider: null, default: null, models: [], allowsAuto: false }
 
 /**
  * Whether the deployment's agent can be chatted with right now. It is asked again every now

@@ -186,4 +186,31 @@ public sealed class AgentProposalTests
         Assert.Throws<ArgumentException>(() => Decided(made with { Decision = (AgentProposalDecision)7 }).Check());
         Assert.Throws<ArgumentException>(() => Decided(dismissed with { IsError = true }).Check());
     }
+
+    [Fact]
+    public void WhatTheAgentIsToldOfTheChatsModeLeavesAProposalOpenAndAChangeThatWasMadeIsNoProposal()
+    {
+        AgentMessage[] chat =
+        [
+            AgentMessage.OfUser("Add Finland and Iceland."),
+            Agent("I will.", Use("c1")),
+            Found(Proposed("c1")),
+            Agent("I have proposed it."),
+            AgentMessage.OfMode(AgentChatMode.Auto),
+        ];
+
+        // Its user set the chat to auto, which is nothing they wrote: what was proposed before stays theirs to decide.
+        Assert.Equal([("c1", AgentProposalState.Open)], States(chat));
+
+        // In auto mode the change is made, and what was made is not put to anyone.
+        Assert.Equal(
+            [("c1", AgentProposalState.Lapsed)],
+            States(
+            [
+                .. chat,
+                AgentMessage.OfUser("And Norway."),
+                Agent(null, Use("c2")),
+                Found(new AgentToolResult("c2", """{"made":true}""") { IsChange = true }),
+            ]));
+    }
 }

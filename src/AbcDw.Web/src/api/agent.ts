@@ -1,14 +1,27 @@
 import { api, ApiError } from './client'
 import type { Preview } from './preview'
-import type { AgentProviderKind } from './administration'
+import type { AgentModelChoice, AgentProviderKind } from './administration'
 
 // The endpoints for the chats a user has with the deployment's agent, with the shapes they return.
 
-/** Whether the deployment's agent can be chatted with right now, and which provider answers. */
+/**
+ * How a chat stands to the changes the agent makes with its tools: in `Manual` each is put to
+ * the chat's user as a proposal, which they confirm or dismiss, and in `Auto` the agent makes
+ * each at once, as that user, without asking.
+ */
+export type AgentChatMode = 'Manual' | 'Auto'
+
+/** Whether the deployment's agent can be chatted with right now, who answers, and what a chat can be set to. */
 export interface AgentAvailability {
   isAvailable: boolean
-  /** Who answers, so that whoever chats knows where what they write goes. Null when the agent is not available. */
+  /** Who answers a chat that names no model, so that whoever chats knows where what they write goes. Null when the agent is not available. */
   provider: AgentProviderKind | null
+  /** The model that answers a chat that names none. Null when the agent is not available. */
+  default: AgentModelChoice | null
+  /** The models a chat can be given, in the order they are shown. */
+  models: AgentModelChoice[]
+  /** Whether whoever asks may set a chat to auto mode: the deployment allows it, and their role lets them change things. */
+  allowsAuto: boolean
 }
 
 /** A chat, without its messages. */
@@ -20,6 +33,10 @@ export interface AgentChat {
   changedAt: string
   /** Whether an answer of the agent is being written in it right now. */
   isAnswering: boolean
+  /** The mode its user set it to. A chat set to auto is in manual mode all the same while auto is not allowed. */
+  mode: AgentChatMode
+  /** The model its user chose to answer it, or null for a chat the deployment's default model answers. */
+  model: AgentModelChoice | null
 }
 
 /** How an answer ended. */
@@ -35,7 +52,7 @@ export interface AgentToolCall {
   does: string | null
   /** What the tool was given, as JSON. */
   input: string
-  /** Whether the tool changes something, so that its use is a proposal for the user to decide, and nothing that was done. */
+  /** Whether the tool changes something. Its result says whether its use was put to the user as a proposal, or made. */
   changes: boolean
   /**
    * What the deployment can say of a proposal before it is confirmed: `Plan` for the steps the
@@ -58,6 +75,8 @@ export interface AgentToolResult {
   isCut: boolean
   /** Whether the tool was not run because it changes something, and its use was put to the user as a proposal. */
   isProposal: boolean
+  /** Whether the tool changed something: the chat was in auto mode, and the change was made at once, as the user. */
+  isChange: boolean
 }
 
 /** What the user decided of a change the agent proposed, and what came of it. */
@@ -84,7 +103,9 @@ export interface AgentImportPreview {
 
 /**
  * One message of a chat: what the user wrote, what the agent said, or what the tools it used
- * came to, which follows the message that used them.
+ * came to, which follows the message that used them. A message of the user with `decisions`
+ * or a `mode` is nothing they wrote: it is what the agent was told of what they decided, or of
+ * the mode the chat is in.
  */
 export interface AgentChatMessage {
   number: number
@@ -102,6 +123,8 @@ export interface AgentChatMessage {
   results: AgentToolResult[]
   /** What the user decided of changes the agent proposed, in a message of the user that is nothing they wrote. */
   decisions: AgentDecision[]
+  /** The mode the agent was told the chat is in from here on, in a message of the user that is nothing they wrote. Null for every other message. */
+  mode: AgentChatMode | null
 }
 
 /** A chat with its messages. */
@@ -143,13 +166,37 @@ export const getAgentAvailability = () => api.get<AgentAvailability>('/agent')
 
 export const getAgentChats = () => api.get<AgentChat[]>('/agent/chats')
 
-/** Starts a chat with no messages. Without a title, it is called by how its first message begins. */
-export const startAgentChat = (title?: string) => api.post<AgentChat>('/agent/chats', { title })
+/** What a chat is started with. What is left out is as the deployment has it. */
+export interface AgentChatStart {
+  /** What the chat is called. Without one, it is called by how its first message begins. */
+  title?: string
+  /** The mode it starts in, which is manual unless this says otherwise. */
+  mode?: AgentChatMode
+  /** The model that answers it, or null for the deployment's default model. */
+  model?: AgentModelChoice | null
+}
+
+/** Starts a chat with no messages. It is refused where it names a model the deployment does not allow, or auto mode where that is not allowed. */
+export const startAgentChat = ({ title, mode, model }: AgentChatStart = {}) =>
+  api.post<AgentChat>('/agent/chats', { title, mode, provider: model?.provider, model: model?.model })
 
 export const getAgentChat = (id: string) => api.get<AgentChatDetail>(chatPath(id))
 
 /** Gives a chat another title. An empty one takes the title away. */
 export const renameAgentChat = (id: string, title: string) => api.patch<AgentChat>(chatPath(id), { title })
+
+/**
+ * Sets a chat to a mode, which holds from the agent's next change, also in an answer that is
+ * being written. Auto is refused where the deployment does not allow it, or the user's role may change nothing.
+ */
+export const setAgentChatMode = (id: string, mode: AgentChatMode) => api.put<AgentChat>(`${chatPath(id)}/mode`, { mode })
+
+/**
+ * Says which model answers a chat from its next answer on, or with null that the deployment's
+ * default model does. A model the deployment does not allow is refused.
+ */
+export const setAgentChatModel = (id: string, model: AgentModelChoice | null) =>
+  api.put<AgentChat>(`${chatPath(id)}/model`, model === null ? {} : { provider: model.provider, model: model.model })
 
 export const deleteAgentChat = (id: string) => api.delete<void>(chatPath(id))
 

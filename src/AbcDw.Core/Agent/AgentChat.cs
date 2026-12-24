@@ -19,6 +19,18 @@ namespace AbcDw;
 /// <param name="ChangedAt">When a message was last added to the chat, or it was given another title. When it was started, for one neither happened to.</param>
 public sealed record AgentChat(Guid Id, string UserName, string? Title, DateTimeOffset CreatedAt, DateTimeOffset ChangedAt)
 {
+    /// <summary>
+    /// What becomes of a change the agent makes with a tool in this chat, as its user set it.
+    /// A chat is in manual mode until its user says otherwise.
+    /// </summary>
+    public AgentChatMode Mode { get; init; }
+
+    /// <summary>
+    /// The model its user chose to answer the chat, or null for a chat that is answered by
+    /// the default model of the deployment, whichever that is when an answer is asked for.
+    /// </summary>
+    public AgentModelChoice? Model { get; init; }
+
     /// <summary>The longest title a chat can have, in characters.</summary>
     public const int MaxTitleLength = 100;
 
@@ -74,6 +86,16 @@ public sealed record AgentChat(Guid Id, string UserName, string? Title, DateTime
 
         return line[..kept].TrimEnd() + "…";
     }
+}
+
+/// <summary>What becomes of a change the agent makes with a tool in a chat.</summary>
+public enum AgentChatMode
+{
+    /// <summary>The change is put to the chat's user as a proposal, and is made when they confirm it.</summary>
+    Manual,
+
+    /// <summary>The change is made at once, as the chat's user, without being put to them first.</summary>
+    Auto,
 }
 
 /// <summary>

@@ -449,4 +449,120 @@ public abstract class AgentChatContractTests(SqlEngineFixture engine)
         Assert.Contains("agent_registry.chat", missing.Message);
         await Assert.ThrowsAsync<DatabaseNotSetUpException>(() => chats.StartAsync(Ana));
     }
+
+    // The mode of a chat, and the model that answers it
+
+    [Fact]
+    public Task AChatStartsInManualModeAnsweredByTheDefaultModelUnlessItIsStartedOtherwise() => WithDatabaseAsync(async (_, chats, _) =>
+    {
+        var usual = await chats.StartAsync(Ana);
+        Assert.Equal(AgentChatMode.Manual, usual.Mode);
+        Assert.Null(usual.Model);
+
+        var sonnet = new AgentModelChoice(AgentProviderKind.Claude, "claude-sonnet-5-6");
+        var chosen = await chats.StartAsync(Ana, "Orders", sonnet, AgentChatMode.Auto);
+        Assert.Equal((AgentChatMode.Auto, sonnet), (chosen.Mode, chosen.Model));
+        Assert.Equal(chosen, await chats.GetAsync(chosen.Id, Ana));
+        Assert.Equal(usual, await chats.GetAsync(usual.Id, Ana));
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => chats.StartAsync(Ana, model: new AgentModelChoice(AgentProviderKind.Claude, "a model")));
+        await Assert.ThrowsAsync<ArgumentException>(() => chats.StartAsync(Ana, mode: (AgentChatMode)7));
+        Assert.Equal(2, (await chats.ListAsync(Ana)).Count);
+    });
+
+    [Fact]
+    public Task TheModeAndTheModelOfAChatAreSetByItsUserAndNothingElseOfItChanges() => WithDatabaseAsync(async (_, chats, clock) =>
+    {
+        var chat = await chats.StartAsync(Ana, "Orders");
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Which datasets hold orders?"));
+        var before = await chats.GetAsync(chat.Id, Ana);
+        clock.Advance();
+
+        var auto = await chats.SetModeAsync(chat.Id, Ana, AgentChatMode.Auto);
+        Assert.Equal(before with { Mode = AgentChatMode.Auto }, auto);
+        Assert.Equal(auto, await chats.GetAsync(chat.Id, Ana));
+
+        var other = new AgentModelChoice(AgentProviderKind.OpenAI, "gpt-6.3-astra");
+        var asked = await chats.SetModelAsync(chat.Id, Ana, other);
+        Assert.Equal(auto with { Model = other }, asked);
+        Assert.Equal(asked, await chats.GetAsync(chat.Id, Ana));
+
+        // Back to the default model and to manual. Neither is a message, and neither moves the chat among the others.
+        await chats.SetModelAsync(chat.Id, Ana, null);
+        await chats.SetModeAsync(chat.Id, Ana, AgentChatMode.Manual);
+        Assert.Equal(before, await chats.GetAsync(chat.Id, Ana));
+        Assert.Single(await chats.GetMessagesAsync(chat.Id, Ana));
+
+        // A chat is its user's: nobody else sets anything of it, and it is set to nothing there is none of.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => chats.SetModeAsync(chat.Id, Ben, AgentChatMode.Auto));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => chats.SetModelAsync(chat.Id, Ben, other));
+        await Assert.ThrowsAsync<ArgumentException>(() => chats.SetModeAsync(chat.Id, Ana, (AgentChatMode)7));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => chats.SetModelAsync(chat.Id, Ana, new AgentModelChoice(AgentProviderKind.Claude, "")));
+        Assert.Equal(before, await chats.GetAsync(chat.Id, Ana));
+    });
+
+    [Fact]
+    public Task AChatThatIsSetToAutoIsInAutoModeOnlyWhileTheDeploymentAllowsIt() => WithDatabaseAsync(async (database, chats, _) =>
+    {
+        var settings = new AgentSettingsController(database);
+        var chat = await chats.StartAsync(Ana);
+        Assert.Equal(AgentChatMode.Manual, await chats.GetModeAsync(chat.Id, Ana));
+
+        // Set to auto in a deployment that does not allow it, the chat is in manual mode all the same.
+        await chats.SetModeAsync(chat.Id, Ana, AgentChatMode.Auto);
+        Assert.Equal(AgentChatMode.Manual, await chats.GetModeAsync(chat.Id, Ana));
+
+        await settings.SetAsync(new AgentSettings { AllowsAuto = true });
+        Assert.Equal(AgentChatMode.Auto, await chats.GetModeAsync(chat.Id, Ana));
+
+        // No longer allowed, it is manual again, and still set to auto for when it is.
+        await settings.SetAsync(AgentSettings.None);
+        Assert.Equal(AgentChatMode.Manual, await chats.GetModeAsync(chat.Id, Ana));
+        Assert.Equal(AgentChatMode.Auto, (await chats.GetAsync(chat.Id, Ana)).Mode);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => chats.GetModeAsync(chat.Id, Ben));
+    });
+
+    [Fact]
+    public Task AChatIsKeptWithItsModeItsModelAndWhatTheAgentWasToldAndMadeInIt() => WithDatabaseAsync(async (database, chats, _) =>
+    {
+        var chat = await chats.StartAsync(
+            Ana, model: new AgentModelChoice(AgentProviderKind.OpenAI, "gpt-6.3-astra"), mode: AgentChatMode.Auto);
+
+        var kept = await database.QueryAsync(new GetRowsQuery(Chats, 10));
+        Assert.Equal(
+            ["id", "user_name", "title", "created_at", "changed_at", "mode", "provider", "model"],
+            kept.Columns.Select(column => column.Name.Name));
+        Assert.Equal(["Auto", "OpenAI", "gpt-6.3-astra"], Assert.Single(kept.Rows).Skip(5));
+
+        await chats.SetModelAsync(chat.Id, Ana, null);
+        await chats.SetModeAsync(chat.Id, Ana, AgentChatMode.Manual);
+        Assert.Equal(["Manual", null, null], Assert.Single((await database.QueryAsync(new GetRowsQuery(Chats, 10))).Rows).Skip(5));
+
+        // What the agent is told of the mode is a message of the chat, and gives the chat no title.
+        var told = await chats.AddAsync(chat.Id, Ana, AgentMessage.OfMode(AgentChatMode.Auto));
+        Assert.Null((await chats.GetAsync(chat.Id, Ana)).Title);
+
+        // A change the agent made is kept as one, apart from a call that read and one that was proposed.
+        var made = new AgentMessage
+        {
+            Role = AgentMessageRole.Tool,
+            Parts =
+            [
+                new AgentToolResult("c1", """{"made":true}""") { IsChange = true },
+                new AgentToolResult("c2", """{"proposed":true}""") { IsProposal = true },
+                new AgentToolResult("c3", "{}"),
+            ],
+        };
+        await chats.AddAsync(chat.Id, Ana, made);
+
+        var messages = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal([AgentMessage.OfMode(AgentChatMode.Auto), made], messages.Select(message => message.Message));
+        Assert.True(messages[0].Message.IsModeChange);
+        Assert.Equal(told.Number, messages[0].Number);
+        Assert.Equal(
+            [(true, false), (false, true), (false, false)],
+            messages[1].Message.Parts.OfType<AgentToolResult>().Select(result => (result.IsChange, result.IsProposal)));
+    });
 }

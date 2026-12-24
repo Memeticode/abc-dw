@@ -804,6 +804,14 @@ fieldset.bare {
   margin: 0;
 }
 
+/* What the agent was told of the chat's mode: a line between the messages, which nobody wrote. */
+.agent-mode-note {
+  justify-self: center;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
 /* What the agent looked up: a line for each tool it used, which opens to what the tool was given and came to. */
 .agent-calls {
   display: grid;
@@ -898,6 +906,35 @@ fieldset.bare {
 
 .agent-proposal-state.made {
   color: var(--ok);
+}
+
+/*
+ * A change the agent made itself, in a chat in auto mode: edged in the colour of a warning,
+ * since nobody looked at it first, and tinted where it took something away.
+ */
+.agent-proposal.automatic {
+  border-color: var(--border);
+  border-left: 3px solid var(--warn);
+}
+
+.agent-proposal.automatic.dangerous {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.agent-proposal.automatic.dangerous strong {
+  color: var(--danger);
+}
+
+.agent-proposal-state.automatic {
+  color: var(--warn);
+}
+
+.agent-change-did {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: 20px;
 }
 
 .agent-calls .agent-proposal pre,
@@ -997,6 +1034,47 @@ pre.agent-proposal-input {
   font-size: 12px;
 }
 
+/* The mode the chat is in and the model that answers it, chosen under the box to write in. */
+.agent-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 12px;
+}
+
+.agent-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-choice label {
+  color: var(--muted);
+}
+
+.agent-choice select {
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+/* A chat in auto mode says so over the box to write in, and the edge above it has the colour of a warning. */
+.agent-write.auto {
+  border-top: 2px solid var(--warn);
+}
+
+.agent-auto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0;
+  color: var(--warn);
+  font-size: 12px;
+}
+
 /* The user's chats, each with what is done to it at the end of its line. */
 .agent-chats {
   display: grid;
@@ -1045,6 +1123,13 @@ pre.agent-proposal-input {
 
 .agent-chat-open .muted {
   font-size: 12px;
+}
+
+/* The mark of a chat that is in auto mode, before when it was last added to. */
+.agent-chat-open .badge {
+  margin-right: 6px;
+  font-size: 11px;
+  vertical-align: bottom;
 }
 
 .agent-chat-rename,
@@ -1322,6 +1407,58 @@ pre.agent-proposal-input {
 .agent-actions .field-hint {
   flex-basis: 100%;
   margin: 0;
+}
+
+.agent-card .agent-providers {
+  margin-bottom: 8px;
+}
+
+/* A provider that may answer for the agent: its key and its models, under the box that allows it. */
+.agent-provider {
+  margin-bottom: 12px;
+  padding: 12px 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.agent-provider .check-field {
+  margin-bottom: 12px;
+}
+
+/* The models of a provider, one to a line: which is the default, its name, and what is done with it. */
+.agent-models {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-model input[type='text'] {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-model .agent-model-default {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.agent-card .agent-try-hint {
+  margin: 0 0 14px;
+}
+
+.agent-card .field.agent-rounds input[type='text'] {
+  width: 120px;
 }
 
 /* What a provider said when it was tried, which can be a few lines. */

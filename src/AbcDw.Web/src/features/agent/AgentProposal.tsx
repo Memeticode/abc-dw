@@ -13,15 +13,12 @@ import {
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
+import { isOfThePages, takesAway } from './changes'
 import type { AgentProposalShown } from './proposals'
 import { idOf, laidOut } from './toolInput'
 
 /** The tools whose change takes a table with its rows away for good, which is confirmed by typing the ID of what goes. */
 const typedToConfirm = ['reference_drop', 'transformation_remove']
-
-/** Whether an answer that is kept is one of the pages', which a change can have made stale: not the agent's own, and not a preview. */
-const isOfThePages = (query: { queryKey: readonly unknown[] }) =>
-  query.queryKey[0] !== agentKeys.chats[0] && query.queryKey[0] !== 'preview' && query.queryKey[0] !== 'agent-proposal-preview'
 
 interface AgentProposalCardProps {
   chatId: string
@@ -62,7 +59,7 @@ export function AgentProposalCard({ chatId, call, proposal, isAnswering }: Agent
   }
 
   const dismiss = useMutation({ mutationFn: () => dismissAgentProposal(chatId, call.id), onSuccess: decided })
-  const isDangerous = ['drop', 'delete', 'remove'].some((word) => call.tool.includes(word))
+  const isDangerous = takesAway(call.tool)
 
   return (
     <div className={`agent-proposal ${proposal.state.toLowerCase()}`} role="group" aria-label={`Proposed change: ${call.tool}`}>

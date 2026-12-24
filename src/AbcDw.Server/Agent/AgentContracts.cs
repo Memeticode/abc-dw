@@ -7,8 +7,22 @@ namespace AbcDw.Server;
 /// Whether it can: the deployment offers an agent, this host can ask its provider, and the
 /// secret that holds the provider's key is there. The provider itself is not asked.
 /// </param>
-/// <param name="Provider">Which provider answers, so that whoever chats knows where what they write goes. Null when the agent is not available.</param>
-public sealed record AgentDto(bool IsAvailable, AgentProviderKind? Provider);
+/// <param name="Provider">Which provider answers a chat that names no model, so that whoever chats knows where what they write goes. Null when the agent is not available.</param>
+/// <param name="Default">The model that answers a chat that names none. Null when the agent is not available.</param>
+/// <param name="Models">
+/// The models a chat can be given, in the order they are shown: those the deployment allows
+/// whose provider this host can ask and whose key is there. None when the agent is not available.
+/// </param>
+/// <param name="AllowsAuto">
+/// Whether whoever asks may set a chat to auto mode: the deployment allows it, and their role
+/// lets them change what the warehouse holds.
+/// </param>
+public sealed record AgentDto(
+    bool IsAvailable,
+    AgentProviderKind? Provider,
+    AgentModelChoiceDto? Default,
+    IReadOnlyList<AgentModelChoiceDto> Models,
+    bool AllowsAuto);
 
 /// <summary>A chat a user has with the agent, without its messages.</summary>
 /// <param name="Id">What tells the chat from every other.</param>
@@ -16,10 +30,19 @@ public sealed record AgentDto(bool IsAvailable, AgentProviderKind? Provider);
 /// <param name="CreatedAt">When it was started.</param>
 /// <param name="ChangedAt">When a message was last added to it, or it was given another title.</param>
 /// <param name="IsAnswering">Whether an answer of the agent is being written in it right now.</param>
-public sealed record AgentChatDto(Guid Id, string? Title, DateTimeOffset CreatedAt, DateTimeOffset ChangedAt, bool IsAnswering)
+/// <param name="Mode"><c>Manual</c> or <c>Auto</c>, as its user set it. A chat set to auto is in manual mode all the same while the deployment does not allow auto.</param>
+/// <param name="Model">The model its user chose to answer it, or null for a chat the deployment's default model answers.</param>
+public sealed record AgentChatDto(
+    Guid Id,
+    string? Title,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset ChangedAt,
+    bool IsAnswering,
+    AgentChatMode Mode,
+    AgentModelChoiceDto? Model)
 {
-    public static AgentChatDto From(AgentChat chat, bool isAnswering) =>
-        new(chat.Id, chat.Title, chat.CreatedAt, chat.ChangedAt, isAnswering);
+    public static AgentChatDto From(AgentChat chat, bool isAnswering) => new(
+        chat.Id, chat.Title, chat.CreatedAt, chat.ChangedAt, isAnswering, chat.Mode, AgentChatDetailDto.ModelOf(chat));
 }
 
 /// <summary>A chat with its messages.</summary>
@@ -33,6 +56,8 @@ public sealed record AgentChatDto(Guid Id, string? Title, DateTimeOffset Created
 /// written, and the chat ends with what the user wrote, or with an answer that was declined,
 /// stopped, or failed.
 /// </param>
+/// <param name="Mode"><c>Manual</c> or <c>Auto</c>, as its user set it.</param>
+/// <param name="Model">The model its user chose to answer it, or null for a chat the deployment's default model answers.</param>
 /// <param name="Messages">What the user wrote, what the agent answered, and what its tools found for it, in the order it was said.</param>
 public sealed record AgentChatDetailDto(
     Guid Id,
@@ -41,8 +66,13 @@ public sealed record AgentChatDetailDto(
     DateTimeOffset ChangedAt,
     bool IsAnswering,
     bool AwaitsAnswer,
+    AgentChatMode Mode,
+    AgentModelChoiceDto? Model,
     IReadOnlyList<AgentChatMessageDto> Messages)
 {
+    internal static AgentModelChoiceDto? ModelOf(AgentChat chat) =>
+        chat.Model is { } choice ? new AgentModelChoiceDto(choice.Provider, choice.Model) : null;
+
     internal static AgentChatDetailDto From(
         AgentChat chat, IReadOnlyList<AgentChatMessage> messages, bool isAnswering, AgentTools tools) => new(
         chat.Id,
@@ -51,6 +81,8 @@ public sealed record AgentChatDetailDto(
         chat.ChangedAt,
         isAnswering,
         !isAnswering && AgentChatAnswerer.AwaitsAnswer(messages),
+        chat.Mode,
+        ModelOf(chat),
         messages.Select(message => AgentChatMessageDto.From(message, tools)).ToArray());
 }
 
@@ -74,6 +106,10 @@ public sealed record AgentChatDetailDto(
 /// What the user decided of changes the agent proposed, in a message of the user that is
 /// nothing they wrote. Empty for every other message.
 /// </param>
+/// <param name="Mode">
+/// The mode the agent is told the chat is in from here on, in a message of the user that is
+/// nothing they wrote. Null for every other message.
+/// </param>
 public sealed record AgentChatMessageDto(
     int Number,
     AgentMessageRole Role,
@@ -83,7 +119,8 @@ public sealed record AgentChatMessageDto(
     string? Explanation,
     IReadOnlyList<AgentToolCallDto> Calls,
     IReadOnlyList<AgentToolResultDto> Results,
-    IReadOnlyList<AgentDecisionDto> Decisions)
+    IReadOnlyList<AgentDecisionDto> Decisions,
+    AgentChatMode? Mode)
 {
     internal static AgentChatMessageDto From(AgentChatMessage message, AgentTools tools) => new(
         message.Number,
@@ -94,7 +131,8 @@ public sealed record AgentChatMessageDto(
         message.Explanation,
         message.Message.ToolCalls.Select(call => AgentToolCallDto.From(call, tools)).ToArray(),
         message.Message.Parts.OfType<AgentToolResult>().Select(AgentToolResultDto.From).ToArray(),
-        message.Message.Parts.OfType<AgentProposalOutcome>().Select(AgentDecisionDto.From).ToArray());
+        message.Message.Parts.OfType<AgentProposalOutcome>().Select(AgentDecisionDto.From).ToArray(),
+        message.Message.Parts.OfType<AgentModeChange>().FirstOrDefault()?.Mode);
 }
 
 /// <summary>What the user decided of a change the agent proposed, and what came of it.</summary>
@@ -118,7 +156,7 @@ public sealed record AgentDecisionDto(string CallId, string Tool, AgentProposalD
 /// <param name="Tool">The name of the tool: one of the deployment's, or <c>list_tools</c> where the agent looked at what it can do.</param>
 /// <param name="Does">What the tool does, in a line, or null for one that is not known.</param>
 /// <param name="Input">What the tool was given, as JSON.</param>
-/// <param name="Changes">Whether the tool changes something, so that its use is a proposal for the user to decide, and nothing that was done.</param>
+/// <param name="Changes">Whether the tool changes something. Its result says whether its use was put to the user as a proposal, or made.</param>
 /// <param name="Preview">
 /// What the deployment can say of a proposal before it is confirmed: <c>Plan</c> for the steps
 /// the change is made of, <c>Import</c> for how many rows it would add, change, and remove,
@@ -152,7 +190,8 @@ public sealed record AgentToolCallDto(
 /// <param name="Content">What the deployment answered, or what was wrong. The beginning of it, where it is long: the agent was given all of it.</param>
 /// <param name="IsCut">Whether there was more than is given here.</param>
 /// <param name="IsProposal">Whether the tool was not run because it changes something, and its use was put to the user as a proposal.</param>
-public sealed record AgentToolResultDto(string CallId, bool IsError, string Content, bool IsCut, bool IsProposal)
+/// <param name="IsChange">Whether the tool changed something: the chat was in auto mode, and the change was made at once, as the user.</param>
+public sealed record AgentToolResultDto(string CallId, bool IsError, string Content, bool IsCut, bool IsProposal, bool IsChange)
 {
     /// <summary>The most of what a tool came to that a chat shows, in characters.</summary>
     public const int MaxShownLength = 4_000;
@@ -162,12 +201,26 @@ public sealed record AgentToolResultDto(string CallId, bool IsError, string Cont
         result.IsError,
         result.Content.Length <= MaxShownLength ? result.Content : result.Content[..MaxShownLength],
         result.Content.Length > MaxShownLength,
-        result.IsProposal);
+        result.IsProposal,
+        result.IsChange);
 }
 
 /// <summary>The request to start a chat.</summary>
 /// <param name="Title">What the chat is called. Left out, it is called by how its first message begins.</param>
-public sealed record StartAgentChatRequest(string? Title = null);
+/// <param name="Provider">The provider of the model that is to answer the chat, by its name. Left out with <paramref name="Model"/>, the default model answers.</param>
+/// <param name="Model">The model that is to answer the chat, as its provider writes it: one the deployment allows.</param>
+/// <param name="Mode"><c>Manual</c> or <c>Auto</c>. Left out, the chat starts in manual mode.</param>
+public sealed record StartAgentChatRequest(
+    string? Title = null, AgentProviderKind? Provider = null, string? Model = null, AgentChatMode? Mode = null);
+
+/// <summary>The request to set a chat to a mode.</summary>
+/// <param name="Mode"><c>Manual</c> or <c>Auto</c>.</param>
+public sealed record SetAgentChatModeRequest(AgentChatMode? Mode = null);
+
+/// <summary>The request to say which model answers a chat. With nothing in it, the default model does.</summary>
+/// <param name="Provider">The provider of the model, by its name.</param>
+/// <param name="Model">The model, as its provider writes it: one the deployment allows.</param>
+public sealed record SetAgentChatModelRequest(AgentProviderKind? Provider = null, string? Model = null);
 
 /// <summary>The request to give a chat another title.</summary>
 /// <param name="Title">What the chat is to be called. Empty takes the title away.</param>

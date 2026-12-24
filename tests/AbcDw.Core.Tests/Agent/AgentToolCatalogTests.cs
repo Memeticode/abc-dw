@@ -38,9 +38,14 @@ public sealed class AgentToolCatalogTests
     {
         public List<(string Tool, string Input)> Asked { get; } = [];
 
-        public Task<AgentToolOutcome> RunAsync(AgentToolEntry tool, string input, CancellationToken cancellationToken = default)
+        /// <summary>Why the agent said each change is made, in the order it was asked.</summary>
+        public List<string?> Whys { get; } = [];
+
+        public Task<AgentToolOutcome> RunAsync(
+            AgentToolEntry tool, string input, string? why, CancellationToken cancellationToken = default)
         {
             Asked.Add((tool.Name, input));
+            Whys.Add(why);
             return Task.FromResult(new AgentToolOutcome($"ran {tool.Name}", IsError: input.Contains("fails")));
         }
     }
@@ -208,5 +213,29 @@ public sealed class AgentToolCatalogTests
         Assert.Throws<ArgumentException>(() => new AgentToolCatalog(areas, [Tool("reference_list", "reference_data", (UserRole)9)]));
         Assert.Throws<ArgumentException>(() => new AgentToolCatalog([new AgentToolArea("Reference Data", "Reference data.")], []));
         Assert.Empty(new AgentToolCatalog(areas, []).AreasFor(UserRole.Administrator));
+    }
+
+    [Fact]
+    public async Task WhyAChangeIsMadeIsPassedOnToWhatRunsTheToolAndIsNoPartOfItsInput()
+    {
+        var (used, runner) = await RunAsync(
+            "use_tool", """{"tool":"reference_rows","input":{"id":"countries"},"why":"The person asked for the Nordic countries."}""");
+
+        Assert.False(used.IsError, used.Content);
+        Assert.Equal([("reference_rows", """{"id":"countries"}""")], runner.Asked);
+        Assert.Equal(["The person asked for the Nordic countries."], runner.Whys);
+
+        // Left out, or said by a tool that is called by its own name, there is none.
+        var (_, without) = await RunAsync("use_tool", """{"tool":"reference_rows","input":{"id":"countries"}}""");
+        var (_, direct) = await RunAsync("reference_rows", """{"id":"countries"}""");
+        Assert.Equal([null], without.Whys);
+        Assert.Equal([null], direct.Whys);
+
+        // A provider is told that a use can say why, and what comes of a change in each mode.
+        var use = AgentToolCatalog.Tools.Single(tool => tool.Name == AgentToolCatalog.UseTool);
+        Assert.Contains("\"why\":{\"type\":\"string\"", use.InputSchema);
+        Assert.Contains("the result says whether the change was proposed or made", use.Description);
+        var list = AgentToolCatalog.Tools.Single(tool => tool.Name == AgentToolCatalog.ListTool);
+        Assert.Contains("In a chat in auto mode it is carried out at once.", list.Description);
     }
 }

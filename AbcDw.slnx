@@ -6,6 +6,7 @@
   </Folder>
   <Folder Name="/src/agents/">
     <Project Path="src/agents/AbcDw.Agent.Claude/AbcDw.Agent.Claude.csproj" />
+    <Project Path="src/agents/AbcDw.Agent.OpenAI/AbcDw.Agent.OpenAI.csproj" />
   </Folder>
   <Folder Name="/src/engines/">
     <Project Path="src/engines/AbcDw.Engine.Postgres/AbcDw.Engine.Postgres.csproj" />
@@ -13,6 +14,7 @@
   </Folder>
   <Folder Name="/tests/agents/">
     <Project Path="tests/agents/AbcDw.Agent.Claude.Tests/AbcDw.Agent.Claude.Tests.csproj" />
+    <Project Path="tests/agents/AbcDw.Agent.OpenAI.Tests/AbcDw.Agent.OpenAI.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/engines/">
     <Project Path="tests/engines/AbcDw.Engine.ContractTests/AbcDw.Engine.ContractTests.csproj" />

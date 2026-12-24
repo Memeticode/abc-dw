@@ -270,7 +270,8 @@ public sealed class SecretApiTests(ApiFixture api) : ApiTests(api), IDisposable
             await ReadAsync(await own.Client.PutAsJsonAsync($"{Path}/{name}", new { value = "sk-ant-s3cret" }), HttpStatusCode.OK);
         }
 
-        object Naming(string secret) => new { provider = "Claude", model = "claude-opus-5-5", secret };
+        object Naming(string secret) =>
+            new { providers = new[] { new { kind = "Claude", secret, models = new[] { "claude-opus-5-5" } } } };
         bool[] UsedByAgent(JsonNode listing) =>
             listing["secrets"]!.AsArray().Select(secret => secret!["usedByAgent"]!.GetValue<bool>()).ToArray();
 
@@ -282,8 +283,8 @@ public sealed class SecretApiTests(ApiFixture api) : ApiTests(api), IDisposable
             await AssertProblemAsync(
                 await own.Client.DeleteAsync(path),
                 HttpStatusCode.Conflict,
-                "Secret 'claude_key' holds the key the agent's provider lets the deployment in with. Give the agent " +
-                "another secret first, under Agents.");
+                "Secret 'claude_key' holds the key a provider of the agent lets the deployment in with. Give that " +
+                "provider another secret first, under Agents.");
         }
 
         // Given another value, it is the key of the next request: nothing else holds a copy.

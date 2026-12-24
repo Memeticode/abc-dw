@@ -1,8 +1,8 @@
 namespace AbcDw;
 
 /// <summary>
-/// Reads and changes whether a deployment offers its users an agent and which provider
-/// answers for it: its <see cref="AgentSettings"/>.
+/// Reads and changes whether a deployment offers its users an agent and who may answer
+/// for it: its <see cref="AgentSettings"/>.
 /// </summary>
 /// <remarks>
 /// <para>

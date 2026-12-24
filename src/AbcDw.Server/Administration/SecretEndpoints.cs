@@ -147,11 +147,11 @@ internal static class SecretEndpoints
                 $"{(methods.Length == 1 ? "it" : "them")} another secret first.");
         }
 
-        if ((await AgentSettingsAsync(sql, context, cancellationToken)).Secret == name)
+        if ((await AgentSettingsAsync(sql, context, cancellationToken)).Secrets.Contains(name))
         {
             throw new InvalidOperationException(
-                $"Secret '{name}' holds the key the agent's provider lets the deployment in with. Give the agent " +
-                "another secret first, under Agents.");
+                $"Secret '{name}' holds the key a provider of the agent lets the deployment in with. Give that " +
+                "provider another secret first, under Agents.");
         }
 
         var plan = await store.PlanForgetAsync(name, context, cancellationToken);

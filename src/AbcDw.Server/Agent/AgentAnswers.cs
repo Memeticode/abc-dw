@@ -84,13 +84,13 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, Age
     }
 
     private async Task WriteAsync(
-        Guid chatId, Answer answer, string userName, IAgentProvider provider, string model, SqlSecret key)
+        Guid chatId, Answer answer, string userName, IAgentProvider provider, string model, SqlSecret key, int maxRounds)
     {
         AgentAnswerProgress end;
         try
         {
             var kept = await new AgentChatAnswerer(sql, clock)
-                .AnswerAsync(chatId, userName, provider, model, key, tools.For(userName), answer, answer.Stopped);
+                .AnswerAsync(chatId, userName, provider, model, key, tools.For(userName, chatId), answer, answer.Stopped, maxRounds);
             end = AgentAnswerProgress.Ended(kept, null);
         }
         catch (Exception error)
@@ -110,8 +110,9 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, Age
     public sealed class Hold(AgentAnswers answers, Guid chatId, Answer answer)
     {
         /// <summary>Has the answer written, which goes on after whoever asked has been answered.</summary>
-        public void Start(string userName, IAgentProvider provider, string model, SqlSecret key) =>
-            _ = Task.Run(() => answers.WriteAsync(chatId, answer, userName, provider, model, key));
+        /// <param name="maxRounds">How often the answer may use its tools in a row, as the deployment says.</param>
+        public void Start(string userName, IAgentProvider provider, string model, SqlSecret key, int maxRounds) =>
+            _ = Task.Run(() => answers.WriteAsync(chatId, answer, userName, provider, model, key, maxRounds));
 
         /// <summary>Lets go of the chat without an answer having been asked for.</summary>
         public void Release()

@@ -388,9 +388,6 @@ public sealed class AbcDwDatabaseTests
                 // The hash of a token a system signs in with, which is not the token.
                 "user_token.token_hash: String",
 
-                // The name of the secret that holds the key the agent's provider lets the deployment in with, which is no secret.
-                "settings_revision.secret: String",
-
                 // How many tokens a provider counted for an answer of the agent, which are numbers and the token of nothing.
                 "chat_message.input_tokens: Int64",
                 "chat_message.output_tokens: Int64",
@@ -398,7 +395,6 @@ public sealed class AbcDwDatabaseTests
             named);
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("connection", "password_secret"));
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("sign_in_method", "secret"));
-        Assert.Equal(SecretRules.MaxNameLength, MaxLength("settings_revision", "secret"));
         Assert.Equal(SecretRules.MaxNameLength, MaxLength("secret", "name"));
         Assert.Equal(SecretKey.Create().Id.Length, MaxLength("secret", "key_id"));
         Assert.True(PasswordHash.Of(new SqlSecret("a password of some length")).Length <= MaxLength("user_password", "password_hash"));

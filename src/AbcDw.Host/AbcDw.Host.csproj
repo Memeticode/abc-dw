@@ -14,6 +14,7 @@
     <ProjectReference Include="..\AbcDw.Core\AbcDw.Core.csproj" />
     <ProjectReference Include="..\AbcDw.Server\AbcDw.Server.csproj" />
     <ProjectReference Include="..\agents\AbcDw.Agent.Claude\AbcDw.Agent.Claude.csproj" />
+    <ProjectReference Include="..\agents\AbcDw.Agent.OpenAI\AbcDw.Agent.OpenAI.csproj" />
     <ProjectReference Include="..\engines\AbcDw.Engine.Postgres\AbcDw.Engine.Postgres.csproj" />
     <ProjectReference Include="..\engines\AbcDw.Engine.SqlServer\AbcDw.Engine.SqlServer.csproj" />
   </ItemGroup>

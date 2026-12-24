@@ -2,7 +2,8 @@ namespace AbcDw;
 
 /// <summary>
 /// Reads and changes the chats users have with the agent: starting one, listing those of a
-/// user, adding a message to one, giving one another title, and taking one away.
+/// user, adding a message to one, giving one another title, setting its mode and the model
+/// that answers it, and taking one away.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -84,17 +85,28 @@ public sealed class AgentChatController(ISqlDbController sql, TimeProvider? cloc
     /// <summary>Starts a chat for a user, with no messages, and answers with it.</summary>
     /// <param name="userName">The user whose chat it is to be.</param>
     /// <param name="title">What the chat is called, or null for one that is called by how its first message begins.</param>
+    /// <param name="model">The model that is to answer the chat, or null for one that the deployment's default model answers.</param>
+    /// <param name="mode">The mode the chat starts in.</param>
     /// <param name="cancellationToken">Cancels the change.</param>
-    /// <exception cref="ArgumentException">The title breaks a rule of <see cref="AgentChat.TitleAsTyped"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// The title breaks a rule of <see cref="AgentChat.TitleAsTyped"/>, the model is not named
+    /// as <see cref="AgentModelChoice.Check"/> asks, or the mode is none there is.
+    /// </exception>
     /// <exception cref="InvalidOperationException">There is no user of that name.</exception>
     /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
     public async Task<AgentChat> StartAsync(
-        string userName, string? title = null, CancellationToken cancellationToken = default)
+        string userName,
+        string? title = null,
+        AgentModelChoice? model = null,
+        AgentChatMode mode = AgentChatMode.Manual,
+        CancellationToken cancellationToken = default)
     {
         await AgentRegistry.RequireAsync(sql, AgentRegistry.Chats, null, cancellationToken);
         var user = await new UserController(sql).GetAsync(userName, cancellationToken: cancellationToken);
+        model?.Check();
+        CheckMode(mode);
         var now = _clock.GetUtcNow();
-        var chat = new AgentChat(Guid.NewGuid(), user.Name, AgentChat.TitleAsTyped(title), now, now);
+        var chat = new AgentChat(Guid.NewGuid(), user.Name, AgentChat.TitleAsTyped(title), now, now) { Mode = mode, Model = model };
         await sql.ExecuteAsync(AgentRegistry.Start(chat), By(user.Name), cancellationToken);
         return chat;
     }
@@ -119,6 +131,85 @@ public sealed class AgentChatController(ISqlDbController sql, TimeProvider? cloc
         renamed = renamed with { ChangedAt = _clock.GetUtcNow() };
         await sql.ExecuteAsync(AgentRegistry.Change(renamed), By(userName), cancellationToken);
         return renamed;
+    }
+
+    /// <summary>
+    /// Sets a chat to a mode, and answers with the chat as it is then. The mode holds from
+    /// that moment, also for an answer that is being written: its next change is proposed or
+    /// made as the chat then says.
+    /// </summary>
+    /// <remarks>
+    /// Whether the deployment allows auto mode, and whether this user may be given it, is for
+    /// whoever calls this to say. What a chat is set to is kept either way, and
+    /// <see cref="GetModeAsync"/> says what it comes to.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The mode is none there is.</exception>
+    /// <exception cref="InvalidOperationException">The user has no such chat.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    public async Task<AgentChat> SetModeAsync(
+        Guid id, string userName, AgentChatMode mode, CancellationToken cancellationToken = default)
+    {
+        CheckMode(mode);
+        var chat = await GetAsync(id, userName, cancellationToken);
+        if (chat.Mode == mode)
+        {
+            return chat;
+        }
+
+        await sql.ExecuteAsync(AgentRegistry.SetMode(chat.Id, chat.UserName, mode), By(userName), cancellationToken);
+        return chat with { Mode = mode };
+    }
+
+    /// <summary>
+    /// The mode a chat is in for a change the agent makes now: auto where its user set it to
+    /// that and the deployment allows auto mode, and manual everywhere else.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The user has no such chat.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    public async Task<AgentChatMode> GetModeAsync(Guid id, string userName, CancellationToken cancellationToken = default)
+    {
+        var chat = await GetAsync(id, userName, cancellationToken);
+        if (chat.Mode != AgentChatMode.Auto)
+        {
+            return AgentChatMode.Manual;
+        }
+
+        try
+        {
+            return (await new AgentSettingsController(sql).GetAsync(cancellationToken: cancellationToken)).AllowsAuto
+                ? AgentChatMode.Auto
+                : AgentChatMode.Manual;
+        }
+        catch (DatabaseNotSetUpException)
+        {
+            // A deployment that keeps no settings of the agent allows nothing it did not say.
+            return AgentChatMode.Manual;
+        }
+    }
+
+    /// <summary>
+    /// Says which model answers a chat from its next answer on, or with null that the
+    /// deployment's default model does, and answers with the chat as it is then.
+    /// </summary>
+    /// <remarks>
+    /// Whether the deployment allows the model is for whoever asks for an answer to say, at
+    /// the time it is asked for: what is allowed can change while a chat names a model.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The model is not named as <see cref="AgentModelChoice.Check"/> asks.</exception>
+    /// <exception cref="InvalidOperationException">The user has no such chat.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    public async Task<AgentChat> SetModelAsync(
+        Guid id, string userName, AgentModelChoice? model, CancellationToken cancellationToken = default)
+    {
+        model?.Check();
+        var chat = await GetAsync(id, userName, cancellationToken);
+        if (chat.Model == model)
+        {
+            return chat;
+        }
+
+        await sql.ExecuteAsync(AgentRegistry.SetModel(chat.Id, chat.UserName, model), By(userName), cancellationToken);
+        return chat with { Model = model };
     }
 
     /// <summary>Takes a chat away, with its messages. What was said in it is gone.</summary>
@@ -175,7 +266,8 @@ public sealed class AgentChatController(ISqlDbController sql, TimeProvider? cloc
             End = end,
             Explanation = string.IsNullOrWhiteSpace(explanation) ? null : explanation,
         };
-        var title = chat.Title ?? (message.Role == AgentMessageRole.User && !message.IsDecision ? AgentChat.TitleFrom(message) : null);
+        var written = message.Role == AgentMessageRole.User && !message.IsDecision && !message.IsModeChange;
+        var title = chat.Title ?? (written ? AgentChat.TitleFrom(message) : null);
         await sql.ExecuteAsync(
             new BatchCommand(
             [
@@ -224,6 +316,14 @@ public sealed class AgentChatController(ISqlDbController sql, TimeProvider? cloc
         }
 
         return end;
+    }
+
+    private static void CheckMode(AgentChatMode mode)
+    {
+        if (!Enum.IsDefined(mode))
+        {
+            throw new ArgumentException($"'{mode}' is not a mode a chat can be in. The modes are {string.Join(", ", Enum.GetNames<AgentChatMode>())}.");
+        }
     }
 
     private static SqlContext By(string userName) => new() { User = userName };

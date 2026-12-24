@@ -128,7 +128,12 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
         await ReadAsync(
             await own.Client.PutAsJsonAsync(
                 "/api/administration/agent",
-                new { isEnabled = true, provider = "Claude", model = "claude-opus-5-5", secret = "claude_key" }),
+                new
+                {
+                    isEnabled = true,
+                    providers = new[] { new { kind = "Claude", secret = "claude_key", models = new[] { "claude-opus-5-5" } } },
+                    @default = new { provider = "Claude", model = "claude-opus-5-5" },
+                }),
             HttpStatusCode.OK);
         return own;
     }

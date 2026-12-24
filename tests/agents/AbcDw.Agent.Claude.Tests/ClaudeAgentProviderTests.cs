@@ -619,7 +619,9 @@ public sealed class ClaudeAgentProviderTests
         Assert.Equal("claude-opus-5-5", ClaudeAgentProvider.DefaultModel);
         new AgentSettings
         {
-            IsEnabled = true, Provider = provider.Kind, Model = ClaudeAgentProvider.DefaultModel, Secret = "claude_key",
+            IsEnabled = true,
+            Providers = [new AgentProviderSetup { Kind = provider.Kind, Secret = "claude_key", Models = [ClaudeAgentProvider.DefaultModel] }],
+            Default = new AgentModelChoice(provider.Kind, ClaudeAgentProvider.DefaultModel),
         }.Check();
     }
 

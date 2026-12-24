@@ -89,8 +89,9 @@ public sealed partial class AgentToolCatalog
                 "role lets you use, by area. Call it without an area to see the areas and the name of each tool with a " +
                 "line on what it does. Call it with an area to see what each tool of that area takes as its input, " +
                 "which you need before you use one. Tools are used with use_tool. A tool marked \"changes\" changes " +
-                "something, and is never carried out for you: using it puts the change to the person, who confirms or " +
-                "dismisses it. What is listed is all there is: if nothing listed does what is asked, say so.",
+                "something. In a chat in manual mode it is not carried out for you: using it puts the change to the " +
+                "person, who confirms or dismisses it. In a chat in auto mode it is carried out at once. What is listed " +
+                "is all there is: if nothing listed does what is asked, say so.",
             InputSchema =
                 """{"type":"object","properties":{"area":{"type":"string","description":"The name of an area, to see its tools in full. Left out, every area is listed with the names of its tools."}},"additionalProperties":false}""",
         },
@@ -101,10 +102,12 @@ public sealed partial class AgentToolCatalog
                 "Uses one of the tools that list_tools lists, by its name, with the input that tool takes. It runs as the " +
                 "person you are talking with, so it reads what they may read and nothing more. The result is what the " +
                 "deployment answered, as JSON, or says what was wrong with the call so that you can correct it. For a " +
-                "tool that changes something, the result says that the change was proposed to the person and what it " +
-                "would do: nothing is changed until they confirm, and you are told what they decided.",
+                "tool that changes something, the result says whether the change was proposed or made. Proposed, " +
+                "which is what happens in manual mode, it says what the change would do: nothing is changed until the " +
+                "person confirms, and you are told what they decided. Made, which is what happens in auto mode, it " +
+                "says what the deployment answered.",
             InputSchema =
-                """{"type":"object","properties":{"tool":{"type":"string","description":"The name of the tool, as list_tools gives it."},"input":{"type":"object","description":"What the tool takes, as list_tools describes it for the tool's area. Left out for a tool that takes nothing."}},"required":["tool"],"additionalProperties":false}""",
+                """{"type":"object","properties":{"tool":{"type":"string","description":"The name of the tool, as list_tools gives it."},"input":{"type":"object","description":"What the tool takes, as list_tools describes it for the tool's area. Left out for a tool that takes nothing."},"why":{"type":"string","description":"For a tool that changes something: why the change is made, in a sentence. In auto mode it is kept in the history of what is changed. Left out for a tool that reads."}},"required":["tool"],"additionalProperties":false}""",
         },
     ];
 
@@ -187,28 +190,33 @@ public sealed partial class AgentToolCatalog
                     return Wrong(call, $"The input of the tool '{name}' is a JSON object.");
                 }
 
-                return await UseAsync(call, tool, (JsonObject?)given ?? [], runner, cancellationToken).ConfigureAwait(false);
+                var why = input["why"] is JsonValue reason && reason.TryGetValue<string>(out var said) ? said : null;
+                return await UseAsync(call, tool, (JsonObject?)given ?? [], why, runner, cancellationToken).ConfigureAwait(false);
 
             default:
                 // A tool of the catalogue that is called by its own name, and not through the tool
                 // that uses one, is used all the same: what was meant is plain, and holding the
                 // agent to the form would cost a round and gain nothing.
                 return For(role).FirstOrDefault(entry => entry.Name == call.Tool) is { } direct
-                    ? await UseAsync(call, direct, input, runner, cancellationToken).ConfigureAwait(false)
+                    ? await UseAsync(call, direct, input, null, runner, cancellationToken).ConfigureAwait(false)
                     : Wrong(call, $"There is no tool '{call.Tool}'. You have two: {ListTool}, and {UseTool} for what it lists.");
         }
     }
 
     private static async Task<AgentToolResult> UseAsync(
-        AgentToolCall call, AgentToolEntry tool, JsonObject input, IAgentToolRunner runner, CancellationToken cancellationToken)
+        AgentToolCall call, AgentToolEntry tool, JsonObject input, string? why, IAgentToolRunner runner, CancellationToken cancellationToken)
     {
         if (tool.WhatIsWrongWith(input) is { } wrong)
         {
             return Wrong(call, wrong);
         }
 
-        var outcome = await runner.RunAsync(tool, input.ToJsonString(), cancellationToken).ConfigureAwait(false);
-        return new AgentToolResult(call.Id, outcome.Content, outcome.IsError) { IsProposal = outcome.IsProposal };
+        var outcome = await runner.RunAsync(tool, input.ToJsonString(), why, cancellationToken).ConfigureAwait(false);
+        return new AgentToolResult(call.Id, outcome.Content, outcome.IsError)
+        {
+            IsProposal = outcome.IsProposal,
+            IsChange = outcome.IsChange,
+        };
     }
 
     /// <summary>What the tool that lists says for a user of a role: every area with the names of its tools, or one area in full.</summary>
@@ -339,8 +347,9 @@ public sealed record AgentToolEntry
     public required UserRole Role { get; init; }
 
     /// <summary>
-    /// Whether the tool changes something. Such a tool is never run for the agent: its use is
-    /// put to the user as a proposal, which they confirm or dismiss.
+    /// Whether the tool changes something. In a chat in manual mode such a tool is not run for
+    /// the agent: its use is put to the user as a proposal, which they confirm or dismiss. In a
+    /// chat in auto mode it is run at once, as the user.
     /// </summary>
     public bool Changes { get; init; }
 
@@ -401,6 +410,12 @@ public sealed record AgentToolOutcome(string Content, bool IsError = false)
     /// user as a proposal. The content then says so to the agent, with what the change would do.
     /// </summary>
     public bool IsProposal { get; init; }
+
+    /// <summary>
+    /// Whether the tool changed something: the chat is in auto mode, and the change was made
+    /// at once, as the user. The content then says so to the agent, with what the deployment answered.
+    /// </summary>
+    public bool IsChange { get; init; }
 }
 
 /// <summary>Runs the tools of a catalogue for the user whose chat it is.</summary>
@@ -412,8 +427,10 @@ public sealed record AgentToolOutcome(string Content, bool IsError = false)
 /// </para>
 /// <para>
 /// A tool that changes something, as <see cref="AgentToolEntry.Changes"/> says, is not run
-/// here at all. Its use is looked over as far as that can be done without making it, and
-/// answered as a proposal, <see cref="AgentToolOutcome.IsProposal"/>, for the user to decide.
+/// here in a chat that is in manual mode. Its use is looked over as far as that can be done
+/// without making it, and answered as a proposal, <see cref="AgentToolOutcome.IsProposal"/>,
+/// for the user to decide. In a chat in auto mode it is looked over the same way and then
+/// run, and answered as a change that was made, <see cref="AgentToolOutcome.IsChange"/>.
 /// </para>
 /// </remarks>
 public interface IAgentToolRunner
@@ -421,6 +438,7 @@ public interface IAgentToolRunner
     /// <summary>Runs a tool with an input, and answers with what came of it. What goes wrong with the call is an outcome, and not thrown.</summary>
     /// <param name="tool">The tool.</param>
     /// <param name="input">What it is given, as a JSON object.</param>
+    /// <param name="why">Why the agent says a change is made, for a tool that changes something, or null when it said nothing.</param>
     /// <param name="cancellationToken">Stops the tool.</param>
-    Task<AgentToolOutcome> RunAsync(AgentToolEntry tool, string input, CancellationToken cancellationToken = default);
+    Task<AgentToolOutcome> RunAsync(AgentToolEntry tool, string input, string? why, CancellationToken cancellationToken = default);
 }

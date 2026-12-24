@@ -118,7 +118,7 @@ export interface Secret {
   usedBy: string[]
   /** The IDs of the sign-in methods that are let into their provider with it. */
   usedBySignInMethods: string[]
-  /** Whether it holds the key the agent's provider lets the deployment in with, as the agent's settings say. */
+  /** Whether it holds the key a provider of the agent lets the deployment in with, as the agent's settings say. */
   usedByAgent: boolean
 }
 
@@ -140,26 +140,51 @@ export const maxSecretNameLength = 60
 export const maxSecretLength = 8000
 
 /** A provider that can answer for the agent, by its name. */
-export type AgentProviderKind = 'Claude'
+export type AgentProviderKind = 'Claude' | 'OpenAI'
 
 /** The longest name of a model. */
 export const maxAgentModelLength = 100
 
+/** The most models a deployment allows of one provider. */
+export const maxAgentModels = 50
+
+/** The most a deployment can let one answer use its tools in a row. */
+export const mostAgentRounds = 1000
+
+/** A provider the deployment allows for its agent: the secret that holds its key, and the models of it that may answer. */
+export interface AgentProviderSetup {
+  kind: AgentProviderKind
+  /** The name of the secret that holds the key the provider lets the deployment in with, or null when none is named yet. */
+  secret: string | null
+  /** The models that may answer, each as its provider writes it, such as `claude-opus-5-5`, in the order they are shown. */
+  models: string[]
+}
+
+/** A model of a provider. */
+export interface AgentModelChoice {
+  provider: AgentProviderKind
+  /** The model, as its provider writes it. */
+  model: string
+}
+
 /**
- * Whether the deployment offers its users an agent, and which provider answers for it. No
- * key is part of it: the settings name the secret that holds the key.
+ * Whether the deployment offers its users an agent, and who may answer for it. No key is
+ * part of it: the settings name the secrets that hold the keys.
  */
 export interface AgentSettings {
   /** Whether the agent is offered to the users. A deployment can keep the rest and not offer it. */
   isEnabled: boolean
-  provider: AgentProviderKind | null
-  /** The model that answers, as its provider writes it, such as `claude-opus-5-5`. */
-  model: string | null
-  /** The name of the secret that holds the key the provider lets the deployment in with. */
-  secret: string | null
+  /** The providers the deployment allows, each once. */
+  providers: AgentProviderSetup[]
+  /** The model that answers where no other was chosen, which is one of those allowed, or null when none is said. */
+  default: AgentModelChoice | null
+  /** How often one answer may use its tools in a row, from 1 to `mostAgentRounds`. */
+  maxRounds: number
+  /** Whether a user may set a chat to auto mode, in which the agent makes changes without putting each to them first. */
+  allowsAuto: boolean
 }
 
-/** A provider the host can ask, with the model it suggests where none is named yet. */
+/** A provider the host can ask, with a model to allow where none is allowed yet. */
 export interface AgentProvider {
   kind: AgentProviderKind
   suggestedModel: string
@@ -170,7 +195,14 @@ export interface Agent extends AgentSettings {
   /** When they were last changed, or null when the deployment was never given any. */
   changedAt: string | null
   changedBy: string | null
-  providers: AgentProvider[]
+  available: AgentProvider[]
+}
+
+/** What a provider is tried with: the model that is to answer, and the secret that holds the key. */
+export interface AgentTrialRequest {
+  provider: AgentProviderKind
+  model: string
+  secret: string
 }
 
 /** What a provider answered when it was asked once. */
@@ -233,8 +265,8 @@ export const previewSetAgent = (settings: AgentSettings) =>
   api.put<Preview>('/administration/agent?preview=true', settings)
 
 /**
- * Gives the agent other settings, all of them at once: what is null is taken away. Answers
- * with the settings as they are afterwards.
+ * Gives the agent other settings, all of them at once: what is left out is taken away.
+ * Answers with the settings as they are afterwards.
  */
 export const setAgent = (settings: AgentSettings, why = '') =>
   api.put<Agent>('/administration/agent', { ...settings, comment: why.trim() === '' ? undefined : why })
@@ -243,7 +275,7 @@ export const setAgent = (settings: AgentSettings, why = '') =>
  * Asks a provider once, with settings as they are typed, which need not be the ones that are
  * kept. The provider gives a real answer, which the account of the key is charged for.
  */
-export const tryAgent = ({ provider, model, secret }: Pick<AgentSettings, 'provider' | 'model' | 'secret'>) =>
+export const tryAgent = ({ provider, model, secret }: AgentTrialRequest) =>
   api.post<AgentTrial>('/administration/agent/try', { provider, model, secret })
 
 export const getDatabase = () => api.get<Database>('/administration/database')

@@ -133,7 +133,7 @@ export function AgentDock({ children }: { children: ReactNode }) {
             onKeyDown={moveWithKeys}
             onDoubleClick={() => keep(null)}
           />
-          <AgentPanel provider={availability.provider} side={side} canChooseSide={!isNarrow} />
+          <AgentPanel availability={availability} side={side} canChooseSide={!isNarrow} />
         </>
       )}
     </div>

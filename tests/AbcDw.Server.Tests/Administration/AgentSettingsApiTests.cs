@@ -8,7 +8,7 @@ namespace AbcDw.Server.Tests;
 
 /// <summary>
 /// Reading and changing through the API whether a deployment offers its users an agent and
-/// which provider answers for it, and trying a provider. A deployment has one agent, so each
+/// who may answer for it, and trying a provider. A deployment has one agent, so each
 /// test runs an API over a database of its own. What answers is a script: nobody is asked
 /// over the network.
 /// </summary>
@@ -48,17 +48,39 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
 
     private static ScriptedAgentProvider Script() => new(AgentProviderKind.Claude);
 
-    /// <summary>What an answer says of the agent: whether it is offered, its provider, the model, and the secret.</summary>
-    private static (bool IsEnabled, string? Provider, string? Model, string? Secret) Says(JsonNode settings) => (
+    /// <summary>
+    /// What an answer says of the agent: whether it is offered, each provider it allows as
+    /// <c>Kind/secret: model, model</c>, the default as <c>Provider/model</c>, and how often an
+    /// answer may use its tools in a row.
+    /// </summary>
+    private static (bool IsEnabled, string Providers, string? Default, int MaxRounds) Says(JsonNode settings) => (
         settings["isEnabled"]!.GetValue<bool>(),
-        settings["provider"]?.GetValue<string>(),
-        settings["model"]?.GetValue<string>(),
-        settings["secret"]?.GetValue<string>());
+        string.Join(
+            "; ",
+            settings["providers"]!.AsArray().Select(provider =>
+                $"{provider!["kind"]!.GetValue<string>()}/{provider["secret"]?.GetValue<string>()}: " +
+                string.Join(", ", provider["models"]!.AsArray().Select(model => model!.GetValue<string>())))),
+        settings["default"] is { } choice ? $"{choice["provider"]!.GetValue<string>()}/{choice["model"]!.GetValue<string>()}" : null,
+        settings["maxRounds"]!.GetValue<int>());
 
-    private static readonly object Offered = new
+    /// <summary>What a deployment that was given nothing says.</summary>
+    private static readonly (bool, string, string?, int) Nothing = (false, "", null, 200);
+
+    /// <summary>What <see cref="Offered"/> is read back as.</summary>
+    private static readonly (bool, string, string?, int) AsOffered = (true, "Claude/claude_key: claude-opus-5-5", "Claude/claude-opus-5-5", 200);
+
+    /// <summary>Settings that allow one provider with one secret and some models, the first of which is the default.</summary>
+    private static object Allowing(bool isEnabled, string secret = "claude_key", params string[] models) => new
     {
-        isEnabled = true, provider = "Claude", model = "claude-opus-5-5", secret = "claude_key",
+        isEnabled,
+        providers = new[] { new { kind = "Claude", secret, models = models.Length == 0 ? ["claude-opus-5-5"] : models } },
+        @default = new { provider = "Claude", model = models.Length == 0 ? "claude-opus-5-5" : models[0] },
     };
+
+    private static readonly object Offered = Allowing(isEnabled: true);
+
+    /// <summary>What a provider is tried with: the provider, a model, and the secret.</summary>
+    private static readonly object Trial = new { provider = "Claude", model = "claude-opus-5-5", secret = "claude_key" };
 
     [Fact]
     public async Task ADeploymentThatWasGivenNothingOffersNoAgentAndSaysWhichProvidersItsHostCanAsk()
@@ -69,17 +91,17 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
         var settings = await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK);
 
         Assert.Equal(
-            ["isEnabled", "provider", "model", "secret", "changedAt", "changedBy", "providers"],
+            ["isEnabled", "providers", "default", "maxRounds", "allowsAuto", "changedAt", "changedBy", "available"],
             settings.AsObject().Select(property => property.Key));
-        Assert.Equal((false, null, null, null), Says(settings));
+        Assert.Equal(Nothing, Says(settings));
         Assert.Null(settings["changedAt"]);
         Assert.Null(settings["changedBy"]);
-        var provider = Assert.Single(settings["providers"]!.AsArray());
+        var provider = Assert.Single(settings["available"]!.AsArray());
         Assert.Equal("Claude", provider!["kind"]!.GetValue<string>());
         Assert.Equal(ScriptedAgentProvider.Model, provider["suggestedModel"]!.GetValue<string>());
 
         // A host that was told of no provider has none to offer.
-        Assert.Empty((await ReadAsync(await bare.Client.GetAsync(Path), HttpStatusCode.OK))["providers"]!.AsArray());
+        Assert.Empty((await ReadAsync(await bare.Client.GetAsync(Path), HttpStatusCode.OK))["available"]!.AsArray());
     }
 
     [Fact]
@@ -89,19 +111,30 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
         await using var own = await StartAsync(script);
         var before = DateTimeOffset.UtcNow.AddSeconds(-5);
 
-        // The spaces around what was typed are not part of it.
+        // The spaces around what was typed are not part of it, and a model that is nothing but spaces is none.
         var set = await own.Client.PutAsJsonAsync(
             Path,
-            new { isEnabled = true, provider = "Claude", model = " claude-opus-5-5 ", secret = " claude_key", comment = "For the pilot" });
+            new
+            {
+                isEnabled = true,
+                providers = new[]
+                {
+                    new { kind = "Claude", secret = " claude_key", models = new[] { " claude-opus-5-5 ", "  ", "claude-sonnet-5-5" } },
+                },
+                @default = new { provider = "Claude", model = " claude-sonnet-5-5 " },
+                maxRounds = 50,
+                comment = "For the pilot",
+            });
 
+        var asGiven = (true, "Claude/claude_key: claude-opus-5-5, claude-sonnet-5-5", "Claude/claude-sonnet-5-5", 50);
         var said = await ReadAsync(set, HttpStatusCode.OK);
-        Assert.Equal((true, "Claude", "claude-opus-5-5", "claude_key"), Says(said));
+        Assert.Equal(asGiven, Says(said));
         var read = await own.Client.GetAsync(Path);
         var kept = await ReadAsync(read, HttpStatusCode.OK);
-        Assert.Equal((true, "Claude", "claude-opus-5-5", "claude_key"), Says(kept));
+        Assert.Equal(asGiven, Says(kept));
         Assert.Equal(ApiFixture.UserName, kept["changedBy"]!.GetValue<string>());
         Assert.InRange(kept["changedAt"]!.GetValue<DateTimeOffset>(), before, DateTimeOffset.UtcNow.AddSeconds(5));
-        Assert.Single(kept["providers"]!.AsArray());
+        Assert.Single(kept["available"]!.AsArray());
         Assert.NotNull(await new AgentSettingsController(own.Sql).FindOfferedAsync());
 
         // Only the name of the secret is kept and answered, never the key.
@@ -110,16 +143,15 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
             Assert.DoesNotContain(Key, await answer.Content.ReadAsStringAsync());
         }
 
-        // An agent that is no longer offered keeps what it says of its provider.
-        var withheld = await ReadAsync(
-            await own.Client.PutAsJsonAsync(Path, new { provider = "Claude", model = "claude-opus-5-5", secret = "claude_key" }),
-            HttpStatusCode.OK);
-        Assert.Equal((false, "Claude", "claude-opus-5-5", "claude_key"), Says(withheld));
+        // An agent that is no longer offered keeps what it says of its providers. How often an
+        // answer may use its tools is the usual where the request does not say.
+        var withheld = await ReadAsync(await own.Client.PutAsJsonAsync(Path, Allowing(isEnabled: false)), HttpStatusCode.OK);
+        Assert.Equal(AsOffered with { Item1 = false }, Says(withheld));
         Assert.Null(await new AgentSettingsController(own.Sql).FindOfferedAsync());
 
         // What a request leaves out is taken away.
         var cleared = await ReadAsync(await own.Client.PutAsync(Path, Json("{}")), HttpStatusCode.OK);
-        Assert.Equal((false, null, null, null), Says(cleared));
+        Assert.Equal(Nothing, Says(cleared));
 
         // Each of the three was a revision, with why the first was made. Nobody was asked for an answer.
         var revisions = await new AgentSettingsController(own.Sql).GetRevisionsAsync();
@@ -140,7 +172,7 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
             ["Insert 1 row into table agent_registry.settings_revision"],
             preview["steps"]!.AsArray().Select(step => step!["description"]!.GetValue<string>()));
         Assert.DoesNotContain(Key, preview.ToJsonString());
-        Assert.Equal((false, null, null, null), Says(await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK)));
+        Assert.Equal(Nothing, Says(await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK)));
 
         await ReadAsync(await own.Client.PutAsJsonAsync(Path, Offered), HttpStatusCode.OK);
         var again = await ReadAsync(await own.Client.PutAsJsonAsync($"{Path}?preview=true", Offered), HttpStatusCode.OK);
@@ -150,14 +182,25 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
     }
 
     [Theory]
-    [InlineData("""{ "isEnabled": true }""", "An agent that is offered names its provider, the model that answers, and the secret")]
-    [InlineData("""{ "isEnabled": true, "provider": "Claude", "model": "claude-opus-5-5" }""", "An agent that is offered names its provider")]
-    [InlineData("""{ "model": "claude-opus-5-5" }""", "A model and the secret that holds a key are those of a provider.")]
-    [InlineData("""{ "secret": "claude_key" }""", "A model and the secret that holds a key are those of a provider.")]
-    [InlineData("""{ "provider": "Claude", "model": "claude opus" }""", "The name of a model is 1 to 100 characters with no blank among them")]
-    [InlineData("""{ "provider": "Claude", "secret": "Not A Name" }""", null)]
-    [InlineData("""{ "provider": "Gemini" }""", null)]
-    [InlineData("""{ "provider": 7 }""", null)]
+    [InlineData("""{ "isEnabled": true }""", "An agent that is offered allows at least one model of a provider, and says which model is the default.")]
+    [InlineData(
+        """{ "isEnabled": true, "providers": [{ "kind": "Claude", "models": ["claude-opus-5-5"] }], "default": { "provider": "Claude", "model": "claude-opus-5-5" } }""",
+        "and at least one model. Claude lacks its secret.")]
+    [InlineData(
+        """{ "isEnabled": true, "providers": [{ "kind": "Claude", "secret": "claude_key", "models": ["claude-opus-5-5"] }] }""",
+        "says which model is the default")]
+    [InlineData("""{ "providers": [{ "secret": "claude_key" }] }""", "A provider that is allowed is named, by its 'kind'.")]
+    [InlineData("""{ "providers": [null] }""", "A provider that is allowed is named, by its 'kind'.")]
+    [InlineData("""{ "providers": [{ "kind": "Claude" }, { "kind": "Claude" }] }""", "The provider Claude is allowed twice.")]
+    [InlineData("""{ "providers": [{ "kind": "Claude", "models": ["claude opus"] }] }""", "The name of a model is 1 to 100 characters with no blank among them")]
+    [InlineData("""{ "providers": [{ "kind": "Claude", "models": ["a-model", "a-model"] }] }""", "Claude lists the model 'a-model' twice.")]
+    [InlineData("""{ "default": { "provider": "Claude", "model": "claude-opus-5-5" } }""", "The default model is one of the models that are allowed")]
+    [InlineData("""{ "default": { "model": "claude-opus-5-5" } }""", "The default model is said with its 'provider' and its 'model'.")]
+    [InlineData("""{ "maxRounds": 0 }""", "An answer may use its tools from 1 to 1,000 times in a row. 0 is not that.")]
+    [InlineData("""{ "maxRounds": 1001 }""", "An answer may use its tools from 1 to 1,000 times in a row.")]
+    [InlineData("""{ "providers": [{ "kind": "Claude", "secret": "Not A Name" }] }""", null)]
+    [InlineData("""{ "providers": [{ "kind": "Gemini" }] }""", null)]
+    [InlineData("""{ "providers": [{ "kind": 7 }] }""", null)]
     public async Task SettingsThatBreakARuleAreABadRequestAndAreNotKept(string body, string? detailContains)
     {
         await using var own = await StartAsync(Script());
@@ -168,16 +211,14 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
             await AssertProblemAsync(await own.Client.PutAsync(path, Json(body)), HttpStatusCode.BadRequest, detailContains);
         }
 
-        Assert.Equal(
-            (true, "Claude", "claude-opus-5-5", "claude_key"), Says(await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK)));
+        Assert.Equal(AsOffered, Says(await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK)));
     }
 
     [Fact]
     public async Task ASecretThatIsNotThereIsNotNamedButOneThatWentMissingCanStayWithAnAgentThatIsNotOffered()
     {
         await using var own = await StartAsync(Script(), keeps: false);
-        object Named(string secret, bool isEnabled, string model = "claude-opus-5-5") =>
-            new { isEnabled, provider = "Claude", model, secret };
+        object Named(string secret, bool isEnabled, string model = "claude-opus-5-5") => Allowing(isEnabled, secret, model);
 
         foreach (var path in new[] { $"{Path}?preview=true", Path })
         {
@@ -217,7 +258,7 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
                  {
                      await own.Client.PutAsJsonAsync($"{Path}?preview=true", Offered),
                      await own.Client.PutAsJsonAsync(Path, Offered),
-                     await own.Client.PostAsJsonAsync($"{Path}/try", Offered),
+                     await own.Client.PostAsJsonAsync($"{Path}/try", Trial),
                  })
         {
             await AssertProblemAsync(answer, HttpStatusCode.Conflict, "This host has no way to ask the provider Claude.");
@@ -255,7 +296,7 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
 
         // Nothing came of it but the answer: no settings, and no chat.
         Assert.Empty(await new AgentSettingsController(own.Sql).GetRevisionsAsync());
-        Assert.Equal((false, null, null, null), Says(await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK)));
+        Assert.Equal(Nothing, Says(await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK)));
         Assert.Empty(await new AgentChatController(own.Sql).ListAsync(ApiFixture.UserName));
     }
 
@@ -269,7 +310,7 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
             .Declines("It is against the provider's policy.")
             .IsCutOff("Hello, and");
         await using var own = await StartAsync(script);
-        Task<HttpResponseMessage> TryAsync() => own.Client.PostAsJsonAsync($"{Path}/try", Offered);
+        Task<HttpResponseMessage> TryAsync() => own.Client.PostAsJsonAsync($"{Path}/try", Trial);
 
         // A failure is said in the provider's words, at once or after some of an answer.
         await AssertProblemAsync(await TryAsync(), HttpStatusCode.Conflict, refused);
@@ -291,7 +332,8 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
     [InlineData("""{ }""", HttpStatusCode.BadRequest, "To try the agent, name its provider, the model that is to answer, and the secret that holds the key.")]
     [InlineData("""{ "provider": "Claude", "model": "claude-opus-5-5" }""", HttpStatusCode.BadRequest, "To try the agent, name its provider")]
     [InlineData("""{ "provider": "Claude", "secret": "claude_key" }""", HttpStatusCode.BadRequest, "To try the agent, name its provider")]
-    [InlineData("""{ "model": "claude-opus-5-5", "secret": "claude_key" }""", HttpStatusCode.BadRequest, "Name the provider too")]
+    [InlineData("""{ "model": "claude-opus-5-5", "secret": "claude_key" }""", HttpStatusCode.BadRequest, "To try the agent, name its provider")]
+    [InlineData("""{ "provider": "Claude", "model": "  ", "secret": "claude_key" }""", HttpStatusCode.BadRequest, "To try the agent, name its provider")]
     [InlineData("""{ "provider": "Claude", "model": "claude opus", "secret": "claude_key" }""", HttpStatusCode.BadRequest, "The name of a model")]
     [InlineData("""{ "provider": "Gemini", "model": "gemini", "secret": "claude_key" }""", HttpStatusCode.BadRequest, null)]
     [InlineData("""{ "provider": "Claude", "model": "claude-opus-5-5", "secret": "no_such_key" }""", HttpStatusCode.Conflict, "There is no secret named 'no_such_key'.")]
@@ -311,7 +353,7 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
         await using var own = await StartAsync(new SilentProvider());
 
         await AssertProblemAsync(
-            await own.Client.PostAsJsonAsync($"{Path}/try", Offered), HttpStatusCode.Conflict, "Claude did not answer within 60 seconds.");
+            await own.Client.PostAsJsonAsync($"{Path}/try", Trial), HttpStatusCode.Conflict, "Claude did not answer within 60 seconds.");
     }
 
     [Fact]
@@ -327,7 +369,7 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
         foreach (var client in new[] { engineer, consumer })
         {
             await AssertProblemAsync(await client.PutAsJsonAsync(Path, Offered), HttpStatusCode.Forbidden);
-            await AssertProblemAsync(await client.PostAsJsonAsync($"{Path}/try", Offered), HttpStatusCode.Forbidden);
+            await AssertProblemAsync(await client.PostAsJsonAsync($"{Path}/try", Trial), HttpStatusCode.Forbidden);
         }
 
         // A trial is charged to the account of the key, so nobody else has the provider asked.
@@ -346,7 +388,7 @@ public sealed class AgentSettingsApiTests(ApiFixture api) : ApiTests(api), IDisp
                      await own.Client.GetAsync(Path),
                      await own.Client.PutAsJsonAsync($"{Path}?preview=true", Offered),
                      await own.Client.PutAsJsonAsync(Path, Offered),
-                     await own.Client.PostAsJsonAsync($"{Path}/try", Offered),
+                     await own.Client.PostAsJsonAsync($"{Path}/try", Trial),
                  })
         {
             var problem = await ReadAsync(answer, HttpStatusCode.Conflict);

@@ -1,20 +1,23 @@
 using System.Text.Json;
 using AbcDw.Agent.Claude;
+using AbcDw.Agent.OpenAI;
 
 namespace AbcDw.Host;
 
 /// <summary>Says which providers the host can ask for the agent's answers.</summary>
 /// <remarks>
 /// <para>
-/// A host asks Claude, through Anthropic's API. Nothing of that is a setting of the host:
-/// which model answers and which secret holds the key is the deployment's to say, on the
-/// Administration page, and the key goes to Anthropic's own address whatever the host is told.
+/// A host can ask Claude, through Anthropic's API, and the models of OpenAI, through
+/// OpenAI's. Nothing of that is a setting of the host: which of them may answer, with which
+/// models, and which secret holds the key of each is the deployment's to say, on the
+/// Administration page, and a key goes to its provider's own address whatever the host is told.
 /// </para>
 /// <para>
 /// One setting there is, for trying the application without asking anyone, as its browser
 /// tests do: <c>AbcDw:Agent:Script</c>. It holds a script as JSON, a list of answers, and a
 /// host that is given one answers each request with the next of them, in the place of the
-/// provider, and asks nobody. Each answer is an object with one of:
+/// providers, and asks nobody: it has one provider then, which stands where Claude does. Each
+/// answer is an object with one of:
 /// </para>
 /// <list type="table">
 /// <item><term><c>says</c></term><description>The text of an answer. With <c>waitsMs</c> and <c>then</c>, it is told as far as that, waits so many milliseconds, and goes on with <c>then</c>. With <c>calls</c>, a list of objects with a <c>tool</c> and its <c>input</c>, the answer calls those tools, with or without text.</description></item>
@@ -29,7 +32,7 @@ namespace AbcDw.Host;
 /// </remarks>
 internal static class AgentProviderSettings
 {
-    /// <summary>The name of the setting that holds a script to answer from in the place of the provider.</summary>
+    /// <summary>The name of the setting that holds a script to answer from in the place of the providers.</summary>
     public const string ScriptSetting = "AbcDw:Agent:Script";
 
     /// <summary>The providers the host can ask, and whether they answer from a script.</summary>
@@ -38,7 +41,7 @@ internal static class AgentProviderSettings
     {
         var script = configuration[ScriptSetting];
         return string.IsNullOrWhiteSpace(script)
-            ? ([new ClaudeAgentProvider()], false)
+            ? ([new ClaudeAgentProvider(), new OpenAIAgentProvider()], false)
             : ([Scripted(script)], true);
     }
 

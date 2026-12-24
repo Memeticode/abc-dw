@@ -9,9 +9,14 @@ namespace AbcDw.Engine.ContractTests;
 /// </summary>
 public abstract class AgentSettingsContractTests(SqlEngineFixture engine)
 {
+    private static readonly AgentProviderSetup Claude = new()
+    {
+        Kind = AgentProviderKind.Claude, Secret = "claude_key", Models = ["claude-opus-5-6", "claude-sonnet-5-6"],
+    };
+
     private static readonly AgentSettings Offered = new()
     {
-        IsEnabled = true, Provider = AgentProviderKind.Claude, Model = "claude-opus-5-5", Secret = "claude_key",
+        IsEnabled = true, Providers = [Claude], Default = new AgentModelChoice(AgentProviderKind.Claude, "claude-opus-5-6"),
     };
 
     private static readonly SqlObjectName Table = new("agent_registry", "settings_revision");
@@ -36,7 +41,12 @@ public abstract class AgentSettingsContractTests(SqlEngineFixture engine)
     public Task TheSettingsAreWhatTheirLatestRevisionSaysAndEveryRevisionIsKept() => WithDatabaseAsync(async (_, agent) =>
     {
         var before = DateTimeOffset.UtcNow.AddSeconds(-5);
-        var other = Offered with { Model = "claude-sonnet-5-5", Secret = "another_key" };
+        var other = Offered with
+        {
+            Providers = [Claude with { Secret = "another_key", Models = ["claude-sonnet-5-6"] }],
+            Default = new AgentModelChoice(AgentProviderKind.Claude, "claude-sonnet-5-6"),
+            MaxRounds = 50,
+        };
 
         await agent.SetAsync(Offered, new SqlContext { User = "ada", Comment = "So engineers can try it" });
         Assert.Equal(Offered, await agent.GetAsync());
@@ -58,7 +68,7 @@ public abstract class AgentSettingsContractTests(SqlEngineFixture engine)
         await agent.SetAsync(Offered);
         Assert.Equal(Offered, await agent.FindOfferedAsync());
 
-        // What was said of the provider is kept while the agent is not offered, and is there when it is again.
+        // What was said of the providers is kept while the agent is not offered, and is there when it is again.
         await agent.SetAsync(Offered with { IsEnabled = false });
         Assert.Null(await agent.FindOfferedAsync());
         Assert.Equal(Offered with { IsEnabled = false }, await agent.GetAsync());
@@ -80,9 +90,16 @@ public abstract class AgentSettingsContractTests(SqlEngineFixture engine)
         await agent.SetAsync(AgentSettings.None);
         Assert.Empty(await agent.GetRevisionsAsync());
 
+        // The same said anew, in lists of its own, is the same.
+        var again = new AgentSettings
+        {
+            IsEnabled = true,
+            Providers = [Claude with { Models = [.. Claude.Models] }],
+            Default = new AgentModelChoice(AgentProviderKind.Claude, "claude-opus-5-6"),
+        };
         await agent.SetAsync(Offered);
-        Assert.Empty((await agent.PlanSetAsync(Offered with { })).Commands);
-        await agent.SetAsync(Offered with { });
+        Assert.Empty((await agent.PlanSetAsync(again)).Commands);
+        await agent.SetAsync(again);
 
         Assert.Equal(1, Assert.Single(await agent.GetRevisionsAsync()).Revision);
     });
@@ -104,9 +121,10 @@ public abstract class AgentSettingsContractTests(SqlEngineFixture engine)
     {
         await agent.SetAsync(Offered);
 
-        var refusal = await Assert.ThrowsAsync<ArgumentException>(() => agent.SetAsync(Offered with { Secret = null }));
+        var refusal = await Assert.ThrowsAsync<ArgumentException>(
+            () => agent.SetAsync(Offered with { Providers = [Claude with { Secret = null }] }));
 
-        Assert.StartsWith("An agent that is offered names its provider", refusal.Message);
+        Assert.StartsWith("An agent that is offered names, for each provider it allows, the secret", refusal.Message);
         Assert.Equal(Offered, await agent.GetAsync());
         Assert.Single(await agent.GetRevisionsAsync());
     });
@@ -115,7 +133,7 @@ public abstract class AgentSettingsContractTests(SqlEngineFixture engine)
     public Task TwoChangesThatWerePlannedFromTheSameRevisionAreNotBothRecorded() => WithDatabaseAsync(async (database, agent) =>
     {
         var one = await agent.PlanSetAsync(Offered);
-        var other = await agent.PlanSetAsync(Offered with { Model = "claude-sonnet-5-5" });
+        var other = await agent.PlanSetAsync(Offered with { MaxRounds = 50 });
 
         await database.ExecuteAsync(one);
         await Assert.ThrowsAsync<SqlBatchException>(() => database.ExecuteAsync(other));
@@ -125,32 +143,39 @@ public abstract class AgentSettingsContractTests(SqlEngineFixture engine)
     });
 
     [Fact]
-    public Task TheSettingsHoldTheNameOfTheSecretAndNothingOfAKey() => WithDatabaseAsync(async (database, agent) =>
+    public Task TheSettingsAreKeptAsOneDocumentThatHoldsTheNameOfTheSecretAndNothingOfAKey() => WithDatabaseAsync(async (database, agent) =>
     {
         await agent.SetAsync(Offered, new SqlContext { User = "ada" });
 
         var kept = await database.QueryAsync(new GetRowsQuery(Table, 10));
         Assert.Equal(
-            ["revision", "is_enabled", "provider", "secret", "settings", "changed_at", "changed_by", "comment"],
+            ["revision", "settings", "changed_at", "changed_by", "comment"],
             kept.Columns.Select(column => column.Name.Name));
         var row = Assert.Single(kept.Rows);
-        Assert.Equal("Claude", row[2]);
-        Assert.Equal("claude_key", row[3]);
-        Assert.Equal("""{"model":"claude-opus-5-5"}""", row[4]);
+        Assert.Equal(
+            """{"isEnabled":true,"maxRounds":200,"default":{"provider":"Claude","model":"claude-opus-5-6"},"providers":""" +
+            """[{"kind":"Claude","secret":"claude_key","models":["claude-opus-5-6","claude-sonnet-5-6"]}]}""",
+            row[1]);
     });
 
     [Fact]
-    public Task AProviderThisVersionDoesNotKnowIsReadAsNoneAndItsAgentAsNotOffered() => WithDatabaseAsync(async (database, agent) =>
+    public Task AProviderThisVersionDoesNotKnowIsLeftOutAndAnAgentWhoseDefaultWasItsIsNotOffered() => WithDatabaseAsync(async (database, agent) =>
     {
+        // What a later version kept: a provider this one cannot ask, beside one it can, and more than this one reads.
+        const string later =
+            """{"isEnabled":true,"region":"eu","default":{"provider":"Oracle","model":"delphi-1"},"providers":""" +
+            """[{"kind":"Oracle","secret":"oracle_key","models":["delphi-1"]},""" +
+            """{"kind":"Claude","secret":"claude_key","models":["claude-opus-5-6"]}]}""";
         await database.ExecuteAsync(new InsertRowsCommand(
-            Table,
-            [new("revision"), new("is_enabled"), new("provider"), new("secret"), new("settings"), new("changed_at")],
-            [[1, true, "Oracle", "oracle_key", """{"model":"delphi-1","region":"eu"}""", DateTimeOffset.UtcNow]]));
+            Table, [new("revision"), new("settings"), new("changed_at")], [[1, later, DateTimeOffset.UtcNow]]));
 
         var settings = await agent.GetAsync();
         Assert.False(settings.IsEnabled);
-        Assert.Null(settings.Provider);
-        Assert.Equal(("delphi-1", "oracle_key"), (settings.Model, settings.Secret));
+        Assert.Null(settings.Default);
+        Assert.Equal(
+            new AgentProviderSetup { Kind = AgentProviderKind.Claude, Secret = "claude_key", Models = ["claude-opus-5-6"] },
+            Assert.Single(settings.Providers));
+        Assert.Equal(AgentSettings.UsualMaxRounds, settings.MaxRounds);
         Assert.Null(await agent.FindOfferedAsync());
 
         // And one it knows takes its place as the next revision.
