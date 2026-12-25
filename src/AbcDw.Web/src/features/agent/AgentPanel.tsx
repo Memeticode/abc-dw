@@ -42,7 +42,7 @@ import { formatMoment } from '../referenceData/values'
 import { AgentChangeCard } from './AgentChange'
 import { AgentProposalCard } from './AgentProposal'
 import { changesMadeIn, isOfThePages } from './changes'
-import { setAgentPanel, useAgentPanel, type AgentDockSide } from './panelState'
+import { setAgentPanel, useAgentPanel, usualStart, type AgentDockSide } from './panelState'
 import { proposalsOf, type AgentProposalShown } from './proposals'
 import { sqlOf } from './toolInput'
 
@@ -81,8 +81,9 @@ export function AgentPanel({ availability, side, canChooseSide }: AgentPanelProp
   const chats = useQuery({ queryKey: agentKeys.chats, queryFn: getAgentChats })
   const title = chatId === null ? 'New chat' : (chats.data?.find((chat) => chat.id === chatId)?.title ?? untitled)
 
+  // A new chat that is asked for is started as any is, whatever was chosen for the one before.
   const startNew = () => {
-    setAgentPanel({ chatId: null })
+    setAgentPanel({ chatId: null, starting: usualStart })
     setListing(false)
   }
 
@@ -320,8 +321,8 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
   const [draft, setDraft] = useState('')
   const [written, setWritten] = useState<Written>({ following: 0, text: '' })
   const [lost, setLost] = useState<string | null>(null)
-  /** What a chat that is not started yet is started with, as it was chosen beside the box to write in. */
-  const [chosen, setChosen] = useState<{ mode: AgentChatMode; model: AgentModelChoice | null }>({ mode: 'Manual', model: null })
+  /** What a chat that is not started yet is started with, as it was chosen beside the box to write in. It is kept while the panel is closed. */
+  const { starting: chosen } = useAgentPanel()
   /** Whether the user is being asked if the chat is to be in auto mode, which they are each time. */
   const [askingForAuto, setAskingForAuto] = useState(false)
   const followings = useRef(0)
@@ -459,7 +460,8 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
       setDraft('')
       setLost(null)
       atEnd.current = true
-      if (id !== chatId) setAgentPanel({ chatId: id })
+      // The chat is started, so what was chosen for it is the chat's now, and the next one starts as any does.
+      if (id !== chatId) setAgentPanel({ chatId: id, starting: usualStart })
     },
     onError: refused,
   })
@@ -498,12 +500,30 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
 
   /** A chat that is there is set at once. One that is not started yet is started with what is chosen. */
   const chooseMode = (mode: AgentChatMode) => {
-    if (chatId === null) setChosen((so) => ({ ...so, mode }))
+    if (chatId === null) setAgentPanel({ starting: { ...chosen, mode } })
     else setMode.mutate(mode)
   }
   const chooseModel = (to: AgentModelChoice | null) => {
-    if (chatId === null) setChosen((so) => ({ ...so, model: to }))
+    if (chatId === null) setAgentPanel({ starting: { ...chosen, model: to } })
     else setModel.mutate(to)
+  }
+
+  // The model is chosen in two steps: who answers, and then with which of their models. The
+  // default model is one of them and is marked, and choosing it is choosing none: the chat
+  // then goes on being answered by whatever the default is.
+  const usual = availability.default
+  const answering = model ?? usual
+  const isUsual = (choice: AgentModelChoice) => usual !== null && keyOf(choice) === keyOf(usual)
+  const chooseAmong = (choice: AgentModelChoice) => chooseModel(isUsual(choice) ? null : choice)
+  const offered = [...new Set(models.map((each) => each.provider))]
+  const isProviderGone = answering !== null && !offered.includes(answering.provider)
+  const providersShown = isProviderGone ? [...offered, answering.provider] : offered
+  const modelsShown = answering === null ? [] : models.filter((each) => each.provider === answering.provider)
+  const chooseProvider = (provider: AgentProviderKind) => {
+    // A provider is chosen with one of its models: the default where it is theirs, and their first otherwise.
+    const theirs = models.filter((each) => each.provider === provider)
+    const first = theirs.find(isUsual) ?? theirs[0]
+    if (first !== undefined) chooseAmong(first)
   }
 
   // What is new is scrolled to, unless the user has scrolled up to read what came before.
@@ -670,24 +690,40 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
                 </select>
               </span>
             )}
-            {choosesModel && (
+            {choosesModel && providersShown.length > 1 && (
+              <span className="agent-choice">
+                <label htmlFor={`${formId}-provider`}>Provider</label>
+                <select
+                  id={`${formId}-provider`}
+                  value={answering?.provider ?? ''}
+                  disabled={isUnread || setModel.isPending}
+                  onChange={(event) => chooseProvider(event.target.value as AgentProviderKind)}
+                >
+                  {providersShown.map((each) => (
+                    <option key={each} value={each}>
+                      {providerNames[each] ?? each}
+                      {isProviderGone && each === answering?.provider ? ' (no longer offered)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            )}
+            {choosesModel && answering !== null && (
               <span className="agent-choice">
                 <label htmlFor={`${formId}-model`}>Model</label>
                 <select
                   id={`${formId}-model`}
-                  value={keyOf(model)}
+                  value={answering.model}
                   disabled={isUnread || setModel.isPending}
-                  onChange={(event) => chooseModel(models.find((each) => keyOf(each) === event.target.value) ?? null)}
+                  onChange={(event) => chooseAmong({ provider: answering.provider, model: event.target.value })}
                 >
-                  <option value="">
-                    {availability.default === null ? 'Default' : `Default (${nameOf(availability.default)})`}
-                  </option>
-                  {models.map((each) => (
-                    <option key={keyOf(each)} value={keyOf(each)}>
-                      {nameOf(each)}
+                  {modelsShown.map((each) => (
+                    <option key={each.model} value={each.model}>
+                      {each.model}
+                      {isUsual(each) ? ' (default)' : ''}
                     </option>
                   ))}
-                  {isModelGone && <option value={keyOf(model)}>{nameOf(model)} (no longer offered)</option>}
+                  {isModelGone && <option value={answering.model}>{answering.model} (no longer offered)</option>}
                 </select>
               </span>
             )}

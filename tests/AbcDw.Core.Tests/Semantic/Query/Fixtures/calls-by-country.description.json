@@ -1,0 +1,536 @@
+{
+  "root": {
+    "id": "countries",
+    "kind": "aggregate",
+    "source": {
+      "universalOf": "call"
+    },
+    "entity": "call",
+    "rows": "eachCombination",
+    "rowPath": [
+      "countries"
+    ],
+    "identity": [
+      {
+        "output": "label",
+        "segment": "country",
+        "kind": "text"
+      }
+    ],
+    "members": {
+      "entity": "call",
+      "populations": [
+        {
+          "universalOf": "call"
+        }
+      ],
+      "context": [],
+      "filters": [],
+      "within": []
+    },
+    "columns": [
+      {
+        "id": "label",
+        "kind": "text",
+        "forms": [],
+        "nullable": true,
+        "segment": {
+          "segment": "country",
+          "declaredBy": {
+            "universalOf": "call"
+          },
+          "workedOut": true
+        }
+      },
+      {
+        "id": "calls",
+        "kind": "integer",
+        "forms": [],
+        "nullable": false,
+        "measure": {
+          "attribute": "total-calls",
+          "scope": "current",
+          "declaredBy": {
+            "universalOf": "call"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "call",
+            "populations": [
+              {
+                "universalOf": "call"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": [
+              {
+                "node": "countries",
+                "segments": [
+                  "country"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "hot",
+        "kind": "integer",
+        "forms": [],
+        "nullable": false,
+        "measure": {
+          "attribute": "total-calls",
+          "scope": "current",
+          "population": "hot-leads",
+          "declaredBy": {
+            "universalOf": "call"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "call",
+            "populations": [
+              {
+                "universalOf": "call"
+              },
+              {
+                "population": "hot-leads"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": [
+              {
+                "node": "countries",
+                "segments": [
+                  "country"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "hot-rate",
+        "kind": "number",
+        "forms": [],
+        "nullable": true,
+        "divide": [
+          {
+            "attribute": "total-calls",
+            "scope": "current",
+            "population": "hot-leads",
+            "declaredBy": {
+              "universalOf": "call"
+            },
+            "workedOut": true,
+            "members": {
+              "entity": "call",
+              "populations": [
+                {
+                  "universalOf": "call"
+                },
+                {
+                  "population": "hot-leads"
+                }
+              ],
+              "context": [],
+              "filters": [],
+              "within": [
+                {
+                  "node": "countries",
+                  "segments": [
+                    "country"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "attribute": "total-calls",
+            "scope": "current",
+            "declaredBy": {
+              "universalOf": "call"
+            },
+            "workedOut": true,
+            "members": {
+              "entity": "call",
+              "populations": [
+                {
+                  "universalOf": "call"
+                }
+              ],
+              "context": [],
+              "filters": [],
+              "within": [
+                {
+                  "node": "countries",
+                  "segments": [
+                    "country"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "sorts": [],
+    "children": [
+      {
+        "scope": "parentMembers",
+        "node": {
+          "id": "states",
+          "kind": "aggregate",
+          "source": {
+            "universalOf": "call"
+          },
+          "entity": "call",
+          "rows": "eachCombination",
+          "rowPath": [
+            "countries",
+            "states"
+          ],
+          "identity": [
+            {
+              "output": "label",
+              "segment": "state",
+              "kind": "text"
+            }
+          ],
+          "members": {
+            "entity": "call",
+            "populations": [
+              {
+                "universalOf": "call"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": [
+              {
+                "node": "countries",
+                "segments": [
+                  "country"
+                ]
+              }
+            ]
+          },
+          "columns": [
+            {
+              "id": "label",
+              "kind": "text",
+              "forms": [],
+              "nullable": true,
+              "segment": {
+                "segment": "state",
+                "declaredBy": {
+                  "universalOf": "call"
+                },
+                "workedOut": true
+              }
+            },
+            {
+              "id": "calls",
+              "kind": "integer",
+              "forms": [],
+              "nullable": false,
+              "measure": {
+                "attribute": "total-calls",
+                "scope": "current",
+                "declaredBy": {
+                  "universalOf": "call"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "call",
+                  "populations": [
+                    {
+                      "universalOf": "call"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": [
+                    {
+                      "node": "countries",
+                      "segments": [
+                        "country"
+                      ]
+                    },
+                    {
+                      "node": "states",
+                      "segments": [
+                        "state"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "hot",
+              "kind": "integer",
+              "forms": [],
+              "nullable": false,
+              "measure": {
+                "attribute": "total-calls",
+                "scope": "current",
+                "population": "hot-leads",
+                "declaredBy": {
+                  "universalOf": "call"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "call",
+                  "populations": [
+                    {
+                      "universalOf": "call"
+                    },
+                    {
+                      "population": "hot-leads"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": [
+                    {
+                      "node": "countries",
+                      "segments": [
+                        "country"
+                      ]
+                    },
+                    {
+                      "node": "states",
+                      "segments": [
+                        "state"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "hot-rate",
+              "kind": "number",
+              "forms": [],
+              "nullable": true,
+              "divide": [
+                {
+                  "attribute": "total-calls",
+                  "scope": "current",
+                  "population": "hot-leads",
+                  "declaredBy": {
+                    "universalOf": "call"
+                  },
+                  "workedOut": true,
+                  "members": {
+                    "entity": "call",
+                    "populations": [
+                      {
+                        "universalOf": "call"
+                      },
+                      {
+                        "population": "hot-leads"
+                      }
+                    ],
+                    "context": [],
+                    "filters": [],
+                    "within": [
+                      {
+                        "node": "countries",
+                        "segments": [
+                          "country"
+                        ]
+                      },
+                      {
+                        "node": "states",
+                        "segments": [
+                          "state"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "attribute": "total-calls",
+                  "scope": "current",
+                  "declaredBy": {
+                    "universalOf": "call"
+                  },
+                  "workedOut": true,
+                  "members": {
+                    "entity": "call",
+                    "populations": [
+                      {
+                        "universalOf": "call"
+                      }
+                    ],
+                    "context": [],
+                    "filters": [],
+                    "within": [
+                      {
+                        "node": "countries",
+                        "segments": [
+                          "country"
+                        ]
+                      },
+                      {
+                        "node": "states",
+                        "segments": [
+                          "state"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "id": "share-of-parent",
+              "kind": "number",
+              "forms": [],
+              "nullable": true,
+              "divide": [
+                {
+                  "attribute": "total-calls",
+                  "scope": "current",
+                  "declaredBy": {
+                    "universalOf": "call"
+                  },
+                  "workedOut": true,
+                  "members": {
+                    "entity": "call",
+                    "populations": [
+                      {
+                        "universalOf": "call"
+                      }
+                    ],
+                    "context": [],
+                    "filters": [],
+                    "within": [
+                      {
+                        "node": "countries",
+                        "segments": [
+                          "country"
+                        ]
+                      },
+                      {
+                        "node": "states",
+                        "segments": [
+                          "state"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "attribute": "total-calls",
+                  "scope": "parent",
+                  "declaredBy": {
+                    "universalOf": "call"
+                  },
+                  "workedOut": true,
+                  "members": {
+                    "entity": "call",
+                    "populations": [
+                      {
+                        "universalOf": "call"
+                      }
+                    ],
+                    "context": [],
+                    "filters": [],
+                    "within": [
+                      {
+                        "node": "countries",
+                        "segments": [
+                          "country"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "sorts": [],
+          "children": [
+            {
+              "scope": "parentMembers",
+              "node": {
+                "id": "calls",
+                "kind": "members",
+                "source": {
+                  "universalOf": "call"
+                },
+                "entity": "call",
+                "rows": "eachMember",
+                "rowPath": [
+                  "countries",
+                  "states",
+                  "calls"
+                ],
+                "identity": [
+                  {
+                    "output": "call-id",
+                    "field": "id",
+                    "kind": "integer"
+                  }
+                ],
+                "members": {
+                  "entity": "call",
+                  "populations": [
+                    {
+                      "universalOf": "call"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": [
+                    {
+                      "node": "countries",
+                      "segments": [
+                        "country"
+                      ]
+                    },
+                    {
+                      "node": "states",
+                      "segments": [
+                        "state"
+                      ]
+                    }
+                  ]
+                },
+                "columns": [
+                  {
+                    "id": "call-id",
+                    "kind": "integer",
+                    "forms": [],
+                    "nullable": false,
+                    "path": "id"
+                  },
+                  {
+                    "id": "person",
+                    "kind": "text",
+                    "forms": [],
+                    "nullable": true,
+                    "path": "person.name"
+                  },
+                  {
+                    "id": "status",
+                    "kind": "text",
+                    "forms": [],
+                    "nullable": true,
+                    "path": "status"
+                  }
+                ],
+                "sorts": [],
+                "children": []
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

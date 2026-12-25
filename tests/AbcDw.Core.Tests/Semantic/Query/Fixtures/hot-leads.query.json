@@ -1,0 +1,19 @@
+{
+  "root": {
+    "id": "hot-leads",
+    "kind": "members",
+    "source": {
+      "population": "hot-leads"
+    },
+    "fields": [
+      {
+        "id": "call-id",
+        "path": "id"
+      },
+      {
+        "id": "person",
+        "path": "person.name"
+      }
+    ]
+  }
+}

@@ -43,23 +43,24 @@ public sealed class PopulationRelationField
     public bool IsSingle => Forms.Count == 0;
 
     /// <summary>Checks the field, as far as the field alone can tell.</summary>
-    /// <param name="populationId">The ID of the population the field is part of, which messages name.</param>
+    /// <param name="population">The population that declares the field, which messages name.</param>
     /// <exception cref="ArgumentException">
     /// The ID, the name, or the description breaks a rule of <see cref="DefinitionRules"/>,
     /// what the field leads to is not named by an ID, or one of the forms does not exist.
     /// Whether an entity has that ID is not checked here.
     /// </exception>
-    public void Check(string populationId)
+    public void Check(PopulationRef population)
     {
-        DefinitionRules.CheckId($"a field of population '{populationId}'", Id);
-        var of = $"field '{Id}' of population '{populationId}'";
+        ArgumentNullException.ThrowIfNull(population);
+        DefinitionRules.CheckId($"a field of {population.InWords}", Id);
+        var of = $"field '{Id}' of {population.InWords}";
         DefinitionRules.CheckName(of, Name);
         DefinitionRules.CheckDescription(of, Description);
         DefinitionRules.CheckId($"the entity that {of} leads to", Target);
 
         if (Forms.Any(form => !Enum.IsDefined(form)))
         {
-            throw new ArgumentException($"Field '{Id}' of population '{populationId}' is held in a form that does not exist.");
+            throw new ArgumentException($"Field '{Id}' of {population.InWords} is held in a form that does not exist.");
         }
     }
 }

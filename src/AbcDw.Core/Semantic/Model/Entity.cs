@@ -16,6 +16,13 @@ namespace AbcDw.Semantic;
 /// <see cref="EntityPopulationField"/> leads to a population. The fields of an entity share
 /// their IDs: no two have the same one, whatever they are.
 /// </para>
+/// <para>
+/// All the things of an entity together are its universal population, which every entity
+/// has. What the entity says of it, with <see cref="UniversalPopulation"/>, every population
+/// of the entity has too. Those fields are of a population and not of one thing, so they do
+/// not share their IDs with the fields above: a segment <c>status</c> can be drawn from the
+/// field <c>status</c>.
+/// </para>
 /// </remarks>
 public sealed class Entity
 {
@@ -53,13 +60,39 @@ public sealed class Entity
     /// </summary>
     public required IReadOnlyList<string> KeyFields { get; init; }
 
+    /// <summary>
+    /// What the entity says of its universal population, the population of every one of its
+    /// things: segments and attributes that each population of the entity has too. Null when
+    /// it says nothing, which leaves the universal population there, with no fields.
+    /// </summary>
+    /// <remarks>
+    /// When an entity is saved, null means that this is left as it is kept, so that a
+    /// definition written before there was such a thing takes nothing away. Stating it, even
+    /// as one that says nothing, puts it in the place of what is kept.
+    /// </remarks>
+    public UniversalPopulation? UniversalPopulation { get; init; }
+
+    /// <summary>The entity as it is, with something else said of its universal population.</summary>
+    public Entity With(UniversalPopulation? universalPopulation) => new()
+    {
+        Id = Id,
+        Name = Name,
+        Description = Description,
+        AttributeFields = AttributeFields,
+        RelationFields = RelationFields,
+        PopulationFields = PopulationFields,
+        KeyFields = KeyFields,
+        UniversalPopulation = universalPopulation,
+    };
+
     /// <summary>Checks the entity, as far as the entity alone can tell.</summary>
     /// <exception cref="ArgumentException">
     /// The ID, the name, or the description breaks a rule of <see cref="DefinitionRules"/>, a
-    /// field breaks a rule of its own, two fields have the same ID, there is no key field, or
-    /// a key field is listed twice, is no field of the entity, holds a list, a map, or JSON, or
-    /// leads to a population. Whether what the fields lead to exists is not checked here: that
-    /// takes the other entities and the populations.
+    /// field breaks a rule of its own, two fields have the same ID, there is no key field, a
+    /// key field is listed twice, is no field of the entity, holds a list, a map, or JSON, or
+    /// leads to a population, or what it says of its universal population breaks a rule of
+    /// <see cref="Semantic.UniversalPopulation.Check"/>. Whether what the fields lead to
+    /// exists is not checked here: that takes the other entities and the populations.
     /// </exception>
     public void Check()
     {
@@ -124,6 +157,8 @@ public sealed class Entity
                 throw new ArgumentException($"Entity '{Id}' has no field with the ID '{key}' to use as a key field.");
             }
         }
+
+        UniversalPopulation?.Check(Id);
     }
 
     private void CheckIsNew(HashSet<string> ids, string id)

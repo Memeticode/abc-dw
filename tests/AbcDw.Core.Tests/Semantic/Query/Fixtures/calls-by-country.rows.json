@@ -1,0 +1,31 @@
+{
+  "about": "The rows calls-by-country.query.json is to give over the ten calls below, once something answers queries from a database. Nothing does yet: a test works the numbers out again from the calls, so that the two cannot come apart.",
+  "calls": [
+    { "id": 1, "country": "US", "state": "MA", "status": "hot" },
+    { "id": 2, "country": "US", "state": "MA", "status": "cold" },
+    { "id": 3, "country": "US", "state": "MA", "status": "cold" },
+    { "id": 4, "country": "US", "state": "NH", "status": "hot" },
+    { "id": 5, "country": "US", "state": "NH", "status": "hot" },
+    { "id": 6, "country": "CA", "state": "ON", "status": "hot" },
+    { "id": 7, "country": "CA", "state": "ON", "status": "cold" },
+    { "id": 8, "country": "CA", "state": "ON", "status": "cold" },
+    { "id": 9, "country": "CA", "state": "ON", "status": "cold" },
+    { "id": 10, "country": "CA", "state": "ON", "status": "cold" }
+  ],
+  "countries": [
+    { "label": "CA", "calls": 5, "hot": 1, "hot-rate": 0.2 },
+    { "label": "US", "calls": 5, "hot": 3, "hot-rate": 0.6 }
+  ],
+  "states": [
+    { "under": "CA", "label": "ON", "calls": 5, "hot": 1, "hot-rate": 0.2, "share-of-parent": 1.0 },
+    { "under": "US", "label": "MA", "calls": 3, "hot": 1, "hot-rate": 0.3333, "share-of-parent": 0.6 },
+    { "under": "US", "label": "NH", "calls": 2, "hot": 2, "hot-rate": 1.0, "share-of-parent": 0.4 }
+  ],
+  "all": { "calls": 10, "hot": 4, "hot-rate": 0.4 },
+  "alsoHolds": [
+    "MA has 0.3 of all calls, which is its calls over a total measure, and 0.6 of the calls of the US.",
+    "With the context narrowed to the US, MA has 0.6 of all calls: a total is the total of what the context leaves.",
+    "Opening MA gives three calls: 1, 2, and 3.",
+    "Over no members, a count with no segments is 0 and its rate is nothing, and a node with segments has no rows."
+  ]
+}

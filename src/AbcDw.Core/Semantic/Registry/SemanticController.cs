@@ -16,9 +16,23 @@ namespace AbcDw.Semantic;
 /// and that it was removed, with who did it, when, and why. Saving what an object says
 /// already does nothing, and is no entry.
 /// </para>
+/// <para>
+/// One change is made at a time, whichever host makes it. A change is checked against
+/// everything the layer holds, so two changes that each hold alone could together leave it
+/// broken: an entity that comes to say something of all its populations, and a population
+/// that comes to say the same of itself. So each change holds the lock named <see cref="Lock"/>
+/// from before it reads the layer until it has written, and a change that finds another under
+/// way waits for it a short while.
+/// </para>
 /// </remarks>
 public sealed class SemanticController(ISqlDbController sql)
 {
+    /// <summary>The name of the lock a change to the semantic layer holds while it is checked and written.</summary>
+    public const string Lock = "abcdw_semantic_layer";
+
+    /// <summary>How long a change waits for another that is under way before it gives up.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+
     /// <summary>Reads everything the semantic layer holds now.</summary>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
     public async Task<SemanticLayer> GetAsync(SqlContext? context = null, CancellationToken cancellationToken = default)
@@ -52,12 +66,26 @@ public sealed class SemanticController(ISqlDbController sql)
     }
 
     /// <summary>Registers an entity, or gives the entity of its ID this definition in place of the one it has.</summary>
+    /// <remarks>
+    /// What the entity says of its universal population is the one part that can be left as
+    /// it is. A definition that leaves it out, with <see cref="Entity.UniversalPopulation"/>
+    /// null, keeps what the entity of that ID says of it now, so a definition written by
+    /// someone who does not know of it takes nothing away. A definition that states it puts
+    /// it in the place of what is kept, and one that states it as saying nothing clears it.
+    /// </remarks>
     /// <exception cref="ArgumentException">The semantic layer would not hold together with it.</exception>
+    /// <exception cref="InvalidOperationException">Another change to the semantic layer is under way, and did not end in time.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
     public async Task SaveAsync(Entity entity, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entity);
+        await using var only = await LockAsync(context, cancellationToken);
         var layer = await GetAsync(context, cancellationToken);
+        if (entity.UniversalPopulation is null && layer.Model.FindEntity(entity.Id)?.UniversalPopulation is { } kept)
+        {
+            entity = entity.With(kept);
+        }
+
         var changed = With(layer, model: new()
         {
             Entities = [.. layer.Model.Entities.Where(each => each.Id != entity.Id), entity],
@@ -69,10 +97,12 @@ public sealed class SemanticController(ISqlDbController sql)
 
     /// <summary>Registers a population, or gives the population of its ID this definition in place of the one it has.</summary>
     /// <exception cref="ArgumentException">The semantic layer would not hold together with it.</exception>
+    /// <exception cref="InvalidOperationException">Another change to the semantic layer is under way, and did not end in time.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
     public async Task SaveAsync(Population population, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(population);
+        await using var only = await LockAsync(context, cancellationToken);
         var layer = await GetAsync(context, cancellationToken);
         var changed = With(layer, model: new()
         {
@@ -87,10 +117,12 @@ public sealed class SemanticController(ISqlDbController sql)
     /// <exception cref="ArgumentException">
     /// The mapping breaks a rule, or does not agree with its dataset as the database has it.
     /// </exception>
+    /// <exception cref="InvalidOperationException">Another change to the semantic layer is under way, and did not end in time.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
     public async Task SaveAsync(EntityMapping mapping, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(mapping);
+        await using var only = await LockAsync(context, cancellationToken);
         var layer = await GetAsync(context, cancellationToken);
         await mapping.CheckAgainstDatasetAsync(layer.Model, sql, context, cancellationToken);
         await KeepAsync(SemanticObjectKind.EntityMapping, mapping.Entity, SemanticDocument.Write(mapping), context, cancellationToken);
@@ -100,11 +132,13 @@ public sealed class SemanticController(ISqlDbController sql)
     /// <exception cref="ArgumentException">
     /// The mapping breaks a rule, or does not agree with its dataset as the database has it.
     /// </exception>
+    /// <exception cref="InvalidOperationException">Another change to the semantic layer is under way, and did not end in time.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
     public async Task SaveAsync(
         PopulationAggregateDatasetMapping mapping, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(mapping);
+        await using var only = await LockAsync(context, cancellationToken);
         var layer = await GetAsync(context, cancellationToken);
         await mapping.CheckAgainstDatasetAsync(layer.Model, sql, context, cancellationToken);
         await KeepAsync(SemanticObjectKind.PopulationMapping, mapping.Population, SemanticDocument.Write(mapping), context, cancellationToken);
@@ -119,10 +153,12 @@ public sealed class SemanticController(ISqlDbController sql)
     /// There is no such object, or the semantic layer would not hold together without it:
     /// something names it, or it has a mapping.
     /// </exception>
+    /// <exception cref="InvalidOperationException">Another change to the semantic layer is under way, and did not end in time.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
     public async Task RemoveAsync(
         SemanticObjectKind kind, string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        await using var only = await LockAsync(context, cancellationToken);
         var layer = await GetAsync(context, cancellationToken);
         var what = $"{Named(kind)} '{id}'";
         var without = kind switch
@@ -170,6 +206,36 @@ public sealed class SemanticController(ISqlDbController sql)
             kind, id, latest.Revision + 1, SemanticChange.Removed, null, DateTimeOffset.UtcNow, context?.User, context?.Comment);
         await sql.ExecuteAsync(
             new BatchCommand([SemanticRegistry.Forget(kind, id), SemanticRegistry.Record(removal)]), context, cancellationToken);
+    }
+
+    /// <summary>
+    /// Takes the lock a change holds while it is checked and written, waiting a short while
+    /// for a change that is under way. The caller disposes it to let it go.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The other change did not end in time.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
+    private async Task<ISqlLock> LockAsync(SqlContext? context, CancellationToken cancellationToken)
+    {
+        // Said first, so that a database that was never set up says that and not that it is busy.
+        await RequireAsync(context, cancellationToken);
+
+        // The lock is not waited for by the database: it is asked for again until it is had.
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            if (await sql.TryLockAsync(Lock, cancellationToken) is { } held)
+            {
+                return held;
+            }
+
+            if (waited.Elapsed > Patience)
+            {
+                throw new InvalidOperationException(
+                    "The semantic layer is being changed by someone else at this moment. Nothing was changed: try again.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(40), cancellationToken);
+        }
     }
 
     /// <summary>The layer with another model, and the mappings it had.</summary>

@@ -226,4 +226,206 @@ public sealed class SemanticDocumentTests
 
         Assert.StartsWith("'Customer' cannot be the ID of an entity.", Assert.Throws<ArgumentException>(entity.Check).Message);
     }
+
+    // What an entity says of its universal population
+
+    [Fact]
+    public void WhatAnEntitySaysOfItsUniversalPopulationIsWrittenAfterEverythingElse()
+    {
+        var text = SemanticDocument.Write(new Entity
+        {
+            Id = "call",
+            AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }],
+            KeyFields = ["id"],
+            UniversalPopulation = new()
+            {
+                Name = "All Calls",
+                SegmentFields = [new() { Id = "channel", Kind = ValueKind.Text }],
+                AttributeFields = [new() { Id = "total-calls", Kind = ValueKind.Integer, Expression = new FunctionExpression { Function = "count" } }],
+            },
+        });
+
+        Assert.Equal(
+            """
+            {
+              "id": "call",
+              "attributeFields": [
+                {
+                  "id": "id",
+                  "kind": "integer",
+                  "forms": []
+                }
+              ],
+              "relationFields": [],
+              "populationFields": [],
+              "keyFields": [
+                "id"
+              ],
+              "universalPopulation": {
+                "name": "All Calls",
+                "segmentFields": [
+                  {
+                    "id": "channel",
+                    "kind": "text",
+                    "values": []
+                  }
+                ],
+                "attributeFields": [
+                  {
+                    "id": "total-calls",
+                    "kind": "integer",
+                    "forms": [],
+                    "expression": {
+                      "piece": "function",
+                      "function": "count",
+                      "arguments": []
+                    }
+                  }
+                ]
+              }
+            }
+            """,
+            text);
+        Assert.DoesNotContain("isEmpty", text);
+
+        var read = SemanticDocument.ReadEntity(text);
+        Assert.Equal(text, SemanticDocument.Write(read));
+        Assert.Equal("All Calls", read.UniversalPopulation!.Name);
+        Assert.Equal("channel", Assert.Single(read.UniversalPopulation.SegmentFields).Id);
+        Assert.Equal("count", Assert.IsType<FunctionExpression>(Assert.Single(read.UniversalPopulation.AttributeFields).Expression).Function);
+    }
+
+    [Fact]
+    public void AnEntityWrittenBeforeThereWasAUniversalPopulationIsReadAndWrittenAsItWas()
+    {
+        // As it was kept before an entity could say anything of all its things, character for character.
+        const string kept =
+            """
+            {
+              "id": "customer",
+              "name": "Customer",
+              "attributeFields": [
+                {
+                  "id": "customer-number",
+                  "kind": "integer",
+                  "forms": []
+                }
+              ],
+              "relationFields": [],
+              "populationFields": [],
+              "keyFields": [
+                "customer-number"
+              ]
+            }
+            """;
+
+        var entity = SemanticDocument.ReadEntity(kept);
+
+        Assert.Null(entity.UniversalPopulation);
+        Assert.Equal(kept, SemanticDocument.Write(entity));
+        Assert.Equal(kept, SemanticDocument.WriteForReading(entity));
+
+        // One that is said to say nothing is written the same: nothing is not kept.
+        Assert.Equal(kept, SemanticDocument.Write(entity.With(new UniversalPopulation())));
+    }
+
+    [Fact]
+    public void LeftOutAndSaidToBeNothingAreToldApartAndNullIsNeither()
+    {
+        string Refusal(string text) => Assert.Throws<ArgumentException>(() => SemanticDocument.ReadEntity(text)).Message;
+
+        var leftOut = SemanticDocument.ReadEntity("""{ "id": "call", "keyFields": ["id"] }""");
+        var nothing = SemanticDocument.ReadEntity("""{ "id": "call", "keyFields": ["id"], "universalPopulation": {} }""");
+
+        Assert.Null(leftOut.UniversalPopulation);
+        Assert.NotNull(nothing.UniversalPopulation);
+        Assert.True(nothing.UniversalPopulation.IsEmpty);
+        Assert.Equal(
+            "The text is not an entity. It says universalPopulation is null. Leave it out, or write it as {} for a " +
+            "universal population that says nothing.",
+            Refusal("""{ "id": "call", "keyFields": ["id"], "universalPopulation": null }"""));
+
+        // It has no condition, and no fields that lead to things: those are a named population's.
+        Assert.StartsWith(
+            "The text is not an entity.",
+            Refusal("""{ "id": "call", "keyFields": ["id"], "universalPopulation": { "condition": "equals(status, \"hot\")" } }"""));
+        Assert.StartsWith(
+            "The text is not an entity.",
+            Refusal("""{ "id": "call", "keyFields": ["id"], "universalPopulation": { "relationFields": [] } }"""));
+        Assert.StartsWith(
+            "The text is not an entity.",
+            Refusal("""{ "id": "call", "keyFields": ["id"], "universalPopulation": { "id": "all-calls" } }"""));
+    }
+
+    [Fact]
+    public void TheExpressionsOfAUniversalPopulationAreWrittenAsLinesForAPersonAndReadFromEither()
+    {
+        var call = CallFixture.Call(CallFixture.OfAllCalls);
+
+        var forReading = SemanticDocument.WriteForReading(call);
+
+        Assert.Contains("\"expression\": \"person.country\"", forReading);
+        Assert.Contains("\"expression\": \"count()\"", forReading);
+        Assert.Contains("\"expression\": \"average(duration)\"", forReading);
+        Assert.DoesNotContain("piece", forReading);
+
+        // What is read from the lines is the same entity, and is saved as the trees.
+        Assert.Equal(SemanticDocument.Write(call), SemanticDocument.Write(SemanticDocument.ReadEntity(forReading)));
+        Assert.Contains("\"piece\": \"function\"", SemanticDocument.Write(call));
+
+        var typed = SemanticDocument.ReadEntity(
+            """
+            {
+              "id": "call", "keyFields": ["id"],
+              "universalPopulation": {
+                "segmentFields": [{ "id": "status", "kind": "text", "expression": "status" }],
+                "attributeFields": [{ "id": "longest", "kind": "number", "expression": { "piece": "function", "function": "maximum", "arguments": [{ "piece": "field", "path": ["duration"] }] } }]
+              }
+            }
+            """);
+        Assert.Equal(["status"], Assert.IsType<FieldExpression>(typed.UniversalPopulation!.SegmentFields[0].Expression).Path);
+        Assert.Equal("maximum", Assert.IsType<FunctionExpression>(typed.UniversalPopulation.AttributeFields[0].Expression).Function);
+        Assert.Equal(
+            "'count(' is not an expression. A field, a value or a function is missing at the end. (At character 7.)",
+            Assert.Throws<ArgumentException>(() => SemanticDocument.ReadEntity(
+                """{ "id": "call", "keyFields": ["id"], "universalPopulation": { "attributeFields": [{ "id": "n", "kind": "integer", "expression": "count(" }] } }""")).Message);
+    }
+
+    // References to populations
+
+    [Fact]
+    public void AReferenceToAPopulationIsWrittenAsTheOneWayItNamesIt()
+    {
+        Assert.Equal("{\n  \"universalOf\": \"call\"\n}", SemanticDocument.Write(PopulationRef.Universal("call")));
+        Assert.Equal("{\n  \"population\": \"hot-leads\"\n}", SemanticDocument.Write(PopulationRef.Named("hot-leads")));
+
+        Assert.Equal(PopulationRef.Universal("call"), SemanticDocument.ReadPopulationRef("""{ "universalOf": "call" }"""));
+        Assert.Equal(PopulationRef.Named("hot-leads"), SemanticDocument.ReadPopulationRef("""{ "population": "hot-leads" }"""));
+        Assert.Equal(
+            PopulationRef.Named("hot-leads"), SemanticDocument.ReadPopulationRef(SemanticDocument.Write(PopulationRef.Named("hot-leads"))));
+    }
+
+    [Fact]
+    public void ATextThatNamesNoPopulationOrTwoIsNoReference()
+    {
+        string Refusal(string text) => Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulationRef(text)).Message;
+        const string not = "The text is not a reference to a population. ";
+        const string shape = """It is written as {"universalOf": "the ID of an entity"} or as {"population": "the ID of a population"}.""";
+
+        Assert.Equal(not + "A reference to a population names nothing. " + shape, Refusal("{}"));
+        Assert.Equal(
+            not + "A reference to a population names both the universal population of entity 'call' and population " +
+            "'hot-leads', and says one of the two. " + shape,
+            Refusal("""{ "universalOf": "call", "population": "hot-leads" }"""));
+        Assert.Equal(
+            not + "A reference to a population says universalOf or population, and not 'entity'. " + shape,
+            Refusal("""{ "entity": "call" }"""));
+        Assert.Equal(
+            not + "A reference to a population says universalOf once, with an ID as text. " + shape, Refusal("""{ "universalOf": 7 }"""));
+        Assert.Equal(
+            not + "A reference to a population says population once, with an ID as text. " + shape,
+            Refusal("""{ "population": "hot-leads", "population": "cold-leads" }"""));
+        Assert.Equal(not + "A reference to a population is not written that way. " + shape, Refusal("\"hot-leads\""));
+        Assert.Equal("The text is not a reference to a population: it says nothing.", Refusal("null"));
+    }
 }

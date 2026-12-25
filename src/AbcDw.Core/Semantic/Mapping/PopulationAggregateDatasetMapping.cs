@@ -16,9 +16,17 @@ namespace AbcDw.Semantic;
 /// author could work out in SQL.
 /// </para>
 /// <para>
+/// The fields a mapping names are the population's own, or ones it has from the universal
+/// population of its entity. It names the ones the dataset holds and no others: a segment the
+/// population comes to inherit asks no column of a dataset that is mapped already.
+/// </para>
+/// <para>
 /// A field that is worked out by an expression is not read from a dataset too: every field
-/// has one source. Segments are the exception, since a dataset needs their columns to say
-/// what a row is about, however the segment is drawn.
+/// has one source, whether the population declares it or inherits it. Segments are the
+/// exception, since a dataset needs their columns to say what a row is about, however the
+/// segment is drawn. The rule is for now. A dataset that holds what an expression works out,
+/// as the same value worked out beforehand, is something a later piece is to allow, once it
+/// can tell that the two mean the same, are cut the same way, and are equally fresh.
 /// </para>
 /// </remarks>
 public sealed class PopulationAggregateDatasetMapping
@@ -78,9 +86,12 @@ public sealed class PopulationAggregateDatasetMapping
             }
         }
 
+        // What the population has: its own fields, and those of the universal population of its entity.
+        var has = model.ResolvePopulation(PopulationRef.Named(Population));
+
         foreach (var segment in Segments)
         {
-            var field = population.SegmentFields.FirstOrDefault(each => each.Id == segment.Field)
+            var field = has.FindSegment(segment.Field)?.Field
                 ?? throw new ArgumentException($"{label} names segment '{segment.Field}', which the population does not have.");
             Take(segment.Field, segment.Column);
             var kind = KindOf(model, population, field);
@@ -94,26 +105,29 @@ public sealed class PopulationAggregateDatasetMapping
 
         foreach (var attribute in Attributes)
         {
-            if (population.RelationFields.Any(each => each.Id == attribute.Field))
+            if (has.FindRelation(attribute.Field) is not null)
             {
                 throw new ArgumentException(
                     $"{label} names field '{attribute.Field}', which leads to a thing. Only fields that hold a value can be read from a dataset yet.");
             }
 
-            var field = population.AttributeFields.FirstOrDefault(each => each.Id == attribute.Field)
+            var field = has.FindAttribute(attribute.Field)
                 ?? throw new ArgumentException($"{label} names attribute '{attribute.Field}', which the population does not have.");
             Take(attribute.Field, attribute.Column);
-            if (!field.IsSingle)
+            if (!field.Field.IsSingle)
             {
                 throw new ArgumentException(
                     $"{label} names field '{attribute.Field}', which holds a list or a map. Only fields that hold one value can be read from a dataset yet.");
             }
 
-            if (field.Expression is not null)
+            // One source for each field, for now: see the remarks of the class.
+            if (field.IsWorkedOut)
             {
                 throw new ArgumentException(
                     $"{label} names field '{attribute.Field}', which is worked out by its expression. A field has one source: " +
-                    "take the expression away, or leave the field out of the mapping.");
+                    (field.IsInherited
+                        ? $"the population has this one from {field.DeclaredBy.InWords}, so leave it out of the mapping."
+                        : "take the expression away, or leave the field out of the mapping."));
             }
         }
     }
@@ -137,6 +151,7 @@ public sealed class PopulationAggregateDatasetMapping
         ArgumentNullException.ThrowIfNull(sql);
         Check(model);
         var population = model.FindPopulation(Population)!;
+        var has = model.ResolvePopulation(PopulationRef.Named(Population));
         var label = $"The mapping of population '{Population}'";
         var columns = await MappingRules.ColumnsOfAsync(label, Dataset, sql, context, cancellationToken);
         void Fit(string field, SqlColumnName name, ValueKind kind) =>
@@ -144,12 +159,12 @@ public sealed class PopulationAggregateDatasetMapping
 
         foreach (var segment in Segments)
         {
-            Fit(segment.Field, segment.Column, KindOf(model, population, population.SegmentFields.First(each => each.Id == segment.Field)));
+            Fit(segment.Field, segment.Column, KindOf(model, population, has.FindSegment(segment.Field)!.Field));
         }
 
         foreach (var attribute in Attributes)
         {
-            Fit(attribute.Field, attribute.Column, population.AttributeFields.First(each => each.Id == attribute.Field).Kind);
+            Fit(attribute.Field, attribute.Column, has.FindAttribute(attribute.Field)!.Field.Kind);
         }
     }
 
@@ -157,7 +172,8 @@ public sealed class PopulationAggregateDatasetMapping
     internal SqlFilter FilterFor(SemanticModel model, SegmentColumn segment, string value)
     {
         var population = model.FindPopulation(Population)!;
-        var kind = KindOf(model, population, population.SegmentFields.First(each => each.Id == segment.Field));
+        var has = model.ResolvePopulation(PopulationRef.Named(Population));
+        var kind = KindOf(model, population, has.FindSegment(segment.Field)!.Field);
         return new(segment.Column, SqlFilterOperator.Equal, ValueText.Parse(kind, value));
     }
 

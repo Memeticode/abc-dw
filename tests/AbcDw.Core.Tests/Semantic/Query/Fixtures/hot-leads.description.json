@@ -1,0 +1,50 @@
+{
+  "root": {
+    "id": "hot-leads",
+    "kind": "members",
+    "source": {
+      "population": "hot-leads"
+    },
+    "entity": "call",
+    "rows": "eachMember",
+    "rowPath": [
+      "hot-leads"
+    ],
+    "identity": [
+      {
+        "output": "call-id",
+        "field": "id",
+        "kind": "integer"
+      }
+    ],
+    "members": {
+      "entity": "call",
+      "populations": [
+        {
+          "population": "hot-leads"
+        }
+      ],
+      "context": [],
+      "filters": [],
+      "within": []
+    },
+    "columns": [
+      {
+        "id": "call-id",
+        "kind": "integer",
+        "forms": [],
+        "nullable": false,
+        "path": "id"
+      },
+      {
+        "id": "person",
+        "kind": "text",
+        "forms": [],
+        "nullable": true,
+        "path": "person.name"
+      }
+    ],
+    "sorts": [],
+    "children": []
+  }
+}

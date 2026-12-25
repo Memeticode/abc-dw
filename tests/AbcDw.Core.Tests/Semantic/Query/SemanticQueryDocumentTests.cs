@@ -1,0 +1,372 @@
+using AbcDw.Semantic;
+using Xunit;
+
+namespace AbcDw.Core.Tests.Semantic.Query;
+
+/// <summary>A query, its context, and its description as JSON: what is written, what is read, and what is refused as it is read.</summary>
+public sealed class SemanticQueryDocumentTests
+{
+    /// <summary>What is wrong with a text that is no query: the code, the path, and the node of each.</summary>
+    private static (string Code, string Path, string? Node)[] Faults(string json)
+    {
+        var query = SemanticQueryDocument.ReadQuery(json, out var errors);
+        Assert.Null(query);
+        Assert.NotEmpty(errors);
+        return errors.Select(error => (error.Code, error.Path, error.Node)).ToArray();
+    }
+
+    private static string Message(string json)
+    {
+        SemanticQueryDocument.ReadQuery(json, out var errors);
+        return Assert.Single(errors).Message;
+    }
+
+    private const string Fields = """ "fields": [{ "id": "status", "path": "status" }] """;
+
+    private const string OfAllCalls = """ "source": { "universalOf": "call" } """;
+
+    // Kinds and scopes
+
+    [Fact]
+    public void ANodeSaysWhichOfTheTwoKindsItIs()
+    {
+        Assert.Equal(
+            [(QueryErrorCode.MissingKind, "$.root.kind", "calls")],
+            Faults($$"""{ "root": { "id": "calls", {{OfAllCalls}}, {{Fields}} } }"""));
+        Assert.Equal(
+            [(QueryErrorCode.UnknownKind, "$.root.kind", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "rows", {{OfAllCalls}}, {{Fields}} } }"""));
+        Assert.Equal(
+            [(QueryErrorCode.UnknownKind, "$.root.kind", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": 1, {{OfAllCalls}}, {{Fields}} } }"""));
+
+        Assert.Equal(
+            "Node 'calls' does not say its kind: members, or aggregate.",
+            Message($$"""{ "root": { "id": "calls", {{OfAllCalls}}, {{Fields}} } }"""));
+        Assert.Equal(
+            "Node 'calls' says a kind there is not, \"rows\". A node is of members, or aggregate.",
+            Message($$"""{ "root": { "id": "calls", "kind": "rows", {{OfAllCalls}}, {{Fields}} } }"""));
+    }
+
+    [Fact]
+    public void ANodeSaysOnlyWhatItsKindSays()
+    {
+        Assert.Equal(
+            [(QueryErrorCode.UnknownProperty, "$.root.segments", "calls"), (QueryErrorCode.UnknownProperty, "$.root.calculations", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, {{Fields}}, "segments": [], "calculations": [] } }"""));
+        Assert.Equal(
+            [(QueryErrorCode.UnknownProperty, "$.root.fields", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "aggregate", {{OfAllCalls}}, {{Fields}} } }"""));
+        Assert.Equal(
+            [(QueryErrorCode.UnknownProperty, "$.root.limit", "calls"), (QueryErrorCode.UnknownProperty, "$.root.fields[0].label", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, "limit": 10, "fields": [{ "id": "s", "path": "status", "label": "Status" }] } }"""));
+        Assert.Equal([(QueryErrorCode.UnknownProperty, "$.page", null)], Faults($$"""{ "page": 2, "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, {{Fields}} } }"""));
+
+        Assert.Equal(
+            "Node 'calls' is aggregate, and says 'fields', which only a node of members says. An aggregate node says segments, " +
+            "attributes, and calculations.",
+            Message($$"""{ "root": { "id": "calls", "kind": "aggregate", {{OfAllCalls}}, {{Fields}} } }"""));
+        Assert.Equal(
+            "Node 'calls' does not say 'limit'. It says: id, kind, source, filter, sorts, children, fields.",
+            Message($$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, {{Fields}}, "limit": 10 } }"""));
+    }
+
+    [Fact]
+    public void AChildSaysWhereItsMembersStartFromAndAMeasureOverWhichMembersItIs()
+    {
+        static string With(string child) =>
+            $$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, {{Fields}}, "children": [{{child}}] } }""";
+        const string node = """ "node": { "id": "again", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "status", "path": "status" }] } """;
+
+        Assert.Equal([(QueryErrorCode.MissingScope, "$.root.children[0].scope", "calls")], Faults(With($$"""{ {{node}} }""")));
+        Assert.Equal([(QueryErrorCode.UnknownScope, "$.root.children[0].scope", "calls")], Faults(With($$"""{ "scope": "siblings", {{node}} }""")));
+        Assert.Equal([(QueryErrorCode.MissingProperty, "$.root.children[0].node", "calls")], Faults(With("""{ "scope": "parentMembers" }""")));
+        Assert.Equal(
+            [(QueryErrorCode.UnknownScope, "$.root.calculations[0].measure.scope", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "aggregate", {{OfAllCalls}}, "calculations": [{ "id": "n", "measure": { "attribute": "total-calls", "scope": "grandparent" } }] } }"""));
+
+        Assert.Equal(
+            "A child of node 'calls' does not say where its members start from: parentMembers, or related.",
+            Message(With($$"""{ {{node}} }""")));
+    }
+
+    // The population a node asks
+
+    [Fact]
+    public void ANodeAsksOnePopulationNamedOneOfTheTwoWays()
+    {
+        static string With(string source) => $$"""{ "root": { "id": "calls", "kind": "members", "source": {{source}}, {{Fields}} } }""";
+
+        Assert.Equal([(QueryErrorCode.AmbiguousSource, "$.root.source", "calls")], Faults(With("""{ "universalOf": "call", "population": "hot-leads" }""")));
+        Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source", "calls")], Faults(With("{}")));
+        Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source", "calls")], Faults(With("\"hot-leads\"")));
+        Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source.entity", "calls")], Faults(With("""{ "entity": "call" }""")));
+        Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source.population", "calls")], Faults(With("""{ "population": 7 }""")));
+        Assert.Equal(
+            [(QueryErrorCode.MissingProperty, "$.root.source", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "members", {{Fields}} } }"""));
+
+        Assert.Equal(
+            "Node 'calls' asks both the universal population of entity 'call' and population 'hot-leads'. A node asks one " +
+            "population. It is written as {\"universalOf\": \"the ID of an entity\"} or as {\"population\": \"the ID of a population\"}.",
+            Message(With("""{ "universalOf": "call", "population": "hot-leads" }""")));
+    }
+
+    // Everything else that a text can get wrong
+
+    [Fact]
+    public void ATextThatIsNoQueryIsRefusedWithWhereAndWhy()
+    {
+        Assert.Equal([(QueryErrorCode.InvalidJson, "$", null)], Faults("{ \"root\": "));
+        Assert.Equal([(QueryErrorCode.InvalidValue, "$", null)], Faults("[]"));
+        Assert.Equal([(QueryErrorCode.MissingProperty, "$.root", null)], Faults("{}"));
+        Assert.Equal([(QueryErrorCode.InvalidValue, "$.root", null)], Faults("""{ "root": "calls" }"""));
+        Assert.Equal(
+            [(QueryErrorCode.MissingProperty, "$.root.id", null)],
+            Faults($$"""{ "root": { "kind": "members", {{OfAllCalls}}, {{Fields}} } }"""));
+        Assert.Equal(
+            [(QueryErrorCode.InvalidValue, "$.root.id", null)],
+            Faults($$"""{ "root": { "id": 7, "kind": "members", {{OfAllCalls}}, {{Fields}} } }"""));
+        Assert.Equal(
+            [(QueryErrorCode.DuplicateProperty, "$.root.fields", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, {{Fields}}, {{Fields}} } }"""));
+        Assert.Equal(
+            [(QueryErrorCode.InvalidValue, "$.root.fields", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, "fields": { "id": "status", "path": "status" } } }"""));
+        Assert.Equal(
+            [(QueryErrorCode.MissingProperty, "$.root.fields[0].path", "calls"), (QueryErrorCode.InvalidValue, "$.root.fields[1]", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, "fields": [{ "id": "status" }, "status"] } }"""));
+        Assert.Equal(
+            [(QueryErrorCode.InvalidValue, "$.root.sorts[0].direction", "calls"), (QueryErrorCode.MissingProperty, "$.root.sorts[1].output", "calls")],
+            Faults($$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, {{Fields}}, "sorts": [{ "output": "status", "direction": "up" }, {}] } }"""));
+    }
+
+    [Fact]
+    public void ACalculationIsOneMeasureOrOneDivision()
+    {
+        static string With(string calculation) =>
+            $$"""{ "root": { "id": "calls", "kind": "aggregate", {{OfAllCalls}}, "calculations": [{{calculation}}] } }""";
+        const string measure = """{ "attribute": "total-calls" }""";
+
+        Assert.Equal([(QueryErrorCode.EmptyCalculation, "$.root.calculations[0]", "calls")], Faults(With("""{ "id": "none" }""")));
+        Assert.Equal(
+            [(QueryErrorCode.AmbiguousCalculation, "$.root.calculations[0]", "calls")],
+            Faults(With($$"""{ "id": "both", "measure": {{measure}}, "divide": [{{measure}}, {{measure}}] }""")));
+        Assert.Equal(
+            [(QueryErrorCode.MissingProperty, "$.root.calculations[0].measure.attribute", "calls")],
+            Faults(With("""{ "id": "n", "measure": { "scope": "current" } }""")));
+        Assert.Equal(
+            [(QueryErrorCode.UnknownProperty, "$.root.calculations[0].divide[1].by", "calls")],
+            Faults(With($$"""{ "id": "n", "divide": [{{measure}}, { "attribute": "total-calls", "by": "state" }] }""")));
+
+        // Anything else worked out from measures is not said yet: no formula is read, and no SQL.
+        Assert.Equal([(QueryErrorCode.UnknownProperty, "$.root.calculations[0].formula", "calls")], Faults(With("""{ "id": "n", "formula": "a / b" }"""))[..1]);
+    }
+
+    [Fact]
+    public void AFilterIsReadAsAnExpressionFromItsTreeOrItsLine()
+    {
+        static string With(string filter) =>
+            $$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, "filter": {{filter}}, {{Fields}} } }""";
+
+        Assert.Equal([(QueryErrorCode.InvalidExpression, "$.root.filter", "calls")], Faults(With("\"equals(status, \"")));
+        Assert.Equal([(QueryErrorCode.InvalidExpression, "$.root.filter", "calls")], Faults(With("""{ "piece": "sql", "text": "1 = 1" }""")));
+        Assert.Equal([(QueryErrorCode.InvalidExpression, "$.root.filter", "calls")], Faults(With("7")));
+        Assert.Equal(
+            "'equals(status, ' is not an expression. A field, a value or a function is missing at the end. (At character 16.)",
+            Message(With("\"equals(status, \"")));
+
+        var fromLine = QueryFixtures.Parse(With("""  "equals(status, \"hot\")"  """));
+        var fromTree = QueryFixtures.Parse(With(
+            """{ "piece": "function", "function": "equals", "arguments": [{ "piece": "field", "path": ["status"] }, { "piece": "value", "kind": "text", "text": "hot" }] }"""));
+
+        // What is written is the tree, as a definition is saved, or the line when a person is to read it.
+        Assert.Equal(SemanticQueryDocument.Write(fromLine), SemanticQueryDocument.Write(fromTree));
+        Assert.Contains("\"piece\": \"function\"", SemanticQueryDocument.Write(fromLine));
+        Assert.Contains("""    "filter": "equals(status, \"hot\")",""", SemanticQueryDocument.Write(fromTree, expressionsAsText: true));
+        Assert.Equal(
+            SemanticQueryDocument.Write(fromLine),
+            SemanticQueryDocument.Write(QueryFixtures.Parse(SemanticQueryDocument.Write(fromTree, expressionsAsText: true))));
+    }
+
+    // Writing
+
+    [Fact]
+    public void AQueryIsWrittenWithWhatItSaysAndNothingThatIsEmpty()
+    {
+        var query = new SemanticQuery
+        {
+            Root = new MemberQueryNode
+            {
+                Id = "customers",
+                Source = PopulationRef.Universal("customer"),
+                Fields = [new("name", "name")],
+                Sorts = [new("name", QuerySortDirection.Descending)],
+                Children =
+                [
+                    new()
+                    {
+                        Scope = QueryChildScope.Related,
+                        Through = "orders",
+                        Node = new AggregateQueryNode
+                        {
+                            Id = "orders",
+                            Source = PopulationRef.Named("open-orders"),
+                            Attributes = [new("count", "order-count")],
+                            Calculations = [new() { Id = "share", Divide = [new("total-amount"), new("total-amount", QueryMeasureScope.Total)] }],
+                        },
+                    },
+                ],
+            },
+        };
+
+        var text = SemanticQueryDocument.Write(query);
+
+        Assert.Equal(
+            """
+            {
+              "root": {
+                "id": "customers",
+                "kind": "members",
+                "source": {
+                  "universalOf": "customer"
+                },
+                "fields": [
+                  {
+                    "id": "name",
+                    "path": "name"
+                  }
+                ],
+                "sorts": [
+                  {
+                    "output": "name",
+                    "direction": "descending"
+                  }
+                ],
+                "children": [
+                  {
+                    "scope": "related",
+                    "through": "orders",
+                    "node": {
+                      "id": "orders",
+                      "kind": "aggregate",
+                      "source": {
+                        "population": "open-orders"
+                      },
+                      "attributes": [
+                        {
+                          "id": "count",
+                          "attribute": "order-count"
+                        }
+                      ],
+                      "calculations": [
+                        {
+                          "id": "share",
+                          "divide": [
+                            {
+                              "attribute": "total-amount",
+                              "scope": "current"
+                            },
+                            {
+                              "attribute": "total-amount",
+                              "scope": "total"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+            """,
+            text);
+        Assert.DoesNotContain("\r", text);
+
+        // Reading it gives the same query, which is described without a fault.
+        var read = QueryFixtures.Parse(text);
+        Assert.Equal(text, SemanticQueryDocument.Write(read));
+        Assert.True(read.Describe(QueryFixtures.Shop).IsValid);
+
+        // A measure that says no scope is over the members of its row, and a sort that says no direction is ascending.
+        var defaults = QueryFixtures.Parse(
+            """{ "root": { "id": "n", "kind": "aggregate", "source": { "universalOf": "order" }, "attributes": [{ "id": "c", "attribute": "order-count" }], "calculations": [{ "id": "m", "measure": { "attribute": "order-count" } }], "sorts": [{ "output": "c" }] } }""");
+        Assert.Contains("\"scope\": \"current\"", SemanticQueryDocument.Write(defaults));
+        Assert.Contains("\"direction\": \"ascending\"", SemanticQueryDocument.Write(defaults));
+    }
+
+    [Fact]
+    public void AContextIsReadAndWrittenBesideTheQuery()
+    {
+        const string text =
+            """
+            {
+              "restrictions": [{ "id": "answered", "entity": "call", "condition": "not-equals(status, \"missed\")" }],
+              "filters": [{ "id": "period", "entity": "call", "condition": "greater-than-or-equals(placed-on, 2026-01-01)" }]
+            }
+            """;
+
+        var context = SemanticQueryDocument.ReadContext(text, out var errors);
+
+        Assert.Empty(errors);
+        Assert.NotNull(context);
+        Assert.Equal(("answered", "call"), (context.Restrictions[0].Id, context.Restrictions[0].Entity));
+        Assert.Equal("greater-than-or-equals", Assert.IsType<FunctionExpression>(context.Filters[0].Condition).Function);
+
+        var forReading = SemanticQueryDocument.Write(context, expressionsAsText: true);
+        Assert.Contains("\"condition\": \"greater-than-or-equals(placed-on, 2026-01-01)\"", forReading);
+        Assert.Contains("\"piece\": \"function\"", SemanticQueryDocument.Write(context));
+        Assert.Equal(forReading, SemanticQueryDocument.Write(SemanticQueryDocument.ReadContext(forReading, out _)!, expressionsAsText: true));
+        Assert.Equal("{}", SemanticQueryDocument.Write(new QueryContext()));
+
+        // With the query it narrows, it is described.
+        var described = QueryFixtures.Parse(QueryFixtures.Read("calls-by-country.query.json")).Describe(QueryFixtures.Calls, context);
+        Assert.Equal(["answered", "period"], described.Root!.Members.Context);
+
+        // What is wrong with a context is told with paths of its own.
+        Assert.Null(SemanticQueryDocument.ReadContext(
+            """{ "filters": [{ "id": "period", "condition": "status = hot" }, { "id": "p", "entity": "call" }], "expanded": ["US"] }""", out var wrong));
+        Assert.Equal(
+            [
+                (QueryErrorCode.UnknownProperty, "$context.expanded"),
+                (QueryErrorCode.MissingProperty, "$context.filters[0].entity"),
+                (QueryErrorCode.InvalidExpression, "$context.filters[0].condition"),
+                (QueryErrorCode.MissingProperty, "$context.filters[1].condition"),
+            ],
+            wrong.Select(error => (error.Code, error.Path)));
+    }
+
+    [Fact]
+    public void WhatIsWrongWithAQueryIsWrittenInThePlaceOfItsDescription()
+    {
+        var query = QueryFixtures.Parse(
+            """
+            {
+              "root": {
+                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "segments": [{ "id": "label", "segment": "country" }],
+                "children": [{ "scope": "parentMembers", "node": {
+                    "id": "regions", "kind": "aggregate", "source": { "population": "hot-leads" },
+                    "segments": [{ "id": "label", "segment": "region" }] } }]
+              }
+            }
+            """);
+
+        var text = SemanticQueryDocument.Write(query.Describe(QueryFixtures.Calls));
+
+        Assert.Equal(
+            """
+            {
+              "errors": [
+                {
+                  "code": "UnknownSegment",
+                  "path": "$.root.children[0].node.segments[0].segment",
+                  "node": "regions",
+                  "message": "Node 'regions' asks for segment 'region', which population 'hot-leads' does not have."
+                }
+              ]
+            }
+            """,
+            text);
+    }
+}

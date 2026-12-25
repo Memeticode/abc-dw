@@ -1375,13 +1375,35 @@ pre.agent-proposal-input {
   margin-bottom: 2px;
 }
 
-.agent-card .agent-offer-hint,
-.agent-card .field-error[role='alert'] {
+.agent-card .agent-check-hint {
   margin: 0 0 14px;
 }
 
-.agent-card .agent-offer-hint:has(+ .field-error) {
-  margin-bottom: 4px;
+/* A part of the agent's settings under a heading of its own: what holds whoever answers, and the providers. */
+.agent-section + .agent-section {
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.agent-section-title {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.agent-card .agent-section-hint {
+  margin: 0 0 12px;
+}
+
+/* What keeps the settings from being saved, said beside the button that saves them. */
+.agent-card .note.agent-problems {
+  margin-top: 12px;
+}
+
+.agent-problems ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
 }
 
 .agent-card .field input[type='text'],
@@ -1409,10 +1431,6 @@ pre.agent-proposal-input {
   margin: 0;
 }
 
-.agent-card .agent-providers {
-  margin-bottom: 8px;
-}
-
 /* A provider that may answer for the agent: its key and its models, under the box that allows it. */
 .agent-provider {
   margin-bottom: 12px;
@@ -1425,7 +1443,7 @@ pre.agent-proposal-input {
   margin-bottom: 12px;
 }
 
-/* The models of a provider, one to a line: which is the default, its name, and what is done with it. */
+/* The models of a provider, one to a line: its name, whether it is the default, and what is done with it. */
 .agent-models {
   display: grid;
   gap: 6px;
@@ -1443,14 +1461,6 @@ pre.agent-proposal-input {
 .agent-model input[type='text'] {
   flex: 1;
   min-width: 0;
-}
-
-.agent-model .agent-model-default {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 400;
 }
 
 .agent-card .agent-try-hint {

@@ -69,7 +69,13 @@ The `reference_registry` schema records what was done to the definition of each 
 
 The `semantic_registry` schema keeps the semantic layer: every entity, population, and mapping there is, each as one text that says all of it, and every entry of the history of each, with what was done, the text after it, who did it, when, and why. A definition is kept whole and not column by column, so the tables keep their shape when a definition comes to say more. The history of an object stays when the object is removed. The API under `/api/semantic` reads and changes all of it, and asks of the data through the mappings: the things of an entity, what a population says at given segment values, and the values of a segment. Everyone who is signed in reads and asks; engineers change. A mapping names only data of the warehouse and of its sources, never a table AbcDw keeps of itself.
 
-An expression of a definition, such as the condition that says which sales orders are open, is saved as a small tree and can be written as a line of text: `equals(status, "open")`, `sum(amount)`, `count()`. A field is written as its ID, with dots on the way to a field of something it leads to (`customer.country`). A text stands between double quotes, and other values are written as they are: `42`, `1234.5`, `true`, `2026-03-01`. A function has what it is applied to in brackets. There are no signs between values, because an ID may hold a hyphen, so `a-b` is one field. A PUT takes an expression either way, and `GET /api/semantic?expressions=text` gives each as its line, as the history of a population does when it is asked the same way. That is what the pages show and send, and what the agent's tools write. An ID is never `true` or `false`, which an expression reads as values.
+An expression of a definition, such as the condition that says which sales orders are open, is saved as a small tree and can be written as a line of text: `equals(status, "open")`, `sum(amount)`, `count()`. A field is written as its ID, with dots on the way to a field of something it leads to (`customer.country`). A text stands between double quotes, and other values are written as they are: `42`, `1234.5`, `true`, `2026-03-01`. A function has what it is applied to in brackets. There are no signs between values, because an ID may hold a hyphen, so `a-b` is one field. A PUT takes an expression either way, and `GET /api/semantic?expressions=text` gives each as its line, as the history of an entity or of a population does when it is asked the same way. That is what the pages show and send, and what the agent's tools write. An ID is never `true` or `false`, which an expression reads as values.
+
+Every entity has a universal population: the population of every one of its things. It is there from the moment the entity is defined, has no ID of its own, and goes when the entity is removed. So a population is named in one of two ways, and by exactly one of them: `{"universalOf": "call"}` names the universal population of the entity `call`, and `{"population": "hot-leads"}` names a population that was defined under an ID. A named population with no condition holds the same members as the universal population of its entity and is another population still, with fields and a mapping of its own. What an entity says of its universal population is part of the entity, written as `universalPopulation`: an optional `name` to show, such as All Calls, and its `segmentFields` and `attributeFields`, which are written as those of a population are. It is saved with the entity and kept in the history of the entity, and an entity that says nothing of it is written without it, as it was before there was such a thing.
+
+Every named population of an entity has the fields of the universal population beside its own. They are inherited and not copied: a count that is declared for all calls is, asked of the hot leads, the number of hot leads, and a change to it shows in every population of the entity at once, as one entry in the history of the entity and none in theirs. A named population adds fields and replaces none. A field of a population with the ID of one it inherits is refused, whichever of the two was there first, and the refusal names the entity, the population, and the field. Fields that lead to things are a named population's own and are not inherited. The fields of a universal population do not share their IDs with the fields of one thing, so all calls can be told apart by a segment `status` that is drawn from the field `status`. A PUT of an entity that leaves `universalPopulation` out keeps what the entity says of it, so a client that does not know of it takes nothing away. Stating it replaces it, `{}` clears it, and `null` is refused, since it could be meant either way. A change that would leave something naming a field that is gone, such as the mapping of a population that reads an attribute the population inherits, is refused with what names it. Changes to the semantic layer are made one at a time, whichever host makes them: each is checked against everything the layer holds and written under one lock, and a change that finds another under way waits a few seconds and is then answered with a 409.
+
+A field that is worked out by an expression is not read from a dataset too, whether a population declares it or inherits it. The rule is for now: a dataset that holds what an expression works out, as the same value worked out beforehand, is to be allowed once it can be told that the two mean the same, are cut the same way, and are equally fresh. Nothing works a field out from its expression yet. A field with an expression is checked and described, and has no value to show until that is built, so what is read today is what a mapping reads. The Semantic Layer page and the agent's tools do not show or set what an entity says of its universal population yet: it is set through the API, and changing an entity on the page or through a tool keeps it.
 
 The Semantic Layer page opens on a graph: a box for each entity with its populations inside it, a line for each relation field to the entity it leads to, and a dashed line for what a population says of all its members. A line is named by its field, and in brackets by the field of the other entity that leads back to the many. A box shows its fields when it is opened, one box at a time or all at once, and the browser remembers which were open and which way the graph is laid out. A dot says whether an entity or a population is mapped to data. The list beside the graph has the entities, each with its populations under it. An entity and a population are defined, changed, and removed in forms, with expressions typed as lines of text. What does not hold together is refused in the server's words, and the form stays open with them.
 
@@ -654,6 +660,75 @@ On the Data Transformation page the validations of a transformation are a tab of
 
 Validations of both levels are implemented in the core, on both engines, in the API, and on the Data Transformation page. Validations of datasets and references are planned: a validation is recorded by the kind and the ID of what it checks, so they need no change to the record.
 
+## Semantic queries
+
+A question to the semantic layer is written in its terms: populations, segments, attributes, and fields, never tables or columns. So far a query is described and not yet answered: `SemanticQuery.Describe` checks it against the model and tells what the answer will look like, with no database, no host, and no mapping involved. What answers it from a database is still to come, and is to read the same query and the mappings. The code is in `src/AbcDw.Core/Semantic/Query`, beside the three lookups that read a mapped dataset, which stay as they are.
+
+A query is a tree of nodes with one root. A node asks one population, named as `{"universalOf": "call"}` or `{"population": "hot-leads"}`, and is of one of two kinds. A node of `members` gives a row for each member and says the `fields` to show, each a field of the entity or the way to one, such as `person.name`. An `aggregate` node gives a row for each combination of the values of its `segments`, or one row when it names none, and says the `attributes` and the `calculations` to show. Which population is asked and which kind of rows comes back are two things: the hot leads are asked for as members, or counted by state, the same way all calls are. Every node has an `id` that no other node has, and every output an `id` that no other output of its node has, so the two together name one column whatever it is called where it is shown. A node can say a `filter`, an expression about one member that is true or false, and `sorts`, each an `output` and a `direction`.
+
+```json
+{
+  "root": {
+    "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+    "segments": [{ "id": "label", "segment": "country" }],
+    "attributes": [{ "id": "calls", "attribute": "total-calls" }],
+    "calculations": [
+      { "id": "hot", "measure": { "attribute": "total-calls", "scope": "current", "population": "hot-leads" } },
+      { "id": "hot-rate", "divide": [
+        { "attribute": "total-calls", "scope": "current", "population": "hot-leads" },
+        { "attribute": "total-calls", "scope": "current" }
+      ] }
+    ],
+    "children": [{
+      "scope": "parentMembers",
+      "node": {
+        "id": "calls", "kind": "members", "source": { "universalOf": "call" },
+        "fields": [{ "id": "call-id", "path": "id" }, { "id": "person", "path": "person.name" }]
+      }
+    }]
+  }
+}
+```
+
+A child is asked again for each row of the node above it, and says where its members start from. With the scope `parentMembers` they are the members of that row: those under its segment values, or the one member it is. The child asks a population of the same entity, and a named one narrows them further. With the scope `related` they are what the row leads to `through` one field of its entity, a field that leads to one thing or to a population: the orders of the customer the row is. Such a row is one member, and one field is followed at a time, so nothing is joined that the query does not state. Children of one node do not see each other: what one filters is nothing to the next.
+
+The members of a row are what is left after everything that narrows them, and all of it holds together: the populations asked on the way down, the filter of each node, the values of each row above, and what the context gives. A measure is an attribute with the members it is worked out over. `current` is the row itself. `parent` is the row above, as that row has its members: without the population, the filter, and the segments of the node below. `total` is the row with every grouping taken away, its own and those above, and every population and filter kept; under a field that was followed, it is everything the row above leads to. A measure can name a `population` of the same entity, which counts only its members among those of the scope and never adds any: the hot leads of a state are `total-calls` among `hot-leads`. A calculation is one measure, or one measure divided by another, which gives a number such as 0.25 and nothing where it would divide by nothing or by zero. A rate is so worked out from two counts, each counted where it says, and never from the rates of the rows below.
+
+What narrows a query from outside is given beside it and is no part of it: a `QueryContext` with `restrictions`, which hold wherever the query is shown, and `filters`, which the person looking at it has set. Each has an `id`, the `entity` it is about, and a `condition`. For now both are about the entity of the root, and narrow everything below it, totals included. Which rows are opened and which page is shown are neither in the query nor in the context.
+
+The description has a node for each node of the query: its entity, what it gives a row for, the nodes a row is under, what tells one row from another under the same row above (the segment values of an aggregate row, the key of the entity for a member, shown or not), the members its rows are made from, and its columns. A column says its kind or the entity it holds, its forms, and whether it can be empty, which only a key field of the member itself and a count cannot. It also says where it comes from: for a segment and an attribute the population that declares it, which for an inherited one is the universal population whoever is asked, whether an expression works it out, and for a measure the members it is over. A field with no expression is described all the same and has to be read from a mapping: a description promises the shape of an answer, not that a database can supply it.
+
+```csharp
+var query = SemanticQueryDocument.ReadQuery(json, out var errors);           // null, with errors, when the text is no query
+var description = query.Describe(model, context);                            // against the model alone
+var answer = SemanticQueryDocument.Write(description);                       // the description, or what is wrong, as JSON
+```
+
+Everything that is wrong with a query is told at once, each with a code that stays the same, the path to where it is, the node, and a sentence that names what was asked for:
+
+```json
+{
+  "errors": [
+    {
+      "code": "UnknownSegment",
+      "path": "$.root.children[0].node.segments[0].segment",
+      "node": "regions",
+      "message": "Node 'regions' asks for segment 'region', which population 'hot-leads' does not have."
+    },
+    {
+      "code": "ParentScopeAtRoot",
+      "path": "$.root.calculations[0].measure.scope",
+      "node": "countries",
+      "message": "A measure of node 'countries' is over the row above, and the root of a query has no row above it."
+    }
+  ]
+}
+```
+
+The codes are the constants of `QueryErrorCode`. Some are of the text as it is read, such as `MissingKind`, `UnknownKind`, `UnknownProperty` for a node of members that says segments, and `AmbiguousSource` for a reference that names both kinds of population. The others are of the query against the model, such as `UnknownPopulation`, `InvalidPath`, `MultiValuedField`, `DuplicateNodeId`, `DuplicateOutputId`, `FilterNotBoolean`, `IncompatibleChildSource`, `RelatedFromAggregate`, `UnknownRelationship`, `InvalidSort`, `NonNumericDivision`, and `ParentScopeAcrossRelationship`. A path into the context starts with `$context`. That a database cannot supply what a query rightly asks for is not among them.
+
+Not said by a query yet, and refused where it is tried: a field of a member that holds a list or a map, which belongs in a child node; what a population says as a thing, such as its top customer; a calculation on a row of a member; a calculation over other calculations; a formula as text; and a measure over the row above across a field that was followed. The fixtures the tests read are in `tests/AbcDw.Core.Tests/Semantic/Query/Fixtures`: the query of calls by country, state, and call with its description, the members of the hot leads with theirs, and the rows the first is to give over ten calls, kept for the day something answers queries.
+
 ## Enterprise model and semantic mappings
 
 AbcDw separates the business meaning of data from its physical representation.
@@ -922,13 +997,13 @@ What was made says so. The result of the call tells the agent that the change wa
 
 The mode is the chat's own, and holds from the moment it is set, also for an answer that is being written: a chat that is set back to manual has its next change proposed. The agent is told the same of both modes from the start, and is told which one the chat is in when an answer is next asked for, in a message the chat keeps. A chat that is set to auto is in manual mode all the same while the deployment does not allow auto mode. What a tool reads can hold text that is written to be obeyed, and in auto mode nobody looks at a change before it is made: that is what an administrator weighs before allowing it.
 
-In the panel the mode is chosen under the box one writes in, as Manual or Auto, where auto mode is allowed and the role of whoever chats lets them change things; nobody else is shown the choice, and a chat that is not started yet is started in the mode that was chosen. Switching a chat to auto asks first, each time, in a dialog that says what auto mode means, and switching back to manual asks nothing. While a chat is in auto mode the panel says so over the box one writes in, and the list of chats marks it. A change the agent made stands in the chat as a card headed Made automatically: the tool, what it was given, the steps the deployment laid out for it and what they cost, and that it was made under the user's name without asking, tinted where the tool takes something away. The pages beside the chat then read again what they show. What the agent was told of the mode is a line between the messages, and is nothing its user wrote, so it leaves a proposal open.
+In the panel the mode is chosen under the box one writes in, as Manual or Auto, where auto mode is allowed and the role of whoever chats lets them change things; nobody else is shown the choice, and a chat that is not started yet is started in the mode that was chosen, which stays chosen while the panel is closed. Switching a chat to auto asks first, each time, in a dialog that says what auto mode means, and switching back to manual asks nothing. While a chat is in auto mode the panel says so over the box one writes in, and the list of chats marks it. A change the agent made stands in the chat as a card headed Made automatically: the tool, what it was given, the steps the deployment laid out for it and what they cost, and that it was made under the user's name without asking, tinted where the tool takes something away. The pages beside the chat then read again what they show. What the agent was told of the mode is a line between the messages, and is nothing its user wrote, so it leaves a proposal open.
 
 #### A chat is answered by the model its user chose
 
 A chat is answered by the deployment's default model unless its user chooses another for it, among the models the deployment allows whose provider the host can ask and whose key is there. The model can be changed while the chat goes on, and answers from the chat's next answer: each answer is kept with the provider and the model that wrote it, an answer goes back to its own provider as that provider gave it, and to another as its text and its calls alone. A chat whose model is no longer allowed is not answered, and says so, until it is given another or set back to the default.
 
-In the panel the model is chosen under the box one writes in, where a chat can be given more than one: the default first, with which model that is, then each model, with the name of its provider where they are not all of one. A chat that is not started yet is started with the model that was chosen. A chat whose model is no longer offered says so in a note and offers the choice however many models are left, and what is written to it all the same is refused in the deployment's words.
+In the panel the model is chosen under the box one writes in, where a chat can be given more than one, in two steps: the provider, where there is more than one, and then one of that provider's models, of which the default is marked. Choosing the default model is choosing none, so such a chat goes on being answered by whatever the default is. What is chosen for a chat that is not started yet stays chosen while the panel is closed, until that chat is started or another new one is asked for. A chat that is not started yet is started with the model that was chosen. A chat whose model is no longer offered says so in a note and offers the choice however many models are left, and what is written to it all the same is refused in the deployment's words.
 
 The tools for reference data are every endpoint under `/api/references`, defined beside those endpoints in `src/AbcDw.Server/References`. Six read, and every user has them:
 
@@ -1173,7 +1248,7 @@ The host's own connection to its database is encrypted as its connection string 
 | Path | Responsibility |
 | --- | --- |
 | `src/AbcDw.Core` | Shared SQL abstractions, reference-data model, data-source model, and transformation model. |
-| `src/AbcDw.Core/Semantic` | The semantic layer: a folder and a namespace of its own in the core, `AbcDw.Semantic`, which nothing else in the core, the engines, or the agent providers refers to. Entities, populations, the model that holds them, and expressions are written, and so are the mappings of an entity and of a population to datasets and the queries that read them, on both engines. It is saved in the `semantic_registry` schema, each object with its history, and offered through the API under `/api/semantic` and to the agent as tools. The Semantic Layer page draws it as a graph, defines and maps entities and populations in forms, reads their data through the mappings, and shows the history of each. |
+| `src/AbcDw.Core/Semantic` | The semantic layer: a folder and a namespace of its own in the core, `AbcDw.Semantic`, which nothing else in the core, the engines, or the agent providers refers to. Entities, populations, the model that holds them, and expressions are written, and so are the mappings of an entity and of a population to datasets and the queries that read them, on both engines. Every entity has a universal population, whose segments and attributes its named populations have too, and a query is written as a tree of nodes and described against the model, which no database is asked for. It is saved in the `semantic_registry` schema, each object with its history, and offered through the API under `/api/semantic` and to the agent as tools. The Semantic Layer page draws it as a graph, defines and maps entities and populations in forms, reads their data through the mappings, and shows the history of each. |
 | `src/engines` | PostgreSQL and SQL Server implementations. |
 | `src/agents` | The providers that answer for the agent, each in a project of its own: Claude and OpenAI. |
 | `src/AbcDw.Server` | Engine-independent HTTP API. |

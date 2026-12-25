@@ -55,18 +55,19 @@ public sealed class PopulationSegmentField
     public IReadOnlyList<string> Values { get; init; } = [];
 
     /// <summary>Checks the field, as far as the field alone can tell.</summary>
-    /// <param name="populationId">The ID of the population the field is part of, which messages name.</param>
+    /// <param name="population">The population that declares the field, which messages name.</param>
     /// <exception cref="ArgumentException">
     /// The ID, the name, or the description breaks a rule of <see cref="DefinitionRules"/>, the
     /// field says neither a kind nor an entity or says both, the kind does not exist or is
     /// JSON, the entity is not named by an ID, or a value is listed for an entity, is listed
     /// twice, or does not read as a value of the kind.
     /// </exception>
-    public void Check(string populationId)
+    public void Check(PopulationRef population)
     {
-        DefinitionRules.CheckId($"a field of population '{populationId}'", Id);
-        var of = $"field '{Id}' of population '{populationId}'";
-        var label = $"Field '{Id}' of population '{populationId}'";
+        ArgumentNullException.ThrowIfNull(population);
+        DefinitionRules.CheckId($"a field of {population.InWords}", Id);
+        var of = $"field '{Id}' of {population.InWords}";
+        var label = $"Field '{Id}' of {population.InWords}";
         DefinitionRules.CheckName(of, Name);
         DefinitionRules.CheckDescription(of, Description);
 

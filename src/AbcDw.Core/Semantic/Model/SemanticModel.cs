@@ -11,6 +11,13 @@ namespace AbcDw.Semantic;
 /// and that a field which leads to a population is truly the other side of a relation field.
 /// </para>
 /// <para>
+/// It is also where a population is put together. Every entity has its universal population,
+/// and every named population has the fields of the universal population of its entity beside
+/// its own. <see cref="ResolvePopulation"/> gives a population with all of them, and
+/// <see cref="PopulationRefs"/> names every population there is. <see cref="Populations"/>
+/// and <see cref="FindPopulation"/> are of the named ones alone.
+/// </para>
+/// <para>
 /// It is also what an <see cref="Expression"/> is read against: <see cref="ResultOf"/> follows
 /// the fields an expression names and tells what it gives.
 /// </para>
@@ -20,23 +27,66 @@ public sealed class SemanticModel
     /// <summary>The entities.</summary>
     public IReadOnlyList<Entity> Entities { get; init; } = [];
 
-    /// <summary>The populations.</summary>
+    /// <summary>
+    /// The populations that were defined under an ID of their own. The universal population
+    /// of an entity is not among them: it is part of its entity.
+    /// </summary>
     public IReadOnlyList<Population> Populations { get; init; } = [];
 
     /// <summary>The entity with an ID, or null when the model has none.</summary>
     public Entity? FindEntity(string id) => Entities.FirstOrDefault(entity => entity.Id == id);
 
-    /// <summary>The population with an ID, or null when the model has none.</summary>
+    /// <summary>The named population with an ID, or null when the model has none.</summary>
     public Population? FindPopulation(string id) => Populations.FirstOrDefault(population => population.Id == id);
+
+    /// <summary>
+    /// The reference to every population there is: the universal population of each entity,
+    /// and then the named populations.
+    /// </summary>
+    public IEnumerable<PopulationRef> PopulationRefs =>
+        Entities.Select(entity => PopulationRef.Universal(entity.Id))
+            .Concat(Populations.Select(population => PopulationRef.Named(population.Id)));
+
+    /// <summary>
+    /// Puts together the population a reference names: its entity, which of the entity's
+    /// things are members, and every field it has, its own and the ones it inherits, with
+    /// where each was declared.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The reference names nothing or names both kinds of population, the model has no such
+    /// entity or population, or the population is comprised of an entity the model does not have.
+    /// </exception>
+    public ResolvedPopulation ResolvePopulation(PopulationRef reference)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+        reference.Check();
+        if (reference.UniversalOf is { } entity)
+        {
+            return new(
+                FindEntity(entity)
+                    ?? throw new ArgumentException(
+                        $"A reference names the universal population of entity '{entity}', which the model does not have."),
+                named: null);
+        }
+
+        var population = FindPopulation(reference.Population!)
+            ?? throw new ArgumentException($"A reference names population '{reference.Population}', which the model does not have.");
+        return new(
+            FindEntity(population.ComprisedOf)
+                ?? throw new ArgumentException(
+                    $"Population '{population.Id}' is comprised of entity '{population.ComprisedOf}', which the model does not have."),
+            population);
+    }
 
     /// <summary>Checks every entity and population, alone and against the others.</summary>
     /// <exception cref="ArgumentException">
     /// An entity or a population breaks a rule of its own, two of them have the same ID, a
-    /// population is comprised of an entity the model does not have, a field leads to an
-    /// entity or a population the model does not have, a field that leads to a population
-    /// names a relation field that the population's entity does not have or that leads
-    /// somewhere else, an expression cannot be read or does not give what it stands for, or
-    /// something is worked out from itself.
+    /// population is comprised of an entity the model does not have, a population has a field
+    /// with the ID of one it inherits from the universal population of its entity, a field
+    /// leads to an entity or a population the model does not have, a field that leads to a
+    /// population names a relation field that the population's entity does not have or that
+    /// leads somewhere else, an expression cannot be read or does not give what it stands
+    /// for, or something is worked out from itself.
     /// </exception>
     public void Check()
     {
@@ -76,10 +126,13 @@ public sealed class SemanticModel
     public ExpressionResult ResultOf(Entity about, Expression expression) => Read(about, expression, reads: null);
 
     /// <summary>
-    /// Works out what an expression gives, and notes what it reads of populations: for each
-    /// path that goes through a population, the population and the field of it the path ends at.
+    /// Something an expression reads of a population: the population a path goes through, the
+    /// field of it the path ends at, and the population that declares that field.
     /// </summary>
-    private ExpressionResult Read(Entity about, Expression expression, List<(string Population, string Field)>? reads)
+    private sealed record PopulationRead(string Population, PopulationRef DeclaredBy, string Field);
+
+    /// <summary>Works out what an expression gives, and notes what it reads of populations.</summary>
+    private ExpressionResult Read(Entity about, Expression expression, List<PopulationRead>? reads)
     {
         ArgumentNullException.ThrowIfNull(about);
         ArgumentNullException.ThrowIfNull(expression);
@@ -111,9 +164,10 @@ public sealed class SemanticModel
     /// Goes from an entity through the fields a path names, and tells what is at its end. A
     /// relation field leads on to the fields of the entity it leads to. A field that leads to
     /// a population leads on to one thing only: something that population says of all its
-    /// members, which is one value for the thing the path started from.
+    /// members, which is one value for the thing the path started from. What a population
+    /// says is what it declares and what it has from the universal population of its entity.
     /// </summary>
-    private ExpressionResult Follow(Entity from, IReadOnlyList<string> path, List<(string Population, string Field)>? reads)
+    private ExpressionResult Follow(Entity from, IReadOnlyList<string> path, List<PopulationRead>? reads)
     {
         if (path.Count == 0)
         {
@@ -171,19 +225,25 @@ public sealed class SemanticModel
                         "of all its members is where a path ends.");
                 }
 
-                reads?.Add((population.Id, said));
-                if (population.AttributeFields.FirstOrDefault(field => field.Id == said) is { } total)
+                var members = FindEntity(population.ComprisedOf)
+                    ?? throw new ArgumentException(
+                        $"{whole} cannot be followed: population '{population.Id}' is comprised of entity " +
+                        $"'{population.ComprisedOf}', which the model does not have.");
+                var resolved = new ResolvedPopulation(members, population);
+                if (resolved.FindAttribute(said) is { } total)
                 {
-                    return new() { Level = ExpressionLevel.Member, Kind = total.Kind, Forms = total.Forms };
+                    reads?.Add(new(population.Id, total.DeclaredBy, said));
+                    return new() { Level = ExpressionLevel.Member, Kind = total.Field.Kind, Forms = total.Field.Forms };
                 }
 
-                if (population.RelationFields.FirstOrDefault(field => field.Id == said) is { } thing)
+                if (resolved.FindRelation(said) is { } thing)
                 {
-                    return new() { Level = ExpressionLevel.Member, Entity = thing.Target, Forms = thing.Forms };
+                    reads?.Add(new(population.Id, thing.DeclaredBy, said));
+                    return new() { Level = ExpressionLevel.Member, Entity = thing.Field.Target, Forms = thing.Field.Forms };
                 }
 
                 throw new ArgumentException(
-                    population.SegmentFields.Any(field => field.Id == said)
+                    resolved.FindSegment(said) is not null
                         ? $"{whole} cannot be followed: field '{said}' of population '{population.Id}' is a segment, " +
                           "which each member has, and not something the population says of all its members."
                         : $"{whole} cannot be followed: population '{population.Id}' has no field '{said}'.");
@@ -196,44 +256,121 @@ public sealed class SemanticModel
     }
 
     /// <summary>
-    /// Reads every expression the populations carry: that each can be read, that it gives what
-    /// it stands for, and that nothing is worked out from itself.
+    /// Reads every expression the definitions carry, those of the universal population of
+    /// each entity and those of each named population: that each can be read, that it gives
+    /// what it stands for, and that nothing is worked out from itself.
     /// </summary>
     private void CheckExpressions()
     {
-        // What each thing that is worked out reads, by the words a message names it with.
+        // What each thing that is worked out reads, by the words a message names it with, and
+        // the ones a definition states, in the order they are read here.
         var readBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var stated = new List<string>();
         static string ConditionOf(string population) => $"the condition of population '{population}'";
-        static string FieldOf(string population, string field) => $"field '{field}' of population '{population}'";
+        static string FieldOf(PopulationRef population, string field) => $"field '{field}' of {population.InWords}";
+
+        // Reads one expression about the things of an entity, and tells what it reads of populations.
+        List<string> ReadsOf(Entity about, string what, Expression? expression, Action<ExpressionResult> check)
+        {
+            var reads = new List<PopulationRead>();
+            if (expression is not null)
+            {
+                ExpressionResult result;
+                try
+                {
+                    result = Read(about, expression, reads);
+                }
+                catch (ArgumentException refusal)
+                {
+                    throw new ArgumentException($"The expression of {what} cannot be read. {refusal.Message}");
+                }
+
+                check(result);
+            }
+
+            // What a population says of its members is of the ones its condition lets in.
+            var read = new List<string>();
+            foreach (var each in reads)
+            {
+                var asked = FieldOf(PopulationRef.Named(each.Population), each.Field);
+                var condition = ConditionOf(each.Population);
+                if (each.DeclaredBy.IsUniversal)
+                {
+                    // A field the population inherits is the one its entity declares, worked
+                    // out over the population's members: asked of the population, it reads both.
+                    readBy[asked] = [FieldOf(each.DeclaredBy, each.Field), condition];
+                }
+
+                read.Add(asked);
+                read.Add(condition);
+            }
+
+            return read;
+        }
+
+        // The segments and the attributes one population declares. Its attributes read its
+        // condition too, when it has one to read: a universal population lets every thing in.
+        void CheckFields(
+            Entity about,
+            PopulationRef population,
+            IReadOnlyList<PopulationSegmentField> segments,
+            IReadOnlyList<PopulationAttributeField> attributes,
+            string? condition)
+        {
+            foreach (var field in segments)
+            {
+                ReadsOf(about, FieldOf(population, field.Id), field.Expression, result =>
+                {
+                    var fits = field.Kind is { } kind ? Fits(kind, [], result) : result.Entity == field.Target && result.Forms.Count == 0;
+                    if (result.Level is not ExpressionLevel.Member || !fits)
+                    {
+                        throw new ArgumentException(
+                            $"Field '{field.Id}' of {population.InWords} is " +
+                            $"{field.Kind?.ToString() ?? $"entity '{field.Target}'"} for each member, and its expression gives " +
+                            $"{InWords(result)}.");
+                    }
+                });
+            }
+
+            foreach (var field in attributes)
+            {
+                var what = FieldOf(population, field.Id);
+                var reads = ReadsOf(about, what, field.Expression, result =>
+                {
+                    if (result.Level is not ExpressionLevel.Set || !Fits(field.Kind, field.Forms, result))
+                    {
+                        var holds = new ExpressionResult { Kind = field.Kind, Forms = field.Forms }.InWords;
+                        throw new ArgumentException(
+                            $"Field '{field.Id}' of {population.InWords} is {holds} for all the members together, " +
+                            $"and its expression gives {InWords(result)}.");
+                    }
+                });
+
+                if (condition is not null)
+                {
+                    reads.Add(condition);
+                }
+
+                readBy[what] = reads;
+                stated.Add(what);
+            }
+        }
+
+        foreach (var entity in Entities)
+        {
+            if (entity.UniversalPopulation is { } universal)
+            {
+                CheckFields(entity, PopulationRef.Universal(entity.Id), universal.SegmentFields, universal.AttributeFields, condition: null);
+            }
+        }
 
         foreach (var population in Populations)
         {
             // The population's own check, which ran before this one, found its entity.
             var about = FindEntity(population.ComprisedOf)!;
 
-            List<string> ReadsOf(string what, Expression? expression, Action<ExpressionResult> check)
-            {
-                var reads = new List<(string Population, string Field)>();
-                if (expression is not null)
-                {
-                    ExpressionResult result;
-                    try
-                    {
-                        result = Read(about, expression, reads);
-                    }
-                    catch (ArgumentException refusal)
-                    {
-                        throw new ArgumentException($"The expression of {what} cannot be read. {refusal.Message}");
-                    }
-
-                    check(result);
-                }
-
-                return reads.SelectMany(read => new[] { FieldOf(read.Population, read.Field), ConditionOf(read.Population) }).ToList();
-            }
-
             var condition = ConditionOf(population.Id);
-            readBy[condition] = ReadsOf(condition, population.Condition, result =>
+            readBy[condition] = ReadsOf(about, condition, population.Condition, result =>
             {
                 if (result.Level is ExpressionLevel.Set || !result.IsOneValue || result.Kind is not ValueKind.Boolean)
                 {
@@ -242,41 +379,9 @@ public sealed class SemanticModel
                         $"expression gives {InWords(result)}.");
                 }
             });
+            stated.Add(condition);
 
-            foreach (var field in population.SegmentFields)
-            {
-                var what = FieldOf(population.Id, field.Id);
-                ReadsOf(what, field.Expression, result =>
-                {
-                    var fits = field.Kind is { } kind ? Fits(kind, [], result) : result.Entity == field.Target && result.Forms.Count == 0;
-                    if (result.Level is not ExpressionLevel.Member || !fits)
-                    {
-                        throw new ArgumentException(
-                            $"Field '{field.Id}' of population '{population.Id}' is " +
-                            $"{field.Kind?.ToString() ?? $"entity '{field.Target}'"} for each member, and its expression gives " +
-                            $"{InWords(result)}.");
-                    }
-                });
-            }
-
-            foreach (var field in population.AttributeFields)
-            {
-                var what = FieldOf(population.Id, field.Id);
-                var reads = ReadsOf(what, field.Expression, result =>
-                {
-                    if (result.Level is not ExpressionLevel.Set || !Fits(field.Kind, field.Forms, result))
-                    {
-                        var holds = new ExpressionResult { Kind = field.Kind, Forms = field.Forms }.InWords;
-                        throw new ArgumentException(
-                            $"Field '{field.Id}' of population '{population.Id}' is {holds} for all the members together, " +
-                            $"and its expression gives {InWords(result)}.");
-                    }
-                });
-
-                // What a population says of its members is of the ones its condition lets in.
-                reads.Add(condition);
-                readBy[what] = reads;
-            }
+            CheckFields(about, PopulationRef.Named(population.Id), population.SegmentFields, population.AttributeFields, condition);
         }
 
         var done = new HashSet<string>(StringComparer.Ordinal);
@@ -305,14 +410,15 @@ public sealed class SemanticModel
             underWay.RemoveAt(underWay.Count - 1);
         }
 
-        foreach (var what in readBy.Keys)
+        // Each circle is told from something a definition states, which is what can be changed.
+        foreach (var what in stated)
         {
             Visit(what);
         }
     }
 
     /// <summary>What an expression gives, with its level, as a message says it.</summary>
-    private static string InWords(ExpressionResult result) => result.Level switch
+    internal static string InWords(ExpressionResult result) => result.Level switch
     {
         ExpressionLevel.Member => $"{result.InWords} for each member",
         ExpressionLevel.Set => $"{result.InWords} for all the members together",
@@ -335,10 +441,27 @@ public sealed class SemanticModel
 
     private void CheckAgainstTheOthers(Population population)
     {
-        if (FindEntity(population.ComprisedOf) is null)
-        {
-            throw new ArgumentException(
+        var entity = FindEntity(population.ComprisedOf)
+            ?? throw new ArgumentException(
                 $"Population '{population.Id}' is comprised of entity '{population.ComprisedOf}', which the model does not have.");
+
+        // A population has the fields of the universal population of its entity already. It
+        // adds to them, and replaces none: all the fields of a population share their IDs.
+        if (entity.UniversalPopulation is { } universal)
+        {
+            var inherited = universal.SegmentFields.Select(field => field.Id)
+                .Concat(universal.AttributeFields.Select(field => field.Id))
+                .ToHashSet(StringComparer.Ordinal);
+            var own = population.SegmentFields.Select(field => field.Id)
+                .Concat(population.AttributeFields.Select(field => field.Id))
+                .Concat(population.RelationFields.Select(field => field.Id));
+            if (own.FirstOrDefault(inherited.Contains) is { } twice)
+            {
+                throw new ArgumentException(
+                    $"Field '{twice}' of population '{population.Id}' has the ID of a field that the universal population " +
+                    $"of entity '{entity.Id}' gives every population of that entity. A population adds fields and cannot " +
+                    "replace one it inherits: give one of the two another ID.");
+            }
         }
 
         foreach (var field in population.SegmentFields)
@@ -368,6 +491,16 @@ public sealed class SemanticModel
             {
                 throw new ArgumentException(
                     $"Field '{field.Id}' of entity '{entity.Id}' leads to entity '{field.Target}', which the model does not have.");
+            }
+        }
+
+        foreach (var field in entity.UniversalPopulation?.SegmentFields ?? [])
+        {
+            if (field.Target is { } target && FindEntity(target) is null)
+            {
+                throw new ArgumentException(
+                    $"Field '{field.Id}' of the universal population of entity '{entity.Id}' leads to entity '{target}', " +
+                    "which the model does not have.");
             }
         }
 

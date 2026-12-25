@@ -28,7 +28,10 @@ const draft = (page: Page) => panel(page).getByLabel('Write to the agent')
 /** The list to choose the mode of the chat from. */
 const modePicker = (page: Page) => panel(page).getByLabel('Mode', { exact: true })
 
-/** The list to choose the model that answers the chat from. */
+/** The list to choose the provider of the model that answers the chat from. */
+const providerPicker = (page: Page) => panel(page).getByLabel('Provider', { exact: true })
+
+/** The list to choose the model that answers the chat from, among those of its provider. */
 const modelPicker = (page: Page) => panel(page).getByLabel('Model', { exact: true })
 
 /** Keeps a key and offers the agent with it, through the API: with these models of Claude, the first as the default, and auto mode allowed or not. */
@@ -120,6 +123,15 @@ test.describe('a chat in auto mode', () => {
     await expect(panel(page).getByRole('status')).toHaveText('Auto mode The agent makes changes under your name without asking.')
     await expect(panel(page)).toContainText('This chat is in auto mode, so it makes each change at once, under your name, without asking you first.')
     expect(await (await request.get('/api/agent/chats')).json()).toHaveLength(0)
+
+    // What was chosen for a chat that is not started yet stays while the panel is closed, and when the page is loaded again.
+    await panel(page).getByRole('button', { name: 'Close the agent' }).click()
+    await expect(panel(page)).toHaveCount(0)
+    await agentButton(page).click()
+    await expect(modePicker(page)).toHaveValue('Auto')
+    await page.reload()
+    await expect(modePicker(page)).toHaveValue('Auto')
+    await expect(panel(page).getByRole('status')).toHaveText('Auto mode The agent makes changes under your name without asking.')
 
     // The agent makes the change itself: nothing is proposed, and the chat holds what was made as a card with nothing to decide.
     await draft(page).fill('Add Finland.')
@@ -242,13 +254,14 @@ test.describe('the model that answers a chat', () => {
     await page.goto('/reference-data')
     await agentButton(page).click()
 
-    // With two models there is one to choose: the default, which is said, or either by its name.
-    await expect(modelPicker(page)).toHaveValue('')
-    await expect(modelPicker(page).locator('option')).toHaveText(['Default (claude-opus-5-5)', 'claude-opus-5-5', 'claude-sonnet-5'])
+    // With two models of one provider there is a model to choose and no provider: the default, which is said to be it, or the other.
+    await expect(modelPicker(page)).toHaveValue('claude-opus-5-5')
+    await expect(modelPicker(page).locator('option')).toHaveText(['claude-opus-5-5 (default)', 'claude-sonnet-5'])
+    await expect(providerPicker(page)).toHaveCount(0)
     await expect(modePicker(page)).toHaveCount(0)
 
     // A chat is started with the model that was chosen for it, and that model answers it.
-    await modelPicker(page).selectOption({ label: 'claude-sonnet-5' })
+    await modelPicker(page).selectOption('claude-sonnet-5')
     await draft(page).fill('Which model are you?')
     await draft(page).press('Enter')
     await expect(chat(page)).toContainText('The second model answered.')
@@ -257,13 +270,14 @@ test.describe('the model that answers a chat', () => {
     // The choice is the chat's: it is there when the page is loaded again.
     await page.reload()
     await expect(chat(page)).toContainText('The second model answered.')
-    await expect(modelPicker(page)).toHaveValue('Claude:claude-sonnet-5')
+    await expect(modelPicker(page)).toHaveValue('claude-sonnet-5')
 
-    // Back to the default, and to the model again: the chat is given each at once.
-    await modelPicker(page).selectOption({ label: 'Default (claude-opus-5-5)' })
-    await expect(modelPicker(page)).toHaveValue('')
+    // Back to the default, and to the model again: the chat is given each at once. A chat that
+    // is given the default names no model, and goes on being answered by whatever the default is.
+    await modelPicker(page).selectOption('claude-opus-5-5')
+    await expect(modelPicker(page)).toHaveValue('claude-opus-5-5')
     await expect.poll(async () => (await theChat(request)).model).toBeNull()
-    await modelPicker(page).selectOption({ label: 'claude-sonnet-5' })
+    await modelPicker(page).selectOption('claude-sonnet-5')
     await expect.poll(async () => (await theChat(request)).model).toEqual({ provider: 'Claude', model: 'claude-sonnet-5' })
 
     // The deployment stops allowing the model. The chat says so, and offers the choice though one model is left.
@@ -273,12 +287,8 @@ test.describe('the model that answers a chat', () => {
     await expect(gone).toHaveText(
       'This chat is answered by the model claude-sonnet-5, which is no longer offered here. Choose another model for it, under the box you write in, before you write on.',
     )
-    await expect(modelPicker(page).locator('option')).toHaveText([
-      'Default (claude-opus-5-5)',
-      'claude-opus-5-5',
-      'claude-sonnet-5 (no longer offered)',
-    ])
-    await expect(modelPicker(page)).toHaveValue('Claude:claude-sonnet-5')
+    await expect(modelPicker(page).locator('option')).toHaveText(['claude-opus-5-5 (default)', 'claude-sonnet-5 (no longer offered)'])
+    await expect(modelPicker(page)).toHaveValue('claude-sonnet-5')
 
     // Written to all the same, it is not answered, and the deployment says why.
     await draft(page).fill('Are you still there?')
@@ -290,11 +300,71 @@ test.describe('the model that answers a chat', () => {
     await expect(chat(page).locator('> li.from-user')).toHaveCount(1)
 
     // Given the default, the chat is answered again, and with one model left there is nothing more to choose.
-    await modelPicker(page).selectOption({ label: 'Default (claude-opus-5-5)' })
+    await modelPicker(page).selectOption('claude-opus-5-5')
     await expect(gone).toHaveCount(0)
     await expect(modelPicker(page)).toHaveCount(0)
     await panel(page).getByRole('button', { name: 'Send' }).click()
     await expect(chat(page)).toContainText('The default model answered.')
     expect((await theChat(request)).model).toBeNull()
   })
+})
+
+test('who answers is chosen in two steps, a provider and one of its models, and stays chosen while the panel is closed', async ({
+  page,
+  request,
+}) => {
+  // A host that answers from no script can ask Claude and OpenAI. Nothing is written here, so neither is asked.
+  for (const name of ['claude_key', 'openai_key']) {
+    const kept = await request.put(`/api/administration/secrets/${name}`, { data: { value: key } })
+    expect(kept.status(), await kept.text()).toBe(200)
+  }
+
+  const set = await request.put('/api/administration/agent', {
+    data: {
+      isEnabled: true,
+      providers: [
+        { kind: 'Claude', secret: 'claude_key', models: ['claude-opus-5-5', 'claude-sonnet-5-5'] },
+        { kind: 'OpenAI', secret: 'openai_key', models: ['gpt-6.3-astra', 'gpt-6.2-sol'] },
+      ],
+      default: { provider: 'Claude', model: 'claude-opus-5-5' },
+    },
+  })
+  expect(set.status(), await set.text()).toBe(200)
+  await page.goto('/reference-data')
+  await agentButton(page).click()
+
+  // A chat is answered by the default model until another is chosen: its provider, and of that provider's models the default.
+  await expect(providerPicker(page).locator('option')).toHaveText(['Claude', 'OpenAI'])
+  await expect(providerPicker(page)).toHaveValue('Claude')
+  await expect(modelPicker(page).locator('option')).toHaveText(['claude-opus-5-5 (default)', 'claude-sonnet-5-5'])
+  await expect(modelPicker(page)).toHaveValue('claude-opus-5-5')
+  await expect(panel(page)).toContainText('What you write is sent to Anthropic, which answers for the agent.')
+
+  // Another provider is chosen with the first of its models, and the models to choose from are that provider's.
+  await providerPicker(page).selectOption('OpenAI')
+  await expect(modelPicker(page).locator('option')).toHaveText(['gpt-6.3-astra', 'gpt-6.2-sol'])
+  await expect(modelPicker(page)).toHaveValue('gpt-6.3-astra')
+  await modelPicker(page).selectOption('gpt-6.2-sol')
+  await expect(panel(page)).toContainText('What you write is sent to OpenAI, which answers for the agent.')
+
+  // What was chosen stays while the panel is closed, and when the page is loaded again.
+  await panel(page).getByRole('button', { name: 'Close the agent' }).click()
+  await expect(panel(page)).toHaveCount(0)
+  await agentButton(page).click()
+  await expect(providerPicker(page)).toHaveValue('OpenAI')
+  await expect(modelPicker(page)).toHaveValue('gpt-6.2-sol')
+  await page.reload()
+  await expect(providerPicker(page)).toHaveValue('OpenAI')
+  await expect(modelPicker(page)).toHaveValue('gpt-6.2-sol')
+
+  // Back at the provider of the default, its model is the default.
+  await providerPicker(page).selectOption('Claude')
+  await expect(modelPicker(page)).toHaveValue('claude-opus-5-5')
+
+  // A new chat that is asked for starts as any does, whatever was chosen for the one before.
+  await providerPicker(page).selectOption('OpenAI')
+  await panel(page).getByRole('button', { name: 'New chat' }).click()
+  await expect(providerPicker(page)).toHaveValue('Claude')
+  await expect(modelPicker(page)).toHaveValue('claude-opus-5-5')
+  expect(await (await request.get('/api/agent/chats')).json()).toHaveLength(0)
 })

@@ -189,4 +189,456 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
         await semantic.RemoveAsync(SemanticObjectKind.Entity, "customer");
         Assert.Empty((await semantic.GetAsync()).Model.Entities);
     });
+
+    // The universal population of an entity, and what its named populations have from it
+
+    private static FunctionExpression Apply(string function, params Expression[] arguments) =>
+        new() { Function = function, Arguments = arguments };
+
+    private static readonly Entity Person = new()
+    {
+        Id = "person",
+        AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "state", Kind = ValueKind.Text }],
+        KeyFields = ["id"],
+    };
+
+    /// <summary>The call, saying of all calls what is given: nothing unless something is, as an entity kept before there was such a thing.</summary>
+    private static Entity Call(UniversalPopulation? ofAll = null, string? name = null) => new()
+    {
+        Id = "call",
+        Name = name,
+        AttributeFields =
+        [
+            new() { Id = "id", Kind = ValueKind.Integer },
+            new() { Id = "status", Kind = ValueKind.Text },
+            new() { Id = "duration", Kind = ValueKind.Number },
+        ],
+        RelationFields = [new() { Id = "person", Target = "person" }],
+        KeyFields = ["id"],
+        UniversalPopulation = ofAll,
+    };
+
+    /// <summary>What is said of all calls: their state, how many there are, how long they are on average, and more attributes when given.</summary>
+    private static UniversalPopulation OfAllCalls(params PopulationAttributeField[] more) => new()
+    {
+        Name = "All Calls",
+        SegmentFields = [new() { Id = "state", Kind = ValueKind.Text, Expression = new FieldExpression { Path = ["person", "state"] } }],
+        AttributeFields =
+        [
+            new() { Id = "total-calls", Kind = ValueKind.Integer, Expression = Apply("count") },
+            new() { Id = "average-duration", Kind = ValueKind.Number, Expression = Apply("average", new FieldExpression { Path = ["duration"] }) },
+            .. more,
+        ],
+    };
+
+    private static Population HotLeads(params PopulationAttributeField[] attributeFields) => new()
+    {
+        Id = "hot-leads",
+        ComprisedOf = "call",
+        Condition = Apply("equals", new FieldExpression { Path = ["status"] }, new ValueExpression { Kind = ValueKind.Text, Text = "hot" }),
+        AttributeFields = attributeFields,
+    };
+
+    private static readonly PopulationRef TheHotLeads = PopulationRef.Named("hot-leads");
+
+    /// <summary>The history of every object the layer keeps, as it stands: who is asked changes nothing of it.</summary>
+    private static async Task<string[]> HistoryAsync(SemanticController semantic, params (SemanticObjectKind Kind, string Id)[] objects)
+    {
+        var entries = new List<string>();
+        foreach (var (kind, id) in objects)
+        {
+            entries.AddRange((await semantic.GetRevisionsAsync(kind, id)).Select(entry =>
+                $"{kind} {id} {entry.Revision} {entry.Change} {entry.ChangedAt:O} {entry.Document}"));
+        }
+
+        return [.. entries];
+    }
+
+    [Fact]
+    public Task WhatWasKeptBeforeThereWereUniversalPopulationsIsReadWithNothingWritten() => WithDatabaseAsync(async (_, semantic) =>
+    {
+        // An entity that says nothing of all its things, a population named for all of them, and another with no condition.
+        await semantic.SaveAsync(Person, ByAda);
+        await semantic.SaveAsync(Call(), ByAda);
+        await semantic.SaveAsync(new Population { Id = "all-calls", ComprisedOf = "call", AttributeFields = [new() { Id = "count", Kind = ValueKind.Integer }] }, ByAda);
+        await semantic.SaveAsync(new Population { Id = "calls", ComprisedOf = "call" }, ByAda);
+        (SemanticObjectKind, string)[] kept =
+        [
+            (SemanticObjectKind.Entity, "person"), (SemanticObjectKind.Entity, "call"),
+            (SemanticObjectKind.Population, "all-calls"), (SemanticObjectKind.Population, "calls"),
+        ];
+        var before = await HistoryAsync(semantic, kept);
+
+        var layer = await semantic.GetAsync();
+        layer.Check();
+        var universal = layer.Model.ResolvePopulation(PopulationRef.Universal("call"));
+        var allCalls = layer.Model.ResolvePopulation(PopulationRef.Named("all-calls"));
+        var calls = layer.Model.ResolvePopulation(PopulationRef.Named("calls"));
+
+        // One universal population for each entity, and the two named ones, each a population of its own.
+        Assert.Equal(
+            [PopulationRef.Universal("call"), PopulationRef.Universal("person"), PopulationRef.Named("all-calls"), PopulationRef.Named("calls")],
+            layer.Model.PopulationRefs);
+        Assert.Empty(universal.AttributeFields);
+        Assert.Equal("count", Assert.Single(allCalls.AttributeFields).Field.Id);
+        Assert.Empty(calls.AttributeFields);
+        Assert.Null(layer.Model.FindEntity("call")!.UniversalPopulation);
+
+        // What is kept says nothing of a universal population, and reading wrote nothing.
+        Assert.Equal(4, before.Length);
+        Assert.DoesNotContain(before, entry => entry.Contains("universalPopulation"));
+        Assert.Equal(before, await HistoryAsync(semantic, kept));
+
+        // Saving what is kept again, as an older client would, is no entry either.
+        await semantic.SaveAsync(Call(), new SqlContext { User = "grace" });
+        Assert.Equal(before, await HistoryAsync(semantic, kept));
+    });
+
+    [Fact]
+    public Task WhatAnEntitySaysOfAllItsThingsIsHadByItsPopulationsAndOnlyTheEntityGainsARevision() => WithDatabaseAsync(async (_, semantic) =>
+    {
+        await semantic.SaveAsync(Person);
+        await semantic.SaveAsync(Call());
+        await semantic.SaveAsync(HotLeads(new PopulationAttributeField { Id = "booked", Kind = ValueKind.Integer }));
+        await semantic.SaveAsync(new Population { Id = "cold-leads", ComprisedOf = "call" });
+
+        await semantic.SaveAsync(Call(OfAllCalls()), ByAda);
+
+        var model = (await semantic.GetAsync()).Model;
+        model.Check();
+        var hotLeads = model.ResolvePopulation(TheHotLeads);
+        Assert.Equal(["state"], hotLeads.SegmentFields.Select(each => each.Field.Id));
+        Assert.Equal(["total-calls", "average-duration", "booked"], hotLeads.AttributeFields.Select(each => each.Field.Id));
+        Assert.Equal([true, true, false], hotLeads.AttributeFields.Select(each => each.IsInherited));
+        Assert.Equal(PopulationRef.Universal("call"), hotLeads.FindAttribute("total-calls")!.DeclaredBy);
+        Assert.Equal(
+            ["total-calls", "average-duration"],
+            model.ResolvePopulation(PopulationRef.Named("cold-leads")).AttributeFields.Select(each => each.Field.Id));
+        Assert.Equal("All Calls", model.ResolvePopulation(PopulationRef.Universal("call")).Label);
+
+        // The entity says more, and every population of it has that the next time the layer is read.
+        var longest = new PopulationAttributeField
+        {
+            Id = "longest", Kind = ValueKind.Number, Expression = Apply("maximum", new FieldExpression { Path = ["duration"] }),
+        };
+        await semantic.SaveAsync(Call(OfAllCalls(longest)), new SqlContext { User = "grace", Comment = "The longest call." });
+
+        var after = (await semantic.GetAsync()).Model;
+        Assert.Equal(
+            ["total-calls", "average-duration", "longest", "booked"],
+            after.ResolvePopulation(TheHotLeads).AttributeFields.Select(each => each.Field.Id));
+
+        // Nothing was copied into the populations: they are kept as they were, with the one entry each had.
+        Assert.Equal(
+            [(3, SemanticChange.Changed), (2, SemanticChange.Changed), (1, SemanticChange.Registered)],
+            (await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "call")).Select(entry => (entry.Revision, entry.Change)));
+        var ofHotLeads = Assert.Single(await semantic.GetRevisionsAsync(SemanticObjectKind.Population, "hot-leads"));
+        Assert.DoesNotContain("total-calls", ofHotLeads.Document);
+        Assert.DoesNotContain("longest", ofHotLeads.Document);
+        Assert.Single(await semantic.GetRevisionsAsync(SemanticObjectKind.Population, "cold-leads"));
+        Assert.Equal(1, after.FindPopulation("hot-leads")!.AttributeFields.Count);
+
+        // A named population goes, and what the entity says of all its things stays as it is.
+        await semantic.RemoveAsync(SemanticObjectKind.Population, "cold-leads");
+        var without = (await semantic.GetAsync()).Model;
+        Assert.Equal(
+            [PopulationRef.Universal("call"), PopulationRef.Universal("person"), TheHotLeads], without.PopulationRefs);
+        Assert.Equal(3, without.FindEntity("call")!.UniversalPopulation!.AttributeFields.Count);
+        Assert.Equal(3, (await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "call")).Count);
+    });
+
+    [Fact]
+    public Task AFieldIsDeclaredOnceWhicheverOfTheTwoComesFirstAndNothingOfARefusedChangeIsKept() => WithDatabaseAsync(async (_, semantic) =>
+    {
+        const string twice =
+            " of population 'hot-leads' has the ID of a field that the universal population of entity 'call' gives every " +
+            "population of that entity. A population adds fields and cannot replace one it inherits: give one of the two another ID.";
+        await semantic.SaveAsync(Person);
+        await semantic.SaveAsync(Call(OfAllCalls()));
+        await semantic.SaveAsync(HotLeads(new PopulationAttributeField { Id = "booked", Kind = ValueKind.Integer }));
+        (SemanticObjectKind, string)[] kept = [(SemanticObjectKind.Entity, "call"), (SemanticObjectKind.Population, "hot-leads")];
+        var before = await HistoryAsync(semantic, kept);
+
+        // The entity says it first, and the population comes to say it too.
+        var populationSecond = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(
+            HotLeads(new PopulationAttributeField { Id = "booked", Kind = ValueKind.Integer }, new PopulationAttributeField { Id = "total-calls", Kind = ValueKind.Integer })));
+
+        // The population says it first, and the entity comes to say it for every population.
+        var entitySecond = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(
+            Call(OfAllCalls(new PopulationAttributeField { Id = "booked", Kind = ValueKind.Integer }))));
+
+        // A field that is said to hold another kind of value than its expression gives.
+        var wrongKind = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(
+            Call(OfAllCalls(new PopulationAttributeField { Id = "shortest", Kind = ValueKind.Text, Expression = Apply("minimum", new FieldExpression { Path = ["duration"] }) }))));
+
+        Assert.Equal("Field 'total-calls'" + twice, populationSecond.Message);
+        Assert.Equal("Field 'booked'" + twice, entitySecond.Message);
+        Assert.Equal(
+            "Field 'shortest' of the universal population of entity 'call' is Text for all the members together, and its " +
+            "expression gives Number for all the members together.",
+            wrongKind.Message);
+
+        // Neither what is kept nor its history has anything of the three.
+        Assert.Equal(before, await HistoryAsync(semantic, kept));
+        var model = (await semantic.GetAsync()).Model;
+        model.Check();
+        Assert.Equal(["total-calls", "average-duration"], model.FindEntity("call")!.UniversalPopulation!.AttributeFields.Select(field => field.Id));
+        Assert.Equal(["booked"], model.FindPopulation("hot-leads")!.AttributeFields.Select(field => field.Id));
+    });
+
+    [Fact]
+    public Task ADefinitionThatLeavesTheUniversalPopulationOutKeepsItAndOneThatSaysNothingOfItClearsIt() => WithDatabaseAsync(async (_, semantic) =>
+    {
+        await semantic.SaveAsync(Person);
+        await semantic.SaveAsync(Call(OfAllCalls()), ByAda);
+        await semantic.SaveAsync(HotLeads());
+
+        // A definition by someone who does not know of universal populations: it gives the call a name, and says no more.
+        await semantic.SaveAsync(Call(name: "Call"), new SqlContext { User = "grace", Comment = "Give it a name." });
+
+        var renamed = (await semantic.GetAsync()).Model.FindEntity("call")!;
+        Assert.Equal("Call", renamed.Name);
+        Assert.Equal(SemanticDocument.Write(Call(OfAllCalls(), "Call")), SemanticDocument.Write(renamed));
+        var history = await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "call");
+        Assert.Equal(2, history.Count);
+        Assert.Equal(("grace", "Give it a name."), (history[0].ChangedBy, history[0].Comment));
+        Assert.Contains("\"universalPopulation\"", history[0].Document);
+
+        // The same again changes nothing, and is no entry.
+        await semantic.SaveAsync(Call(name: "Call"));
+        Assert.Equal(2, (await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "call")).Count);
+
+        // Saying it anew puts it in the place of what was kept.
+        await semantic.SaveAsync(Call(new UniversalPopulation { Name = "Every Call", AttributeFields = OfAllCalls().AttributeFields }, "Call"));
+        var restated = (await semantic.GetAsync()).Model;
+        var said = restated.FindEntity("call")!.UniversalPopulation!;
+        Assert.Equal(("Every Call", 0, 2), (said.Name, said.SegmentFields.Count, said.AttributeFields.Count));
+
+        // Its name is for showing: it is named as before, by its entity.
+        Assert.Equal("Every Call", restated.ResolvePopulation(PopulationRef.Universal("call")).Label);
+        Assert.Equal(2, restated.ResolvePopulation(TheHotLeads).AttributeFields.Count);
+
+        // Saying that it says nothing clears it, and what is kept then says nothing of it at all.
+        await semantic.SaveAsync(Call(new UniversalPopulation(), "Call"), new SqlContext { User = "grace", Comment = "Not yet." });
+        var cleared = await semantic.GetAsync();
+        cleared.Check();
+        Assert.Null(cleared.Model.FindEntity("call")!.UniversalPopulation);
+        Assert.Empty(cleared.Model.ResolvePopulation(TheHotLeads).AttributeFields);
+        var latest = (await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "call"))[0];
+        Assert.Equal((4, SemanticChange.Changed, "Not yet."), (latest.Revision, latest.Change, latest.Comment));
+        Assert.DoesNotContain("universalPopulation", latest.Document);
+    });
+
+    [Fact]
+    public Task WhatSomethingElseReadsOfAllTheThingsOfAnEntityCannotBeCleared() => WithDatabaseAsync(async (_, semantic) =>
+    {
+        // The people with more than two hot leads, counted by what every population of calls has.
+        var person = new Entity
+        {
+            Id = "person",
+            AttributeFields = Person.AttributeFields,
+            PopulationFields = [new() { Id = "hot-calls", Target = "hot-leads", Relation = "person" }],
+            KeyFields = ["id"],
+        };
+        await semantic.SaveAsync(Person);
+        await semantic.SaveAsync(Call(OfAllCalls()));
+        await semantic.SaveAsync(HotLeads());
+        await semantic.SaveAsync(person);
+        await semantic.SaveAsync(new Population
+        {
+            Id = "often-hot",
+            ComprisedOf = "person",
+            Condition = Apply("greater-than", new FieldExpression { Path = ["hot-calls", "total-calls"] }, new ValueExpression { Kind = ValueKind.Integer, Text = "2" }),
+        });
+
+        var named = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(Call(new UniversalPopulation())));
+
+        Assert.Equal(
+            "The expression of the condition of population 'often-hot' cannot be read. The path 'hot-calls.total-calls' " +
+            "cannot be followed: population 'hot-leads' has no field 'total-calls'.",
+            named.Message);
+        Assert.NotNull((await semantic.GetAsync()).Model.FindEntity("call")!.UniversalPopulation);
+        Assert.Single(await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "call"));
+    });
+
+    [Fact]
+    public Task AMappingReadsWhatItsPopulationInheritsAndHoldsItInPlace() => WithDatabaseAsync(async (database, semantic) =>
+    {
+        // All calls have a state and a target that is read from a dataset. The hot leads are cut by state in a cube.
+        var target = new PopulationAttributeField { Id = "target", Kind = ValueKind.Integer };
+        var cube = new SqlObjectName("warehouse", SqlEngineFixture.Unique("hot_leads_cube"));
+        await database.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = cube,
+            Columns =
+            [
+                new SqlColumn { Name = new("cell_id"), DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = new("state"), DataKind = SqlDataKind.String, MaxLength = 20 },
+                new SqlColumn { Name = new("target_calls"), DataKind = SqlDataKind.Int32 },
+                new SqlColumn { Name = new("total_calls"), DataKind = SqlDataKind.Int64 },
+            ],
+            KeyColumns = [new("cell_id")],
+        }));
+        await database.ExecuteAsync(new InsertRowsCommand(
+            cube,
+            [new("cell_id"), new("state"), new("target_calls"), new("total_calls")],
+            [[1, null, 9, 3L], [2, "MA", 4, 1L], [3, "NH", 5, 2L]]));
+        await semantic.SaveAsync(Person);
+        await semantic.SaveAsync(Call(OfAllCalls(target)));
+        await semantic.SaveAsync(HotLeads());
+        var mapping = new PopulationAggregateDatasetMapping
+        {
+            Population = "hot-leads",
+            Dataset = cube,
+            Segments = [new("state", new("state"))],
+            Attributes = [new("target", new("target_calls"))],
+        };
+
+        // A field that is worked out has no other source, inherited or not, and a column must hold what the inherited field is.
+        var workedOut = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(new PopulationAggregateDatasetMapping
+        {
+            Population = "hot-leads", Dataset = cube, Attributes = [new("total-calls", new("total_calls"))],
+        }));
+        var wrongColumn = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(new PopulationAggregateDatasetMapping
+        {
+            Population = "hot-leads", Dataset = cube, Attributes = [new("target", new("state"))],
+        }));
+        await semantic.SaveAsync(mapping, ByAda);
+
+        Assert.Contains("names field 'total-calls', which is worked out by its expression.", workedOut.Message);
+        Assert.Contains("the population has this one from the universal population of entity 'call'", workedOut.Message);
+        Assert.Contains("reads field 'target', which is Integer, from column 'state'", wrongColumn.Message);
+
+        // What the cube holds is asked as it always was: one row for an address, and none where it holds none.
+        var layer = await semantic.GetAsync();
+        layer.Check();
+        async Task<IReadOnlyDictionary<string, object?>> ValuesAsync(params (string Segment, string Value)[] at)
+        {
+            var query = new PopulationAttributeValuesQuery
+            {
+                Population = "hot-leads", Segments = at.ToDictionary(pair => pair.Segment, pair => pair.Value),
+            };
+            return query.Read(mapping, await database.QueryAsync(query.ToRowsQuery(layer.Model, mapping)));
+        }
+
+        Assert.Equal(9, Convert.ToInt32((await ValuesAsync())["target"]));
+        Assert.Equal(5, Convert.ToInt32((await ValuesAsync(("state", "NH")))["target"]));
+        var noCell = await Assert.ThrowsAsync<ArgumentException>(() => ValuesAsync(("state", "VT")));
+        Assert.Contains("holds no row for population 'hot-leads' at state 'VT'", noCell.Message);
+        var states = new PopulationSegmentValuesQuery { Population = "hot-leads", Segment = "state" };
+        Assert.Equal(["MA", "NH"], states.Read(await database.QueryAsync(states.ToRowsQuery(layer.Model, mapping))));
+
+        // While the mapping names them, the entity cannot stop saying the target or the state.
+        var withoutTarget = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(Call(OfAllCalls())));
+        var withoutState = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(
+            Call(new UniversalPopulation { AttributeFields = [target] })));
+
+        Assert.Equal("The mapping of population 'hot-leads' names attribute 'target', which the population does not have.", withoutTarget.Message);
+        Assert.Equal("The mapping of population 'hot-leads' names segment 'state', which the population does not have.", withoutState.Message);
+        Assert.Single(await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "call"));
+
+        // A segment the entity comes to say asks nothing of the cube that is mapped already.
+        var withChannel = new UniversalPopulation
+        {
+            SegmentFields = [.. OfAllCalls().SegmentFields, new() { Id = "channel", Kind = ValueKind.Text }],
+            AttributeFields = OfAllCalls(target).AttributeFields,
+        };
+        await semantic.SaveAsync(Call(withChannel));
+        var withMore = await semantic.GetAsync();
+        withMore.Check();
+        Assert.Equal(SemanticDocument.Write(mapping), SemanticDocument.Write(Assert.Single(withMore.PopulationMappings)));
+        Assert.Single(await semantic.GetRevisionsAsync(SemanticObjectKind.PopulationMapping, "hot-leads"));
+    });
+
+    // One change at a time
+
+    [Fact]
+    public Task OfTwoChangesMadeAtOnceThatCannotBothHoldOnlyOneIsKept() => WithDatabaseAsync(async (database, semantic) =>
+    {
+        await semantic.SaveAsync(Person);
+        await semantic.SaveAsync(Call());
+        await semantic.SaveAsync(HotLeads());
+
+        // Each round, the entity comes to say a field of all calls while the hot leads come to
+        // say a field of the same ID. Each holds alone, and the two together do not.
+        for (var round = 1; round <= 6; round++)
+        {
+            var field = new PopulationAttributeField { Id = $"booked-{round}", Kind = ValueKind.Integer };
+            var kept = (await semantic.GetAsync()).Model;
+            var entity = Call(new UniversalPopulation
+            {
+                AttributeFields = [.. kept.FindEntity("call")!.UniversalPopulation?.AttributeFields ?? [], field],
+            });
+            var population = HotLeads([.. kept.FindPopulation("hot-leads")!.AttributeFields, field]);
+
+            // Each from a controller of its own, as two hosts would.
+            var changes = new[]
+            {
+                Task.Run(() => new SemanticController(database).SaveAsync(entity)),
+                Task.Run(() => new SemanticController(database).SaveAsync(population)),
+            };
+            var refusals = new List<Exception>();
+            foreach (var change in changes)
+            {
+                try
+                {
+                    await change;
+                }
+                catch (ArgumentException refusal)
+                {
+                    refusals.Add(refusal);
+                }
+            }
+
+            var refused = Assert.Single(refusals);
+            Assert.StartsWith($"Field 'booked-{round}' of population 'hot-leads' has the ID of a field that the universal population", refused.Message);
+            var after = await semantic.GetAsync();
+            after.Check();
+            var saidByEntity = after.Model.FindEntity("call")!.UniversalPopulation?.AttributeFields.Any(each => each.Id == field.Id) ?? false;
+            var saidByPopulation = after.Model.FindPopulation("hot-leads")!.AttributeFields.Any(each => each.Id == field.Id);
+            Assert.True(saidByEntity ^ saidByPopulation, "Exactly one of the two changes is kept.");
+        }
+
+        // Each object has one entry for each change of it that was kept, and none for one that was refused.
+        var model = (await semantic.GetAsync()).Model;
+        var ofEntity = model.FindEntity("call")!.UniversalPopulation?.AttributeFields.Count ?? 0;
+        var ofPopulation = model.FindPopulation("hot-leads")!.AttributeFields.Count;
+        Assert.Equal(6, ofEntity + ofPopulation);
+        Assert.Equal(1 + ofEntity, (await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "call")).Count);
+        Assert.Equal(1 + ofPopulation, (await semantic.GetRevisionsAsync(SemanticObjectKind.Population, "hot-leads")).Count);
+    });
+
+    [Fact]
+    public Task AChangeWaitsForAnotherThatIsUnderWayAndGivesUpWhenItDoesNotEnd() => WithDatabaseAsync(async (database, semantic) =>
+    {
+        await semantic.SaveAsync(Person);
+
+        // Another change holds the lock for a moment: this one waits for it, and is then made.
+        var held = await database.TryLockAsync(SemanticController.Lock);
+        Assert.NotNull(held);
+        var waiting = semantic.SaveAsync(Call());
+        await Task.Delay(TimeSpan.FromMilliseconds(400));
+        Assert.False(waiting.IsCompleted);
+        await held.DisposeAsync();
+        await waiting;
+        Assert.NotNull((await semantic.GetAsync()).Model.FindEntity("call"));
+
+        // Another change holds it for longer than a change waits: this one says so, and nothing of it is kept.
+        await using (var stuck = await database.TryLockAsync(SemanticController.Lock))
+        {
+            Assert.NotNull(stuck);
+            var busy = await Assert.ThrowsAsync<InvalidOperationException>(() => semantic.SaveAsync(HotLeads()));
+            var busyToo = await Assert.ThrowsAsync<InvalidOperationException>(() => semantic.RemoveAsync(SemanticObjectKind.Entity, "call"));
+
+            Assert.Equal(
+                "The semantic layer is being changed by someone else at this moment. Nothing was changed: try again.", busy.Message);
+            Assert.Equal(busy.Message, busyToo.Message);
+
+            // Reading waits for nobody.
+            Assert.Null((await semantic.GetAsync()).Model.FindPopulation("hot-leads"));
+        }
+
+        await semantic.SaveAsync(HotLeads());
+        Assert.NotNull((await semantic.GetAsync()).Model.FindPopulation("hot-leads"));
+    });
 }

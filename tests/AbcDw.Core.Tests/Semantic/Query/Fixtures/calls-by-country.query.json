@@ -1,0 +1,132 @@
+{
+  "root": {
+    "id": "countries",
+    "kind": "aggregate",
+    "source": {
+      "universalOf": "call"
+    },
+    "segments": [
+      {
+        "id": "label",
+        "segment": "country"
+      }
+    ],
+    "attributes": [
+      {
+        "id": "calls",
+        "attribute": "total-calls"
+      }
+    ],
+    "calculations": [
+      {
+        "id": "hot",
+        "measure": {
+          "attribute": "total-calls",
+          "scope": "current",
+          "population": "hot-leads"
+        }
+      },
+      {
+        "id": "hot-rate",
+        "divide": [
+          {
+            "attribute": "total-calls",
+            "scope": "current",
+            "population": "hot-leads"
+          },
+          {
+            "attribute": "total-calls",
+            "scope": "current"
+          }
+        ]
+      }
+    ],
+    "children": [
+      {
+        "scope": "parentMembers",
+        "node": {
+          "id": "states",
+          "kind": "aggregate",
+          "source": {
+            "universalOf": "call"
+          },
+          "segments": [
+            {
+              "id": "label",
+              "segment": "state"
+            }
+          ],
+          "attributes": [
+            {
+              "id": "calls",
+              "attribute": "total-calls"
+            }
+          ],
+          "calculations": [
+            {
+              "id": "hot",
+              "measure": {
+                "attribute": "total-calls",
+                "scope": "current",
+                "population": "hot-leads"
+              }
+            },
+            {
+              "id": "hot-rate",
+              "divide": [
+                {
+                  "attribute": "total-calls",
+                  "scope": "current",
+                  "population": "hot-leads"
+                },
+                {
+                  "attribute": "total-calls",
+                  "scope": "current"
+                }
+              ]
+            },
+            {
+              "id": "share-of-parent",
+              "divide": [
+                {
+                  "attribute": "total-calls",
+                  "scope": "current"
+                },
+                {
+                  "attribute": "total-calls",
+                  "scope": "parent"
+                }
+              ]
+            }
+          ],
+          "children": [
+            {
+              "scope": "parentMembers",
+              "node": {
+                "id": "calls",
+                "kind": "members",
+                "source": {
+                  "universalOf": "call"
+                },
+                "fields": [
+                  {
+                    "id": "call-id",
+                    "path": "id"
+                  },
+                  {
+                    "id": "person",
+                    "path": "person.name"
+                  },
+                  {
+                    "id": "status",
+                    "path": "status"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

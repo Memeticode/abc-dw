@@ -291,4 +291,156 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["open", "shipped"], statuses["values"]!.AsArray().Select(value => value!.GetValue<string>()));
         await ReadAsync(await own.Client.GetAsync(Path + "/populations/orders/values"), HttpStatusCode.NotFound);
     }
+
+    // What an entity says of its universal population
+
+    private static readonly object Person = new
+    {
+        id = "person",
+        attributeFields = new object[] { new { id = "id", kind = "integer" }, new { id = "state", kind = "text" } },
+        keyFields = new[] { "id" },
+    };
+
+    /// <summary>The call as a client writes it that does not know of universal populations: it says nothing of one.</summary>
+    private static JsonObject Call(string? name = null)
+    {
+        var call = JsonNode.Parse(
+            """
+            {
+              "id": "call",
+              "attributeFields": [{ "id": "id", "kind": "integer" }, { "id": "status", "kind": "text" }, { "id": "duration", "kind": "number" }],
+              "relationFields": [{ "id": "person", "target": "person" }],
+              "keyFields": ["id"]
+            }
+            """)!.AsObject();
+        if (name is not null)
+        {
+            call["name"] = name;
+        }
+
+        return call;
+    }
+
+    /// <summary>The call with what it says of all calls, each expression as a line of text.</summary>
+    private static JsonObject CallWithAllCalls(string? name = null)
+    {
+        var call = Call(name);
+        call["universalPopulation"] = JsonNode.Parse(
+            """
+            {
+              "name": "All Calls",
+              "segmentFields": [{ "id": "state", "kind": "text", "expression": "person.state" }],
+              "attributeFields": [
+                { "id": "total-calls", "kind": "integer", "expression": "count()" },
+                { "id": "average-duration", "kind": "number", "expression": "average(duration)" }
+              ]
+            }
+            """);
+        return call;
+    }
+
+    private static readonly object HotLeads = new { id = "hot-leads", comprisedOf = "call", condition = "equals(status, \"hot\")" };
+
+    [Fact]
+    public async Task WhatAnEntitySaysOfAllItsThingsIsSavedWithItAndGivenWithItsExpressionsEitherWay()
+    {
+        await using var own = await StartApiOverSetUpDatabaseAsync();
+        await ReadAsync(await PutAsync(own, "/entities/person", Person), HttpStatusCode.OK);
+
+        var saved = await ReadAsync(await PutAsync(own, "/entities/call", CallWithAllCalls(), "With what is said of all calls."), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/populations/hot-leads", HotLeads), HttpStatusCode.OK);
+
+        // What is saved, and given when nothing else is asked, is the tree.
+        Assert.Equal("function", saved["definition"]!["universalPopulation"]!["attributeFields"]![0]!["expression"]!["piece"]!.GetValue<string>());
+        var layer = await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK);
+        Assert.Equal(["call", "person"], Ids(layer["entities"]));
+        var asTree = layer["entities"]![0]!["universalPopulation"]!;
+        Assert.Equal("All Calls", asTree["name"]!.GetValue<string>());
+        Assert.Equal(["person", "state"], asTree["segmentFields"]![0]!["expression"]!["path"]!.AsArray().Select(step => step!.GetValue<string>()));
+        Assert.Equal("count", asTree["attributeFields"]![0]!["expression"]!["function"]!.GetValue<string>());
+
+        // An entity that says nothing of all its things is given as it always was, with no word of it.
+        Assert.Null(layer["entities"]![1]!["universalPopulation"]);
+        Assert.Equal(["attributeFields", "id", "keyFields", "populationFields", "relationFields"], layer["entities"]![1]!.AsObject().Select(pair => pair.Key).Order());
+
+        var asText = (await ReadAsync(await own.Client.GetAsync(Path + "?expressions=text"), HttpStatusCode.OK))["entities"]![0]!["universalPopulation"]!;
+        Assert.Equal("person.state", asText["segmentFields"]![0]!["expression"]!.GetValue<string>());
+        Assert.Equal("count()", asText["attributeFields"]![0]!["expression"]!.GetValue<string>());
+        Assert.Equal("average(duration)", asText["attributeFields"]![1]!["expression"]!.GetValue<string>());
+
+        // Its history gives each revision the same two ways.
+        var historyPath = Path + "/entities/call/history";
+        var revision = (await ReadAsync(await own.Client.GetAsync(historyPath), HttpStatusCode.OK))[0]!;
+        Assert.Equal("function", revision["definition"]!["universalPopulation"]!["attributeFields"]![0]!["expression"]!["piece"]!.GetValue<string>());
+        var revisionAsText = (await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=text"), HttpStatusCode.OK))[0]!;
+        Assert.Equal("count()", revisionAsText["definition"]!["universalPopulation"]!["attributeFields"]![0]!["expression"]!.GetValue<string>());
+        Assert.Equal("With what is said of all calls.", revisionAsText["comment"]!.GetValue<string>());
+        await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=words"), HttpStatusCode.BadRequest);
+
+        // What does not hold is refused with why: a field the hot leads have already, and an expression of another kind.
+        var twice = await ReadAsync(
+            await PutAsync(own, "/populations/hot-leads", new
+            {
+                id = "hot-leads", comprisedOf = "call", attributeFields = new object[] { new { id = "total-calls", kind = "integer" } },
+            }),
+            HttpStatusCode.BadRequest);
+        Assert.StartsWith(
+            "Field 'total-calls' of population 'hot-leads' has the ID of a field that the universal population of entity 'call' gives",
+            twice["detail"]!.GetValue<string>());
+        var wrongKind = CallWithAllCalls();
+        wrongKind["universalPopulation"]!["attributeFields"]![0]!["kind"] = "text";
+        Assert.Equal(
+            "Field 'total-calls' of the universal population of entity 'call' is Text for all the members together, and its " +
+            "expression gives Integer for all the members together.",
+            (await ReadAsync(await PutAsync(own, "/entities/call", wrongKind), HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
+        Assert.Single((await ReadAsync(await own.Client.GetAsync(historyPath), HttpStatusCode.OK)).AsArray());
+    }
+
+    [Fact]
+    public async Task ADefinitionThatLeavesTheUniversalPopulationOutKeepsItAndOneThatSaysNothingOfItClearsIt()
+    {
+        await using var own = await StartApiOverSetUpDatabaseAsync();
+        await ReadAsync(await PutAsync(own, "/entities/person", Person), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/entities/call", CallWithAllCalls()), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/populations/hot-leads", HotLeads), HttpStatusCode.OK);
+
+        // A client that does not know of universal populations gives the call a name, and sends what it knows.
+        var renamed = await ReadAsync(await PutAsync(own, "/entities/call", Call("Call"), "Give it a name."), HttpStatusCode.OK);
+
+        Assert.Equal((2, "Changed", "Give it a name."), (
+            renamed["revision"]!.GetValue<int>(), renamed["change"]!.GetValue<string>(), renamed["comment"]!.GetValue<string>()));
+        Assert.Equal("Call", renamed["definition"]!["name"]!.GetValue<string>());
+        Assert.Equal("All Calls", renamed["definition"]!["universalPopulation"]!["name"]!.GetValue<string>());
+        Assert.Equal(2, renamed["definition"]!["universalPopulation"]!["attributeFields"]!.AsArray().Count);
+
+        // The same again changes nothing, and is no entry.
+        var again = await ReadAsync(await PutAsync(own, "/entities/call", Call("Call")), HttpStatusCode.OK);
+        Assert.Equal(2, again["revision"]!.GetValue<int>());
+
+        // Null could be meant either way, and is refused.
+        var unsaid = Call("Call");
+        unsaid["universalPopulation"] = null;
+        var isNull = await ReadAsync(await PutAsync(own, "/entities/call", unsaid), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "The text is not an entity. It says universalPopulation is null. Leave it out, or write it as {} for a " +
+            "universal population that says nothing.",
+            isNull["detail"]!.GetValue<string>());
+
+        // Saying that it says nothing clears it.
+        var nothing = Call("Call");
+        nothing["universalPopulation"] = new JsonObject();
+        var cleared = await ReadAsync(await PutAsync(own, "/entities/call", nothing, "Not yet."), HttpStatusCode.OK);
+
+        Assert.Equal((3, "Changed"), (cleared["revision"]!.GetValue<int>(), cleared["change"]!.GetValue<string>()));
+        Assert.Null(cleared["definition"]!["universalPopulation"]);
+        var layer = await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK);
+        Assert.Null(layer["entities"]![0]!["universalPopulation"]);
+        Assert.Equal("Call", layer["entities"]![0]!["name"]!.GetValue<string>());
+
+        // Its history still has what it said before.
+        var history = (await ReadAsync(await own.Client.GetAsync(Path + "/entities/call/history"), HttpStatusCode.OK)).AsArray();
+        Assert.Equal([3, 2, 1], history.Select(entry => entry!["revision"]!.GetValue<int>()));
+        Assert.Null(history[0]!["definition"]!["universalPopulation"]);
+        Assert.NotNull(history[1]!["definition"]!["universalPopulation"]);
+    }
 }

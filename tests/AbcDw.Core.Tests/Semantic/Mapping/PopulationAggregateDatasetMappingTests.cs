@@ -99,4 +99,94 @@ public sealed class PopulationAggregateDatasetMappingTests
             "the expression away, or leave the field out of the mapping.",
             Refusal(CubeFixture.Mapping(attributes: [new("average-amount", new("average_amount"))])));
     }
+
+    // What a population has from the universal population of its entity
+
+    /// <summary>
+    /// All calls are cut by country and state and have a target that is read from a dataset,
+    /// beside what is worked out for them. The hot leads add a channel and a number booked.
+    /// </summary>
+    private static readonly SemanticModel Calls = CallFixture.CallModel(
+        new UniversalPopulation
+        {
+            SegmentFields = CallFixture.OfAllCalls.SegmentFields,
+            AttributeFields = [.. CallFixture.OfAllCalls.AttributeFields, new() { Id = "target", Kind = ValueKind.Integer }],
+        },
+        CallFixture.HotLeads(
+            segmentFields: [new() { Id = "channel", Kind = ValueKind.Text }],
+            attributeFields: [new() { Id = "booked", Kind = ValueKind.Integer }]));
+
+    private static PopulationAggregateDatasetMapping OfHotLeads(
+        IReadOnlyList<SegmentColumn>? segments = null, IReadOnlyList<AttributeColumn>? attributes = null) => new()
+    {
+        Population = "hot-leads",
+        Dataset = new("warehouse", "hot_leads_cube"),
+        Segments = segments ?? [new("state", new("state")), new("channel", new("channel"))],
+        Attributes = attributes ?? [new("target", new("target_calls")), new("booked", new("booked_calls"))],
+    };
+
+    [Fact]
+    public void AMappingNamesWhatThePopulationInheritsAsItNamesWhatThePopulationDeclares()
+    {
+        Calls.Check();
+
+        OfHotLeads().Check(Calls);
+
+        // A dataset is cut by the segments its mapping names. One the population inherits and
+        // the mapping leaves out asks no column of the dataset.
+        OfHotLeads(segments: [new("channel", new("channel"))]).Check(Calls);
+        OfHotLeads(segments: []).Check(Calls);
+
+        // What is asked through such a mapping is asked as before.
+        var rows = new PopulationAttributeValuesQuery
+        {
+            Population = "hot-leads", Attributes = ["target"], Segments = new Dictionary<string, string> { ["state"] = "MA" },
+        }.ToRowsQuery(Calls, OfHotLeads());
+        Assert.Equal([new SqlColumnName("target_calls")], rows.Columns);
+        Assert.Equal(
+            [new SqlFilter(new("state"), SqlFilterOperator.Equal, "MA"), new SqlFilter(new("channel"), SqlFilterOperator.IsNull)],
+            rows.Filters);
+        var states = new PopulationSegmentValuesQuery { Population = "hot-leads", Segment = "state" }.ToRowsQuery(Calls, OfHotLeads());
+        Assert.Equal([new SqlColumnName("state")], states.Columns);
+    }
+
+    [Fact]
+    public void AnInheritedFieldThatIsWorkedOutHasNoOtherSourceEither()
+    {
+        var refusal = Assert.Throws<ArgumentException>(() =>
+            OfHotLeads(attributes: [new("total-calls", new("total_calls"))]).Check(Calls));
+
+        Assert.Equal(
+            "The mapping of population 'hot-leads' names field 'total-calls', which is worked out by its expression. A " +
+            "field has one source: the population has this one from the universal population of entity 'call', so leave " +
+            "it out of the mapping.",
+            refusal.Message);
+    }
+
+    [Fact]
+    public void WhatAMappingNamesCannotBeTakenFromWhatTheEntitySaysOfAllItsThings()
+    {
+        var mapping = OfHotLeads(segments: [new("state", new("state"))], attributes: [new("target", new("target_calls"))]);
+        new SemanticLayer { Model = Calls, PopulationMappings = [mapping] }.Check();
+
+        // The entity no longer says the target, and then no longer says the state.
+        var hotLeads = Calls.FindPopulation("hot-leads")!;
+        var withoutTarget = new SemanticLayer
+        {
+            Model = CallFixture.CallModel(CallFixture.OfAllCalls, hotLeads), PopulationMappings = [mapping],
+        };
+        var withoutState = new SemanticLayer
+        {
+            Model = CallFixture.CallModel(
+                new UniversalPopulation { AttributeFields = [new() { Id = "target", Kind = ValueKind.Integer }] }, hotLeads),
+            PopulationMappings = [mapping],
+        };
+
+        Assert.Equal(
+            "The mapping of population 'hot-leads' names attribute 'target', which the population does not have.",
+            Assert.Throws<ArgumentException>(withoutTarget.Check).Message);
+        Assert.Equal(
+            "The mapping of population 'hot-leads' names segment 'state', which the population does not have.",
+            Assert.Throws<ArgumentException>(withoutState.Check).Message);
+    }
 }

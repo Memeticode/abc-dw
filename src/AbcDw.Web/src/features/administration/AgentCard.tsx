@@ -119,9 +119,12 @@ export function AgentCard() {
 }
 
 /**
- * The form for the agent's settings. Nothing is kept until it is saved, and then all of it is.
- * A model in the form can be tried before that: its provider is asked once, with that model
- * and the key the form names for the provider.
+ * The form for the agent's settings. What holds for the agent whoever answers is said first, in
+ * one place: whether it is offered, the default model, whether auto mode is allowed, and how
+ * often an answer may use its tools. The providers follow, each with its key and its models.
+ * Nothing is kept until it is saved, and then all of it is. What keeps it from being saved is
+ * said beside Save, and where it is to be put right. A model in the form can be tried before
+ * that: its provider is asked once, with that model and the key the form names for the provider.
  */
 function AgentForm({ kept }: { kept: Agent }) {
   const queryClient = useQueryClient()
@@ -173,20 +176,32 @@ function AgentForm({ kept }: { kept: Agent }) {
         : null
   }
 
+  // The models that can be the default: those of the providers that are allowed, as far as they are named.
+  const choices = those.flatMap((each) =>
+    each.models
+      .filter((model) => isAName(model.name))
+      .map((model) => ({ value: `${each.kind}:${model.row}`, label: `${model.name.trim()} (${each.kind})` })),
+  )
+  const chosenValue = chosen !== null && asked.default !== null ? `${chosen.kind}:${chosen.row}` : ''
+
   // An agent that is offered can be answered: it has a default, and each provider its key and a model.
-  const lacking = those.find((each) => each.secret === '' || namesOf(each).length === 0)
-  const whyNotOffered = !isEnabled
-    ? null
-    : asked.default === null
-      ? 'An agent that is offered allows at least one model of a provider, and says which model is the default.'
-      : lacking !== undefined
-        ? `An agent that is offered names, for each provider it allows, the secret that holds its key, and at least one model. ${nameOf(lacking.kind)} lacks ${lacking.secret === '' ? 'its key' : 'a model'}.`
-        : null
-  const canSave =
-    differs &&
-    roundsAreRight &&
-    whyNotOffered === null &&
-    those.every((each) => wrongWith(each) === null && hostHas(each.kind))
+  const lacksKey = (draft: ProviderDraft) => isEnabled && draft.secret === ''
+  const lacksModel = (draft: ProviderDraft) => isEnabled && namesOf(draft).length === 0
+  const lacksDefault = isEnabled && asked.default === null
+
+  // What keeps the form from being saved, each in a sentence that says what to do about it.
+  const problems = [
+    ...(isEnabled && those.length === 0 ? ['Allow at least one provider, with its key and a model, before the agent is offered.'] : []),
+    ...those.flatMap((each) => [
+      ...(hostHas(each.kind) ? [] : [`This host has no way to ask ${nameOf(each.kind)}. Do not allow it here.`]),
+      ...(lacksKey(each) ? [`Choose the key of ${nameOf(each.kind)}, or do not allow it.`] : []),
+      ...(lacksModel(each) ? [`Give ${nameOf(each.kind)} at least one model, or do not allow it.`] : []),
+      ...(wrongWith(each) !== null ? [`${nameOf(each.kind)}: ${wrongWith(each)}`] : []),
+    ]),
+    ...(lacksDefault && those.length > 0 ? ['Choose the default model.'] : []),
+    ...(roundsAreRight ? [] : [`Most tool rounds in one answer is a whole number from 1 to ${mostAgentRounds.toLocaleString('en')}.`]),
+  ]
+  const canSave = differs && problems.length === 0
 
   const change = (kind: AgentProviderKind, to: (draft: ProviderDraft) => ProviderDraft) =>
     setProviders((all) => all.map((each) => (each.kind === kind ? to(each) : each)))
@@ -235,226 +250,251 @@ function AgentForm({ kept }: { kept: Agent }) {
       <form className="panel agent-card" onSubmit={submit} noValidate>
         {/* Someone who is not an administrator reads what is kept: nothing in the form can be changed. */}
         <fieldset className="bare" disabled={!allowed.administer}>
-          <label className="check-field" htmlFor={`${formId}-enabled`}>
-            <input
-              id={`${formId}-enabled`}
-              type="checkbox"
-              checked={isEnabled}
-              aria-describedby={`${formId}-enabled-hint`}
-              onChange={(event) => setIsEnabled(event.target.checked)}
-            />
-            <span>Offer the agent to the users</span>
-          </label>
-          <p className="field-hint agent-offer-hint" id={`${formId}-enabled-hint`}>
-            Unticked, nobody is offered the agent, and what is said of its providers below is kept for when it is
-            offered again.
-          </p>
-          {whyNotOffered !== null && (
-            <p className="field-error" role="alert">
-              {whyNotOffered}
-            </p>
-          )}
+          <section className="agent-section" aria-labelledby={`${formId}-general`}>
+            <h3 className="agent-section-title" id={`${formId}-general`}>
+              General
+            </h3>
 
-          <div className="field agent-providers">
-            <span className="field-label">Providers</span>
-            <p className="field-hint">
-              Who may answer for the agent, and with which models. The chats, what the agent may do for whom, and
-              what a person confirms are this deployment's own, whichever provider answers. The model that is marked
-              as the default answers the chats.
+            <label className="check-field" htmlFor={`${formId}-enabled`}>
+              <input
+                id={`${formId}-enabled`}
+                type="checkbox"
+                checked={isEnabled}
+                aria-describedby={`${formId}-enabled-hint`}
+                onChange={(event) => setIsEnabled(event.target.checked)}
+              />
+              <span>Offer the agent to the users</span>
+            </label>
+            <p className="field-hint agent-check-hint" id={`${formId}-enabled-hint`}>
+              Unticked, nobody is offered the agent, and everything else here is kept for when it is offered again.
+            </p>
+
+            <div className="field">
+              <label htmlFor={`${formId}-default`}>Default model</label>
+              <select
+                id={`${formId}-default`}
+                className="mono"
+                value={chosenValue}
+                disabled={choices.length === 0}
+                aria-describedby={`${formId}-default-hint`}
+                onChange={(event) => {
+                  const [kind, row] = event.target.value.split(':')
+                  setChosen(event.target.value === '' ? null : { kind: kind as AgentProviderKind, row: Number(row) })
+                }}
+              >
+                <option value="">{choices.length === 0 ? 'Allow a provider and a model first' : 'Choose a model'}</option>
+                {choices.map((each) => (
+                  <option key={each.value} value={each.value}>
+                    {each.label}
+                  </option>
+                ))}
+              </select>
+              <p className="field-hint" id={`${formId}-default-hint`}>
+                The model that answers a chat. It is one of the models allowed under Providers.
+              </p>
+              {lacksDefault && <p className="field-error">An agent that is offered has a default model.</p>}
+            </div>
+
+            <label className="check-field" htmlFor={`${formId}-auto`}>
+              <input
+                id={`${formId}-auto`}
+                type="checkbox"
+                checked={allowsAuto}
+                aria-describedby={`${formId}-auto-hint`}
+                onChange={(event) => setAllowsAuto(event.target.checked)}
+              />
+              <span>Allow auto mode</span>
+            </label>
+            <p className="field-hint agent-check-hint" id={`${formId}-auto-hint`}>
+              Unticked, every change the agent wants to make is put to its user, who confirms it before it is made.
+              Ticked, someone who may change what the warehouse holds can set a chat of theirs to auto mode, in which
+              the agent makes every change at once, under their name, without asking first: also one that removes
+              something or clears a table.
+            </p>
+
+            <div className="field agent-rounds">
+              <label htmlFor={`${formId}-rounds`}>Most tool rounds in one answer</label>
+              <input
+                id={`${formId}-rounds`}
+                type="text"
+                inputMode="numeric"
+                value={maxRounds}
+                maxLength={4}
+                autoComplete="off"
+                aria-describedby={`${formId}-rounds-hint`}
+                onChange={(event) => setMaxRounds(event.target.value)}
+              />
+              <p className="field-hint" id={`${formId}-rounds-hint`}>
+                How often the agent may use its tools in a row for one answer, from 1 to{' '}
+                {mostAgentRounds.toLocaleString('en')}. An answer that reaches it ends there, and can be asked to go on.
+              </p>
+              {!roundsAreRight && (
+                <p className="field-error">A whole number from 1 to {mostAgentRounds.toLocaleString('en')}.</p>
+              )}
+            </div>
+          </section>
+
+          <section className="agent-section" aria-labelledby={`${formId}-providers`}>
+            <h3 className="agent-section-title" id={`${formId}-providers`}>
+              Providers
+            </h3>
+            <p className="field-hint agent-section-hint">
+              Who may answer for the agent, and with which models. The chats, what the agent may do for whom, and what
+              a person confirms are this deployment's own, whichever provider answers.
             </p>
             {providers.length === 0 && <p className="muted">This host can ask no provider.</p>}
-          </div>
 
-          {providers.map((draft) => {
-            const fieldId = `${formId}-${draft.kind}`
-            const suggested = suggestedFor(draft.kind)
-            const namesAMissingSecret = draft.secret !== '' && secrets.isSuccess && !secretNames.includes(draft.secret)
-            const wrong = wrongWith(draft)
-            return (
-              <div className="agent-provider" role="group" aria-label={nameOf(draft.kind)} key={draft.kind}>
-                <label className="check-field" htmlFor={`${fieldId}-allowed`}>
-                  <input
-                    id={`${fieldId}-allowed`}
-                    type="checkbox"
-                    checked={draft.isAllowed}
-                    onChange={(event) => allow(draft, event.target.checked)}
-                  />
-                  <span>
-                    Allow {nameOf(draft.kind)}
-                    {!hostHas(draft.kind) && ' (not on this host)'}
-                  </span>
-                </label>
-                {draft.isAllowed && !hostHas(draft.kind) && (
-                  <p className="field-error">
-                    This host has no way to ask this provider, so the settings cannot be saved while it is allowed.
-                  </p>
-                )}
+            {providers.map((draft) => {
+              const fieldId = `${formId}-${draft.kind}`
+              const suggested = suggestedFor(draft.kind)
+              const namesAMissingSecret = draft.secret !== '' && secrets.isSuccess && !secretNames.includes(draft.secret)
+              const wrong = wrongWith(draft)
+              return (
+                <div className="agent-provider" role="group" aria-label={nameOf(draft.kind)} key={draft.kind}>
+                  <label className="check-field" htmlFor={`${fieldId}-allowed`}>
+                    <input
+                      id={`${fieldId}-allowed`}
+                      type="checkbox"
+                      checked={draft.isAllowed}
+                      onChange={(event) => allow(draft, event.target.checked)}
+                    />
+                    <span>
+                      Allow {nameOf(draft.kind)}
+                      {!hostHas(draft.kind) && ' (not on this host)'}
+                    </span>
+                  </label>
+                  {draft.isAllowed && !hostHas(draft.kind) && (
+                    <p className="field-error">
+                      This host has no way to ask this provider, so the settings cannot be saved while it is allowed.
+                    </p>
+                  )}
 
-                {draft.isAllowed && (
-                  <>
-                    <div className="field">
-                      <label htmlFor={`${fieldId}-secret`}>Key</label>
-                      <select
-                        id={`${fieldId}-secret`}
-                        className="mono"
-                        value={draft.secret}
-                        aria-describedby={`${fieldId}-secret-hint`}
-                        onChange={(event) => change(draft.kind, (each) => ({ ...each, secret: event.target.value }))}
-                      >
-                        <option value="">Choose a secret</option>
-                        {namesAMissingSecret && <option value={draft.secret}>{draft.secret} (not there)</option>}
-                        {secretNames.map((each) => (
-                          <option key={each} value={each}>
-                            {each}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="field-hint" id={`${fieldId}-secret-hint`}>
-                        The key the provider gave for its API is kept under{' '}
-                        <Link to="/administration/secrets">Secrets</Link> and named here, so it is never typed into
-                        this form or shown. It is sent to the provider with each request and to nobody else.
-                      </p>
-                      {namesAMissingSecret && (
-                        <p className="field-error">
-                          This deployment has no secret named <span className="mono">{draft.secret}</span>. This
-                          provider answers nobody until it has, or another is named.
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="field">
-                      <span className="field-label" id={`${fieldId}-models`}>
-                        Models
-                      </span>
-                      <ul className="agent-models" aria-labelledby={`${fieldId}-models`}>
-                        {draft.models.map((model, at) => {
-                          const called = `model ${at + 1} of ${draft.kind}`
-                          return (
-                            <li className="agent-model" key={model.row}>
-                              <label className="agent-model-default">
-                                <input
-                                  type="radio"
-                                  name={`${formId}-default`}
-                                  checked={chosen !== null && chosen.kind === draft.kind && chosen.row === model.row}
-                                  disabled={!isAName(model.name)}
-                                  aria-label={`Default: ${called}`}
-                                  onChange={() => setChosen({ kind: draft.kind, row: model.row })}
-                                />
-                                <span>Default</span>
-                              </label>
-                              <input
-                                type="text"
-                                className="mono"
-                                value={model.name}
-                                maxLength={maxAgentModelLength}
-                                placeholder={suggested}
-                                autoComplete="off"
-                                spellCheck={false}
-                                aria-label={`Model ${at + 1} of ${draft.kind}`}
-                                aria-describedby={`${fieldId}-models-hint`}
-                                onChange={(event) =>
-                                  change(draft.kind, (each) => ({
-                                    ...each,
-                                    models: each.models.map((other) =>
-                                      other.row === model.row ? { ...other, name: event.target.value } : other,
-                                    ),
-                                  }))
-                                }
-                              />
-                              <button
-                                type="button"
-                                className="button small for-administrator"
-                                disabled={!isAName(model.name) || draft.secret === '' || !hostHas(draft.kind)}
-                                aria-label={`Try ${called}`}
-                                aria-describedby={`${formId}-try-hint`}
-                                onClick={() =>
-                                  setTrying({ provider: draft.kind, model: model.name.trim(), secret: draft.secret })
-                                }
-                              >
-                                Try
-                              </button>
-                              <button
-                                type="button"
-                                className="button small for-administrator"
-                                aria-label={`Remove ${called}`}
-                                onClick={() => removeModel(draft, model.row)}
-                              >
-                                Remove
-                              </button>
-                            </li>
-                          )
-                        })}
-                      </ul>
-                      {wrong !== null && <p className="field-error">{wrong}</p>}
-                      <div>
-                        <button
-                          type="button"
-                          className="button small for-administrator"
-                          disabled={draft.models.length >= maxAgentModels}
-                          onClick={() => addModel(draft)}
+                  {draft.isAllowed && (
+                    <>
+                      <div className="field">
+                        <label htmlFor={`${fieldId}-secret`}>Key</label>
+                        <select
+                          id={`${fieldId}-secret`}
+                          className="mono"
+                          value={draft.secret}
+                          aria-describedby={`${fieldId}-secret-hint`}
+                          onChange={(event) => change(draft.kind, (each) => ({ ...each, secret: event.target.value }))}
                         >
-                          Add a model
-                        </button>
-                      </div>
-                      <p className="field-hint" id={`${fieldId}-models-hint`}>
-                        The models that may answer, each as its provider writes it
-                        {suggested !== '' && (
-                          <>
-                            , such as <span className="mono">{suggested}</span>
-                          </>
+                          <option value="">Choose a secret</option>
+                          {namesAMissingSecret && <option value={draft.secret}>{draft.secret} (not there)</option>}
+                          {secretNames.map((each) => (
+                            <option key={each} value={each}>
+                              {each}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="field-hint" id={`${fieldId}-secret-hint`}>
+                          The secret that holds the key the provider gave for its API. It is kept under{' '}
+                          <Link to="/administration/secrets">Secrets</Link> and named here, so the key is never typed
+                          into this form or shown.
+                        </p>
+                        {lacksKey(draft) && (
+                          <p className="field-error">An agent that is offered has the key of each provider it allows.</p>
                         )}
-                        , {maxAgentModels} at most. Which models there are is the provider's to say: Try tells
-                        whether it knows one.
-                      </p>
-                    </div>
-                  </>
-                )}
-              </div>
-            )
-          })}
+                        {namesAMissingSecret && (
+                          <p className="field-error">
+                            This deployment has no secret named <span className="mono">{draft.secret}</span>. This
+                            provider answers nobody until it has, or another is named.
+                          </p>
+                        )}
+                      </div>
 
-          <p className="field-hint agent-try-hint" id={`${formId}-try-hint`}>
-            Try asks the provider for one short answer from that model, with the key the form names now, saved or not.
-            The answer is a real one, which the account of the key is charged for as for any other.
-          </p>
+                      <div className="field">
+                        <span className="field-label" id={`${fieldId}-models`}>
+                          Models
+                        </span>
+                        <ul className="agent-models" aria-labelledby={`${fieldId}-models`}>
+                          {draft.models.map((model, at) => {
+                            const called = `model ${at + 1} of ${draft.kind}`
+                            const isDefault =
+                              asked.default !== null && chosen !== null && chosen.kind === draft.kind && chosen.row === model.row
+                            return (
+                              <li className="agent-model" key={model.row}>
+                                <input
+                                  type="text"
+                                  className="mono"
+                                  value={model.name}
+                                  maxLength={maxAgentModelLength}
+                                  placeholder={suggested}
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  aria-label={`Model ${at + 1} of ${draft.kind}`}
+                                  aria-describedby={`${fieldId}-models-hint`}
+                                  onChange={(event) =>
+                                    change(draft.kind, (each) => ({
+                                      ...each,
+                                      models: each.models.map((other) =>
+                                        other.row === model.row ? { ...other, name: event.target.value } : other,
+                                      ),
+                                    }))
+                                  }
+                                />
+                                {isDefault && <span className="badge">Default</span>}
+                                <button
+                                  type="button"
+                                  className="button small for-administrator"
+                                  disabled={!isAName(model.name) || draft.secret === '' || !hostHas(draft.kind)}
+                                  aria-label={`Try ${called}`}
+                                  aria-describedby={`${formId}-try-hint`}
+                                  onClick={() =>
+                                    setTrying({ provider: draft.kind, model: model.name.trim(), secret: draft.secret })
+                                  }
+                                >
+                                  Try
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button small for-administrator"
+                                  aria-label={`Remove ${called}`}
+                                  onClick={() => removeModel(draft, model.row)}
+                                >
+                                  Remove
+                                </button>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                        {wrong !== null && <p className="field-error">{wrong}</p>}
+                        {lacksModel(draft) && (
+                          <p className="field-error">An agent that is offered has a model of each provider it allows.</p>
+                        )}
+                        <div>
+                          <button
+                            type="button"
+                            className="button small for-administrator"
+                            disabled={draft.models.length >= maxAgentModels}
+                            onClick={() => addModel(draft)}
+                          >
+                            Add a model
+                          </button>
+                        </div>
+                        <p className="field-hint" id={`${fieldId}-models-hint`}>
+                          The models a chat can be answered by, each as its provider writes it
+                          {suggested !== '' && (
+                            <>
+                              , such as <span className="mono">{suggested}</span>
+                            </>
+                          )}
+                          , {maxAgentModels} at most.
+                        </p>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )
+            })}
 
-          <div className="field agent-rounds">
-            <label htmlFor={`${formId}-rounds`}>Most tool rounds in one answer</label>
-            <input
-              id={`${formId}-rounds`}
-              type="text"
-              inputMode="numeric"
-              value={maxRounds}
-              maxLength={4}
-              autoComplete="off"
-              aria-describedby={`${formId}-rounds-hint`}
-              onChange={(event) => setMaxRounds(event.target.value)}
-            />
-            <p className="field-hint" id={`${formId}-rounds-hint`}>
-              How often the agent may use its tools in a row for one answer, from 1 to{' '}
-              {mostAgentRounds.toLocaleString('en')}. An answer that reaches it ends there, and can be asked to go on.
+            <p className="field-hint agent-try-hint" id={`${formId}-try-hint`}>
+              Try asks the provider for one short answer from that model, with the key the form names now, saved or
+              not, which tells whether the provider knows the model. The answer is a real one, which the account of
+              the key is charged for as for any other.
             </p>
-            {!roundsAreRight && (
-              <p className="field-error">A whole number from 1 to {mostAgentRounds.toLocaleString('en')}.</p>
-            )}
-          </div>
-
-          <label className="check-field" htmlFor={`${formId}-auto`}>
-            <input
-              id={`${formId}-auto`}
-              type="checkbox"
-              checked={allowsAuto}
-              aria-describedby={`${formId}-auto-hint`}
-              onChange={(event) => setAllowsAuto(event.target.checked)}
-            />
-            <span>Allow auto mode</span>
-          </label>
-          <p className="field-hint agent-offer-hint" id={`${formId}-auto-hint`}>
-            A chat is in manual mode: a change the agent wants to make is put to its user, who confirms it before it
-            is made. Ticked, someone who may change what the warehouse holds can set a chat of theirs to auto mode, in
-            which the agent makes every such change at once, under their name, without asking first: also one that
-            removes something or clears a table. Unticked, every chat is in manual mode.
-          </p>
+          </section>
 
           <div className="note" role="note">
             <p>
@@ -463,6 +503,17 @@ function AgentForm({ kept }: { kept: Agent }) {
               leave this deployment is to be settled before the agent is offered.
             </p>
           </div>
+
+          {problems.length > 0 && (
+            <div className="note error agent-problems" role="alert">
+              <p>The settings cannot be saved yet.</p>
+              <ul>
+                {problems.map((each) => (
+                  <li key={each}>{each}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <footer className="agent-actions">
             <button type="submit" className="button primary for-administrator" disabled={!canSave}>

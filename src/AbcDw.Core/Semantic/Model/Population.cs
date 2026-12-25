@@ -71,22 +71,23 @@ public sealed class Population
         DefinitionRules.CheckDescription(of, Description);
         DefinitionRules.CheckId($"the entity that {of} is comprised of", ComprisedOf);
 
+        var population = PopulationRef.Named(Id);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in SegmentFields)
         {
-            field.Check(Id);
+            field.Check(population);
             CheckIsNew(ids, field.Id);
         }
 
         foreach (var field in AttributeFields)
         {
-            field.Check(Id);
+            field.Check(population);
             CheckIsNew(ids, field.Id);
         }
 
         foreach (var field in RelationFields)
         {
-            field.Check(Id);
+            field.Check(population);
             CheckIsNew(ids, field.Id);
         }
     }

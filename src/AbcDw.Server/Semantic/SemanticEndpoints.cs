@@ -33,6 +33,14 @@ namespace AbcDw.Server;
 /// An expression travels as its tree, or as the line of text <see cref="ExpressionText"/>
 /// gives, such as <c>equals(status, "open")</c>. A PUT takes either. Answers give the tree
 /// unless <c>expressions=text</c> asks for the line, which is what the pages show and send.
+/// A population carries expressions, and so does what an entity says of its universal population.
+/// </para>
+/// <para>
+/// A PUT gives an object its whole definition, with one part that can be left as it is: what
+/// an entity says of its universal population. A definition of an entity that leaves
+/// <c>universalPopulation</c> out keeps what is kept of it, so a client that does not know of
+/// it takes nothing away. Stating it replaces it, <c>{}</c> clears it, and null is refused,
+/// since it could be meant either way.
 /// </para>
 /// <para>
 /// Everyone who is signed in reads, and asks of the data. Engineers change. A mapping names
@@ -85,12 +93,14 @@ internal static class SemanticEndpoints
     private static async Task<IResult> GetAsync(
         string? expressions, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
-        Func<Population, string> write = AsText(expressions) ? SemanticDocument.WriteForReading : SemanticDocument.Write;
+        var asText = AsText(expressions);
         var layer = await new SemanticController(sql).GetAsync(ApiUser.Context(http), cancellationToken);
         return Results.Ok(new JsonObject
         {
-            ["entities"] = new JsonArray(layer.Model.Entities.Select(each => Json(SemanticDocument.Write(each))).ToArray()),
-            ["populations"] = new JsonArray(layer.Model.Populations.Select(each => Json(write(each))).ToArray()),
+            ["entities"] = new JsonArray(layer.Model.Entities
+                .Select(each => Json(asText ? SemanticDocument.WriteForReading(each) : SemanticDocument.Write(each))).ToArray()),
+            ["populations"] = new JsonArray(layer.Model.Populations
+                .Select(each => Json(asText ? SemanticDocument.WriteForReading(each) : SemanticDocument.Write(each))).ToArray()),
             ["entityMappings"] = new JsonArray(layer.EntityMappings.Select(each => Json(SemanticDocument.Write(each))).ToArray()),
             ["populationMappings"] = new JsonArray(layer.PopulationMappings.Select(each => Json(SemanticDocument.Write(each))).ToArray()),
         });
@@ -154,16 +164,21 @@ internal static class SemanticEndpoints
     private static async Task<IResult> GetHistoryAsync(
         SemanticObjectKind kind, string id, string? expressions, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
-        // Only a population holds expressions.
-        var asText = AsText(expressions) && kind is SemanticObjectKind.Population;
+        var asText = AsText(expressions);
         var history = await new SemanticController(sql).GetRevisionsAsync(kind, id, ApiUser.Context(http), cancellationToken);
         return history.Count == 0
             ? ApiErrors.NotFound($"The semantic layer never had such an object with the ID '{id}'.")
             : Results.Ok(history.Select(entry => EntryOf(
-                asText && entry.Document is { } document
-                    ? entry with { Document = SemanticDocument.WriteForReading(SemanticDocument.ReadPopulation(document)) }
-                    : entry)));
+                asText && entry.Document is { } document ? entry with { Document = ForReading(kind, document) } : entry)));
     }
+
+    /// <summary>A document with its expressions as lines of text. A mapping holds none, and is given as it is.</summary>
+    private static string ForReading(SemanticObjectKind kind, string document) => kind switch
+    {
+        SemanticObjectKind.Entity => SemanticDocument.WriteForReading(SemanticDocument.ReadEntity(document)),
+        SemanticObjectKind.Population => SemanticDocument.WriteForReading(SemanticDocument.ReadPopulation(document)),
+        _ => document,
+    };
 
     private static JsonObject EntryOf(SemanticRevision entry) => new()
     {

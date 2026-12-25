@@ -22,6 +22,9 @@ const claude = (page: Page) => form(page).getByRole('group', { name: 'Claude, by
 /** The box that holds the name of one of Claude's models, by the number of its row. */
 const model = (page: Page, row: number) => claude(page).getByRole('textbox', { name: `Model ${row} of Claude` })
 
+/** The list the default model is chosen from, among the models of the providers that are allowed. */
+const defaultModel = (page: Page) => form(page).getByLabel('Default model')
+
 /** The section that keeps secrets. */
 const secrets = (page: Page) => page.locator('section[aria-labelledby="secrets"]')
 
@@ -47,11 +50,17 @@ test('an agent is allowed a provider with a named key and its models, and is off
   // The provider brings the model it suggests, as the default. Offered without a key, the agent cannot be saved.
   await claude(page).getByLabel('Allow Claude, by Anthropic').check()
   await expect(model(page, 1)).toHaveValue('claude-opus-5-5')
-  await expect(claude(page).getByRole('radio', { name: 'Default: model 1 of Claude' })).toBeChecked()
+  await expect(defaultModel(page).locator('option')).toHaveText(['Choose a model', 'claude-opus-5-5 (Claude)'])
+  await expect(defaultModel(page)).toHaveValue('Claude:1')
+  await expect(claude(page).locator('.agent-model .badge')).toHaveText(['Default'])
   await form(page).getByLabel('Offer the agent to the users').check()
-  await expect(form(page).getByRole('alert')).toHaveText(
-    'An agent that is offered names, for each provider it allows, the secret that holds its key, and at least one model. Claude, by Anthropic lacks its key.',
-  )
+
+  // What keeps the settings from being saved is said beside Save, and at the field it is about.
+  await expect(form(page).getByRole('alert')).toContainText('The settings cannot be saved yet.')
+  await expect(form(page).getByRole('alert').getByRole('listitem')).toHaveText([
+    'Choose the key of Claude, by Anthropic, or do not allow it.',
+  ])
+  await expect(claude(page)).toContainText('An agent that is offered has the key of each provider it allows.')
   await expect(form(page).getByRole('button', { name: 'Save' })).toBeDisabled()
   await expect(claude(page).getByRole('button', { name: 'Try model 1 of Claude' })).toBeDisabled()
 
@@ -107,9 +116,14 @@ test('an agent is allowed a provider with a named key and its models, and is off
   await expect(form(page).getByRole('button', { name: 'Save' })).toBeDisabled()
   await model(page, 2).fill('claude sonnet')
   await expect(claude(page)).toContainText('The name of a model has no blank in it.')
-  await expect(claude(page).getByRole('radio', { name: 'Default: model 2 of Claude' })).toBeDisabled()
+  await expect(form(page).getByRole('alert').getByRole('listitem')).toHaveText([
+    'Claude, by Anthropic: The name of a model has no blank in it.',
+  ])
+  await expect(defaultModel(page).locator('option')).toHaveText(['Choose a model', 'claude-opus-5-5 (Claude)'])
   await model(page, 2).fill('claude-sonnet-5-5')
-  await claude(page).getByRole('radio', { name: 'Default: model 2 of Claude' }).check()
+  await expect(form(page).getByRole('alert')).toHaveCount(0)
+  await defaultModel(page).selectOption({ label: 'claude-sonnet-5-5 (Claude)' })
+  await expect(claude(page).locator('.agent-model').nth(1)).toContainText('Default')
 
   // How often an answer may use its tools is a number in its range.
   await form(page).getByLabel('Most tool rounds in one answer').fill('0')
@@ -120,7 +134,7 @@ test('an agent is allowed a provider with a named key and its models, and is off
   // Auto mode is not allowed until the deployment says so.
   await expect(form(page).getByLabel('Allow auto mode')).not.toBeChecked()
   await form(page).getByLabel('Allow auto mode').check()
-  await expect(form(page)).toContainText('the agent makes every such change at once, under their name, without asking first')
+  await expect(form(page)).toContainText('the agent makes every change at once, under their name, without asking first')
   await form(page).getByRole('button', { name: 'Save' }).click()
   await expect(saving).toContainText('The agent stays offered to the users')
   await saving.getByRole('button', { name: 'Save' }).click()
@@ -137,10 +151,11 @@ test('an agent is allowed a provider with a named key and its models, and is off
   // A model that is taken away is the default no longer, and an agent that is offered has one.
   await claude(page).getByRole('button', { name: 'Remove model 2 of Claude' }).click()
   await expect(model(page, 2)).toHaveCount(0)
-  await expect(form(page).getByRole('alert')).toHaveText(
-    'An agent that is offered allows at least one model of a provider, and says which model is the default.',
-  )
+  await expect(defaultModel(page)).toHaveValue('')
+  await expect(form(page).getByRole('alert').getByRole('listitem')).toHaveText(['Choose the default model.'])
+  await expect(form(page)).toContainText('An agent that is offered has a default model.')
   await form(page).getByRole('button', { name: 'Discard changes' }).click()
+  await expect(defaultModel(page)).toHaveValue('Claude:2')
   await expect(model(page, 2)).toHaveValue('claude-sonnet-5-5')
 
   // No longer offered, the agent keeps what it says of its providers.
