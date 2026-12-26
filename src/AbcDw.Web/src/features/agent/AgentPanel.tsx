@@ -659,11 +659,6 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
         {send.isError && <ErrorNote error={send.error} />}
         {setMode.isError && <ErrorNote error={setMode.error} />}
         {setModel.isError && <ErrorNote error={setModel.error} />}
-        {isAuto && (
-          <p className="agent-auto" role="status">
-            <span className="badge warn">Auto mode</span> The agent makes changes under your name without asking.
-          </p>
-        )}
         <label className="visually-hidden" htmlFor={`${formId}-draft`}>
           Write to the agent
         </label>

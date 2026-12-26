@@ -49,6 +49,14 @@ public sealed record SqlLinkKindState(
     /// </summary>
     public string? EncryptionNote { get; init; }
 
+    /// <summary>
+    /// Whether a statement that reads a relation through a link of the kind more than once
+    /// sees it as it was at one moment each time, whatever is changed at the other end
+    /// meanwhile. False unless the engine says otherwise: then what is read twice, as a key
+    /// that is checked and the rows it is checked for, can be of two moments.
+    /// </summary>
+    public bool ReadsOneState { get; init; }
+
     /// <summary>Whether two states say the same, the ways of encrypting compared one by one.</summary>
     public bool Equals(SqlLinkKindState? other) =>
         other is not null
@@ -58,7 +66,8 @@ public sealed record SqlLinkKindState(
         && Definitions == other.Definitions
         && DefinitionsReason == other.DefinitionsReason
         && Encryptions.SequenceEqual(other.Encryptions)
-        && EncryptionNote == other.EncryptionNote;
+        && EncryptionNote == other.EncryptionNote
+        && ReadsOneState == other.ReadsOneState;
 
     public override int GetHashCode() => HashCode.Combine(Kind, Availability, Reason, Definitions, DefinitionsReason);
 

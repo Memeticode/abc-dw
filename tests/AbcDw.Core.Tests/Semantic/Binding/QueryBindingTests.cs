@@ -549,6 +549,71 @@ public sealed class QueryBindingTests
     }
 
     [Fact]
+    public void AKeyOverPartOfAnEntitysKeyIsNoProofWhileAnotherPartMayBeEmpty()
+    {
+        // Two fields tell a thing. The table has its key on the column of the first alone, which holds it to one row
+        // for each pair as well, and says nothing of the second column being filled.
+        var thing = new Entity
+        {
+            Id = "thing",
+            AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "secondary-id", Kind = ValueKind.Integer }],
+            KeyFields = ["id", "secondary-id"],
+        };
+        var layer = Layer(
+            new SemanticModel { Entities = [thing] }, Mapped("thing", "warehouse", "example", ("id", "id"), ("secondary-id", "secondary_id")));
+        const string things =
+            """{ "root": { "id": "things", "kind": "members", "source": { "universalOf": "thing" }, "fields": [{ "id": "id", "path": "id" }] } }""";
+
+        static BindingCatalog Example(bool idMayBeEmpty, bool secondaryMayBeEmpty, bool canCheckKeys = true) => Catalog(new CatalogRelation
+        {
+            Name = new("warehouse", "example"),
+            Kind = CatalogRelationKind.Transformation,
+            Columns = [new("id", SqlDataKind.Int64, idMayBeEmpty), new("secondary_id", SqlDataKind.Int64, secondaryMayBeEmpty)],
+            Keys = [["id"]],
+            CanCheckKeys = canCheckKeys,
+        });
+
+        // While the second may be empty, the key is checked as the node is read, over both columns.
+        var check = Assert.Single(Bound(things, layer, Example(idMayBeEmpty: false, secondaryMayBeEmpty: true)).Root.KeyChecks);
+        Assert.Equal(KeyProof.CheckedAtExecution, check.Proof);
+        Assert.Equal(["id", "secondary_id"], check.Columns.Select(column => column.Name));
+
+        // Once neither may be empty, the key on the first is proof for the pair.
+        Assert.Equal(
+            KeyProof.EnforcedByDatabase,
+            Assert.Single(Bound(things, layer, Example(idMayBeEmpty: false, secondaryMayBeEmpty: false)).Root.KeyChecks).Proof);
+
+        // A key a catalog names is not taken at its word either: a column of it that may be empty is no proof.
+        Assert.Equal(
+            KeyProof.CheckedAtExecution,
+            Assert.Single(Bound(things, layer, Example(idMayBeEmpty: true, secondaryMayBeEmpty: false)).Root.KeyChecks).Proof);
+
+        // Where it cannot be checked either, the relation is not read.
+        var refused = QueryFixtures.Parse(things).Bind(layer, Example(idMayBeEmpty: false, secondaryMayBeEmpty: true, canCheckKeys: false));
+        var told = Assert.Single(refused.Diagnostics);
+        Assert.Null(refused.Plan);
+        Assert.Equal((BindingDiagnosticCode.UnprovenKey, "entity 'thing'"), (told.Code, told.Reference));
+        Assert.EndsWith(
+            "Load the dataset into a table of the warehouse with a transformation whose key is on these columns, none of " +
+            "which may be empty, and map the entity to that table.",
+            told.Message);
+        Assert.Equal("warehouse.example (id, secondary_id)", told.Physical);
+
+        // The same holds for what a node joins: a key on the people's column is proof only while that column cannot be empty.
+        static KeyProof OfPeople(bool keyMayBeEmpty) => Bound(
+            QueryFixtures.Read("hot-leads.query.json"),
+            catalog: Catalog(Calls, new CatalogRelation
+            {
+                Name = People.Name,
+                Kind = People.Kind,
+                Columns = [new("party_key", SqlDataKind.Int32, keyMayBeEmpty), .. People.Columns.Skip(1)],
+                Keys = [["party_key"]],
+            })).Root.KeyChecks.Single(each => each.Entity == "person").Proof;
+        Assert.Equal(KeyProof.EnforcedByDatabase, OfPeople(keyMayBeEmpty: false));
+        Assert.Equal(KeyProof.CheckedAtExecution, OfPeople(keyMayBeEmpty: true));
+    }
+
+    [Fact]
     public void APlanSaysWhatItWasMadeFromAndChangesItsSignatureWithIt()
     {
         var query = QueryFixtures.Parse(QueryFixtures.Read("hot-leads.query.json"));

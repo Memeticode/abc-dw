@@ -122,6 +122,62 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
     // The roles, and what each is given
 
     [Fact]
+    public async Task WhatAPersonAsksOfTheDataIsReadThroughARoutineOfTheConsumersWhichADatabaseSetUpBeforeLacks()
+    {
+        var database = new AbcDwDatabase(Controller);
+        Assert.True(await Controller.QueryAsync(new RunAsRoutineExistsQuery(AbcDwRoles.ConsumerReads)));
+
+        // The routine runs as a user nobody signs in as, which has the consumer's role and no other.
+        Assert.Equal(
+            "run_as_abcdw_consumer",
+            await AskAsync("SELECT USER_NAME(execute_as_principal_id) FROM sys.sql_modules WHERE object_id = OBJECT_ID(N'transform.up_run_as_consumer')"));
+        Assert.Equal(
+            ["abcdw_consumer"],
+            await sqlServer.ReadAsync(
+                """
+                SELECT USER_NAME(role_principal_id) FROM sys.database_role_members
+                WHERE member_principal_id = DATABASE_PRINCIPAL_ID(N'run_as_abcdw_consumer')
+                """,
+                Database));
+
+        // Through it a table of the warehouse is read, and a table of AbcDw's own is not.
+        var table = new SqlObjectName("warehouse", SqlEngineFixture.Unique("orders"));
+        var own = AbcDwDatabase.OwnTables[0].Name;
+        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = table,
+            Columns = [new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.Int64, IsNullable = false }],
+            KeyColumns = [new("order_id")],
+        }));
+        await Controller.ExecuteAsync(new InsertRowsCommand(table, [new("order_id")], [[7L]]));
+        async Task<long> ReadAsync(SqlObjectName source) =>
+            (await Controller.QueryAsync(new GetRowsQuery(source, 10) { RunAs = AbcDwRoles.ConsumerReads })).TotalRowCount;
+        Assert.Equal(1, await ReadAsync(table));
+        Assert.Null(await Controller.QueryAsync(new GetReadRefusalQuery(table, AbcDwRoles.ConsumerReads)));
+        Assert.NotNull(await Controller.QueryAsync(new GetReadRefusalQuery(own, AbcDwRoles.ConsumerReads)));
+        await Assert.ThrowsAnyAsync<Exception>(() => ReadAsync(own));
+
+        // A database that an earlier version of AbcDw set up has the roles and not the routine: it lacks that alone.
+        await sqlServer.ExecuteAsync("DROP PROCEDURE transform.up_run_as_consumer", Database);
+        try
+        {
+            var before = await database.GetStateAsync();
+            Assert.Equal(["abcdw_consumer"], before.MissingRoles);
+            Assert.False(before.IsSetUp);
+            Assert.Equal(
+                ["Create or replace routine transform.up_run_as_consumer, through which SQL is run as role abcdw_consumer"],
+                (await database.PlanSetUpAsync()).Commands.Select(SqlCommandDescriptions.Describe));
+        }
+        finally
+        {
+            await database.SetUpAsync();
+        }
+
+        Assert.True((await database.GetStateAsync()).IsSetUp);
+        Assert.Equal(1, await ReadAsync(table));
+    }
+
+    [Fact]
     public async Task SettingADatabaseUpMakesTheThreeRolesEachWithTheOneBeforeItAndAUserNobodySignsInAsToRunSqlAsTheEngineer()
     {
         var state = await new AbcDwDatabase(Controller).GetStateAsync();
@@ -171,6 +227,7 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
                 "Let role abcdw_engineer change the rows of the tables in schema warehouse",
                 "Let role abcdw_engineer own objects in schema transform",
                 "Let role abcdw_engineer own objects in schema validation",
+                "Create or replace routine transform.up_run_as_consumer, through which SQL is run as role abcdw_consumer",
                 "Create or replace routine transform.up_run_as_engineer, through which SQL is run as role abcdw_engineer",
             ],
             steps.SkipWhile(step => !step.StartsWith("Create role", StringComparison.Ordinal)));

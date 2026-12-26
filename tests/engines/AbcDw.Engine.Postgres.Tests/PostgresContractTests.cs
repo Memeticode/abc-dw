@@ -147,4 +147,8 @@ public sealed class PostgresPopulationCubeTests(PostgresFixture postgres) : Popu
 
 public sealed class PostgresEntityMappingTests(PostgresFixture postgres) : EntityMappingContractTests(postgres);
 
+public sealed class PostgresReadTests(PostgresFixture postgres) : ReadContractTests(postgres);
+
+public sealed class PostgresSemanticQueryTests(PostgresFixture postgres) : SemanticQueryContractTests(postgres);
+
 public sealed class PostgresSemanticControllerTests(PostgresFixture postgres) : SemanticControllerContractTests(postgres);

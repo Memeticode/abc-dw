@@ -12,7 +12,9 @@ namespace AbcDw;
 /// </para>
 /// <para>
 /// <see cref="Consumer"/> reads the schemas of the data sources and of the warehouse. It is
-/// what the login of a person or a tool that queries the warehouse is given.
+/// what the login of a person or a tool that queries the warehouse is given, and the role
+/// that what a person asks of the data through AbcDw is read as: such a read has its rights
+/// and no others, whatever the login AbcDw connects with may do.
 /// <see cref="Engineer"/> also changes the rows of the warehouse's tables, and is the role
 /// that SQL written by AbcDw's users runs as: the views that hold such SQL belong to it, so
 /// they read only what it may read, and they are read, and the tables loaded from them, with
@@ -47,7 +49,10 @@ public static class AbcDwRoles
     /// <summary>The roles, the least first, each with what it may do in a sentence.</summary>
     public static IReadOnlyList<AbcDwRole> All { get; } =
     [
-        new(Consumer, "Reads the schemas of the data sources and of the warehouse. For the logins of people and tools that query the warehouse."),
+        new(
+            Consumer,
+            "Reads the schemas of the data sources and of the warehouse. For the logins of people and tools that query " +
+            "the warehouse, and what a query of the semantic layer reads is read as it."),
         new(Engineer, "Also changes the rows of the warehouse's tables. The SQL of transformations and validations runs as it."),
         new(
             Administrator,
@@ -58,6 +63,13 @@ public static class AbcDwRoles
     /// <summary>The role SQL that users write is run as, and the routine it is run through.</summary>
     public static SqlRunAs UserSql { get; } =
         new(Engineer, new SqlObjectName(DataTransformationInternalDefinition.InputSchema, "up_run_as_engineer"));
+
+    /// <summary>
+    /// The role that what a person asks of the data is read as, and the routine it is read
+    /// through. A read through it has what a consumer may read and nothing else.
+    /// </summary>
+    public static SqlRunAs ConsumerReads { get; } =
+        new(Consumer, new SqlObjectName(DataTransformationInternalDefinition.InputSchema, "up_run_as_consumer"));
 
     /// <summary>Checks that the database has the roles, which setting it up creates.</summary>
     /// <exception cref="DatabaseNotSetUpException">The engine has such roles and the database lacks one.</exception>

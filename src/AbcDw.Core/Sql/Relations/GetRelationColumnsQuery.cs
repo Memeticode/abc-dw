@@ -39,4 +39,13 @@ public sealed record SqlRelationColumn(
     SqlColumn? Column,
     string? Unusable,
     string? Comment = null,
-    IReadOnlyList<SqlColumnReading>? Readings = null);
+    IReadOnlyList<SqlColumnReading>? Readings = null)
+{
+    /// <summary>
+    /// Whether the column is text of a fixed width, which the database fills with spaces at
+    /// the end. The spaces are no part of what was put in, and the engines disagree on
+    /// whether they are there when the value is read: a <see cref="ReadQuery"/> that is told
+    /// reads the column without them.
+    /// </summary>
+    public bool IsFixedWidth { get; init; }
+}

@@ -92,6 +92,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         "Let role abcdw_engineer change the rows of the tables in schema warehouse",
         "Let role abcdw_engineer own objects in schema transform",
         "Let role abcdw_engineer own objects in schema validation",
+        "Create or replace routine transform.up_run_as_consumer, through which SQL is run as role abcdw_consumer",
         "Create or replace routine transform.up_run_as_engineer, through which SQL is run as role abcdw_engineer",
     ];
 
@@ -297,6 +298,26 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Empty(Texts(again["missingSchemas"]));
         Assert.Empty(MissingTables(again));
         Assert.Empty(again["outdatedProcedures"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task TheStateSaysWhetherAStatementHasOneViewOfTheDataAndTurningThatOnIsAskedForOnItsOwn()
+    {
+        await using var own = await StartApiOverNewDatabaseAsync();
+        await PostAsync(own.Client, "/api/administration/database/setup");
+
+        // PostgreSQL gives a statement one view of the data always, so there is nothing to turn on here:
+        // what a database that has it as a setting does is tried against that engine.
+        var state = await GetAsync(own.Client, "/api/administration/database/state");
+        Assert.True(state["snapshotReads"]!.GetValue<bool>());
+
+        var preview = await PostAsync(own.Client, "/api/administration/database/snapshot-reads/enable?preview=true");
+        Assert.True(preview["wouldSucceed"]!.GetValue<bool>());
+        Assert.Empty(preview["steps"]!.AsArray().SelectMany(step => step!["statements"]!.AsArray()));
+
+        var after = await PostAsync(own.Client, "/api/administration/database/snapshot-reads/enable");
+        Assert.True(after["snapshotReads"]!.GetValue<bool>());
+        Assert.True(after["answers"]!.GetValue<bool>());
     }
 
     [Fact]

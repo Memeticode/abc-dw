@@ -1,0 +1,137 @@
+namespace AbcDw.Semantic;
+
+/// <summary>Which rows of a query are asked for: one page of one node, under the rows above it.</summary>
+public sealed record QueryPageRequest
+{
+    /// <summary>The ID of the node.</summary>
+    public required string Node { get; init; }
+
+    /// <summary>
+    /// The rows the page is under, from the root down, each as the node it is a row of and
+    /// what tells it apart. None for the root. A row is named by its identity as a page gave
+    /// it, never by where it stood on a page or by what it shows.
+    /// </summary>
+    public IReadOnlyList<QueryRowKey> Ancestors { get; init; } = [];
+
+    /// <summary>How many rows to skip before the first one returned.</summary>
+    public long Offset { get; init; }
+
+    /// <summary>The most rows to return, from 1 to <see cref="MaxLimit"/>.</summary>
+    public int Limit { get; init; } = 100;
+
+    /// <summary>The most rows one page can hold.</summary>
+    public const int MaxLimit = GetRowsQuery.MaxLimit;
+}
+
+/// <summary>A row of a node, by what tells it from the other rows under the same row above.</summary>
+/// <param name="Node">The ID of the node.</param>
+/// <param name="Identity">
+/// Each part of the row's identity under the name a page gives it: a key field for a member,
+/// a segment for a row of segment values. A value is null, or a <see cref="string"/>, a
+/// <see cref="long"/>, a <see cref="decimal"/> or <see cref="double"/>, a <see cref="bool"/>,
+/// a <see cref="DateOnly"/>, or a <see cref="DateTime"/>.
+/// </param>
+public sealed record QueryRowKey(string Node, IReadOnlyDictionary<string, object?> Identity);
+
+/// <summary>
+/// One page of the rows of one node of a query, read from the data, or why it was not read.
+/// </summary>
+/// <remarks>
+/// A page holds the rows of its node only. What a row opens into is named by
+/// <see cref="Children"/> and is read when it is asked for, with the row's
+/// <see cref="QueryPageRow.Identity"/> as the row above.
+/// </remarks>
+public sealed class QueryPage
+{
+    /// <summary>The ID of the node.</summary>
+    public required string Node { get; init; }
+
+    /// <summary>Why the page was not read, or null when it was. When it is set there are no rows.</summary>
+    public QueryPageFailure? Failure { get; init; }
+
+    /// <summary>True when the page was read. It can still have no rows: nothing met what was asked.</summary>
+    public bool IsRead => Failure is null;
+
+    /// <summary>What each row shows, in order, as the description of the query has it.</summary>
+    public IReadOnlyList<QueryColumn> Columns { get; init; } = [];
+
+    /// <summary>The rows, in the order the query asks for.</summary>
+    public IReadOnlyList<QueryPageRow> Rows { get; init; } = [];
+
+    /// <summary>What each row opens into: the nodes below, by ID, each with how its members start from the row.</summary>
+    public IReadOnlyList<QueryPageChild> Children { get; init; } = [];
+
+    /// <summary>How many rows were skipped before the first one here.</summary>
+    public long Offset { get; init; }
+
+    /// <summary>The most rows that were asked for.</summary>
+    public int Limit { get; init; }
+
+    /// <summary>Whether rows follow the last one here.</summary>
+    public bool HasMore { get; init; }
+}
+
+/// <summary>One row of a page.</summary>
+/// <param name="Identity">
+/// What tells the row from the others under the same row above, whether it is shown or not:
+/// the key of a member, the segment values of a row of them. It is what a page below is asked
+/// with, and is kept apart from what the row shows.
+/// </param>
+/// <param name="Values">What the row shows, by the ID of the output.</param>
+public sealed record QueryPageRow(IReadOnlyDictionary<string, object?> Identity, IReadOnlyDictionary<string, object?> Values);
+
+/// <summary>A node that the rows of a page open into.</summary>
+/// <param name="Node">The ID of the node below.</param>
+/// <param name="Scope">Where its members start from.</param>
+/// <param name="Through">The field that is followed from the row, when one is.</param>
+public sealed record QueryPageChild(string Node, QueryChildScope Scope, string? Through);
+
+/// <summary>Why a page was not read.</summary>
+/// <param name="Code">Which of <see cref="QueryPageFailureCode"/> it is.</param>
+/// <param name="Message">What is wrong and what to do about it, naming nothing of where data is kept.</param>
+public sealed record QueryPageFailure(string Code, string Message)
+{
+    /// <summary>What the query asks that cannot be, when that is why.</summary>
+    public IReadOnlyList<QueryError> Errors { get; init; } = [];
+
+    /// <summary>What of the query was not found in the data, when that is why.</summary>
+    public IReadOnlyList<BindingDiagnostic> Diagnostics { get; init; } = [];
+
+    /// <summary>
+    /// The table and columns the failure is about, for those who may know where data is kept.
+    /// It is never part of <see cref="Message"/>.
+    /// </summary>
+    public string? Physical { get; init; }
+}
+
+/// <summary>The reasons a page is not read.</summary>
+public static class QueryPageFailureCode
+{
+    /// <summary>The query asks for something that cannot be: see <see cref="QueryPageFailure.Errors"/>.</summary>
+    public const string InvalidQuery = "InvalidQuery";
+
+    /// <summary>Something the query asks for is not found in the data: see <see cref="QueryPageFailure.Diagnostics"/>.</summary>
+    public const string NotBound = "NotBound";
+
+    /// <summary>The query has no node of the ID that was asked for.</summary>
+    public const string NodeNotFound = "NodeNotFound";
+
+    /// <summary>
+    /// The rows above are not rows the node is under: too few or too many of them, one of
+    /// another node, or one whose identity lacks a part or has one of another kind. It is
+    /// another thing than a page with no rows, which was read.
+    /// </summary>
+    public const string InvalidPath = "InvalidPath";
+
+    /// <summary>The database lacks the routine queries are read through as the consumer. Setting the database up makes it.</summary>
+    public const string ConsumerReadsNotSetUp = "ConsumerReadsNotSetUp";
+
+    /// <summary>The database does not give a statement one view of the data, so what is read first and last could be of two moments.</summary>
+    public const string SnapshotReadsOff = "SnapshotReadsOff";
+
+    /// <summary>A dataset has more than one row for a key, or a row with an empty key. Nothing was read, since a thing would be counted twice.</summary>
+    public const string KeyDoesNotHold = "KeyDoesNotHold";
+
+    /// <summary>The query is sound and found in the data, and what it asks is not read yet.</summary>
+    public const string NotReadYet = "NotReadYet";
+}

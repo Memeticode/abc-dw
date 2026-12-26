@@ -25,6 +25,9 @@ const chat = (page: Page) => panel(page).getByRole('log')
 /** The box to write to the agent in. */
 const draft = (page: Page) => panel(page).getByLabel('Write to the agent')
 
+/** The form the box to write in stands in, whose upper edge is marked while the chat is in auto mode. */
+const writing = (page: Page) => panel(page).locator('form.agent-write')
+
 /** The list to choose the mode of the chat from. */
 const modePicker = (page: Page) => panel(page).getByLabel('Mode', { exact: true })
 
@@ -113,14 +116,16 @@ test.describe('a chat in auto mode', () => {
     await asking.getByRole('button', { name: 'Cancel' }).click()
     await expect(asking).toBeHidden()
     await expect(modePicker(page)).toHaveValue('Manual')
-    await expect(panel(page).getByRole('status')).toHaveCount(0)
+    await expect(writing(page)).not.toHaveClass(/auto/)
 
-    // Accepted, the chat says that it is in auto mode, before anything is written in it.
+    // Accepted, the chat is in auto mode before anything is written in it: the picker says so, the edge over the box
+    // is marked, and no label stands over the box.
     await modePicker(page).selectOption('Auto')
     await asking.getByRole('button', { name: 'Switch to auto mode' }).click()
     await expect(asking).toBeHidden()
     await expect(modePicker(page)).toHaveValue('Auto')
-    await expect(panel(page).getByRole('status')).toHaveText('Auto mode The agent makes changes under your name without asking.')
+    await expect(writing(page)).toHaveClass(/auto/)
+    await expect(panel(page)).not.toContainText('The agent makes changes under your name without asking.')
     await expect(panel(page)).toContainText('This chat is in auto mode, so it makes each change at once, under your name, without asking you first.')
     expect(await (await request.get('/api/agent/chats')).json()).toHaveLength(0)
 
@@ -131,7 +136,8 @@ test.describe('a chat in auto mode', () => {
     await expect(modePicker(page)).toHaveValue('Auto')
     await page.reload()
     await expect(modePicker(page)).toHaveValue('Auto')
-    await expect(panel(page).getByRole('status')).toHaveText('Auto mode The agent makes changes under your name without asking.')
+    await expect(writing(page)).toHaveClass(/auto/)
+    await expect(panel(page)).not.toContainText('The agent makes changes under your name without asking.')
 
     // The agent makes the change itself: nothing is proposed, and the chat holds what was made as a card with nothing to decide.
     await draft(page).fill('Add Finland.')
@@ -167,14 +173,14 @@ test.describe('a chat in auto mode', () => {
     // Loaded again, the chat is as it was: in auto mode, with what was made.
     await page.reload()
     await expect(modePicker(page)).toHaveValue('Auto')
-    await expect(panel(page).getByRole('status')).toContainText('Auto mode')
+    await expect(writing(page)).toHaveClass(/auto/)
     await expect(made).toContainText('The agent made this change under your name')
 
     // Back to manual asks nothing, and the next change is a proposal, which changes nothing until it is confirmed.
     await modePicker(page).selectOption('Manual')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(modePicker(page)).toHaveValue('Manual')
-    await expect(panel(page).getByRole('status')).toHaveCount(0)
+    await expect(writing(page)).not.toHaveClass(/auto/)
     await expect.poll(async () => (await theChat(request)).mode).toBe('Manual')
     await draft(page).fill('Add Sweden.')
     await draft(page).press('Enter')

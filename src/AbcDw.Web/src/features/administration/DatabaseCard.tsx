@@ -2,7 +2,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Fragment, useState } from 'react'
 import {
   administrationKeys,
+  enableSnapshotReads,
   getDatabaseState,
+  previewEnableSnapshotReads,
   previewSetUp,
   setUp,
   type Database,
@@ -46,6 +48,7 @@ function describeMissing(state: DatabaseState): string {
 export function DatabaseCard({ database }: { database: Database }) {
   const queryClient = useQueryClient()
   const [settingUp, setSettingUp] = useState(false)
+  const [turningSnapshotReadsOn, setTurningSnapshotReadsOn] = useState(false)
   const state = useQuery({ queryKey: administrationKeys.databaseState, queryFn: getDatabaseState })
 
   // What the database answered, or null while it has not, or when it could not be reached.
@@ -203,6 +206,51 @@ export function DatabaseCard({ database }: { database: Database }) {
             Set up the database
           </button>
         </div>
+      )}
+
+      {answer && !answer.snapshotReads && (
+        <div className="set-up" role="region" aria-label="Consistent reads">
+          <p>
+            <strong>This database does not give a statement one view of the data.</strong> A statement that reads
+            while a load changes the same rows can then see some rows as they were before the load and others as they
+            are after it, so a count and the total it is a share of can be of two moments. Queries of the semantic
+            layer are not answered until this is turned on.
+          </p>
+          <p>
+            Turning it on changes a setting of the whole database, called{' '}
+            <span className="mono">READ_COMMITTED_SNAPSHOT</span>. The database takes it only while nothing else is
+            connected to it. AbcDw ends no connection for it: if something else is connected, nothing is changed,
+            and you are told so.
+          </p>
+          <button
+            type="button"
+            className="button for-administrator"
+            onClick={() => setTurningSnapshotReadsOn(true)}
+          >
+            Turn on consistent reads
+          </button>
+        </div>
+      )}
+
+      {turningSnapshotReadsOn && (
+        <ConfirmChangeDialog
+          title="Turn on consistent reads"
+          confirmLabel="Turn on consistent reads"
+          preview={previewEnableSnapshotReads}
+          apply={enableSnapshotReads}
+          onClose={() => setTurningSnapshotReadsOn(false)}
+          onDone={() => {
+            setTurningSnapshotReadsOn(false)
+            void queryClient.invalidateQueries()
+          }}
+        >
+          <p>
+            Each statement will see the data as it was at the moment the statement began, and reading will no longer
+            wait for a load to end, nor a load for reading. The server keeps the rows as they were for as long as a
+            statement still reads them. No table is changed. The setting stays until an administrator of the server
+            turns it off.
+          </p>
+        </ConfirmChangeDialog>
       )}
 
       {settingUp && (

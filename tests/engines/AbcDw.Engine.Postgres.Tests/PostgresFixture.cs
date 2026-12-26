@@ -216,6 +216,11 @@ public sealed class PostgresFixture : SqlEngineFixture
     /// <summary>Runs SQL directly, for setup that PostgreSQL-only tests need.</summary>
     /// <param name="sql">The statements to run, as the superuser of the container.</param>
     /// <param name="database">The database to run them in, or null for the one the controller under test uses.</param>
+    public override string DropRunAsRoutineSql(SqlRunAs runAs) =>
+        $"DROP FUNCTION {runAs.Routine.Schema}.{runAs.Routine.Name}(text, text[])";
+
+    public override Task RunSqlAsync(ISqlDbController database, string sql) => ExecuteAsync(sql, database.Connection.Database);
+
     public async Task ExecuteAsync(string sql, string? database = null)
     {
         await using var connection = new NpgsqlConnection(SettingsFor(database).ConnectionString);

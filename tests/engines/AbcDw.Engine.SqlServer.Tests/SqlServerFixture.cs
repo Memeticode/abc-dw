@@ -253,6 +253,10 @@ public sealed class SqlServerFixture : SqlEngineFixture
     /// <summary>Runs SQL directly, for setup that SQL Server-only tests need.</summary>
     /// <param name="sql">The SQL.</param>
     /// <param name="database">The database to run it in, or null for the one every class shares.</param>
+    public override string DropRunAsRoutineSql(SqlRunAs runAs) => $"DROP PROCEDURE {runAs.Routine.Schema}.{runAs.Routine.Name}";
+
+    public override Task RunSqlAsync(ISqlDbController database, string sql) => ExecuteAsync(sql, database.Connection.Database);
+
     public async Task ExecuteAsync(string sql, string? database = null)
     {
         await using var connection = new SqlConnection(ConnectionString(database));

@@ -52,6 +52,12 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
     private async Task<SqlLinkKindState> KindAsync() =>
         Assert.Single(await Controller.QueryAsync(new GetLinkKindsQuery()), kind => kind.Kind == SqlLinkKind.SqlServer);
 
+    // A linked server is asked anew each time a statement reads through it, so a key that is
+    // checked and the rows it is checked for could be of two moments: such a key is not checked.
+    [Fact]
+    public async Task WhatAStatementReadsTwiceThroughALinkedServerIsNotSaidToBeOfOneMoment() =>
+        Assert.False((await KindAsync()).ReadsOneState);
+
     /// <summary>
     /// Enables links to a SQL Server, and has the server trust what the database signs with,
     /// as an administrator of the server does with the statement the state of the kind gives.

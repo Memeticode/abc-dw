@@ -126,7 +126,8 @@ public sealed class AbcDwDatabase
                 await GetMissingTablesAsync(cancellationToken))
             {
                 Login = await _sql.QueryAsync(new GetLoginQuery(), cancellationToken: cancellationToken),
-                MissingRoles = await GetMissingRolesAsync(cancellationToken),
+                MissingRoles = (await GetRolesStateAsync(cancellationToken)).Missing,
+                SnapshotReads = await _sql.QueryAsync(new GetSnapshotReadsQuery(), cancellationToken: cancellationToken),
                 OutdatedProcedures = await GetOutdatedProcedureNamesAsync(cancellationToken),
             };
         }
@@ -223,10 +224,17 @@ public sealed class AbcDwDatabase
     private async Task<IReadOnlyList<ISqlCommand>> PlanRolesAsync(
         IReadOnlyList<SqlTable> missingTables, CancellationToken cancellationToken)
     {
-        var missing = await GetMissingRolesAsync(cancellationToken);
+        var (missing, lacksOnlyConsumerReads) = await GetRolesStateAsync(cancellationToken);
         if (missing.Count == 0)
         {
             return [];
+        }
+
+        if (lacksOnlyConsumerReads)
+        {
+            // A database that was set up before queries were read as the consumer has the
+            // roles with all they were given, and lacks the one routine.
+            return [new CreateRunAsRoutineCommand(AbcDwRoles.ConsumerReads)];
         }
 
         var warehouse = Schemas.Where(schema => schema.Group == AbcDwSchemaGroup.Warehouse).Select(schema => schema.Name);
@@ -260,6 +268,7 @@ public sealed class AbcDwDatabase
             // The views that hold SQL users wrote, and what loads a table from one, belong to the engineer.
             new GrantSchemaCommand(DataTransformationInternalDefinition.InputSchema, AbcDwRoles.Engineer, SqlSchemaAccess.Own),
             new GrantSchemaCommand(DataValidationView.Schema, AbcDwRoles.Engineer, SqlSchemaAccess.Own),
+            new CreateRunAsRoutineCommand(AbcDwRoles.ConsumerReads),
             new CreateRunAsRoutineCommand(AbcDwRoles.UserSql),
             .. wasSetUp ? await new DataTransformationController(_sql).PlanRunAsEngineerAsync(cancellationToken) : [],
         ];
@@ -270,9 +279,44 @@ public sealed class AbcDwDatabase
     /// the transformations that are not the generated ones again, all of it or none. Every
     /// table it already has is left as it is.
     /// </summary>
+    /// <remarks>
+    /// A database that has none of AbcDw's tables yet is new to AbcDw, and is also made to give
+    /// each statement one view of the data, where that is a setting: see
+    /// <see cref="GetSnapshotReadsQuery"/>. That is tried and not insisted on, since the
+    /// database takes the setting only while nothing else is connected to it:
+    /// <see cref="AbcDwDatabaseState.SnapshotReads"/> says how it came out. A database that
+    /// had tables of AbcDw's already is left as it is set, and
+    /// <see cref="EnableSnapshotReadsAsync"/> changes it when its administrator says so.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">A procedure is to be made again and a refresh is running.</exception>
-    public async Task SetUpAsync(SqlContext? context = null, CancellationToken cancellationToken = default) =>
+    public async Task SetUpAsync(SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var isNew = Tables.Count > 0 && (await GetMissingTablesAsync(cancellationToken)).Count == Tables.Count;
         await _sql.ExecuteAsync(await PlanSetUpAsync(cancellationToken), context, cancellationToken);
+        if (isNew)
+        {
+            try
+            {
+                await _sql.ExecuteAsync(new EnableSnapshotReadsCommand(), context, cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                // The database is in use, or the login may not change it. The state says the
+                // setting is off, and what needs it says what to do.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Makes the database give each statement one view of the data, where that is a setting
+    /// and is off. No connection is ended for it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The database did not take the setting, because something else is connected to it or
+    /// because the login may not change it. The message says what can be done.
+    /// </exception>
+    public Task EnableSnapshotReadsAsync(SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        _sql.ExecuteAsync(new EnableSnapshotReadsCommand(), context, cancellationToken);
 
     /// <summary>Checks that the database has a schema that setting it up creates.</summary>
     /// <exception cref="DatabaseNotSetUpException">The schema is missing.</exception>
@@ -310,14 +354,18 @@ public sealed class AbcDwDatabase
     /// A role can belong to the whole server, and be there because another database on the
     /// server made it. What it is given is given in one database. So a role this database
     /// has given nothing counts as one it lacks, which the routine SQL is run through tells:
-    /// it is the last thing setting the roles up makes.
+    /// it is the last thing setting the roles up makes. The consumer's role also counts as
+    /// lacking while the routine that queries are read through is not there, which a database
+    /// set up by an earlier version of AbcDw does not have: that alone is told apart, since
+    /// such a database needs the routine and nothing else made again.
     /// </remarks>
-    private async Task<IReadOnlyList<string>> GetMissingRolesAsync(CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<string> Missing, bool LacksOnlyConsumerReads)> GetRolesStateAsync(
+        CancellationToken cancellationToken)
     {
         var missing = new List<string>();
         if (!_sql.Dialect.RunsAsRoles || Schemas.All(schema => schema.Name != AbcDwRoles.UserSql.Routine.Schema))
         {
-            return missing;
+            return (missing, false);
         }
 
         var isSetUpHere = await _sql.QueryAsync(
@@ -330,7 +378,13 @@ public sealed class AbcDwDatabase
             }
         }
 
-        return missing;
+        if (missing.Count == 0
+            && !await _sql.QueryAsync(new RunAsRoutineExistsQuery(AbcDwRoles.ConsumerReads), cancellationToken: cancellationToken))
+        {
+            return ([AbcDwRoles.Consumer], true);
+        }
+
+        return (missing, false);
     }
 
     private async Task<IReadOnlyList<AbcDwSchema>> GetMissingSchemasAsync(CancellationToken cancellationToken)
@@ -421,6 +475,13 @@ public sealed record AbcDwDatabaseState(
     /// database did not answer.
     /// </summary>
     public IReadOnlyList<SqlObjectName> OutdatedProcedures { get; init; } = [];
+
+    /// <summary>
+    /// Whether each statement sees the data as it was at one moment: see
+    /// <see cref="GetSnapshotReadsQuery"/>. A query of the semantic layer is answered only
+    /// where it is so. False when the database did not answer.
+    /// </summary>
+    public bool SnapshotReads { get; init; }
 
     /// <summary>True when the database answered.</summary>
     public bool Answers => Error is null;

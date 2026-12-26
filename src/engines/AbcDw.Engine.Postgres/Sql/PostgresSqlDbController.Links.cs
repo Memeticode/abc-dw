@@ -80,7 +80,9 @@ public sealed partial class PostgresSqlDbController
             $"GRANT USAGE ON SCHEMA {facts.AskSchema} TO {facts.QuotedLogin}; " +
             $"GRANT EXECUTE ON FUNCTION {facts.AskSchema}.dblink(text, text) TO {facts.QuotedLogin}",
             "CREATE EXTENSION dblink");
-        return new SqlLinkKindState(kind, availability, reason, definitions, definitionsReason);
+        // postgres_fdw reads the other server in one transaction for as long as the statement
+        // here runs, which sees that server as it was when the transaction first read it.
+        return new SqlLinkKindState(kind, availability, reason, definitions, definitionsReason) { ReadsOneState = true };
     }
 
     /// <summary>

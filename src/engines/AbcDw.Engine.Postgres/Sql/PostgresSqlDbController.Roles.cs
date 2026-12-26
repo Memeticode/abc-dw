@@ -94,7 +94,20 @@ public sealed partial class PostgresSqlDbController
         [
             $"CREATE OR REPLACE FUNCTION {routine} RETURNS SETOF record LANGUAGE plpgsql {RunsAsOwner} " +
             "AS $run$ BEGIN RETURN QUERY EXECUTE statement USING arguments; END $run$",
-            $"ALTER FUNCTION {signature} OWNER TO {Quote(runAs.Role)}",
+            // PostgreSQL makes a function a role's only where the role may make objects, which
+            // a role that only reads may not. Such a role is let to for the moment it takes,
+            // so that it stays a role that makes nothing.
+            $"""
+            DO $own$ BEGIN
+                IF has_schema_privilege({NameAsText(runAs.Role)}, (SELECT oid FROM pg_namespace WHERE nspname = {NameAsText(runAs.Routine.Schema)}), 'CREATE') THEN
+                    ALTER FUNCTION {signature} OWNER TO {Quote(runAs.Role)};
+                ELSE
+                    GRANT CREATE ON SCHEMA {Quote(runAs.Routine.Schema)} TO {Quote(runAs.Role)};
+                    ALTER FUNCTION {signature} OWNER TO {Quote(runAs.Role)};
+                    REVOKE CREATE ON SCHEMA {Quote(runAs.Routine.Schema)} FROM {Quote(runAs.Role)};
+                END IF;
+            END $own$
+            """,
 
             // Using it is doing what the role may do, so it is for those who have the role.
             $"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC",

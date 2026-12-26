@@ -83,6 +83,12 @@ public sealed record SchemaDto(string Name, AbcDwSchemaGroup Group, string Holds
 /// generates for what is registered, each as schema and name: made by a version that wrote them
 /// differently, changed by hand, or missing. Setting the database up makes them again.
 /// </param>
+/// <param name="SnapshotReads">
+/// Whether each statement sees the data as it was at one moment, whatever is changed while it
+/// runs. A query of the semantic layer is answered only where it is so. On an engine where it
+/// is a setting of the database, a database new to AbcDw is set to it when it is set up, and one
+/// that was set up before is set to it only when an administrator says so.
+/// </param>
 /// <remarks>The lists are empty when the database did not answer, because nothing is known about it then.</remarks>
 public sealed record DatabaseStateDto(
     bool Answers,
@@ -93,7 +99,8 @@ public sealed record DatabaseStateDto(
     string? Login,
     bool LoginIsSuperuser,
     IReadOnlyList<string> MissingRoles,
-    IReadOnlyList<RelationNameDto> OutdatedProcedures)
+    IReadOnlyList<RelationNameDto> OutdatedProcedures,
+    bool SnapshotReads)
 {
     public static DatabaseStateDto From(AbcDwDatabaseState state) => new(
         state.Answers,
@@ -104,7 +111,8 @@ public sealed record DatabaseStateDto(
         state.Login?.Name,
         state.Login?.IsSuperuser ?? false,
         state.MissingRoles,
-        state.OutdatedProcedures.Select(RelationNameDto.From).ToArray());
+        state.OutdatedProcedures.Select(RelationNameDto.From).ToArray(),
+        state.SnapshotReads);
 }
 
 /// <summary>

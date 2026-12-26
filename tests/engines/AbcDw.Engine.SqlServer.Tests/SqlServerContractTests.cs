@@ -1,4 +1,5 @@
 using AbcDw.Engine.ContractTests;
+using Xunit;
 
 namespace AbcDw.Engine.SqlServer.Tests;
 
@@ -146,5 +147,38 @@ public sealed class SqlServerDataTransformationChangeTests(SqlServerFixture sqlS
 public sealed class SqlServerPopulationCubeTests(SqlServerFixture sqlServer) : PopulationCubeContractTests(sqlServer);
 
 public sealed class SqlServerEntityMappingTests(SqlServerFixture sqlServer) : EntityMappingContractTests(sqlServer);
+
+public sealed class SqlServerReadTests(SqlServerFixture sqlServer) : ReadContractTests(sqlServer);
+
+public sealed class SqlServerSemanticQueryTests(SqlServerFixture sqlServer) : SemanticQueryContractTests(sqlServer)
+{
+    /// <summary>
+    /// On SQL Server a statement has one view of the data only where the database is set to
+    /// give it. A query reads the same rows more than once, so it is answered only there.
+    /// </summary>
+    [Fact]
+    public async Task ADatabaseThatDoesNotGiveAStatementOneViewOfTheDataAnswersNoQueryUntilItDoes()
+    {
+        await SeedAsync();
+        var hotLeads = Fixture("hot-leads.query.json");
+        await sqlServer.ExecuteAsync($"ALTER DATABASE [{Controller.Connection.Database}] SET READ_COMMITTED_SNAPSHOT OFF WITH ROLLBACK IMMEDIATE");
+        Microsoft.Data.SqlClient.SqlConnection.ClearAllPools();
+        try
+        {
+            var page = await PageAsync(hotLeads);
+
+            Assert.False(page.IsRead);
+            Assert.Empty(page.Rows);
+            Assert.Equal(AbcDw.Semantic.QueryPageFailureCode.SnapshotReadsOff, page.Failure!.Code);
+            Assert.Contains("An administrator can turn consistent reads on", page.Failure.Message);
+        }
+        finally
+        {
+            await new AbcDwDatabase(Controller).EnableSnapshotReadsAsync();
+        }
+
+        Assert.Equal(4, (await PageAsync(hotLeads)).Rows.Count);
+    }
+}
 
 public sealed class SqlServerSemanticControllerTests(SqlServerFixture sqlServer) : SemanticControllerContractTests(sqlServer);

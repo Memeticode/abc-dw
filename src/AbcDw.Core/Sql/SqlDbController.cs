@@ -73,6 +73,7 @@ public abstract partial class SqlDbController : ISqlDbController
         ShareLockCommand c => ShareLockAsync(c, cancellationToken),
         EnableLinkKindCommand c => EnableLinkKindAsync(c.Kind, cancellationToken),
         EnableShapesCommand => EnableShapesAsync(cancellationToken),
+        EnableSnapshotReadsCommand => EnableSnapshotReadsAsync(cancellationToken),
         CreateLinkCommand c => CreateLinkAsync(c, cancellationToken),
         AlterLinkCommand c => AlterLinkAsync(c, cancellationToken),
         DropLinkCommand c => DropLinkAsync(c.Name, cancellationToken),
@@ -94,6 +95,7 @@ public abstract partial class SqlDbController : ISqlDbController
         {
             GetServerVersionQuery => await GetServerVersionAsync(cancellationToken),
             GetLoginQuery => await GetLoginAsync(cancellationToken),
+            GetSnapshotReadsQuery => await GetSnapshotReadsAsync(cancellationToken),
             SchemaExistsQuery q => await SchemaExistsAsync(q.Schema, cancellationToken),
             RoleExistsQuery q => await RoleExistsAsync(q.Role, cancellationToken),
             RunAsRoutineExistsQuery q => await RunAsRoutineExistsAsync(q.RunAs, cancellationToken),
@@ -137,6 +139,10 @@ public abstract partial class SqlDbController : ISqlDbController
             GetRelationIndexesQuery q => await GetRelationIndexesAsync(q.Relation, cancellationToken),
             GetRelationKeysQuery q => await GetRelationKeysAsync(q.Relations, cancellationToken),
             GetRowsQuery q => await GetRowsAsync(q, cancellationToken),
+            ReadQuery q => await ReadPageAsync(q, cancellationToken),
+            GetReadStatementQuery q => ReadStatement(q.Read) is var written
+                ? new SqlReadStatementText(written.Sql, written.Values.Select(value => value.Kind).ToArray())
+                : null,
             GetRowsByKeyQuery q => await GetRowsByKeyAsync(q, cancellationToken),
             GetQueryColumnsQuery q => await GetQueryColumnsAsync(q.Sql, cancellationToken),
             GetLinkKindsQuery => await GetLinkKindsAsync(cancellationToken),

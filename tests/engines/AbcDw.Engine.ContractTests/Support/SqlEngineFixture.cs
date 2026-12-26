@@ -65,6 +65,13 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     public abstract Task CommentOnRelationAsync(SqlObjectName relation, string comment);
 
     /// <summary>
+    /// Runs SQL directly in a database, as the administrator of the container, for what the
+    /// model does not make: a column of a fixed width, a row that breaks a key no table of
+    /// AbcDw's would let in. The SQL is written so that both engines take it.
+    /// </summary>
+    public abstract Task RunSqlAsync(ISqlDbController database, string sql);
+
+    /// <summary>
     /// Creates a database of its own on the same server, with nothing of AbcDw's in it, and
     /// returns a controller that reaches it. The caller disposes the controller.
     /// </summary>
@@ -136,6 +143,9 @@ public abstract class SqlEngineFixture : IAsyncLifetime
 
     /// <summary>The statement, for the body of a procedure, that does nothing for a number of seconds.</summary>
     public abstract string WaitSql(int seconds);
+
+    /// <summary>The SQL that drops the routine statements are run through as a role, as a database has it that was set up before there was one.</summary>
+    public abstract string DropRunAsRoutineSql(SqlRunAs runAs);
 
     /// <summary>Returns a lowercase name that no other test uses, so tests can share one database.</summary>
     public static string Unique(string prefix) => $"{prefix}_{Guid.NewGuid():N}";

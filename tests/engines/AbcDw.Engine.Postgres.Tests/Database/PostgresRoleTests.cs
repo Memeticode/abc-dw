@@ -128,10 +128,154 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
                 "Let role abcdw_engineer change the rows of the tables in schema warehouse",
                 "Let role abcdw_engineer own objects in schema transform",
                 "Let role abcdw_engineer own objects in schema validation",
+                "Create or replace routine transform.up_run_as_consumer, through which SQL is run as role abcdw_consumer",
                 "Create or replace routine transform.up_run_as_engineer, through which SQL is run as role abcdw_engineer",
             ],
             steps.SkipWhile(step => !step.StartsWith("Create role", StringComparison.Ordinal)));
         Assert.Equal(AbcDwRoles.All.Select(role => role.Name), (await new AbcDwDatabase(empty).GetStateAsync()).MissingRoles);
+    }
+
+    [Fact]
+    public async Task WhatAPersonAsksOfTheDataIsReadThroughARoutineOfTheConsumersWhichADatabaseSetUpBeforeLacks()
+    {
+        var database = new AbcDwDatabase(Controller);
+        Assert.True(await Controller.QueryAsync(new RunAsRoutineExistsQuery(AbcDwRoles.ConsumerReads)));
+        Assert.Equal(
+            "abcdw_consumer,true",
+            await AskAsync("SELECT pg_get_userbyid(proowner) || ',' || prosecdef::text FROM pg_proc WHERE proname = 'up_run_as_consumer'"));
+
+        // The consumer was let to make the routine its own for the moment that took: it makes nothing in the schema.
+        Assert.Equal("false", await AskAsync("SELECT has_schema_privilege('abcdw_consumer', 'transform', 'CREATE')::text"));
+
+        // PostgreSQL gives a statement one view of the data always, so there is nothing to turn on.
+        Assert.True((await database.GetStateAsync()).SnapshotReads);
+        await database.EnableSnapshotReadsAsync();
+
+        // Through it a table of the warehouse is read, and a table of AbcDw's own is not.
+        var table = new SqlObjectName("warehouse", SqlEngineFixture.Unique("orders"));
+        var own = AbcDwDatabase.OwnTables[0].Name;
+        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = table,
+            Columns = [new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.Int64, IsNullable = false }],
+            KeyColumns = [new("order_id")],
+        }));
+        await Controller.ExecuteAsync(new InsertRowsCommand(table, [new("order_id")], [[7L]]));
+        async Task<long> ReadAsync(SqlObjectName source) =>
+            (await Controller.QueryAsync(new GetRowsQuery(source, 10) { RunAs = AbcDwRoles.ConsumerReads })).TotalRowCount;
+        Assert.Equal(1, await ReadAsync(table));
+        Assert.Null(await Controller.QueryAsync(new GetReadRefusalQuery(table, AbcDwRoles.ConsumerReads)));
+        Assert.NotNull(await Controller.QueryAsync(new GetReadRefusalQuery(own, AbcDwRoles.ConsumerReads)));
+        await Assert.ThrowsAnyAsync<Exception>(() => ReadAsync(own));
+
+        // A database that an earlier version of AbcDw set up has the roles and not the routine: it lacks that alone.
+        await ExecuteAsync("DROP FUNCTION transform.up_run_as_consumer(text, text[])");
+        try
+        {
+            var before = await database.GetStateAsync();
+            Assert.Equal(["abcdw_consumer"], before.MissingRoles);
+            Assert.False(before.IsSetUp);
+            Assert.Equal(
+                ["Create or replace routine transform.up_run_as_consumer, through which SQL is run as role abcdw_consumer"],
+                (await database.PlanSetUpAsync()).Commands.Select(SqlCommandDescriptions.Describe));
+        }
+        finally
+        {
+            await database.SetUpAsync();
+        }
+
+        Assert.True((await database.GetStateAsync()).IsSetUp);
+        Assert.Equal(1, await ReadAsync(table));
+        Assert.Equal("false", await AskAsync("SELECT has_schema_privilege('abcdw_consumer', 'transform', 'CREATE')::text"));
+    }
+
+    // What is read from another PostgreSQL, twice in one statement
+
+    [Fact]
+    public async Task OneStatementSeesADatasetOfAnotherPostgreSqlAsOfOneMomentHoweverOftenItReadsIt()
+    {
+        var remote = _source.Database!;
+        var dataset = $"{_source.Schema}.items";
+
+        // One statement, run through the consumer's routine as a query is, counts the rows of the
+        // dataset, waits, and counts them again. A row is added at the other end while it waits.
+        var twice =
+            $"""
+            SELECT a::text || ',' || b::text
+            FROM transform.up_run_as_consumer(
+                'SELECT (SELECT count(*) FROM {dataset})::bigint, pg_sleep(2)::text, (SELECT count(*) FROM {dataset})::bigint',
+                ARRAY[]::text[]) AS read (a bigint, waited text, b bigint)
+            """;
+        try
+        {
+            var reading = AskAsync(twice);
+            await Task.Delay(TimeSpan.FromMilliseconds(700));
+            await postgres.ExecuteAsync("INSERT INTO public.items VALUES (901, 'added while the statement ran')", remote);
+
+            // The row was there before the second count, and the statement did not see it: both counts are of one moment.
+            Assert.Equal("3", await postgres.ScalarAsync("SELECT count(*) FROM public.items", remote));
+            Assert.Equal("2,2", await reading);
+
+            // The next statement sees it.
+            Assert.Equal("3,3", await AskAsync(twice));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("DELETE FROM public.items WHERE id = 901", remote);
+        }
+
+        // The database says so of connections to a PostgreSQL, which is what lets a key of such a dataset be checked.
+        var kinds = await Controller.QueryAsync(new GetLinkKindsQuery());
+        Assert.True(kinds.Single(kind => kind.Kind == SqlLinkKind.Postgres).ReadsOneState);
+        Assert.False(kinds.Single(kind => kind.Kind == SqlLinkKind.SqlServer).ReadsOneState);
+    }
+
+    [Fact]
+    public async Task AnEntityMappedToADatasetOfAnotherPostgreSqlIsReadWithItsKeyMadeSureOfThere()
+    {
+        var remote = _source.Database!;
+
+        // A table at the other end that nothing holds to a key, registered as a dataset.
+        await postgres.ExecuteAsync(
+            $"""
+            CREATE TABLE public.loose (id integer, label text);
+            INSERT INTO public.loose VALUES (1, 'one'), (2, 'two'), (3, 'three');
+            GRANT SELECT ON public.loose TO "{_reader.Name}";
+            """,
+            remote);
+        await new DataSourceController(Controller).RegisterAsync(_source.Id, "loose", new SqlObjectName("public", "loose"), [new("id"), new("label")]);
+        var semantic = new AbcDw.Semantic.SemanticController(Controller);
+        await semantic.SaveAsync(new AbcDw.Semantic.Entity
+        {
+            Id = "item",
+            AttributeFields =
+            [
+                new() { Id = "id", Kind = AbcDw.Semantic.ValueKind.Integer }, new() { Id = "label", Kind = AbcDw.Semantic.ValueKind.Text },
+            ],
+            KeyFields = ["id"],
+        });
+        await semantic.SaveAsync(new AbcDw.Semantic.EntityMapping
+        {
+            Entity = "item",
+            Core = new() { Dataset = SourceDataset.RelationOf(_source.Id, "loose"), Fields = [new("id", new("id")), new("label", new("label"))] },
+        });
+        var query = AbcDw.Semantic.SemanticQueryDocument.ReadQuery(
+            """{ "root": { "id": "items", "kind": "members", "source": { "universalOf": "item" }, "fields": [{ "id": "label", "path": "label" }] } }""",
+            out var errors)!;
+        Assert.Empty(errors);
+        Task<AbcDw.Semantic.QueryPage> PageAsync() => semantic.ExecuteAsync(query, null, new() { Node = "items" });
+
+        // The dataset is a view over what the other server holds: its key is checked as it is read, in the same statement.
+        var page = await PageAsync();
+        Assert.True(page.IsRead, page.Failure?.Message);
+        Assert.Equal(new object?[] { "one", "two", "three" }, page.Rows.Select(row => row.Values["label"]));
+        Assert.Equal(new object?[] { 1L, 2L, 3L }, page.Rows.Select(row => row.Identity["id"]));
+
+        // A second row for a key at the other end is found by that check, and nothing is read.
+        await postgres.ExecuteAsync("INSERT INTO public.loose VALUES (2, 'two again')", remote);
+        var repeated = await PageAsync();
+        Assert.Equal(AbcDw.Semantic.QueryPageFailureCode.KeyDoesNotHold, repeated.Failure?.Code);
+        Assert.Empty(repeated.Rows);
     }
 
     [Fact]

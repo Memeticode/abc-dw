@@ -68,6 +68,7 @@ public static class SqlCommandDescriptions
         ShareLockCommand c => $"Share lock {c.Name} until the batch ends",
         EnableLinkKindCommand c => $"Install what a link to {SqlLinkRules.Describe(c.Kind)} needs",
         EnableShapesCommand => "Install what columns of shapes need",
+        EnableSnapshotReadsCommand => "Make each statement see the data as it was at one moment, once the rest has been done",
         CreateLinkCommand c => $"Create link {c.Link.Name} to {Target(c.Link)}",
         AlterLinkCommand c =>
             $"Change link {c.Link.Name} to go to {Target(c.Link)}, " +

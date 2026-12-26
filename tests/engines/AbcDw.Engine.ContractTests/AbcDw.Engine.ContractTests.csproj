@@ -18,6 +18,14 @@
     <ProjectReference Include="..\..\..\src\AbcDw.Core\AbcDw.Core.csproj" />
   </ItemGroup>
 
+  <!--
+    The model of calls and people that the tests of the core ask their queries of. The tests
+    here ask the same queries of a database, so they are given the same model, as one file.
+  -->
+  <ItemGroup>
+    <Compile Include="..\..\AbcDw.Core.Tests\Semantic\CallFixture.cs" Link="Semantic\CallFixture.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="xunit.v3.assert" Version="4.0.3" />
     <PackageReference Include="xunit.v3.extensibility.core" Version="4.0.3" />

@@ -196,11 +196,21 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         return null;
     }
 
-    /// <summary>How a relation is known to hold one row for each value of some of its columns.</summary>
+    /// <summary>
+    /// How a relation is known to hold one row for each value of some of its columns, with
+    /// none of those columns empty in any row.
+    /// </summary>
     private KeyProof? ProofOf(BoundEntity of, IReadOnlyList<SqlColumnName> columns, string where, string? node)
     {
         var names = columns.Select(column => column.Name).ToHashSet(StringComparer.Ordinal);
-        if (of.Relation.Keys.Any(key => key.Count > 0 && key.All(names.Contains)))
+
+        // A key of the database over some of the columns holds the relation to one row for
+        // each value of all of them. It says nothing of the others being filled: a table
+        // with a key on one column and a second that may be empty has rows whose key of
+        // both is empty in part. So each column also has to be one that cannot be empty.
+        var isOneRowForEach = of.Relation.Keys.Any(key => key.Count > 0 && key.All(names.Contains));
+        var isFilled = names.All(name => of.Relation.Columns.Any(column => column.Name == name && !column.IsNullable));
+        if (isOneRowForEach && isFilled)
         {
             return KeyProof.EnforcedByDatabase;
         }
@@ -213,8 +223,9 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         Tell(
             BindingDiagnosticCode.UnprovenKey, where, node, $"entity '{of.Entity.Id}'",
             $"Nothing holds the dataset of entity '{of.Entity.Id}' to one row for each thing, and it cannot be checked as the " +
-            "query is asked, since the dataset cannot be read twice the same. So a thing could be counted twice. Map the " +
-            "entity to a dataset with a key on these columns.",
+            "query is asked, since the dataset cannot be read twice the same, as one that is read from another server " +
+            "cannot. So a thing could be counted twice. Load the dataset into a table of the warehouse with a " +
+            "transformation whose key is on these columns, none of which may be empty, and map the entity to that table.",
             $"{Named(of.Relation.Name)} ({string.Join(", ", names.Order(StringComparer.Ordinal))})");
         return null;
     }

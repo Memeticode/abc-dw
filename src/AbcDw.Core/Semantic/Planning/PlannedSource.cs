@@ -86,7 +86,14 @@ public sealed record PlannedKeyCheck(string Entity, SqlObjectName Relation, IRea
 /// </remarks>
 public enum KeyProof
 {
-    /// <summary>The database holds the relation to it: a primary key, or a unique constraint over columns that cannot be empty.</summary>
+    /// <summary>
+    /// The database holds the relation to it: a primary key or a unique constraint is over
+    /// columns of the key, and every column of the key is one that cannot be empty.
+    /// </summary>
+    /// <remarks>
+    /// A key of the database over part of the key holds the relation to one row for each
+    /// value of the whole. It does not fill the other columns, so that is asked of each.
+    /// </remarks>
     EnforcedByDatabase,
 
     /// <summary>

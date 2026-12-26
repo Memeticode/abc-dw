@@ -64,6 +64,12 @@ export interface DatabaseState {
    * database up makes them again.
    */
   outdatedProcedures: { schema: string; name: string }[]
+  /**
+   * Whether each statement sees the data as it was at one moment, whatever is changed while it
+   * runs. A query of the semantic layer is answered only where it is so. False also when the
+   * database did not answer.
+   */
+  snapshotReads: boolean
 }
 
 /** The colours a deployment can be marked with, in the order they are offered. */
@@ -286,6 +292,16 @@ export const previewSetUp = () => api.post<Preview>('/administration/database/se
 
 /** Creates the schemas and tables the database lacks, and answers with the database as it is afterwards. */
 export const setUp = () => api.post<DatabaseState>('/administration/database/setup')
+
+/** Asks what making the database give each statement one view of the data would do, without doing it. */
+export const previewEnableSnapshotReads = () =>
+  api.post<Preview>('/administration/database/snapshot-reads/enable?preview=true')
+
+/**
+ * Makes the database give each statement one view of the data, and answers with the database as
+ * it is afterwards. It is refused while something else is connected to the database.
+ */
+export const enableSnapshotReads = () => api.post<DatabaseState>('/administration/database/snapshot-reads/enable')
 
 /** Whether the database can hold shapes, columns of the kinds Geography and Geometry. */
 export interface ShapeSupport {

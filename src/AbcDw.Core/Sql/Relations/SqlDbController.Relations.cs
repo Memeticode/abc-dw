@@ -63,6 +63,12 @@ public abstract partial class SqlDbController
     /// <summary>A comment as it is reported: none when it says nothing, which another tool could have left.</summary>
     private static string? Said(string? comment) => string.IsNullOrWhiteSpace(comment) ? null : comment;
 
+    /// <summary>
+    /// Whether a type, by the engine's name for it, is text of a fixed width, which the
+    /// database fills with spaces at the end. By default none is.
+    /// </summary>
+    protected virtual bool IsFixedWidthText(string typeName) => false;
+
     /// <summary>A column of a relation as the system catalog describes it, with the comment it was found to have.</summary>
     private SqlRelationColumn ToRelationColumn(SqlObjectName relation, SqlCatalogColumn column, string? comment)
     {
@@ -84,7 +90,10 @@ public abstract partial class SqlDbController
                 ToColumn(relation, column with { Comment = null }),
                 null,
                 comment,
-                column.Readings is { Count: > 0 } readings ? readings : null);
+                column.Readings is { Count: > 0 } readings ? readings : null)
+            {
+                IsFixedWidth = IsFixedWidthText(column.TypeName),
+            };
         }
         catch (NotSupportedException)
         {

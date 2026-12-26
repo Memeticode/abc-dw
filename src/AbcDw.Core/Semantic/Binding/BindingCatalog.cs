@@ -59,7 +59,12 @@ public sealed class CatalogRelation
 /// <param name="Name">Its name.</param>
 /// <param name="DataKind">The kind of data it holds.</param>
 /// <param name="IsNullable">Whether a row can have nothing in it.</param>
-public sealed record CatalogColumn(string Name, SqlDataKind DataKind, bool IsNullable = true);
+/// <param name="IsFixedWidth">
+/// Whether it is text of a fixed width, which the database fills with spaces at the end. The
+/// spaces are no part of the value: <c>MA</c> in such a column is <c>MA</c>, as it is in a
+/// column that keeps what it is given.
+/// </param>
+public sealed record CatalogColumn(string Name, SqlDataKind DataKind, bool IsNullable = true, bool IsFixedWidth = false);
 
 /// <summary>What AbcDw has a relation registered as. Only these are read by a query.</summary>
 public enum CatalogRelationKind

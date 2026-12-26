@@ -15,6 +15,7 @@ namespace AbcDw.Server;
 /// <item><term>GET /administration/database</term><description>Reads the engine and where the settings of the database point. The database is not asked.</description></item>
 /// <item><term>GET /administration/database/state</term><description>Asks the database whether it answers, for its version, and which of AbcDw's schemas and tables it lacks.</description></item>
 /// <item><term>POST /administration/database/setup</term><description>Creates the schemas and tables the database lacks. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /administration/database/snapshot-reads/enable</term><description>Makes the database give each statement one view of the data, where that is a setting of the database and is off. No connection is ended for it: when something else is connected the answer is 409 and says what to do. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /administration/database/connection-kinds</term><description>Tells, for each kind of connection, whether the database can make connections of that kind, and whether it can read the constraints and indexes of the tables such a connection reaches.</description></item>
 /// <item><term>GET /administration/database/shapes</term><description>Tells whether the database can hold shapes, columns of the kinds Geography and Geometry, and why not when it cannot.</description></item>
 /// <item><term>POST /administration/database/shapes/enable</term><description>Installs in the database what holding shapes needs and it lacks. <c>?preview=true</c> shows what that would do.</description></item>
@@ -43,6 +44,7 @@ internal static class AdministrationEndpoints
         database.MapGet("/", (ISqlDbController sql) => Results.Ok(DatabaseDto.From(sql)));
         database.MapGet("/state", GetStateAsync);
         database.MapPost("/setup", SetUpAsync);
+        database.MapPost("/snapshot-reads/enable", EnableSnapshotReadsAsync);
         database.MapGet("/connection-kinds", GetConnectionKindsAsync);
         database.MapPost("/connection-kinds/{kind}/enable", EnableConnectionKindAsync);
         database.MapGet("/shapes", GetShapesAsync);
@@ -98,6 +100,21 @@ internal static class AdministrationEndpoints
         }
 
         await database.SetUpAsync(context, cancellationToken);
+        return Results.Ok(DatabaseStateDto.From(await database.GetStateAsync(cancellationToken)));
+    }
+
+    private static async Task<IResult> EnableSnapshotReadsAsync(
+        bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        var database = new AbcDwDatabase(sql);
+        var context = ApiUser.Context(http);
+        if (preview == true)
+        {
+            var plan = new BatchCommand([new EnableSnapshotReadsCommand()]);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await database.EnableSnapshotReadsAsync(context, cancellationToken);
         return Results.Ok(DatabaseStateDto.From(await database.GetStateAsync(cancellationToken)));
     }
 

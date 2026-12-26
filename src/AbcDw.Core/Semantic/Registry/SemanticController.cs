@@ -25,7 +25,7 @@ namespace AbcDw.Semantic;
 /// way waits for it a short while.
 /// </para>
 /// </remarks>
-public sealed class SemanticController(ISqlDbController sql)
+public sealed partial class SemanticController(ISqlDbController sql)
 {
     /// <summary>The name of the lock a change to the semantic layer holds while it is checked and written.</summary>
     public const string Lock = "abcdw_semantic_layer";
