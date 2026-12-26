@@ -565,4 +565,27 @@ public abstract class AgentChatContractTests(SqlEngineFixture engine)
             [(true, false), (false, true), (false, false)],
             messages[1].Message.Parts.OfType<AgentToolResult>().Select(result => (result.IsChange, result.IsProposal)));
     });
+
+    [Fact]
+    public Task WhatAUserWroteIsKeptWithThePageTheyHadOpen() => WithDatabaseAsync(async (_, chats, _) =>
+    {
+        var chat = await chats.StartAsync(Ana);
+        var page = new AgentOpenPage("/data-sources/sources/crm/relations/dbo/Order%20Lines?tab=rows", "dbo.Order Lines · Rows · crm · Data Sources");
+        var there = await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Why is this table empty?", page));
+        var nowhere = await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("And this one?"));
+
+        // The chat is called by what was written, and not by where.
+        Assert.Equal("Why is this table empty?", (await chats.GetAsync(chat.Id, Ana)).Title);
+
+        var messages = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal([there.Message, nowhere.Message], messages.Select(message => message.Message));
+        Assert.Equal(page, messages[0].Message.Page);
+        Assert.Equal("Why is this table empty?", messages[0].Message.Text);
+        Assert.Null(messages[1].Message.Page);
+
+        // A page that is no address of the application is not kept, and neither is what was written with it.
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("And here?", new AgentOpenPage("elsewhere", "Elsewhere"))));
+        Assert.Equal(2, (await chats.GetMessagesAsync(chat.Id, Ana)).Count);
+    });
 }

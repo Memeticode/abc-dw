@@ -612,6 +612,47 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
     });
 
     [Fact]
+    public Task TheAgentIsToldThePageItsUserHadOpenWithWhatTheyWroteThere() => WithDatabaseAsync(async (database, chats, script) =>
+    {
+        script.Says("It has not been refreshed yet.").Says("That one holds three rows.").Says("You are welcome.");
+        var chat = await chats.StartAsync(Ana);
+        var orders = new AgentOpenPage("/data-transformation/transformations/orders?tab=rows", "orders · Rows · Data Transformation");
+        var countries = new AgentOpenPage("/reference-data/countries", "countries · Reference Data");
+
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Why is this table empty?", orders));
+        await AnswerAsync(database, script, chat.Id);
+
+        // The page is told in words, before what was written there, as something the user said.
+        Assert.Equal(
+            [(AgentMessageRole.User, $"{orders.AsToldToTheAgent()}\n\nWhy is this table empty?")],
+            Sent(script.Requests[0]));
+        Assert.Contains("AbcDw tells you which of its pages the person has open as they write", script.Requests[0].Instructions);
+
+        // Each message says where it was written, so the agent knows where its user has gone since,
+        // and what was told before is sent again as it was.
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("And this one?", countries));
+        await AnswerAsync(database, script, chat.Id);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Thanks."));
+        await AnswerAsync(database, script, chat.Id);
+        Assert.Equal(
+            [
+                (AgentMessageRole.User, $"{orders.AsToldToTheAgent()}\n\nWhy is this table empty?"),
+                (AgentMessageRole.Agent, "It has not been refreshed yet."),
+                (AgentMessageRole.User, $"{countries.AsToldToTheAgent()}\n\nAnd this one?"),
+                (AgentMessageRole.Agent, "That one holds three rows."),
+                (AgentMessageRole.User, "Thanks."),
+            ],
+            Sent(script.Requests[2]));
+
+        // The chat keeps what was written as it was written, with the page beside it.
+        var all = await chats.GetMessagesAsync(chat.Id, Ana);
+        Assert.Equal(6, all.Count);
+        Assert.Equal(("Why is this table empty?", orders), (all[0].Message.Text, all[0].Message.Page));
+        Assert.Equal(("And this one?", countries), (all[2].Message.Text, all[2].Message.Page));
+        Assert.Null(all[4].Message.Page);
+    });
+
+    [Fact]
     public Task AChatThatIsSetToAutoWhereThatIsNotAllowedOrWhoseAnswerIsAskedForAgainIsToldNothingOfIt() => WithDatabaseAsync(async (database, chats, script) =>
     {
         script.Says("They are in two datasets.").Declines("It is against the provider's policy.").Says("Norway is added.").Says("Done.");

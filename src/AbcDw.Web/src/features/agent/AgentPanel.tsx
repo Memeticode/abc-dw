@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useLocation } from 'react-router'
 import type { AgentModelChoice, AgentProviderKind } from '../../api/administration'
 import {
   agentKeys,
@@ -42,6 +43,7 @@ import { formatMoment } from '../referenceData/values'
 import { AgentChangeCard } from './AgentChange'
 import { AgentProposalCard } from './AgentProposal'
 import { changesMadeIn, isOfThePages } from './changes'
+import { openPageOf } from './openPage'
 import { setAgentPanel, useAgentPanel, usualStart, type AgentDockSide } from './panelState'
 import { proposalsOf, type AgentProposalShown } from './proposals'
 import { sqlOf } from './toolInput'
@@ -309,6 +311,8 @@ interface Written {
  * One chat: what was said in it, the answer that is being written as it comes, and the box to
  * write in, with the mode the chat is in and the model that answers it beside it. A chat that
  * is not started yet is started by what is first written in it, with what was chosen for it.
+ * What is written is sent with the page that is open beside the panel, so that the agent knows
+ * what "this table" is. The chat shows nothing of that.
  *
  * The answer is written by the host whether or not this is shown. So what is shown of it is
  * what the host tells from where the answer is now: a page that is loaded again in the middle
@@ -318,6 +322,7 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
   const queryClient = useQueryClient()
   const notice = useNoticeOfUnavailability()
   const formId = useId()
+  const { pathname, search } = useLocation()
   const [draft, setDraft] = useState('')
   const [written, setWritten] = useState<Written>({ following: 0, text: '' })
   const [lost, setLost] = useState<string | null>(null)
@@ -442,9 +447,11 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
 
   const send = useMutation({
     mutationFn: async (text: string) => {
+      // The page is the one that was open when this was sent, whatever is opened while it is on its way.
+      const page = openPageOf(pathname, search)
       const begun = chatId === null ? await begin() : null
       const id = begun?.id ?? chatId ?? ''
-      const message = await sendAgentMessage(id, text)
+      const message = await sendAgentMessage(id, text, page)
       queryClient.setQueryData<AgentChatDetail>(agentKeys.chat(id), (held) =>
         held !== undefined
           ? { ...held, isAnswering: true, awaitsAnswer: false, messages: [...held.messages, message] }
@@ -731,7 +738,7 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
         )}
         <div className="agent-write-foot">
           <span className="muted" id={`${formId}-goes`}>
-            What you write is sent to {company}, which answers for the agent.
+            What you write, and which page you have open, is sent to {company}, which answers for the agent.
           </span>
           {isAnswering ? (
             <button type="button" className="button small" disabled={stop.isPending} onClick={() => stop.mutate()}>

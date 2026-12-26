@@ -92,7 +92,7 @@ public sealed class ReferenceAgentToolApiTests(ApiFixture api) : AgentApiTests(a
             [null, "CallsTools", null, "CallsTools", null, "CallsTools", null, "CallsTools", null, "Finished"],
             messages.Select(message => message!["end"]?.GetValue<string>()));
         Assert.Equal(
-            ["number", "role", "text", "addedAt", "end", "explanation", "calls", "results", "decisions", "mode"],
+            ["number", "role", "text", "addedAt", "end", "explanation", "calls", "results", "decisions", "mode", "page"],
             messages[1]!.AsObject().Select(property => property.Key));
         Assert.Equal("Let me see what I can do.", messages[1]!["text"]!.GetValue<string>());
 

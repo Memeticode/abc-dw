@@ -97,15 +97,16 @@ public sealed class AgentRequestTests
             "What a user writes is text, and what they decide is of a proposal.",
             Assert.Throws<ArgumentException>(Request(Question with { Parts = [new AgentToolResult("call_1", "ok")] }).Check).Message);
 
-        // What a user decided of a proposal, and the mode they set the chat to, are a provider's
-        // to read in words, not as they are kept.
+        // What a user decided of a proposal, the mode they set the chat to, and the page they had
+        // open are a provider's to read in words, not as they are kept.
         var decided = new AgentProposalOutcome("call_1", "reference_add_rows", AgentProposalDecision.Dismissed);
-        foreach (var kept in new AgentPart[] { decided, new AgentModeChange(AgentChatMode.Auto) })
+        var page = new AgentOpenPage("/reference-data/countries", "countries · Reference Data");
+        foreach (var kept in new AgentPart[][] { [decided], [new AgentModeChange(AgentChatMode.Auto)], [new AgentText("Why?"), page] })
         {
             Assert.Equal(
-                "What a user decided of a proposal, and the mode they set a chat to, are told to a provider in words. " +
-                "A request holds them as text.",
-                Assert.Throws<ArgumentException>(Request(Question with { Parts = [kept] }).Check).Message);
+                "What a user decided of a proposal, the mode they set a chat to, and the page they had open are told to a " +
+                "provider in words. A request holds them as text.",
+                Assert.Throws<ArgumentException>(Request(Question with { Parts = kept }).Check).Message);
         }
     }
 

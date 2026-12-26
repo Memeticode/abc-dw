@@ -3,7 +3,8 @@ import { features } from './features'
 
 // What the browser's tab says for an address of the application: what is open, the feature it
 // belongs to, and what the deployment is called, the nearest first, so that the start of it
-// tells tabs apart, and the end of it tells one deployment's tabs from another's.
+// tells tabs apart, and the end of it tells one deployment's tabs from another's. What is open
+// is also what the agent is told of where its user is, without the deployment's name.
 
 /** What stands between the parts of a title. */
 const separator = ' · '
@@ -70,19 +71,15 @@ function tabOf(search: string): string | null {
 }
 
 /**
- * The title for an address: for example `sales · Rows · Data Transformation · AbcDw` for the
- * rows of a transformation, `Reference Data · AbcDw` for a feature's own page, and the
- * application alone before anything is open.
- *
- * @param application What every title ends with: the name the deployment goes by, with its
- * tag where it shows one, such as `Marketing DW (staging)`.
+ * What the page at an address is of, the nearest first, down to the feature it belongs to:
+ * nothing before anything is open, and null for an address that is no page of the application.
  */
-export function titleOf(pathname: string, search: string, application: string): string {
+function partsOf(pathname: string, search: string): string[] | null {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
-  if (path === '/') return application
+  if (path === '/') return []
 
   const feature = features.find((each) => path === each.to || path.startsWith(`${each.to}/`))
-  const ending = feature ? [feature.label, application] : [application]
+  const ending = feature ? [feature.label] : []
   for (const view of views) {
     const match = matchPath({ path: view.path, end: true }, path)
     if (match === null) continue
@@ -91,8 +88,31 @@ export function titleOf(pathname: string, search: string, application: string): 
     const tab = view.tabbed ? tabOf(search) : null
 
     // The tab comes after what it is a tab of, and before where that belongs.
-    return [...parts.slice(0, 1), ...(tab === null ? [] : [tab]), ...parts.slice(1), ...ending].join(separator)
+    return [...parts.slice(0, 1), ...(tab === null ? [] : [tab]), ...parts.slice(1), ...ending]
   }
 
-  return (feature && path === feature.to ? ending : ['There is no such page', application]).join(separator)
+  return feature && path === feature.to ? ending : null
+}
+
+/**
+ * What the page at an address is called by itself, without what the deployment is called: for
+ * example `sales · Rows · Data Transformation`. Null before anything is open, and for an
+ * address that is no page of the application.
+ */
+export function pageNameOf(pathname: string, search: string): string | null {
+  const parts = partsOf(pathname, search)
+  return parts === null || parts.length === 0 ? null : parts.join(separator)
+}
+
+/**
+ * The title for an address: for example `sales · Rows · Data Transformation · AbcDw` for the
+ * rows of a transformation, `Reference Data · AbcDw` for a feature's own page, and the
+ * application alone before anything is open.
+ *
+ * @param application What every title ends with: the name the deployment goes by, with its
+ * tag where it shows one, such as `Marketing DW (staging)`.
+ */
+export function titleOf(pathname: string, search: string, application: string): string {
+  const parts = partsOf(pathname, search)
+  return (parts === null ? ['There is no such page', application] : [...parts, application]).join(separator)
 }

@@ -43,6 +43,12 @@ namespace AbcDw;
 /// asked for: where the chat is in another mode than the agent was last told, that is kept
 /// in the chat as a message of its own, which is told to the agent in words.
 /// </para>
+/// <para>
+/// A message its user wrote can say which page of the application they had open as they wrote
+/// it, as <see cref="AgentOpenPage"/> has it. The agent is told that in words too, before what
+/// they wrote there, with every such message: so it knows what "this table" is, and where
+/// its user has gone since. It is told nothing of a page between two messages.
+/// </para>
 /// </remarks>
 /// <param name="sql">The controller that reaches the deployment's database.</param>
 /// <param name="clock">What tells the time, or null for the time it is.</param>
@@ -318,8 +324,8 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
         // An answer that another answer follows was asked for again, and one that nothing
         // follows is what is being asked for again now. Neither is what the agent said. An
         // answer that made calls is followed by their results, and stays.
-        // What the user decided of a proposal, and the mode they set the chat to, are told to
-        // the agent in words, as something the user said.
+        // What the user decided of a proposal, the mode they set the chat to, and the page they
+        // had open as they wrote are told to the agent in words, as something the user said.
         return said
             .Where((message, at) =>
                 message.Message.Role != AgentMessageRole.Agent
@@ -329,6 +335,7 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
                 { IsDecision: true } decided => AgentMessage.OfUser(string.Join(
                     "\n", decided.Parts.OfType<AgentProposalOutcome>().Select(outcome => outcome.AsToldToTheAgent()))),
                 { IsModeChange: true } noted => AgentMessage.OfUser(noted.Parts.OfType<AgentModeChange>().First().AsToldToTheAgent()),
+                { Page: { } page } written => AgentMessage.OfUser($"{page.AsToldToTheAgent()}\n\n{written.Text}"),
                 var plain => plain,
             })
             .ToArray();

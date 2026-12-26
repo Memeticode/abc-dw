@@ -234,7 +234,7 @@ test('the mode is chosen only where the deployment allows auto mode, and by some
   await ben.goto('/reference-data')
   await agentButton(ben).click()
   await expect(draft(ben)).toBeVisible()
-  await expect(panel(ben)).toContainText('What you write is sent to Anthropic')
+  await expect(panel(ben)).toContainText('What you write, and which page you have open, is sent to Anthropic')
   await expect(modePicker(ben)).toHaveCount(0)
   const refused = await context.request.post('/api/agent/chats', { headers: requestHeader, data: { mode: 'Auto' } })
   expect(refused.status()).toBe(409)
@@ -338,14 +338,14 @@ test('who answers is chosen in two steps, a provider and one of its models, and 
   await expect(providerPicker(page)).toHaveValue('Claude')
   await expect(modelPicker(page).locator('option')).toHaveText(['claude-opus-5-5 (default)', 'claude-sonnet-5-5'])
   await expect(modelPicker(page)).toHaveValue('claude-opus-5-5')
-  await expect(panel(page)).toContainText('What you write is sent to Anthropic, which answers for the agent.')
+  await expect(panel(page)).toContainText('What you write, and which page you have open, is sent to Anthropic, which answers for the agent.')
 
   // Another provider is chosen with the first of its models, and the models to choose from are that provider's.
   await providerPicker(page).selectOption('OpenAI')
   await expect(modelPicker(page).locator('option')).toHaveText(['gpt-6.3-astra', 'gpt-6.2-sol'])
   await expect(modelPicker(page)).toHaveValue('gpt-6.3-astra')
   await modelPicker(page).selectOption('gpt-6.2-sol')
-  await expect(panel(page)).toContainText('What you write is sent to OpenAI, which answers for the agent.')
+  await expect(panel(page)).toContainText('What you write, and which page you have open, is sent to OpenAI, which answers for the agent.')
 
   // What was chosen stays while the panel is closed, and when the page is loaded again.
   await panel(page).getByRole('button', { name: 'Close the agent' }).click()

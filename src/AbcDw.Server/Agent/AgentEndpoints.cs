@@ -348,6 +348,11 @@ internal static class AgentEndpoints
             return ApiErrors.BadRequest("A message says something: write what the agent is to answer.");
         }
 
+        // The page the user has open is checked with what they wrote, before anything is held or added.
+        var written = AgentMessage.OfUser(
+            request.Text, request.Page is { } page ? new AgentOpenPage(page.Address ?? "", page.Title ?? "") : null);
+        written.Check();
+
         // Who answers is settled, and the key read, before anything is added, so that a chat that
         // cannot be answered is left as it was.
         var by = offer.For(chat);
@@ -360,7 +365,7 @@ internal static class AgentEndpoints
         AgentChatMessage added;
         try
         {
-            added = await chats.AddAsync(id, UserOf(http), AgentMessage.OfUser(request.Text), cancellationToken: cancellationToken);
+            added = await chats.AddAsync(id, UserOf(http), written, cancellationToken: cancellationToken);
         }
         catch
         {

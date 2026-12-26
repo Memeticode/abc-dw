@@ -101,6 +101,14 @@ export interface AgentImportPreview {
   problems: { line: number | null; column: string | null; message: string }[]
 }
 
+/** A page of the application that a user had open as they wrote a message, which the agent was told with it. The chat does not show it. */
+export interface AgentOpenPage {
+  /** The address of the page within the application, such as `/data-transformation/transformations/orders?tab=rows`. */
+  address: string
+  /** What the page is called, such as `orders · Rows · Data Transformation`. */
+  title: string
+}
+
 /**
  * One message of a chat: what the user wrote, what the agent said, or what the tools it used
  * came to, which follows the message that used them. A message of the user with `decisions`
@@ -125,6 +133,8 @@ export interface AgentChatMessage {
   decisions: AgentDecision[]
   /** The mode the agent was told the chat is in from here on, in a message of the user that is nothing they wrote. Null for every other message. */
   mode: AgentChatMode | null
+  /** The page the user had open as they wrote the message. Null where it is not known, and for every other message. */
+  page: AgentOpenPage | null
 }
 
 /** A chat with its messages. */
@@ -203,9 +213,12 @@ export const deleteAgentChat = (id: string) => api.delete<void>(chatPath(id))
 /**
  * Adds what the user wrote to a chat and has it answered. The server answers at once, with
  * the message as the chat holds it: the answer is written after, and told at the chat's events.
+ *
+ * @param page The page the user has open as they write, which the agent is told with what
+ * they wrote, or null where there is none to tell.
  */
-export const sendAgentMessage = (id: string, text: string) =>
-  api.post<AgentChatMessage>(`${chatPath(id)}/messages`, { text })
+export const sendAgentMessage = (id: string, text: string, page: AgentOpenPage | null = null) =>
+  api.post<AgentChatMessage>(`${chatPath(id)}/messages`, { text, page: page ?? undefined })
 
 /** Asks again for the answer of a chat that waits for one, without anything more being written. */
 export const askAgentAgain = (id: string) => api.post<void>(`${chatPath(id)}/answer`)

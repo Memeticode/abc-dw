@@ -13,8 +13,9 @@ namespace AbcDw;
 /// </para>
 /// <para>
 /// A message is made of <see cref="Parts"/>, in the order they were said. What the user
-/// writes is text. An answer of the agent is text, calls of tools, or both. The results of
-/// those calls are a message of their own, which follows the answer that made the calls.
+/// writes is text, which can come with the page of the application they had open as they
+/// wrote it. An answer of the agent is text, calls of tools, or both. The results of those
+/// calls are a message of their own, which follows the answer that made the calls.
 /// </para>
 /// </remarks>
 public sealed record AgentMessage
@@ -49,8 +50,15 @@ public sealed record AgentMessage
     /// <summary>A message of the user that says the mode they set the chat to.</summary>
     public static AgentMessage OfMode(AgentChatMode mode) => new() { Role = AgentMessageRole.User, Parts = [new AgentModeChange(mode)] };
 
-    /// <summary>A message of the user that says the text.</summary>
-    public static AgentMessage OfUser(string text) => new() { Role = AgentMessageRole.User, Parts = [new AgentText(text)] };
+    /// <summary>
+    /// The page of the application the user had open as they wrote the message, where the
+    /// message says it. Null for a message that does not, and for one nobody wrote.
+    /// </summary>
+    public AgentOpenPage? Page => Role == AgentMessageRole.User ? Parts.OfType<AgentOpenPage>().FirstOrDefault() : null;
+
+    /// <summary>A message of the user that says the text, written with a page of the application open or with none that is known.</summary>
+    public static AgentMessage OfUser(string text, AgentOpenPage? page = null) =>
+        new() { Role = AgentMessageRole.User, Parts = page is null ? [new AgentText(text)] : [new AgentText(text), page] };
 
     /// <summary>The text of the message: its parts that are text, one after another. Empty for a message that has none.</summary>
     public string Text => string.Concat(Parts.OfType<AgentText>().Select(part => part.Text));
@@ -62,7 +70,8 @@ public sealed record AgentMessage
     /// <exception cref="ArgumentException">
     /// The message has no parts, a part breaks a rule of its own, a part is not one its role
     /// says, two calls or two results have the same ID, what the user wrote is longer than
-    /// <see cref="MaxUserTextLength"/>, an answer of the agent does not say which provider
+    /// <see cref="MaxUserTextLength"/>, the page a user had open is said twice or with nothing
+    /// they wrote, an answer of the agent does not say which provider
     /// wrote it, or another message does.
     /// </exception>
     public void Check()
@@ -85,7 +94,7 @@ public sealed record AgentMessage
         switch (Role)
         {
             case AgentMessageRole.User:
-                if (Parts.Any(part => part is not (AgentText or AgentProposalOutcome or AgentModeChange)))
+                if (Parts.Any(part => part is not (AgentText or AgentProposalOutcome or AgentModeChange or AgentOpenPage)))
                 {
                     throw new ArgumentException("What a user writes is text, and what they decide is of a proposal.");
                 }
@@ -98,6 +107,12 @@ public sealed record AgentMessage
                 if (Parts.Any(part => part is AgentText) && Parts.Any(part => part is AgentProposalOutcome))
                 {
                     throw new ArgumentException("A message is what a user wrote, or what they decided of proposals, and not both.");
+                }
+
+                if (Parts.Count(part => part is AgentOpenPage) is var pages and > 0
+                    && (pages > 1 || !Parts.Any(part => part is AgentText)))
+                {
+                    throw new ArgumentException("The page a user had open is said once, with what they wrote.");
                 }
 
                 if (Text.Length > MaxUserTextLength)
@@ -388,6 +403,67 @@ public sealed record AgentModeChange(AgentChatMode Mode) : AgentPart
         if (!Enum.IsDefined(Mode))
         {
             throw new ArgumentException($"'{Mode}' is not a mode a chat can be in.");
+        }
+    }
+}
+
+/// <summary>
+/// The page of the application its user had open as they wrote a message: a part of that
+/// message beside its text, since it is where they were, and nothing they wrote.
+/// </summary>
+/// <remarks>
+/// It is what the browser says of itself: the address it shows, and what it calls the page.
+/// An address can be one that someone else wrote and the user only followed, so both are held
+/// to one line and to a length, and the agent is told them as where its user is, and as
+/// nothing its user asked for.
+/// </remarks>
+/// <param name="Address">
+/// The address of the page within the application, from the slash it begins with: its path,
+/// which names what is open by its ID, and after a question mark what the address says of the
+/// view, such as the tab that is shown.
+/// </param>
+/// <param name="Title">
+/// What the page is called, the nearest first, as the browser's tab has it without the name
+/// of the deployment, such as <c>orders · Rows · Data Transformation</c>.
+/// </param>
+public sealed record AgentOpenPage(string Address, string Title) : AgentPart
+{
+    /// <summary>The longest address of a page that is kept, in characters.</summary>
+    public const int MaxAddressLength = 500;
+
+    /// <summary>The longest title of a page that is kept, in characters.</summary>
+    public const int MaxTitleLength = 300;
+
+    /// <summary>
+    /// What the agent is told of the page, with what its user wrote there. It says that it
+    /// is AbcDw's and nothing its user sees, so that the agent does not speak of it to them.
+    /// </summary>
+    public string AsToldToTheAgent() =>
+        $"[Note from AbcDw, which the person does not see: they had this page open as they wrote this: {Title} (address: {Address})]";
+
+    internal override void Check()
+    {
+        if (Address is null || !Address.StartsWith('/') || Address.Any(each => char.IsWhiteSpace(each) || char.IsControl(each)))
+        {
+            throw new ArgumentException(
+                "The address of a page is its address within the application: it begins with a slash and has no blank in it.");
+        }
+
+        if (Address.Length > MaxAddressLength)
+        {
+            throw new ArgumentException(
+                $"The address of the page has {Address.Length} characters. The most allowed is {MaxAddressLength}.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Title) || Title.Any(char.IsControl))
+        {
+            throw new ArgumentException("A page is called something, on one line.");
+        }
+
+        if (Title.Length > MaxTitleLength)
+        {
+            throw new ArgumentException(
+                $"The title of the page has {Title.Length} characters. The most allowed is {MaxTitleLength}.");
         }
     }
 }

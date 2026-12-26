@@ -68,7 +68,7 @@ test('the agent is in the navigation only while it is available, and its panel d
   await expect(panel(page)).toBeVisible()
   await expect(agentButton(page)).toHaveAttribute('aria-pressed', 'true')
   await expect(panel(page)).toContainText('It can look at the reference data, data sources, transformations, and validations of this deployment')
-  await expect(panel(page)).toContainText('What you write is sent to Anthropic')
+  await expect(panel(page)).toContainText('What you write, and which page you have open, is sent to Anthropic')
   let beside = (await panel(page).boundingBox())!
   let page_ = (await main.boundingBox())!
   expect(beside.width).toBe(400)
@@ -259,6 +259,70 @@ test.describe('an answer that does not come to its end', () => {
     await expect(chat(page)).toContainText('The answer was stopped here.')
     await expect(chat(page)).toContainText("Anthropic refused the key that the agent's secret holds.")
     await expect(chat(page)).toContainText('There are 48,213.')
+  })
+})
+
+test.describe('the page that is open beside the chat', () => {
+  test.use(answering({ says: 'It holds two countries.' }, { says: 'That is where the agent is set up.' }, { says: 'Then I do not know where you are.' }))
+
+  test('is sent with what is written there, and the chat shows what was written and nothing of the page', async ({ page, request }) => {
+    await offer(request)
+    const created = await request.post('/api/references', {
+      data: { id: 'countries', columns: [{ name: 'code', dataKind: 'String', isNullable: false }], keyColumns: ['code'] },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+
+    /** What the next message that is sent says of the page it is written on. It is sent once the chat is read and takes one. */
+    const sent = async (text: string) => {
+      await draft(page).fill(text)
+      await expect(panel(page).getByRole('button', { name: 'Send' })).toBeEnabled()
+      const [asked] = await Promise.all([
+        page.waitForRequest((each) => each.method() === 'POST' && each.url().endsWith('/messages')),
+        draft(page).press('Enter'),
+      ])
+      return asked.postDataJSON() as { text: string; page?: { address: string; title: string } }
+    }
+
+    // The agent is told which page is open, as the browser's tab calls it without the deployment's name, and at which address.
+    await page.goto('/reference-data/countries?tab=rows')
+    await agentButton(page).click()
+    await expect(panel(page)).toContainText('What you write, and which page you have open, is sent to Anthropic, which answers for the agent.')
+    expect(await sent('What does this hold?')).toEqual({
+      text: 'What does this hold?',
+      page: { address: '/reference-data/countries?tab=rows', title: 'countries · Rows · Reference Data' },
+    })
+    await expect(chat(page)).toContainText('It holds two countries.')
+
+    // The chat shows what was written as it was written: where it was written is the agent's to know, and not shown.
+    const written = chat(page).locator('> li.from-user')
+    await expect(written).toHaveText(['You wrote: What does this hold?'])
+
+    // Another page is worked in beside the chat, and what is written next is sent with that one.
+    await page.getByRole('navigation', { name: 'Features' }).getByRole('link', { name: 'Administration' }).click()
+    await page.getByRole('complementary', { name: 'Sections of Administration' }).getByRole('link', { name: 'Agents' }).click()
+    await expect(page).toHaveTitle('Agents · Administration · AbcDw')
+    expect((await sent('And what is this?')).page).toEqual({ address: '/administration/agents', title: 'Agents · Administration' })
+    await expect(chat(page)).toContainText('That is where the agent is set up.')
+
+    // An address that is no page of the application is not told: the message is sent without one.
+    await page.goto('/reference-data/countries/nowhere')
+    await expect(page).toHaveTitle('There is no such page · AbcDw')
+    expect(await sent('And here?')).toEqual({ text: 'And here?' })
+    await expect(chat(page)).toContainText('Then I do not know where you are.')
+
+    // The chat keeps the page with each message, and shows none of them, also when it is loaded again.
+    const kept = (await (await request.get('/api/agent/chats')).json()) as { id: string }[]
+    const messages = ((await (await request.get(`/api/agent/chats/${kept[0].id}`)).json()) as {
+      messages: { role: string; page: { address: string } | null }[]
+    }).messages
+    expect(messages.filter((each) => each.role === 'User').map((each) => each.page?.address ?? null)).toEqual([
+      '/reference-data/countries?tab=rows',
+      '/administration/agents',
+      null,
+    ])
+    await page.reload()
+    await expect(written).toHaveText(['You wrote: What does this hold?', 'You wrote: And what is this?', 'You wrote: And here?'])
+    await expect(chat(page)).not.toContainText('Reference Data')
   })
 })
 

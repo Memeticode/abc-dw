@@ -110,6 +110,10 @@ public sealed record AgentChatDetailDto(
 /// The mode the agent is told the chat is in from here on, in a message of the user that is
 /// nothing they wrote. Null for every other message.
 /// </param>
+/// <param name="Page">
+/// The page of the application the user had open as they wrote the message, which the agent
+/// was told with it. Null where it is not known, and for every other message.
+/// </param>
 public sealed record AgentChatMessageDto(
     int Number,
     AgentMessageRole Role,
@@ -120,7 +124,8 @@ public sealed record AgentChatMessageDto(
     IReadOnlyList<AgentToolCallDto> Calls,
     IReadOnlyList<AgentToolResultDto> Results,
     IReadOnlyList<AgentDecisionDto> Decisions,
-    AgentChatMode? Mode)
+    AgentChatMode? Mode,
+    AgentOpenPageDto? Page)
 {
     internal static AgentChatMessageDto From(AgentChatMessage message, AgentTools tools) => new(
         message.Number,
@@ -132,8 +137,17 @@ public sealed record AgentChatMessageDto(
         message.Message.ToolCalls.Select(call => AgentToolCallDto.From(call, tools)).ToArray(),
         message.Message.Parts.OfType<AgentToolResult>().Select(AgentToolResultDto.From).ToArray(),
         message.Message.Parts.OfType<AgentProposalOutcome>().Select(AgentDecisionDto.From).ToArray(),
-        message.Message.Parts.OfType<AgentModeChange>().FirstOrDefault()?.Mode);
+        message.Message.Parts.OfType<AgentModeChange>().FirstOrDefault()?.Mode,
+        message.Message.Page is { } page ? new AgentOpenPageDto(page.Address, page.Title) : null);
 }
+
+/// <summary>A page of the application that a user had open as they wrote a message.</summary>
+/// <param name="Address">
+/// The address of the page within the application, from the slash it begins with, such as
+/// <c>/data-transformation/transformations/orders?tab=rows</c>. At most 500 characters, with no blank.
+/// </param>
+/// <param name="Title">What the page is called, such as <c>orders · Rows · Data Transformation</c>. At most 300 characters, on one line.</param>
+public sealed record AgentOpenPageDto(string? Address = null, string? Title = null);
 
 /// <summary>What the user decided of a change the agent proposed, and what came of it.</summary>
 /// <param name="CallId">The call of the agent that proposed the change.</param>
@@ -228,7 +242,11 @@ public sealed record RenameAgentChatRequest(string? Title = null);
 
 /// <summary>The request to add what the user wrote to a chat, and have it answered.</summary>
 /// <param name="Text">What the user wrote. At most 50,000 characters.</param>
-public sealed record SendAgentMessageRequest(string? Text = null);
+/// <param name="Page">
+/// The page of the application the user has open as they write, which the agent is told with
+/// what they wrote. Left out where the message is written elsewhere, or the page is not to be told.
+/// </param>
+public sealed record SendAgentMessageRequest(string? Text = null, AgentOpenPageDto? Page = null);
 
 /// <summary>The request to make a change the agent proposed, which the user confirms with it.</summary>
 /// <param name="Comment">Why the change is made, in the user's words. Recorded where the change keeps a reason.</param>

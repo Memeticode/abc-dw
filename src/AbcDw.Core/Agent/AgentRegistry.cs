@@ -404,6 +404,7 @@ internal static class AgentRegistry
     private const string ResultKind = "tool_result";
     private const string OutcomeKind = "proposal_outcome";
     private const string ModeKind = "mode_change";
+    private const string PageKind = "page";
 
     private static string PartsOf(AgentMessage message) => JsonSerializer.Serialize(
         message.Parts.Select(part => part switch
@@ -420,6 +421,7 @@ internal static class AgentRegistry
                 IsChange = result.IsChange ? true : null,
             },
             AgentModeChange change => new PartDocument { Kind = ModeKind, Mode = change.Mode.ToString() },
+            AgentOpenPage page => new PartDocument { Kind = PageKind, Address = page.Address, Title = page.Title },
             AgentProposalOutcome outcome => new PartDocument
             {
                 Kind = OutcomeKind,
@@ -461,6 +463,7 @@ internal static class AgentRegistry
                         ? mode
                         : throw new InvalidOperationException(
                             $"Message {number} of the chat says the mode '{part.Mode}', which this version does not know.")),
+                PageKind => new AgentOpenPage(part.Address ?? "", part.Title ?? ""),
                 OutcomeKind => new AgentProposalOutcome(
                     part.Id ?? "",
                     part.Tool ?? "",
@@ -576,5 +579,9 @@ internal static class AgentRegistry
         public string? Decision { get; init; }
 
         public string? Mode { get; init; }
+
+        public string? Address { get; init; }
+
+        public string? Title { get; init; }
     }
 }
