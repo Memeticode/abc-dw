@@ -41,4 +41,23 @@ public sealed class SemanticQuery
         ArgumentNullException.ThrowIfNull(model);
         return new QueryDescriber(model, context).Describe(this);
     }
+
+    /// <summary>
+    /// Finds the query in the data: describes it, and for each node finds the relation and
+    /// the columns it reads, the rows that count for each value, and what a row is told by.
+    /// </summary>
+    /// <param name="layer">The model and the mappings as they stood at one moment.</param>
+    /// <param name="catalog">What a query may be read from, as it stood at that moment: no table is taken from anywhere else.</param>
+    /// <param name="context">What narrows the members from outside the query, or null when nothing does. A restriction is the application's, and holds whatever the query asks.</param>
+    /// <returns>
+    /// The plan, or why there is none: what is wrong with the query, as <see cref="Describe"/>
+    /// tells it, or what is in the way between a rightly asked query and the data. No row of
+    /// any relation is read, and no database is asked.
+    /// </returns>
+    public QueryBinding Bind(SemanticLayer layer, BindingCatalog catalog, QueryContext? context = null)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+        ArgumentNullException.ThrowIfNull(catalog);
+        return new QueryBinder(layer, catalog, context).Bind(this);
+    }
 }

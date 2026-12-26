@@ -662,7 +662,7 @@ Validations of both levels are implemented in the core, on both engines, in the 
 
 ## Semantic queries
 
-A question to the semantic layer is written in its terms: populations, segments, attributes, and fields, never tables or columns. So far a query is described and not yet answered: `SemanticQuery.Describe` checks it against the model and tells what the answer will look like, with no database, no host, and no mapping involved. What answers it from a database is still to come, and is to read the same query and the mappings. The code is in `src/AbcDw.Core/Semantic/Query`, beside the three lookups that read a mapped dataset, which stay as they are.
+A question to the semantic layer is written in its terms: populations, segments, attributes, and fields, never tables or columns. So far a query is described and not yet answered: `SemanticQuery.Describe` checks it against the model and tells what the answer will look like, with no database, no host, and no mapping involved. It can also be bound to the data it is mapped to, which gives a plan of what would be read and reads nothing. What answers it from a database is still to come. The code is in `src/AbcDw.Core/Semantic/Query`, beside the three lookups that read a mapped dataset, which stay as they are.
 
 A query is a tree of nodes with one root. A node asks one population, named as `{"universalOf": "call"}` or `{"population": "hot-leads"}`, and is of one of two kinds. A node of `members` gives a row for each member and says the `fields` to show, each a field of the entity or the way to one, such as `person.name`. An `aggregate` node gives a row for each combination of the values of its `segments`, or one row when it names none, and says the `attributes` and the `calculations` to show. Which population is asked and which kind of rows comes back are two things: the hot leads are asked for as members, or counted by state, the same way all calls are. Every node has an `id` that no other node has, and every output an `id` that no other output of its node has, so the two together name one column whatever it is called where it is shown. A node can say a `filter`, an expression about one member that is true or false, and `sorts`, each an `output` and a `direction`.
 
@@ -728,6 +728,68 @@ Everything that is wrong with a query is told at once, each with a code that sta
 The codes are the constants of `QueryErrorCode`. Some are of the text as it is read, such as `MissingKind`, `UnknownKind`, `UnknownProperty` for a node of members that says segments, and `AmbiguousSource` for a reference that names both kinds of population. The others are of the query against the model, such as `UnknownPopulation`, `InvalidPath`, `MultiValuedField`, `DuplicateNodeId`, `DuplicateOutputId`, `FilterNotBoolean`, `IncompatibleChildSource`, `RelatedFromAggregate`, `UnknownRelationship`, `InvalidSort`, `NonNumericDivision`, and `ParentScopeAcrossRelationship`. A path into the context starts with `$context`. That a database cannot supply what a query rightly asks for is not among them.
 
 Not said by a query yet, and refused where it is tried: a field of a member that holds a list or a map, which belongs in a child node; what a population says as a thing, such as its top customer; a calculation on a row of a member; a calculation over other calculations; a formula as text; and a measure over the row above across a field that was followed. The fixtures the tests read are in `tests/AbcDw.Core.Tests/Semantic/Query/Fixtures`: the query of calls by country, state, and call with its description, the members of the hot leads with theirs, and the rows the first is to give over ten calls, kept for the day something answers queries.
+
+### Finding a query in the data
+
+A query that is described can be bound: `SemanticQuery.Bind(layer, catalog, context)` finds everything it asks for in the data and gives a plan, or tells what is in the way. A plan says, for each node, the relation and the columns it reads, the rows that count for each value, and what a row is told by. It holds no SQL and no row is read to make it: what turns one node of a plan into a read, on PostgreSQL and on SQL Server, is the next step and is not built yet. The code is in `src/AbcDw.Core/Semantic/Binding` and `src/AbcDw.Core/Semantic/Planning`.
+
+Binding takes the model and the mappings as they stood at one moment, the context, and a `BindingCatalog`: the relations a query may be read from, each with its columns, the keys the database holds it to, and whether the role queries are read as can read it. The catalog is the only place a table comes from. A query names none, and an entity that is mapped to a relation the catalog does not have is not read, whatever schema it is in: the relations of a catalog are the tables of transformations, the references, and the datasets of data sources, as AbcDw has them registered. The query is described first, from the same model and context, and a query that is wrong as a query is told as `Describe` tells it, with nothing looked for. No description and no plan is taken from the caller.
+
+The description says which members each row and each measure is made from, by the IDs of populations, of restrictions and filters of the context, of nodes, and of the rows above. Binding puts each ID back to what it names and applies every one: the condition of a named population as the model states it, a restriction as the application requires it, a filter as the person set it, the filter of a node, and the values of the rows above as parameters, which are asked for when a node is read. The four kinds of condition stay apart in a plan, and no measure is without the restrictions, whatever it is over. A value an expression states is held as a parameter and is written into no statement and no text of a plan.
+
+A field is found in the column its entity's mapping names, and a path such as `person.country` joins the relation of the entity it goes through, on that entity's key. The same way from an entity is joined once in a node however often it is gone, so the country and the state of a person are read from one join, and two fields that lead to the same entity are two joins. A join keeps every row: a call with no person has nothing for the person's fields, and is its own group where it is grouped by one. For that to count each thing once, each relation a node reads has to hold one row for each key and none with an empty key. A plan says so for each as a key check, with how it is known: the database holds the relation to it, by a primary key or a unique constraint over columns that cannot be empty, or nothing does, as with a view, and whatever reads the plan is to check it first against the same rows it reads. A relation with neither a key nor a way to be checked is not read.
+
+| A query can ask for | How a plan has it |
+| --- | --- |
+| A field of a member, or the way to one through fields that lead to one thing | The column, with the joins on the way |
+| A field that leads to one thing | The column that holds that thing's key |
+| A stated value of any kind but JSON | A parameter of its kind |
+| `equals`, `not-equals`, `less-than`, `less-than-or-equals`, `greater-than`, `greater-than-or-equals`, `and`, `or`, `not` over those | The same function over what they are bound to |
+| A segment with an expression of the above | What a row is grouped by and told by, which may be nothing |
+| An attribute that is `count()` | A count of the rows that count for it |
+| An attribute that is `sum`, `average`, `minimum`, or `maximum` of one of the above | That aggregate over the rows that count for it, from their own values |
+| A measure over the row itself, the row above, or all rows, with or without a named population | The same aggregate with its own rows: once for each row of the node, or once for all of them |
+| A division of two measures | The two kept apart, divided last |
+| A child of the members of a row, or of what a row leads to through one field | The values of the row above as parameters, or the key of that row set against the column that leads back to it |
+| A key of several fields for the entity a node asks | Every key column, as identity and as parameters below |
+
+What a plan cannot have is told, and nothing is left out of a plan to make it fit. `EntityNotMapped`, `FieldNotMapped`, `ColumnMissing`, and `IncompatibleColumnType` say what a mapping lacks or what the data no longer is. `DatasetNotEligible` and `DatasetNotReadable` say an entity is mapped to something a query does not read or the role cannot read. `UnprovenKey` says nothing holds a relation to one row for each key and it cannot be checked. `AttributeNotWorkedOut` and `SegmentNotWorkedOut` say a field has no expression: a mapped dataset holds it for the combinations it was worked out for, and a query does not add such rows up, so it is asked through its mapping as before. `UnsupportedExpression` says an expression reads a list or a map, goes through a field that leads to a population, or works an attribute out by more than one aggregate of one thing. `CompositeRelationTarget` says a field leads to an entity that more than one field tells apart. Each has a code that stays the same, the path into the query, the node, what of the semantic layer it is about, and what to do. The table and the column are in a part of their own, `Physical`, and in no message, so they can be kept from someone who is not to know where data is kept.
+
+`QueryPlan.ToText()` writes a plan the same way every time, for reading and for setting one plan against another. It names relations and columns, and holds no value of a parameter. The plan of the calls of the hot leads, with the calls in a table of a transformation and the people in the view of a dataset:
+
+```text
+node hot-leads: a row for each member, at $.root
+  reads entity 'call' from warehouse.fact_contact as t0 (callee_ref, contact_key, outcome)
+    key: id = t0.contact_key Integer
+    joins entity 'person' by way of person from crm.party as j1, where t0.callee_ref = j1.party_key; a row with none keeps its place (full_name, party_key)
+  counts each thing once when
+    warehouse.fact_contact has one row for each (contact_key) and none empty: the database holds it to one row for each
+    crm.party has one row for each (party_key) and none empty: to be checked as the node is read
+  members
+    starts from every row of the source
+    is of population hot-leads: equals(t0.outcome, :c0)
+  a row is told by
+    id = t0.contact_key, Integer, as :hot-leads.id below, shown as call-id
+  outputs
+    call-id: Integer = t0.contact_key
+    person: Text, may be empty = j1.full_name
+  ordered by
+    call-id ascending, nothing last, to keep one order
+  is read within
+    no row: it is the root
+made from
+  entity call: df205a8104370899
+  entity person: 3558e13b517126a1
+  mapping call: 7cbe41c26c912e98
+  mapping person: cc5e5ca10057ad17
+  population hot-leads: 83ec1b5047a601bd
+  relation crm.party: full_name String, party_key Int32
+  relation warehouse.fact_contact: callee_ref Int32, contact_key Int64, outcome String
+parameters of stated values
+  :c0 Text
+```
+
+A plan also says what it was made from: each definition and mapping with a signature of its text, and each relation with the columns it reads, so that a plan can be told to be stale. The plans of both fixture queries are kept in `tests/AbcDw.Core.Tests/Semantic/Binding/Fixtures`, the one of calls by country, state, and call with every denominator.
 
 ## Enterprise model and semantic mappings
 

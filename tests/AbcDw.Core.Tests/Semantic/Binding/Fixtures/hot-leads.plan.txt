@@ -1,0 +1,29 @@
+node hot-leads: a row for each member, at $.root
+  reads entity 'call' from warehouse.fact_contact as t0 (callee_ref, contact_key, outcome)
+    key: id = t0.contact_key Integer
+    joins entity 'person' by way of person from crm.party as j1, where t0.callee_ref = j1.party_key; a row with none keeps its place (full_name, party_key)
+  counts each thing once when
+    warehouse.fact_contact has one row for each (contact_key) and none empty: the database holds it to one row for each
+    crm.party has one row for each (party_key) and none empty: to be checked as the node is read
+  members
+    starts from every row of the source
+    is of population hot-leads: equals(t0.outcome, :c0)
+  a row is told by
+    id = t0.contact_key, Integer, as :hot-leads.id below, shown as call-id
+  outputs
+    call-id: Integer = t0.contact_key
+    person: Text, may be empty = j1.full_name
+  ordered by
+    call-id ascending, nothing last, to keep one order
+  is read within
+    no row: it is the root
+made from
+  entity call: df205a8104370899
+  entity person: 3558e13b517126a1
+  mapping call: 7cbe41c26c912e98
+  mapping person: cc5e5ca10057ad17
+  population hot-leads: 83ec1b5047a601bd
+  relation crm.party: full_name String, party_key Int32
+  relation warehouse.fact_contact: callee_ref Int32, contact_key Int64, outcome String
+parameters of stated values
+  :c0 Text
