@@ -142,11 +142,11 @@ public static class AgentInstructions
     private static string Pages(UserRole role) => role switch
     {
         UserRole.Administrator =>
-            "The pages this person is shown are Administration, Reference Data, Data Sources, Data Transformation, and Semantic Layer.",
+            "The pages this person is shown are Administration, Reference Data, Data Sources, Data Transformation, Semantic Layer, and Reports.",
         UserRole.Engineer =>
-            "The pages this person is shown are Administration, Reference Data, Data Sources, Data Transformation, and Semantic Layer. On Administration an engineer reads how the deployment is set up and changes nothing there.",
+            "The pages this person is shown are Administration, Reference Data, Data Sources, Data Transformation, Semantic Layer, and Reports. On Administration an engineer reads how the deployment is set up and changes nothing there.",
         _ =>
-            "The pages this person is shown are Reference Data, Data Sources, Data Transformation, and Semantic Layer. How the deployment is set up is on a page called Administration, which a consumer is not shown: do not point this person to it, and where what they ask is done there, say that it takes an administrator.",
+            "The pages this person is shown are Reference Data, Data Sources, Data Transformation, Semantic Layer, and Reports. How the deployment is set up is on a page called Administration, which a consumer is not shown: do not point this person to it, and where what they ask is done there, say that it takes an administrator.",
     };
 
     private static string WhatMay(UserRole role) => role switch

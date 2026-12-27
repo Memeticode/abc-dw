@@ -62,7 +62,7 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
     ];
 
     /// <summary>The areas the tools fall into, in the order they are listed.</summary>
-    protected static readonly string[] Areas = ["reference_data", "data_sources", "transformations", "validations", "semantic_layer"];
+    protected static readonly string[] Areas = ["reference_data", "data_sources", "transformations", "validations", "semantic_layer", "reports"];
 
     /// <summary>The tools for transformations and refreshes that read, which every role has.</summary>
     protected static readonly string[] TransformationReadingTools =
@@ -118,11 +118,13 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
     protected static ScriptedAgentProvider Script() => new(AgentProviderKind.Claude);
 
     /// <summary>An API over a database of its own that has been set up and offers the agent, with what answers for it.</summary>
-    protected async Task<TestApi> StartAsync(IAgentProvider agent)
+    /// <param name="agent">What answers for the agent.</param>
+    /// <param name="database">The settings that connect to a database that is set up, for a test that also writes to it itself. Left out, a new one.</param>
+    protected async Task<TestApi> StartAsync(IAgentProvider agent, string? database = null)
     {
         File.WriteAllText(Path.Combine(_folder, "claude_key"), "sk-ant-not-for-showing");
         var own = await Api.StartApiAsync(
-            await Api.CreateSetUpDatabaseAsync(),
+            database ?? await Api.CreateSetUpDatabaseAsync(),
             new SecretStoreSettings { Key = SecretKey.Create(), Provided = new ProvidedSecrets(_folder) },
             agent: agent);
         await ReadAsync(

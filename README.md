@@ -886,7 +886,7 @@ What it does not do yet:
 
 ## Reports
 
-A report says what to show of the answers to semantic queries: a title, the queries it asks, and a tree of elements in the order a person reads them. It is a definition of its own in the core, in `src/AbcDw.Core/Reporting` and the namespace `AbcDw.Reporting`, built on the semantic layer, which knows nothing of it. So far a report can be read from JSON, written, checked against a model, and saved with its history. It is not yet read from the data or shown: there is no endpoint, agent tool, or page for it.
+A report says what to show of the answers to semantic queries: a title, the queries it asks, and a tree of elements in the order a person reads them. It is a definition of its own in the core, in `src/AbcDw.Core/Reporting` and the namespace `AbcDw.Reporting`, built on the semantic layer, which knows nothing of it. A report is read from JSON, written, checked against a model, saved with its history, and offered through the API under `/api/reports`, which also reads the pages of its queries from the data. The Reports page shows it, and the agent has tools for it.
 
 A report holds its queries under IDs of their own, each written as [a semantic query](#semantic-queries) is, and an element names a query, a node of it, and the outputs of that node it shows. What is asked and how it is shown are so two separate things: two elements can show one query, and a caption or the order of the elements can change without any query changing. A report holds no SQL, no table or column, nothing that narrows a query from outside it, and nothing of a run, such as which rows are opened or what was read. No element says where on a screen it stands: fitting the elements to a screen is for what shows the report.
 
@@ -955,7 +955,77 @@ A change says the revision it was made from, and is refused when that is no long
 
 Each report keeps its history: what it said after each time it was registered or changed, and that it was removed, with who did it, when, and why. A removed report keeps its history, and one registered again under the same ID goes on from it, so no number of a revision is used twice.
 
-What is not there yet: no endpoint, agent tool, or page saves or reads a report, a report cannot be given another ID, and nothing says, before a change to the semantic layer is made, which reports it would break.
+What is not there yet: a report cannot be given another ID, and nothing says, before a change to the semantic layer is made, which reports it would break.
+
+### Reports over the API
+
+| Request | What it does |
+| --- | --- |
+| `GET /api/reports` | Lists the reports: the `id`, the `title`, and the `revision` of each, and whether it `holds` against the semantic layer as it is now. |
+| `GET /api/reports/{id}` | Reads one report: its `revision`, its `definition`, whether it `holds`, and the `errors` that say what is wrong with it now. |
+| `PUT /api/reports/{id}` | Registers a report, or gives it another definition. Carries the `definition`, the revision it was made from as `basedOn`, and an optional `comment`. Answers the `revision` it is now and whether anything `changed`. |
+| `DELETE /api/reports/{id}?basedOn=…` | Removes it, at the revision said. `comment` says why. |
+| `GET /api/reports/{id}/history` | Reads its history, the latest entry first. |
+| `POST /api/reports/describe` | Checks a `definition` that is not saved: whether it `holds`, the `errors`, and what each of its `queries` gives. Saves nothing. |
+| `POST /api/reports/pages` | Reads one page of the rows of a node of a query. |
+
+Everyone who is signed in reads the reports, checks a definition, reads pages, and saves a report: a report shows nothing its reader could not ask the semantic layer for, and its history and the rule of revisions keep what one person saves from being lost to another. Engineers remove one.
+
+A new report says no `basedOn`. A change made from a revision that is no longer the latest is answered 409, with the revision it said as `basedOn` and the one the report is at as `latest`. A report that does not hold, or a definition that is not written as a report is, is answered 400 with the `errors`, each with its `code`, its `path`, the `element`, `query`, and `node` it is about, and its `message`. Checking a definition answers 200 either way, with the same errors: it is how a person or the agent finds what to put right before saving.
+
+A page is asked for with `report`, the ID of a kept report, or with `definition`, one that is not saved, and with the `query` and the `node`. To read the rows under a row it carries `ancestors`: for each node above, from the root down, the `node` and the `identity` an earlier page gave that row, whole and as it was given. `offset` and `limit` say which rows, and `version` the version of the page the rows above were taken from.
+
+```json
+{
+  "report": "call-performance",
+  "query": "geography",
+  "node": "states",
+  "ancestors": [{ "node": "countries", "identity": { "country": "US" } }],
+  "version": "5d0c3a1e9b7f2a44"
+}
+```
+
+The answer has the `columns` with the kind of each, the `rows`, each with its `identity` and its `values` by output, the `children` a row opens into, and `offset`, `limit`, `hasMore`, and `version`. A whole number and a decimal are written as text, as everywhere in the API, so that no digit is lost, and an identity is read back as the kind of value the query says each part is.
+
+```json
+{
+  "node": "states",
+  "columns": [{ "id": "label", "kind": "text", "nullable": true }, { "id": "calls", "kind": "integer", "nullable": false }, { "id": "share-of-parent", "kind": "number", "nullable": true }],
+  "rows": [
+    { "identity": { "state": "MA" }, "values": { "label": "MA", "calls": "3", "share-of-parent": "0.6" } },
+    { "identity": { "state": "NH" }, "values": { "label": "NH", "calls": "2", "share-of-parent": "0.4" } }
+  ],
+  "children": [{ "node": "calls", "scope": "parentMembers", "through": null }],
+  "offset": 0,
+  "limit": 100,
+  "hasMore": false,
+  "version": "5d0c3a1e9b7f2a44"
+}
+```
+
+A request says nothing of what narrows a page beyond the rows it is under: restrictions are the host's to say, and a request that carries `restrictions`, `filters`, or anything else it does not take is refused. Nothing restricts anyone yet, so the host says none.
+
+A page that cannot be read is a problem with a `code`, as [Reading a query from the data](#reading-a-query-from-the-data) lists them. `NodeNotFound` and `InvalidPath` are 400, since the request is wrong. The others are 409, since they say how things stand: `PathNotFound` for a row above that is not there now, whether it was made up, removed, or is not the person's to see, `StaleRequest` for a `version` that is no longer the latest, `NotBound` with the `diagnostics` that say what is in the way between the query and the data. Where a diagnostic names a table or a column, as `physical`, only engineers and administrators are told.
+
+### The Reports page
+
+The Reports page lists the reports there are, with one that no longer holds marked as such, and opens one on three tabs.
+
+**Report** shows it: its elements in the order it gives them, each reading its own rows from the data for whoever looks. A metric is a number under its title. A table shows the rows of its first level, fifty at a time, and a row opens into the rows of the next level under it, under headings of their own, as far as the table has levels. The rows under a row are asked for with that row's identity as the page gave it and with the version of the page it was read on. Nothing is worked out in the browser: a share is as the query gave it, shown as a percentage where the report says so, and where there is no value a dash stands and never a zero.
+
+An element that cannot be read says why in its place, and the others are shown. Where the rows under a row are asked for and that row is no longer there, or the report has changed since it was read, the place says so and offers to read the report again from the top, which keeps what is still there open. A report that no longer holds against the semantic layer lists what it no longer finds above what it can still show.
+
+**Definition** is the report as it is written, as JSON, to be changed by hand. Check tells what is wrong with it, each thing with its place in the definition, or that it holds. Preview shows it as it would be shown, read from the data, before anything is kept. Save asks why and saves it as the next revision. Where someone else saved the report in the meantime, what is written is not saved over theirs: the dialog says what revision the report is at and offers to read it in place of what is written. A new report is written the same way, from a definition with every part a report has and nothing in it. There is no editor of forms yet.
+
+**History** lists what was done to it, the latest first, with who, when, and why, and what it said from then on set against what it said before.
+
+Everyone saves a report here, and only engineers are offered to remove one.
+
+### The agent's tools for reports
+
+The agent has a tool for each endpoint under `/api/reports`, defined beside those endpoints in `src/AbcDw.Server/Reports`. Three read what is kept, and every user has them: `report_list`, `report_get`, and `report_history`. Two carry a definition and save nothing, so they are run when the agent uses them, for every user: `report_describe`, which checks a definition and tells what each of its queries gives, and `report_page`, which reads a page of a kept report or of a definition that is not saved, as its user may see it. Two change something and are proposed: `report_save`, which every user has, and `report_remove`, which is an engineer's. So the agent drafts a report from what it is asked for, checks it, looks at its pages, puts right what is wrong, and proposes to save it, and the person who confirms is the one who saved it. How a query and an element are written is said once, with `report_describe`, since nothing else the agent has says it, and comes with a small report as an example, which a test checks is one that holds.
+
+A consumer's agent therefore has one tool that changes something, and is told how a change is proposed and confirmed, as an engineer's is.
 
 ## Enterprise model and semantic mappings
 
@@ -1177,7 +1247,7 @@ What this does not do yet:
 
 A deployment can offer its users an agent: something a user chats with, which reads what the warehouse holds and proposes changes for them, or makes them where they said it may, with the access that user has and no more. The agent is AbcDw's own. The chats, what the agent may do for whom, and what a person confirms are the same whichever provider answers; a provider is asked one thing, what the agent says next, given a chat so far and the tools the agent has. There are two providers: Claude, through Anthropic's API, and the models of OpenAI, through its Responses API. Another is another project under `src/agents` that the host registers.
 
-Of this, the settings and the chats are built, in the API and in the web application. The agent has tools for what the warehouse holds: the deployment's reference data, its data sources, its transformations with their refresh runs, and their validations. It reads them for the user it talks with, and proposes changes to them, each of which that user confirms before it is made, unless they set the chat to auto mode, in which the agent makes them, where the deployment allows that. Tools for how the deployment is set up, which is what the Administration page holds, are still to come. An administrator says under Agents on the Administration page whether the agent is offered and who may answer for it: the providers that are allowed, and for each the secret that holds the key the provider gave and the models of it that are allowed, each by the name the provider knows it by. One of those models is the default, which answers the chats. The administrator also says how often one answer may use its tools in a row, 200 times unless said otherwise and 1,000 at most, and whether a chat may be set to auto mode, which it may not unless they say so. The key itself is kept under [Secrets](#secrets) or given to the deployment from outside, and is named here: it is typed into no form of the agent, is part of no answer of the API, and is sent to the provider with each request and to nobody else. A secret that the agent's settings name for a provider is not deleted. Saving shows what it would do first and asks why, and every revision of the settings is kept with who made it, when, and why. An agent that is not offered keeps what it says of its providers, so it can be taken from the users and given back.
+Of this, the settings and the chats are built, in the API and in the web application. The agent has tools for what the warehouse holds: the deployment's reference data, its data sources, its transformations with their refresh runs, and their validations, and for the semantic layer and the reports over it. It reads them for the user it talks with, and proposes changes to them, each of which that user confirms before it is made, unless they set the chat to auto mode, in which the agent makes them, where the deployment allows that. Tools for how the deployment is set up, which is what the Administration page holds, are still to come. An administrator says under Agents on the Administration page whether the agent is offered and who may answer for it: the providers that are allowed, and for each the secret that holds the key the provider gave and the models of it that are allowed, each by the name the provider knows it by. One of those models is the default, which answers the chats. The administrator also says how often one answer may use its tools in a row, 200 times unless said otherwise and 1,000 at most, and whether a chat may be set to auto mode, which it may not unless they say so. The key itself is kept under [Secrets](#secrets) or given to the deployment from outside, and is named here: it is typed into no form of the agent, is part of no answer of the API, and is sent to the provider with each request and to nobody else. A secret that the agent's settings name for a provider is not deleted. Saving shows what it would do first and asks why, and every revision of the settings is kept with who made it, when, and why. An agent that is not offered keeps what it says of its providers, so it can be taken from the users and given back.
 
 Try, beside each model in the form, asks its provider once, with that model and the secret the form names for the provider at that moment, saved or not, so a key and a model can be checked before anything is kept. It sends one fixed sentence and nothing of the deployment, and shows what the provider answered, the model that answered, and the tokens it counted, or why there was no answer in the provider's words: a key that is refused, a model the provider does not know, a provider that cannot be reached. The answer is a real one, which the account of the key is charged for, so trying takes an administrator. Nothing is kept of it.
 
@@ -1481,7 +1551,7 @@ The host's own connection to its database is encrypted as its connection string 
 | --- | --- |
 | `src/AbcDw.Core` | Shared SQL abstractions, reference-data model, data-source model, and transformation model. |
 | `src/AbcDw.Core/Semantic` | The semantic layer: a folder and a namespace of its own in the core, `AbcDw.Semantic`, which nothing else in the core, the engines, or the agent providers refers to but reports. Entities, populations, the model that holds them, and expressions are written, and so are the mappings of an entity and of a population to datasets and the queries that read them, on both engines. Every entity has a universal population, whose segments and attributes its named populations have too, and a query is written as a tree of nodes and described against the model, which no database is asked for. It is saved in the `semantic_registry` schema, each object with its history, and offered through the API under `/api/semantic` and to the agent as tools. The Semantic Layer page draws it as a graph, defines and maps entities and populations in forms, reads their data through the mappings, and shows the history of each. |
-| `src/AbcDw.Core/Reporting` | Reports: a folder and a namespace of its own in the core, `AbcDw.Reporting`, built on the semantic layer and referred to by nothing else. A report is read from JSON, written, checked against the model, and saved in the `report_registry` schema with its history, on both engines. It is not yet offered through the API, to the agent, or on a page, and is not read from the data. |
+| `src/AbcDw.Core/Reporting` | Reports: a folder and a namespace of its own in the core, `AbcDw.Reporting`, built on the semantic layer and referred to by nothing else. A report is read from JSON, written, checked against the model, and saved in the `report_registry` schema with its history, on both engines. The API under `/api/reports` offers it and reads the pages of its queries from the data, the Reports page shows it and takes its definition as JSON, and the agent has tools for it. |
 | `src/engines` | PostgreSQL and SQL Server implementations. |
 | `src/agents` | The providers that answer for the agent, each in a project of its own: Claude and OpenAI. |
 | `src/AbcDw.Server` | Engine-independent HTTP API. |

@@ -345,13 +345,15 @@ public sealed class ReferenceAgentChangeApiTests(ApiFixture api) : AgentApiTests
         var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
         var engineer = await own.SignedInAsAsync(UserRole.Engineer, "erik");
 
-        // A consumer's agent is listed no tool that changes anything, is told that it changes nothing, and proposes nothing.
+        // A consumer's agent is listed no tool that changes reference data, and proposes nothing of it. What a consumer
+        // may change is a report, which is of another area, so their agent is told how a change is made as an engineer's is.
         await AskAsync(consumer, "Add Finland.");
         var forConsumer = Results(script.Requests[1]);
         Assert.Equal(ReadingTools, Listed(forConsumer[0].Content));
         Assert.Equal((true, false), (forConsumer[1].IsError, forConsumer[1].IsProposal));
         Assert.Equal("There is no tool 'reference_add_rows'. Call list_tools for the tools there are.", forConsumer[1].Content);
-        Assert.Contains("You cannot change anything for this person", script.Requests[0].Instructions);
+        Assert.DoesNotContain("You cannot change anything for this person", script.Requests[0].Instructions);
+        Assert.Contains("In manual mode you never make a change yourself", script.Requests[0].Instructions);
 
         // An engineer's agent is listed them, marked as changing, and proposes.
         var chat = await AskAsync(engineer, "Add Finland.");

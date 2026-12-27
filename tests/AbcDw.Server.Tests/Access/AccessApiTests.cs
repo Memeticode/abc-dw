@@ -37,8 +37,12 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
             "/api/administration/sign-in-methods", "/api/administration/password-sign-in", "/api/administration/agent",
         ];
 
-    /// <summary>What is a user's own, which whoever is signed in changes, whatever their role: their chats with the agent.</summary>
-    private static readonly string[] ForEveryoneToChange = ["/api/agent"];
+    /// <summary>
+    /// What whoever is signed in sends something other than a GET to, whatever their role: what is a user's
+    /// own, which is their chats with the agent, and what changes nothing but carries too much for a GET,
+    /// which is checking a report and reading a page of one.
+    /// </summary>
+    private static readonly string[] ForEveryoneToChange = ["/api/agent", "/api/reports/describe", "/api/reports/pages"];
 
     /// <summary>The parts of the API that only an administrator changes.</summary>
     private static readonly string[] ForAdministratorsToChange = ["/api/administration/", "/api/connections"];
@@ -48,6 +52,10 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
         {
             Content = endpoint.Method == "GET" ? null : JsonContent.Create(new { }),
         });
+
+    /// <summary>Whether an endpoint is the one that saves a report, which whoever is signed in does. Removing one takes an engineer.</summary>
+    private static bool IsSavingAReport((string Method, string Path) endpoint) =>
+        endpoint.Method == "PUT" && endpoint.Path.StartsWith("/api/reports/", StringComparison.Ordinal);
 
     private static bool StartsWithAny(string path, string[] parts) =>
         parts.Any(part => path.StartsWith(part, StringComparison.Ordinal));
@@ -89,7 +97,7 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
         {
             var answer = await SendAsync(consumer, endpoint);
             var body = await answer.Content.ReadAsStringAsync();
-            var refused = (endpoint.Method != "GET" && !StartsWithAny(endpoint.Path, ForEveryoneToChange))
+            var refused = (endpoint.Method != "GET" && !StartsWithAny(endpoint.Path, ForEveryoneToChange) && !IsSavingAReport(endpoint))
                 || StartsWithAny(endpoint.Path, ForEngineersToRead);
             if (refused)
             {

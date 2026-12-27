@@ -67,6 +67,13 @@ export const LayersIcon = () => (
   </Icon>
 )
 
+/** A sheet with bars of different heights, for what is laid out to be read. */
+export const ReportIcon = () => (
+  <Icon>
+    <path d="M3.5 2h9v12h-9zM6 11.5V9M8 11.5V5M10 11.5V7.5" />
+  </Icon>
+)
+
 export const ServerIcon = () => (
   <Icon>
     <rect x="2" y="2.5" width="12" height="4.5" rx="1.25" />

@@ -5466,3 +5466,134 @@ a.list-pane-heading.active .tree-toggle {
   margin-bottom: 10px;
   font-size: 13px;
 }
+
+/* A report as it is shown: its elements in the order it gives them. Numbers stand side by
+   side while there is room and under one another when there is not, and a table takes the
+   whole width. */
+.report {
+  display: grid;
+  gap: 14px;
+}
+
+.report-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.report-flow > .report-table,
+.report-flow > .report-flow {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.report-metric {
+  flex: 0 1 220px;
+  min-width: 160px;
+  margin: 0;
+  padding: 14px 16px;
+}
+
+.report-metric figcaption {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.report-metric-value {
+  margin: 4px 0 0;
+  font-size: 28px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-metric .note {
+  margin: 8px 0 0;
+}
+
+.report-table h3 {
+  margin: 0;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.report-table-rows {
+  overflow-x: auto;
+}
+
+.report-table-rows .loading,
+.report-table-rows .note,
+.report-empty {
+  margin: 12px 14px;
+}
+
+/* The headings of a level stay with its rows: a level under a row has headings of its own. */
+.report-grid th {
+  position: static;
+}
+
+.report-grid .report-opener {
+  width: 32px;
+  padding: 4px 0 4px 8px;
+}
+
+/* A row is marked when the pointer is on it, and not every row of the levels under it with it. */
+.report-grid tbody tr:hover td {
+  background: var(--surface);
+}
+
+.report-grid > tbody > tr.report-row:hover > td {
+  background: var(--surface-raised);
+}
+
+.report-grid > tbody > tr.report-row.open > td {
+  font-weight: 600;
+}
+
+/* The rows under a row stand in from it, under their own headings. */
+.report-grid > tbody > tr.report-under > td {
+  max-width: none;
+  padding: 0 0 0 28px;
+  background: var(--surface-raised);
+  overflow: visible;
+  white-space: normal;
+}
+
+.report-under > td > .grid {
+  border-left: 1px solid var(--border);
+}
+
+.report-more {
+  margin: 8px 14px 10px;
+}
+
+.tree-link .badge {
+  margin-left: 8px;
+}
+
+/* A report as it is written. */
+.report-definition {
+  width: 100%;
+  min-height: 320px;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.report-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.report-errors ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.report-errors li > span {
+  display: block;
+}

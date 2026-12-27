@@ -25,7 +25,7 @@ public sealed class AgentInstructionsTests
     [Fact]
     public void TheAgentIsToldThePagesItsUserIsShownWhichDifferByRole()
     {
-        const string All = "The pages this person is shown are Administration, Reference Data, Data Sources, Data Transformation, and Semantic Layer.";
+        const string All = "The pages this person is shown are Administration, Reference Data, Data Sources, Data Transformation, Semantic Layer, and Reports.";
 
         // An administrator is shown every page, and changes what is on each.
         var administrator = AgentInstructions.For(UserRole.Administrator, "PostgreSQL");
@@ -39,7 +39,7 @@ public sealed class AgentInstructionsTests
 
         // A consumer is not shown Administration, so the agent is told not to send them there.
         var consumer = AgentInstructions.For(UserRole.Consumer, "PostgreSQL");
-        Assert.Contains("The pages this person is shown are Reference Data, Data Sources, Data Transformation, and Semantic Layer.", consumer);
+        Assert.Contains("The pages this person is shown are Reference Data, Data Sources, Data Transformation, Semantic Layer, and Reports.", consumer);
         Assert.Contains("a page called Administration, which a consumer is not shown: do not point this person to it", consumer);
         Assert.DoesNotContain(All, consumer);
 

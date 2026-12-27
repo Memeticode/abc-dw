@@ -30,6 +30,9 @@ import { EntityDetail } from './features/semanticLayer/EntityDetail'
 import { PopulationDetail } from './features/semanticLayer/PopulationDetail'
 import { SemanticGraphView } from './features/semanticLayer/SemanticGraph'
 import { SemanticLayerPage } from './features/semanticLayer/SemanticLayerPage'
+import { NewReport } from './features/reports/NewReport'
+import { ReportDetail } from './features/reports/ReportDetail'
+import { ReportsPage } from './features/reports/ReportsPage'
 import { AgentDock } from './features/agent/AgentDock'
 import { DocumentTitle } from './shell/DocumentTitle'
 import { FeatureNav } from './shell/FeatureNav'
@@ -144,6 +147,18 @@ function Shell() {
                 <Route index element={<SemanticGraphView />} />
                 <Route path="entities/:id" element={<EntityDetail />} />
                 <Route path="populations/:id" element={<PopulationDetail />} />
+              </Route>
+              <Route path="reports" element={<ReportsPage />}>
+                <Route
+                  index
+                  element={
+                    <EmptyState title="No report selected">
+                      Pick a report on the left to read it, or write a new one.
+                    </EmptyState>
+                  }
+                />
+                <Route path="new" element={<NewReport />} />
+                <Route path="view/:id" element={<ReportDetail />} />
               </Route>
               <Route
                 path="*"
