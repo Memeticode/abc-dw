@@ -75,7 +75,8 @@ internal static class QueryFixtures
         ],
     };
 
-    private static string RepositoryRoot()
+    /// <summary>The folder that holds the solution, found from the folder the tests run in.</summary>
+    public static string RepositoryRoot()
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
         {

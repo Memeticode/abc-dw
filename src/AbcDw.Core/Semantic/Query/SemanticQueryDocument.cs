@@ -49,23 +49,23 @@ public static class SemanticQueryDocument
         {
             using (document)
             {
-                if (reading.Said(document.RootElement, "$", null, "A query", ["root"]) is { } said)
-                {
-                    if (said.TryGetValue("root", out var root))
-                    {
-                        if (reading.Node(root, "$.root") is { } node)
-                        {
-                            query = new() { Root = node };
-                        }
-                    }
-                    else
-                    {
-                        reading.Fail(QueryErrorCode.MissingProperty, "$.root", null, "The query has no root node.");
-                    }
-                }
+                query = reading.Query(document.RootElement, "$");
             }
         }
 
+        errors = reading.Errors;
+        return errors.Count == 0 ? query : null;
+    }
+
+    /// <summary>Reads a query that is written inside a larger document, such as a report.</summary>
+    /// <param name="element">The query, as it stands in that document.</param>
+    /// <param name="path">The path to the query in that document. Every path of what is wrong starts with it.</param>
+    /// <param name="errors">Everything that is wrong with the query. None when it was read.</param>
+    /// <returns>The query, or null when something is wrong with it.</returns>
+    internal static SemanticQuery? ReadQuery(JsonElement element, string path, out IReadOnlyList<QueryError> errors)
+    {
+        var reading = new Reading(path);
+        var query = reading.Query(element, path);
         errors = reading.Errors;
         return errors.Count == 0 ? query : null;
     }
@@ -212,6 +212,22 @@ public static class SemanticQueryDocument
         private static readonly string[] OfEveryNode = ["id", "kind", "source", "filter", "sorts", "children"];
         private static readonly string[] OfMembers = ["fields"];
         private static readonly string[] OfAggregate = ["segments", "attributes", "calculations"];
+
+        public SemanticQuery? Query(JsonElement element, string path)
+        {
+            if (Said(element, path, null, "A query", ["root"]) is not { } said)
+            {
+                return null;
+            }
+
+            if (!said.TryGetValue("root", out var root))
+            {
+                Fail(QueryErrorCode.MissingProperty, $"{path}.root", null, "The query has no root node.");
+                return null;
+            }
+
+            return Node(root, $"{path}.root") is { } node ? new() { Root = node } : null;
+        }
 
         public QueryNode? Node(JsonElement element, string path)
         {
@@ -545,13 +561,16 @@ public static class SemanticQueryDocument
     public static string Write(SemanticQuery query, bool expressionsAsText = false)
     {
         ArgumentNullException.ThrowIfNull(query);
-        return Written(writer =>
-        {
-            writer.WriteStartObject();
-            writer.WritePropertyName("root");
-            Write(writer, query.Root, expressionsAsText);
-            writer.WriteEndObject();
-        });
+        return Written(writer => Write(writer, query, expressionsAsText));
+    }
+
+    /// <summary>Writes a query into a larger document, such as a report, as <see cref="Write(SemanticQuery, bool)"/> writes one alone.</summary>
+    internal static void Write(Utf8JsonWriter writer, SemanticQuery query, bool expressionsAsText = false)
+    {
+        writer.WriteStartObject();
+        writer.WritePropertyName("root");
+        Write(writer, query.Root, expressionsAsText);
+        writer.WriteEndObject();
     }
 
     /// <summary>Writes what narrows a query from outside it.</summary>
@@ -627,7 +646,8 @@ public static class SemanticQueryDocument
         });
     }
 
-    private static string Written(Action<Utf8JsonWriter> write)
+    /// <summary>The text a writer gives, written as every document of the semantic layer is: indented, with line feeds between the lines.</summary>
+    internal static string Written(Action<Utf8JsonWriter> write)
     {
         using var text = new MemoryStream();
         using (var writer = new Utf8JsonWriter(text, Writing))

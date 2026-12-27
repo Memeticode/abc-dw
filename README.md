@@ -882,6 +882,57 @@ What it does not do yet:
 - **A read is given the time any statement is given**, half a minute, and what was read is not written to the host's log.
 - **A field that holds JSON is not read** as an output.
 
+## Reports
+
+A report says what to show of the answers to semantic queries: a title, the queries it asks, and a tree of elements in the order a person reads them. It is a definition of its own in the core, in `src/AbcDw.Core/Reporting` and the namespace `AbcDw.Reporting`, built on the semantic layer, which knows nothing of it. So far a report can be read from JSON, written, and checked against a model. It is not yet saved, read from the data, or shown: there is no registry, endpoint, agent tool, or page for it.
+
+A report holds its queries under IDs of their own, each written as [a semantic query](#semantic-queries) is, and an element names a query, a node of it, and the outputs of that node it shows. What is asked and how it is shown are so two separate things: two elements can show one query, and a caption or the order of the elements can change without any query changing. A report holds no SQL, no table or column, nothing that narrows a query from outside it, and nothing of a run, such as which rows are opened or what was read. No element says where on a screen it stands: fitting the elements to a screen is for what shows the report.
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "call-performance",
+  "title": "Call performance",
+  "queries": [
+    { "id": "overview", "query": { "root": { "id": "summary", "kind": "aggregate", "source": { "universalOf": "call" }, "attributes": [{ "id": "calls", "attribute": "total-calls" }] } } }
+  ],
+  "root": {
+    "id": "body",
+    "kind": "flow",
+    "children": [
+      { "id": "count", "kind": "metric", "title": "Total calls", "query": "overview", "node": "summary", "output": "calls", "format": "integer" }
+    ]
+  }
+}
+```
+
+The whole example, with a table of the calls by country, by state, and one by one, is `tests/AbcDw.Core.Tests/Reporting/Fixtures/call-performance.report.json`. An element is of one of three kinds:
+
+| Kind | What it is | What it says |
+| --- | --- | --- |
+| `flow` | Elements one after another. A flow can hold flows. | `children`, at least one. |
+| `metric` | One number with a title. | `title`, `query`, `node`, `output`, and a `format` or none. The node is the root of its query and gives one row: an aggregate node with no segments. The output is an integer or a number. |
+| `table` | Rows with columns, in which a row opens into the rows of the next level. | `title`, `query`, and `levels`, at least one. A level says its `node` and its `columns`, each an `output` with a `label` and a `format` or none, and no output twice. The first level shows the root of the query, and each level after it a child of the node of the level before. A table may stop before its query does. |
+
+A `format` is `integer`, for an integer, or `percent`, for a number or an integer: 0.6 is shown as 60%, and the value stays what the query gives. With no format a value is shown as its kind is. An element shows one value for each row, which can be nothing: an output that is a thing of an entity, or a list, is not shown.
+
+The ID of a report, of a query, and of an element is written as the IDs of the semantic layer are, by the same rule: up to 100 lower-case letters, digits, underscores, and hyphens, starting with a letter or an underscore. The three are named apart, so an element and a query may have the same ID. No two queries of a report have the same ID, and no two elements, however deep either is. An element names a query, a node, and an output exactly as each is written.
+
+`ReportDocument.Read` tells that a text is a report, and no more. It refuses a text that is no JSON, what has to be said and is left out, what is said as another kind of JSON or twice, an element of a kind there is not, and a report of another `schemaVersion` than 1. What it does not know it refuses and never passes over, so nothing is lost when a report is read and written again. A query is read by the semantic layer's own reader. `ReportDocument.Write` writes the same text for the same report every time.
+
+`ReportDefinition.Describe` checks a report against a model, one that was read and one made in code alike, and reads no data. It describes each query once, with nothing that narrows it from outside, and checks the IDs, the titles and labels, and that each element shows outputs its node shows, in the right place of the query, of a kind its format is for. So a report in which two elements have the same ID is read, and told of when it is described. A report that holds is one whose every shown value is an output of a query the model can describe. Whether the data can supply it and the person asking may read it is told when the query is read.
+
+Everything that is wrong is told at once, in the order of the report: its queries, then its elements. Each has a code that stays the same, a path into the report as JSON, the ID of the element it is in, and the query and the node it is about. What is wrong inside a query keeps the code the semantic layer gives it, with the path to the query before its own, such as `UnknownAttribute` at `$.queries[1].query.root.attributes[0].attribute`. What cannot be found is told once, and what hangs on it is passed over: a table that names a query the report does not have is told of that, and not of each of its columns. A table that shows the hot rate of one call is told:
+
+| | |
+| --- | --- |
+| Code | `UnknownOutput` |
+| Path | `$.root.children[1].levels[2].columns[2].output` |
+| Element, query, node | `breakdown`, `geography`, `calls` |
+| Message | Table 'breakdown' shows output 'hot-rate' of node 'calls', which that node of query 'geography' does not show. It shows: call-id, person, status. |
+
+The `schemaVersion` says how the document is read. It is neither how often a report was changed, which comes with saving reports, nor the version of a page that was read from the data.
+
 ## Enterprise model and semantic mappings
 
 AbcDw separates the business meaning of data from its physical representation.
