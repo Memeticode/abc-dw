@@ -235,6 +235,36 @@ public sealed class ReportDefinitionTests
             "The column of output 'label' in level 1 of table 'breakdown' has no label. A label cannot be left out or blank.",
             Fault(report => Column(report, 0, 0)["label"] = "").Message);
 
+        // A title and a label follow the rule of a name in the semantic layer: at most 200 characters, on one line.
+        var most = new string('a', 200);
+        Holds(Report(report =>
+        {
+            report["title"] = most;
+            Count(report)["title"] = most;
+            Breakdown(report)["title"] = most;
+            Column(report, 0, 0)["label"] = most;
+        }));
+        Assert.Equal(
+            [(ReportErrorCode.InvalidTitle, "$.title", null), (ReportErrorCode.InvalidTitle, "$.root.children[0].title", "count"),
+                (ReportErrorCode.InvalidTitle, "$.root.children[1].title", "breakdown"),
+                (ReportErrorCode.InvalidLabel, "$.root.children[1].levels[0].columns[0].label", "breakdown"),
+                (ReportErrorCode.InvalidLabel, "$.root.children[1].levels[1].columns[4].label", "breakdown")],
+            Faults(report =>
+            {
+                report["title"] = most + "a";
+                Count(report)["title"] = "Total\ncalls";
+                Breakdown(report)["title"] = "Calls\tby geography";
+                Column(report, 0, 0)["label"] = most + "a";
+                Column(report, 1, 4)["label"] = "Share of\r\ncountry";
+            }));
+        Assert.Equal("The title of the report has 201 characters. The most allowed is 200.", Fault(report => report["title"] = most + "a").Message);
+        Assert.Equal(
+            "The title of metric 'count' holds a line break or another character that cannot be shown. A title is on one line.",
+            Fault(report => Count(report)["title"] = "Total\ncalls").Message);
+        Assert.Equal(
+            "The label of the column of output 'label' in level 1 of table 'breakdown' has 201 characters. The most allowed is 200.",
+            Fault(report => Column(report, 0, 0)["label"] = most + "a").Message);
+
         // A label is told of also when the query of its table is not found.
         Assert.Equal(
             [(ReportErrorCode.UnknownQuery, "$.root.children[1].query", "breakdown"),
@@ -599,7 +629,33 @@ public sealed class ReportDefinitionTests
         Holds(With(count));
         Holds(With(new FlowElement { Id = "body", Children = [count] }));
 
+        // A report of another version is told of its version alone, as when one is read: nothing else it says is judged, and no query is described.
         Assert.Equal([(ReportErrorCode.UnsupportedVersion, "$.schemaVersion", null)], Faults(With(count, version: 2)));
+        var later = new ReportDefinition
+        {
+            SchemaVersion = 2,
+            Id = "Not An ID",
+            Title = "",
+            Queries = [.. queries, queries[0], null!],
+            Root = new FlowElement
+            {
+                Id = "body",
+                Children = [new MetricElement { Id = "body", Title = "Calls\nmade", Query = "nowhere", Node = "summary", Output = "calls" }, null!],
+            },
+        };
+        var described = later.Describe(Calls);
+        Assert.Equal(
+            [(ReportErrorCode.UnsupportedVersion, "$.schemaVersion", "The report is written in version 2 of the format. This code reads version 1.")],
+            described.Errors.Select(error => (error.Code, error.Path, error.Message)));
+        Assert.Empty(described.Queries);
+        Assert.False(described.IsValid);
+
+        // The same report in this version is told of each of those things.
+        Assert.Equal(
+            [ReportErrorCode.InvalidId, ReportErrorCode.MissingTitle, ReportErrorCode.DuplicateQueryId, ReportErrorCode.MissingProperty,
+                ReportErrorCode.DuplicateElementId, ReportErrorCode.InvalidTitle, ReportErrorCode.UnknownQuery, ReportErrorCode.MissingProperty],
+            new ReportDefinition { Id = later.Id, Title = later.Title, Queries = later.Queries, Root = later.Root }
+                .Describe(Calls).Errors.Select(error => error.Code));
 
         // The same element in two places is one element twice, and is looked into once: a flow that came to hold itself would never end.
         Assert.Equal(

@@ -32,17 +32,15 @@ internal sealed class ReportDescriber(SemanticModel model)
     {
         if (report.SchemaVersion != ReportDefinition.CurrentSchemaVersion)
         {
+            // Only the version is told of, as when such a report is read: what else it says cannot be judged by the rules of this version.
             Fail(
                 ReportErrorCode.UnsupportedVersion, "$.schemaVersion",
                 $"The report is written in version {report.SchemaVersion} of the format. This code reads version {ReportDefinition.CurrentSchemaVersion}.");
+            return new() { Errors = _errors };
         }
 
         CheckId("a report", report.Id, "$.id", element: null, query: null);
-        if (string.IsNullOrWhiteSpace(report.Title))
-        {
-            Fail(ReportErrorCode.MissingTitle, "$.title", "The report has no title. A title cannot be left out or blank.");
-        }
-
+        Title(report.Title, "The report", "$", element: null);
         var described = Queries(report.Queries ?? []);
         Element(report.Root, "$.root");
         return new() { Errors = _errors, Queries = described };
@@ -304,11 +302,16 @@ internal sealed class ReportDescriber(SemanticModel model)
                     $"{ofLevel} shows output '{column.Output}' more than once. A level shows an output in one column.");
             }
 
+            var ofColumn = $"column of output '{column.Output}' in {Lower(ofLevel)}";
             if (string.IsNullOrWhiteSpace(column.Label))
             {
                 Fail(
                     ReportErrorCode.MissingLabel, $"{where}.label", element, table.Query, shown?.Node.Id,
-                    $"The column of output '{column.Output}' in {Lower(ofLevel)} has no label. A label cannot be left out or blank.");
+                    $"The {ofColumn} has no label. A label cannot be left out or blank.");
+            }
+            else if (Refusal("label", $"the {ofColumn}", column.Label) is { } refusal)
+            {
+                Fail(ReportErrorCode.InvalidLabel, $"{where}.label", element, table.Query, shown?.Node.Id, refusal);
             }
 
             if (shown is not null && found is not null)
@@ -410,6 +413,24 @@ internal sealed class ReportDescriber(SemanticModel model)
             Fail(
                 ReportErrorCode.MissingTitle, $"{path}.title", element, query: null, node: null,
                 $"{what} has no title. A title cannot be left out or blank.");
+        }
+        else if (Refusal("title", Lower(what), title) is { } refusal)
+        {
+            Fail(ReportErrorCode.InvalidTitle, $"{path}.title", element, query: null, node: null, refusal);
+        }
+    }
+
+    /// <summary>Why a title or a label that says something is not one, by the rule the names of the semantic layer follow, or null when it is.</summary>
+    private static string? Refusal(string what, string of, string text)
+    {
+        try
+        {
+            DefinitionRules.CheckName(what, of, text);
+            return null;
+        }
+        catch (ArgumentException refusal)
+        {
+            return refusal.Message;
         }
     }
 

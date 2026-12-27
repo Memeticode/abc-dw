@@ -182,3 +182,5 @@ public sealed class SqlServerSemanticQueryTests(SqlServerFixture sqlServer) : Se
 }
 
 public sealed class SqlServerSemanticControllerTests(SqlServerFixture sqlServer) : SemanticControllerContractTests(sqlServer);
+
+public sealed class SqlServerReportControllerTests(SqlServerFixture sqlServer) : ReportControllerContractTests(sqlServer);

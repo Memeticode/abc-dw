@@ -7,7 +7,7 @@ namespace AbcDw.Reporting;
 /// </remarks>
 public sealed class MetricElement : ReportElement
 {
-    /// <summary>What the number is called where it is shown.</summary>
+    /// <summary>What the number is called where it is shown: on one line, of at most <see cref="Semantic.DefinitionRules.MaxNameLength"/> characters.</summary>
     public required string Title { get; init; }
 
     /// <summary>The ID of the query of the report that gives the number.</summary>

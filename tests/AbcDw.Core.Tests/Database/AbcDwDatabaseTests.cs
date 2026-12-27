@@ -15,7 +15,7 @@ public sealed class AbcDwDatabaseTests
     {
         Assert.Equal(["transform", "warehouse", "reference", "validation"], Names(AbcDwSchemaGroup.Warehouse));
         Assert.Equal(
-            ["data_source_registry", "transformation_registry", "validation_registry", "reference_registry", "semantic_registry"],
+            ["data_source_registry", "transformation_registry", "validation_registry", "reference_registry", "semantic_registry", "report_registry"],
             Names(AbcDwSchemaGroup.Catalog));
         Assert.Equal(["deployment_registry", "access_registry", "agent_registry"], Names(AbcDwSchemaGroup.Deployment));
         Assert.Contains(ReferenceData.Schema, Names(AbcDwSchemaGroup.Warehouse));
@@ -115,6 +115,8 @@ public sealed class AbcDwDatabaseTests
                 "reference_registry.reference_check",
                 "semantic_registry.object",
                 "semantic_registry.object_revision",
+                "report_registry.report",
+                "report_registry.report_revision",
                 "deployment_registry.environment",
                 "deployment_registry.secret",
                 "access_registry.user_account",

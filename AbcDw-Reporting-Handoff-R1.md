@@ -80,16 +80,18 @@ Add source under `src/AbcDw.Core/Reporting/` and tests under `tests/AbcDw.Core.T
 
 | Proposed type | Required content and invariants |
 | --- | --- |
-| ReportDefinition | Schema version 1, stable report ID, nonblank title, ordered named queries and one root element. |
+| ReportDefinition | Schema version 1, stable report ID, required title, ordered named queries and one root element. |
 | ReportQuery | Unique local ID and a Core `SemanticQuery` object. Embed its document as JSON, never as an escaped string or file path. |
 | ReportElement | Stable ID unique across the whole report and a concrete kind. Use typed variants so each kind owns only its supported properties. |
-| FlowElement | Ordered, nonempty children. Permit nesting. Default to vertical document order. |
-| MetricElement | Title, query ID, root node ID, numeric output ID and optional format. Require `QueryRows.One`. |
-| TableElement | Title, query ID and a nonempty ordered list of levels. A single level is a flat table. |
+| FlowElement | Ordered, nonempty children. Permit nesting. Default to vertical document order. No title or direction property. |
+| MetricElement | Required title, query ID, root node ID, numeric output ID and optional format. Require `QueryRows.One`. |
+| TableElement | Required title, query ID and a nonempty ordered list of levels. A single level is a flat table. |
 | TableLevel | Node ID and nonempty ordered columns. First level targets the root. Each next level targets a direct child of the previous one. |
-| TableColumn | Output ID, display label and optional format. Require distinct output IDs within a level. |
+| TableColumn | Output ID, required display label and optional format. Require distinct output IDs within a level. |
 
-Use exact, case-sensitive matching for references. For new report, query and element IDs, use nonblank stable strings without surrounding whitespace. Keep the three namespaces independent. Preserve the semantic engine's own identifier rules inside queries. Labels can change freely. Allow the same output ID in different nodes. For R1 each table follows one path and may end before its query tree does. Reject skipped levels, reversed paths and a metric aimed at a child with no ancestor context.
+Use exact, case-sensitive matching for references. Report, query and element IDs follow the semantic layer's identifier rule, reusing `DefinitionRules.CheckId`: 1 to 100 characters, starting with a lower-case ASCII letter or an underscore, followed by lower-case ASCII letters, digits, underscores and hyphens. As for semantic IDs, `true` and `false` are refused. Keep the three namespaces independent. An element and a query may share an ID. Preserve the semantic engine's own identifier rules inside queries.
+
+Report, metric and table titles and column labels are required and nonblank. They follow the semantic layer's name rule, reusing `DefinitionRules.CheckName`: at most 200 characters on a single line. Longer explanatory content should eventually have its own representation through descriptions, annotations or text elements. Labels can change freely. Allow the same output ID in different nodes. For R1 each table follows one path and may end before its query tree does. Reject skipped levels, reversed paths and a metric aimed at a child with no ancestor context.
 
 Allow omitted format for the default display of a scalar. Support `integer` for Integer and `percent` for Number or Integer. Percent means display 0.6 as 60% without changing the stored result. Reject incompatible formats, entity-valued outputs and collection-valued columns in this first set of elements. Nullable scalar columns are valid. Choose a table or a metric as a root if no container is necessary.
 

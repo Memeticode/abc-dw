@@ -67,6 +67,12 @@ public static class ReportErrorCode
     /// <summary>A column has no label, or one that says nothing.</summary>
     public const string MissingLabel = "MissingLabel";
 
+    /// <summary>A title is longer than a name may be, or is not on one line.</summary>
+    public const string InvalidTitle = "InvalidTitle";
+
+    /// <summary>A label is longer than a name may be, or is not on one line.</summary>
+    public const string InvalidLabel = "InvalidLabel";
+
     /// <summary>A flow holds no element.</summary>
     public const string NoChildren = "NoChildren";
 

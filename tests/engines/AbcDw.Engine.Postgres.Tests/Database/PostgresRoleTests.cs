@@ -356,7 +356,7 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
             foreach (var schema in new[]
             {
                 "data_source_registry", "transformation_registry", "validation_registry", "reference_registry", "semantic_registry",
-                "deployment_registry", "access_registry", "agent_registry", _source.LinkedSchema,
+                "report_registry", "deployment_registry", "access_registry", "agent_registry", _source.LinkedSchema,
             })
             {
                 Assert.False(await MayAsync(role, $"has_schema_privilege(@, '{schema}', 'USAGE')"), $"{role} is let into {schema}");

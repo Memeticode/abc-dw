@@ -68,7 +68,19 @@ public static class DefinitionRules
     /// <exception cref="ArgumentException">
     /// The name says nothing, is longer than <see cref="MaxNameLength"/>, or is not on one line.
     /// </exception>
-    public static void CheckName(string of, string? name)
+    public static void CheckName(string of, string? name) => CheckName("name", of, name);
+
+    /// <summary>
+    /// Checks a name, or something else a thing is called by where it is shown and that
+    /// follows the rule of a name, such as the title of a report or the label of a column.
+    /// </summary>
+    /// <param name="what">What it is, as messages say it: <c>name</c>, <c>title</c>, <c>label</c>.</param>
+    /// <param name="of">What is named, as messages say it, such as <c>entity 'sales_order'</c>.</param>
+    /// <param name="name">The name, or null for none.</param>
+    /// <exception cref="ArgumentException">
+    /// The name says nothing, is longer than <see cref="MaxNameLength"/>, or is not on one line.
+    /// </exception>
+    internal static void CheckName(string what, string of, string? name)
     {
         if (name is null)
         {
@@ -77,19 +89,19 @@ public static class DefinitionRules
 
         if (string.IsNullOrWhiteSpace(name))
         {
-            throw new ArgumentException($"The name of {of} says nothing. Leave it out instead.");
+            throw new ArgumentException($"The {what} of {of} says nothing. Leave it out instead.");
         }
 
         if (name.Length > MaxNameLength)
         {
             throw new ArgumentException(
-                $"The name of {of} has {name.Length} characters. The most allowed is {MaxNameLength}.");
+                $"The {what} of {of} has {name.Length} characters. The most allowed is {MaxNameLength}.");
         }
 
         if (name.Any(char.IsControl))
         {
             throw new ArgumentException(
-                $"The name of {of} holds a line break or another character that cannot be shown. A name is on one line.");
+                $"The {what} of {of} holds a line break or another character that cannot be shown. A {what} is on one line.");
         }
     }
 

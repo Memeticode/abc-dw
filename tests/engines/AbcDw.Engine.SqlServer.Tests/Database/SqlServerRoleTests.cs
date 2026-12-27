@@ -269,7 +269,7 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
             foreach (var schema in new[]
             {
                 "data_source_registry", "transformation_registry", "validation_registry", "reference_registry", "semantic_registry",
-                "deployment_registry", "access_registry", "agent_registry", _landed,
+                "report_registry", "deployment_registry", "access_registry", "agent_registry", _landed,
             })
             {
                 Assert.False(await MayAsync(user, "SELECT", schema, "SCHEMA"), $"{user} is let into {schema}");

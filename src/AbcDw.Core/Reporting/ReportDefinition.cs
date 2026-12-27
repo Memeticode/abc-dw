@@ -40,7 +40,7 @@ public sealed class ReportDefinition
     /// <summary>A stable ID, which stays the same when the title changes. It follows <see cref="DefinitionRules.IdPattern"/>.</summary>
     public required string Id { get; init; }
 
-    /// <summary>What the report is called where it is shown.</summary>
+    /// <summary>What the report is called where it is shown: on one line, of at most <see cref="DefinitionRules.MaxNameLength"/> characters.</summary>
     public required string Title { get; init; }
 
     /// <summary>The questions the report asks, in the order they were written. An element names one by its ID.</summary>

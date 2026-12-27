@@ -10,9 +10,9 @@ namespace AbcDw.Core.Tests.Semantic;
 /// Nothing but these tests holds that: a reference the other way would compile.
 /// </summary>
 /// <remarks>
-/// One file is let to name the semantic layer: the list of every schema and table AbcDw
-/// keeps, which names each registry so that setting a database up creates them all. And
-/// reports name it, since a report is made of its queries.
+/// One file is let to name the semantic layer and the reports: the list of every schema
+/// and table AbcDw keeps, which names each registry so that setting a database up creates
+/// them all. And reports name the semantic layer, since a report is made of its queries.
 /// </remarks>
 public sealed class SeparationTests
 {
@@ -25,9 +25,7 @@ public sealed class SeparationTests
     [Fact]
     public void NothingInTheCoreTheEnginesOrTheAgentProvidersRefersToTheSemanticLayerButReports()
     {
-        var files = SourceFilesOutside("Semantic", "Reporting")
-            .Where(file => !file.EndsWith(Path.Combine("AbcDw.Core", "Database", "AbcDwDatabase.cs"), StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        var files = SourceFilesOutside("Semantic", "Reporting");
 
         Assert.True(files.Length > 100, "The source files were not found where they are expected.");
         Assert.Empty(files.Where(file => RefersToIt.IsMatch(File.ReadAllText(file))).Select(Relative));
@@ -57,7 +55,10 @@ public sealed class SeparationTests
             .Select(file => Path.GetRelativePath(ownFolder, file)));
     }
 
-    /// <summary>The source files of the core, the engines, and the agent providers that are in none of the given folders of the core.</summary>
+    /// <summary>
+    /// The source files of the core, the engines, and the agent providers that are in none of
+    /// the given folders of the core, but for the one file that lists every registry.
+    /// </summary>
     private static string[] SourceFilesOutside(params string[] foldersOfTheCore)
     {
         var source = Path.Combine(RepositoryRoot(), "src");
@@ -65,6 +66,7 @@ public sealed class SeparationTests
         return new[] { "AbcDw.Core", "engines", "agents" }
             .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(source, folder), "*.cs", SearchOption.AllDirectories))
             .Where(file => !own.Any(folder => file.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) && !IsBuilt(file))
+            .Where(file => !file.EndsWith(Path.Combine("AbcDw.Core", "Database", "AbcDwDatabase.cs"), StringComparison.OrdinalIgnoreCase))
             .ToArray();
     }
 

@@ -152,3 +152,5 @@ public sealed class PostgresReadTests(PostgresFixture postgres) : ReadContractTe
 public sealed class PostgresSemanticQueryTests(PostgresFixture postgres) : SemanticQueryContractTests(postgres);
 
 public sealed class PostgresSemanticControllerTests(PostgresFixture postgres) : SemanticControllerContractTests(postgres);
+
+public sealed class PostgresReportControllerTests(PostgresFixture postgres) : ReportControllerContractTests(postgres);
