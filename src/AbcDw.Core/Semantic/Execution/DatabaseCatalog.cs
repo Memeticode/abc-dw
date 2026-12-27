@@ -62,7 +62,8 @@ internal static class DatabaseCatalog
                 // A column the model cannot use is left out: a field mapped to it is told as missing.
                 Columns = columns
                     .Where(column => column.Column is not null)
-                    .Select(column => new CatalogColumn(column.Name, column.Column!.DataKind, column.Column.IsNullable, column.IsFixedWidth))
+                    .Select(column => new CatalogColumn(
+                        column.Name, column.Column!.DataKind, column.Column.IsNullable, column.IsFixedWidth, column.ComparesExactly))
                     .ToArray(),
                 Keys = constraints
                     .Where(constraint => constraint.IsValidated

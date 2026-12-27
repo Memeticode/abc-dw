@@ -16,27 +16,44 @@ public abstract partial class SqlDbController
     /// <summary>The statement of a <see cref="ReadQuery"/>, as an engine runs it.</summary>
     /// <param name="Sql">The statement. It refers to a value as <c>@name</c>.</param>
     /// <param name="Values">The values, in the order they are numbered.</param>
-    /// <param name="KeyChecks">
-    /// How many key checks there are. The statement returns that many counts first, each of
-    /// the keys that do not hold, then the number of the row, which is nothing when no row
-    /// came with the counts, then the outputs.
-    /// </param>
+    /// <param name="KeyChecks">How many key checks there are.</param>
+    /// <param name="RowsRequired">How many sets of rows have to hold a row.</param>
     /// <param name="Outputs">The kind of each output, in order.</param>
     /// <param name="RunAs">The role the statement is run as.</param>
+    /// <remarks>
+    /// The statement returns, in order: for each key check the count of the keys that do not
+    /// hold, for each set of required rows nothing or one where it holds no row, the number
+    /// of the row, which is nothing when no row came with those, and the outputs.
+    /// </remarks>
     protected sealed record SqlReadStatement(
-        string Sql, IReadOnlyList<SqlParameterValue> Values, int KeyChecks, IReadOnlyList<SqlDataKind> Outputs, SqlRunAs RunAs);
+        string Sql,
+        IReadOnlyList<SqlParameterValue> Values,
+        int KeyChecks,
+        int RowsRequired,
+        IReadOnlyList<SqlDataKind> Outputs,
+        SqlRunAs RunAs)
+    {
+        /// <summary>How many 64-bit integers a row of the answer begins with: the checks, and the number of the row.</summary>
+        public int Leading => KeyChecks + RowsRequired + 1;
+    }
 
     /// <summary>
     /// Runs the statement of a read through the routine of its role and returns every row
-    /// the database gave: the counts of the key checks, the number of the row or null, and
-    /// the outputs, each null or the .NET type listed on <see cref="SqlRowSet"/>.
+    /// the database gave: <see cref="SqlReadStatement.Leading"/> integers, the last of them
+    /// null where no row came with the checks, and the outputs, each null or the .NET type
+    /// listed on <see cref="SqlRowSet"/>.
     /// </summary>
     protected abstract Task<List<object?[]>> RunReadAsync(SqlReadStatement statement, CancellationToken cancellationToken);
 
-    /// <summary>One term of an order in which rows with nothing come last, whichever way it goes.</summary>
-    /// <param name="expression">What the rows are ordered by.</param>
+    /// <summary>
+    /// One term of an order in which rows with nothing come last, whichever way it goes,
+    /// written with no more than the case needs.
+    /// </summary>
+    /// <param name="value">What the rows are ordered by, as it is read.</param>
+    /// <param name="compared">The same as it is compared: for text, character for character.</param>
     /// <param name="descending">Whether the largest comes first.</param>
-    protected abstract string OrderNullsLastSql(string expression, bool descending);
+    /// <param name="canBeNothing">Whether a row can have nothing there.</param>
+    protected abstract string OrderNullsLastSql(string value, string compared, bool descending, bool canBeNothing);
 
     /// <summary>A count that holds more than an integer does: of rows for <c>*</c>, or of the rows that have something in an expression.</summary>
     protected abstract string CountSql(string what);
@@ -104,46 +121,37 @@ public abstract partial class SqlDbController
             throw new SqlNumberOutOfRangeException(tooLarge);
         }
 
-        var checks = statement.KeyChecks;
-        var broken = answer.Count > 0
-            ? Enumerable.Range(0, checks).Where(check => Convert.ToInt64(answer[0][check], CultureInfo.InvariantCulture) != 0).ToArray()
-            : [];
-        if (broken.Length > 0)
+        // The checks come with every row, and alone where there is no row: then the number of the row is nothing.
+        long Check(int at) => answer.Count > 0 ? Convert.ToInt64(answer[0][at], CultureInfo.InvariantCulture) : 0;
+        for (var at = 0; at < statement.KeyChecks; at++)
         {
-            return new SqlReadResult { Rows = [], BrokenKeyCheck = broken[0] };
+            if (Check(at) != 0)
+            {
+                return new SqlReadResult { Rows = [], BrokenKeyCheck = at };
+            }
         }
 
-        // The counts come with every row, and alone where there is no row: then the number of the row is nothing.
+        for (var at = 0; at < statement.RowsRequired; at++)
+        {
+            if (Check(statement.KeyChecks + at) != 0)
+            {
+                return new SqlReadResult { Rows = [], MissingRows = at };
+            }
+        }
+
+        var numbered = statement.Leading - 1;
         var rows = answer
-            .Where(row => row[checks] is not null)
-            .Select(row => (IReadOnlyList<object?>)row[(checks + 1)..])
+            .Where(row => row[numbered] is not null)
+            .Select(row => (IReadOnlyList<object?>)row[statement.Leading..])
             .ToList();
         var hasMore = rows.Count > query.Limit;
         return new SqlReadResult { Rows = hasMore ? rows.GetRange(0, query.Limit) : rows, HasMore = hasMore };
     }
 
-    /// <summary>Writes the one statement of a read, with every value as a parameter.</summary>
+    /// <summary>Writes the one statement of a read, with every value as a parameter, and nothing in it that the read at hand does not need.</summary>
     private SqlReadStatement ReadStatement(ReadQuery query)
     {
         var read = query.Read;
-        // The names the relations of a read are read under. A value worked out once has rows of
-        // its own, and so names of its own: they are the ones that hold while it is written.
-        static HashSet<string> AliasesOf(SqlReadSource from, IEnumerable<SqlReadJoin> joined)
-        {
-            var named = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var source in joined.Select(join => join.To).Prepend(from))
-            {
-                if (!named.Add(source.Alias))
-                {
-                    throw new ArgumentException($"The read names two relations '{source.Alias}'. Each has a name of its own.");
-                }
-            }
-
-            return named;
-        }
-
-        var aliases = AliasesOf(read.From, read.Joins);
-
         if (read.Outputs.Count == 0)
         {
             throw new ArgumentException("The read returns nothing. It returns one output at least.");
@@ -163,12 +171,35 @@ public abstract partial class SqlDbController
             values.Add(new SqlParameterValue(names[value.Name], value.Kind, value.Value ?? DBNull.Value));
         }
 
-        string Named(SqlReadSource source) => $"{Quote(source.Relation)} AS {Quote(source.Alias)}";
+        // The names the relations of a read are read under. Rows that are read beside the
+        // read, for a check or for a value worked out once, have names of their own: those
+        // are the ones that hold while they are written.
+        static HashSet<string> AliasesOf(SqlReadSource from, IEnumerable<SqlReadJoin> joined)
+        {
+            var named = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var source in joined.Select(join => join.To).Prepend(from))
+            {
+                if (!ReadAlias().IsMatch(source.Alias))
+                {
+                    throw new ArgumentException($"'{source.Alias}' is no name to read a relation under: it is small letters and digits, a letter first.");
+                }
+
+                if (!named.Add(source.Alias))
+                {
+                    throw new ArgumentException($"The read names two relations '{source.Alias}'. Each has a name of its own.");
+                }
+            }
+
+            return named;
+        }
+
+        var aliases = AliasesOf(read.From, read.Joins);
+        string Named(SqlReadSource source) => $"{Quote(source.Relation)} AS {source.Alias}";
 
         string Column(SqlReadColumn column)
         {
             CheckReadKind(column.DataKind, $"column '{column.Column.Name}'");
-            var name = $"{Quote(column.Alias)}.{Quote(column.Column)}";
+            var name = $"{column.Alias}.{Quote(column.Column)}";
             return column.IsFixedWidth && column.DataKind == SqlDataKind.String ? UnpaddedSql(name) : name;
         }
 
@@ -193,9 +224,30 @@ public abstract partial class SqlDbController
             }
         }
 
-        // Text is compared, grouped, and ordered character for character.
-        string Compared(SqlReadExpression expression) =>
-            expression.Kind == SqlDataKind.String ? CheckTextSql(Value(expression)) : Value(expression);
+        // Text the database itself compares character for character is compared as it is.
+        // Any other is compared through the expression that does, which both sides then are.
+        static bool IsText(SqlReadExpression expression) => expression.Kind == SqlDataKind.String;
+        static bool IsExact(SqlReadExpression expression) => expression is SqlReadColumn { ComparesExactly: true };
+        static bool AreExact(SqlReadExpression one, SqlReadExpression other) =>
+            (IsExact(one) && (IsExact(other) || other is SqlReadParameter)) || (IsExact(other) && one is SqlReadParameter);
+        string Grouping(SqlReadExpression expression) =>
+            IsText(expression) && !IsExact(expression) ? CheckTextSql(Value(expression)) : Value(expression);
+
+        // The rows of something read beside the read, written under their own names.
+        string Rows(SqlReadRows rows, Func<string> selected)
+        {
+            var ofTheRead = aliases;
+            aliases = AliasesOf(rows.From, rows.Joins);
+            try
+            {
+                var joined = string.Concat(rows.Joins.Select(join => $"\n    LEFT JOIN {Named(join.To)} ON {Condition(join.On)}"));
+                return $"SELECT {selected()}\nFROM {Named(rows.From)}{joined}{(rows.Where is null ? "" : $"\nWHERE {Condition(rows.Where)}")}";
+            }
+            finally
+            {
+                aliases = ofTheRead;
+            }
+        }
 
         string Condition(SqlReadExpression expression)
         {
@@ -213,7 +265,17 @@ public abstract partial class SqlDbController
                         SqlReadComparisonOperator.Same => "IS NOT DISTINCT FROM",
                         _ => throw new NotSupportedException($"A read does not compare by {comparison.Operator}."),
                     };
-                    var exact = $"{Compared(comparison.Left)} {sign} {Compared(comparison.Right)}";
+                    var plain = $"{Value(comparison.Left)} {sign} {Value(comparison.Right)}";
+                    var isEquality = comparison.Operator
+                        is SqlReadComparisonOperator.Equal or SqlReadComparisonOperator.NotEqual or SqlReadComparisonOperator.Same;
+                    if (!IsText(comparison.Left) || !IsText(comparison.Right)
+                        || (isEquality && AreExact(comparison.Left, comparison.Right)))
+                    {
+                        // Which of two texts comes first is still asked character for character: the order the database keeps is its own.
+                        return plain;
+                    }
+
+                    var exact = $"{CheckTextSql(Value(comparison.Left))} {sign} {CheckTextSql(Value(comparison.Right))}";
 
                     // What is exactly equal is also equal as the column itself compares, which
                     // is the comparison an index on the column answers. Asking for both finds
@@ -222,24 +284,40 @@ public abstract partial class SqlDbController
                     return comparison is
                     {
                         Operator: SqlReadComparisonOperator.Equal,
-                        Left: SqlReadColumn { DataKind: SqlDataKind.String, IsFixedWidth: false },
-                        Right: SqlReadParameter { DataKind: SqlDataKind.String },
+                        Left: SqlReadColumn { IsFixedWidth: false },
+                        Right: SqlReadParameter,
                     }
                     or
                     {
                         Operator: SqlReadComparisonOperator.Equal,
-                        Left: SqlReadParameter { DataKind: SqlDataKind.String },
-                        Right: SqlReadColumn { DataKind: SqlDataKind.String, IsFixedWidth: false },
+                        Left: SqlReadParameter,
+                        Right: SqlReadColumn { IsFixedWidth: false },
                     }
-                        ? $"{Value(comparison.Left)} = {Value(comparison.Right)} AND {exact}"
+                        ? $"{plain} AND {exact}"
                         : exact;
+
+                case SqlReadAmong among:
+                    var bothExact = !IsText(among.Value) || (IsExact(among.Value) && IsExact(among.Of));
+                    var sought = bothExact ? Value(among.Value) : CheckTextSql(Value(among.Value));
+                    return $"{sought} IN ({OnOneLine(Rows(among.In, () => bothExact ? Value(among.Of) : CheckTextSql(Value(among.Of))))})";
 
                 case SqlReadLogic { Operator: SqlReadLogicOperator.Not, Operands: [var one] }:
                     return $"NOT ({Condition(one)})";
 
-                case SqlReadLogic { Operator: SqlReadLogicOperator.And or SqlReadLogicOperator.Or, Operands.Count: > 0 } logic:
+                case SqlReadLogic { Operator: SqlReadLogicOperator.And or SqlReadLogicOperator.Or, Operands: [var only] }:
+                    return Condition(only);
+
+                case SqlReadLogic { Operator: SqlReadLogicOperator.And or SqlReadLogicOperator.Or, Operands.Count: > 1 } logic:
+                    // A condition that is itself one thing stands without brackets: only what is made of several is set apart.
                     var word = logic.Operator == SqlReadLogicOperator.And ? " AND " : " OR ";
-                    return string.Join(word, logic.Operands.Select(operand => $"({Condition(operand)})"));
+                    return string.Join(word, logic.Operands.Select(operand =>
+                    {
+                        var written = Condition(operand);
+                        return operand is SqlReadLogic { Operator: not SqlReadLogicOperator.Not, Operands.Count: > 1 } inner && inner.Operator != logic.Operator
+                            || (logic.Operator == SqlReadLogicOperator.Or && written.Contains(" AND ", StringComparison.Ordinal))
+                            ? $"({written})"
+                            : written;
+                    }));
 
                 case SqlReadLogic logic:
                     throw new ArgumentException($"{logic.Operator} is given {logic.Operands.Count} conditions, which it cannot combine.");
@@ -251,30 +329,36 @@ public abstract partial class SqlDbController
             }
         }
 
-        // Each check counts the combinations of its columns that have more than one row, or
-        // a row with nothing in one of the columns.
-        var checks = query.KeyChecks.Select((check, at) =>
+        // What has to hold for any row to be given, each as one value of one row. A key check
+        // counts the combinations of its columns that have more than one row, or a row with
+        // nothing in one of the columns. A set of required rows gives nothing where it holds a row.
+        var checks = new List<string>();
+        foreach (var check in query.KeyChecks)
         {
             if (check.Columns.Count == 0 || check.Columns.Any(column => column.Alias != check.Relation.Alias))
             {
                 throw new ArgumentException("A key check names the columns of its own relation, one at least.");
             }
 
-            // A check reads its relation by itself, under a name of its own.
-            var grouped = string.Join(
-                ", ", check.Columns.Select(column => column.DataKind == SqlDataKind.String ? CheckTextSql(Column(column)) : Column(column)));
+            AliasesOf(check.Relation, []);
+            var grouped = string.Join(", ", check.Columns.Select(column => IsText(column) && !IsExact(column) ? CheckTextSql(Column(column)) : Column(column)));
             var filled = string.Join(" OR ", check.Columns.Select(column => $"{CountSql(Column(column))} < {CountSql("*")}"));
-            return
+            checks.Add(
                 $"(SELECT {CountSql("*")} FROM (SELECT 1 AS one FROM {Named(check.Relation)} " +
-                $"GROUP BY {grouped} HAVING {CountSql("*")} > 1 OR {filled}) AS broken) AS k{at.ToString(CultureInfo.InvariantCulture)}";
-        }).ToList();
+                $"GROUP BY {grouped} HAVING {CountSql("*")} > 1 OR {filled}) AS broken) AS k{checks.Count.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        foreach (var required in query.RowsRequired)
+        {
+            checks.Add($"CASE WHEN EXISTS ({OnOneLine(Rows(required, () => "1"))}) THEN 0 ELSE 1 END AS k{checks.Count.ToString(CultureInfo.InvariantCulture)}");
+        }
 
         var kinds = read.Outputs.Select(output => output.Kind).ToList();
-        var joins = string.Concat(read.Joins.Select(join => $"\n        LEFT JOIN {Named(join.To)} ON {Condition(join.On)}"));
-        var where = read.Where is null ? "" : $"\n    WHERE {Condition(read.Where)}";
+        var joins = string.Concat(read.Joins.Select(join => $"\n    LEFT JOIN {Named(join.To)} ON {Condition(join.On)}"));
+        var where = read.Where is null ? "" : $"\nWHERE {Condition(read.Where)}";
         var from = $"{Named(read.From)}{joins}{where}";
         List<string> outputs;
-        Func<int, string> ordered;
+        Func<int, bool> canBeNothing;
         if (read.GroupBy is { } groups)
         {
             // The rows are grouped first, in a read of its own that gives each group's values
@@ -378,17 +462,20 @@ public abstract partial class SqlDbController
             }
 
             string Selected(IEnumerable<SqlReadAggregate> among) => string.Join(
-                ",\n           ",
+                ",\n       ",
                 among.Select((aggregate, at) => $"{AggregateSql(aggregate)} AS m{at.ToString(CultureInfo.InvariantCulture)}"));
 
             outputs = read.Outputs.Select(Grouped).ToList();
-            ordered = at => read.Outputs[at].Kind == SqlDataKind.String ? CheckTextSql(outputs[at]) : outputs[at];
+            canBeNothing = at => read.Outputs[at] is not (SqlReadAggregate { Function: SqlReadAggregateFunction.Count }
+                or SqlReadOnce { Aggregate.Function: SqlReadAggregateFunction.Count }
+                or SqlReadColumn { IsNullable: false });
 
-            // Text is grouped character for character, by what it is compared as. Every row of
-            // a group then has the same text, and the group is given it as it is written.
+            // Text the database does not itself compare exactly is grouped by what it is
+            // compared as. Every row of a group then has the same text, and the group is
+            // given it as it is written.
             var keys = groups
                 .Select((group, at) =>
-                    $"{(group.Kind == SqlDataKind.String ? $"MIN({Value(group)})" : Value(group))} AS g{at.ToString(CultureInfo.InvariantCulture)}")
+                    $"{(IsText(group) && !IsExact(group) ? $"MIN({Value(group)})" : Value(group))} AS g{at.ToString(CultureInfo.InvariantCulture)}")
                 .ToList();
             if (keys.Count == 0 && aggregates.Count == 0)
             {
@@ -396,40 +483,31 @@ public abstract partial class SqlDbController
                 keys.Add($"{CountSql("*")} AS g0");
             }
 
-            var selected = string.Join(",\n           ", aggregates.Count > 0 ? keys.Append(Selected(aggregates)) : keys);
-            var groupBy = groups.Count > 0 ? $"\n    GROUP BY {string.Join(", ", groups.Select(Compared))}" : "";
+            var selected = string.Join(",\n       ", aggregates.Count > 0 ? keys.Append(Selected(aggregates)) : keys);
+            var groupBy = groups.Count > 0 ? $"\nGROUP BY {string.Join(", ", groups.Select(Grouping))}" : "";
 
             // Each set of rows a value is worked out once from is read by itself, under its own
             // condition and its own names, and gives one row, which stands beside every group.
-            var beside = onces.Select((once, at) =>
-            {
-                var ofTheRead = aliases;
-                aliases = AliasesOf(once.Rows.From, once.Rows.Joins);
-                try
-                {
-                    var itsJoins = string.Concat(once.Rows.Joins.Select(join => $"\n        LEFT JOIN {Named(join.To)} ON {Condition(join.On)}"));
-                    var itsWhere = once.Rows.Where is null ? "" : $"\n    WHERE {Condition(once.Rows.Where)}";
-                    return
-                        $"\nCROSS JOIN (\n    SELECT {Selected(once.Aggregates)}\n    FROM {Named(once.Rows.From)}{itsJoins}{itsWhere}\n) " +
-                        $"AS p{at.ToString(CultureInfo.InvariantCulture)}";
-                }
-                finally
-                {
-                    aliases = ofTheRead;
-                }
-            }).ToList();
-            from =
-                ($"(\n    SELECT {selected}\n    FROM {from}{groupBy}\n) AS g" + string.Concat(beside))
-                    .Replace("\n", "\n    ", StringComparison.Ordinal);
+            var beside = onces
+                .Select((once, at) =>
+                    $"\nCROSS JOIN (\n{Indented(Rows(once.Rows, () => Selected(once.Aggregates)))}\n) AS p{at.ToString(CultureInfo.InvariantCulture)}")
+                .ToList();
+            from = $"(\n{Indented($"SELECT {selected}\nFROM {from}{groupBy}")}\n) AS g{string.Concat(beside)}";
         }
         else
         {
             outputs = read.Outputs.Select(Value).ToList();
-            ordered = at => Compared(read.Outputs[at]);
+            canBeNothing = at => read.Outputs[at] is not SqlReadColumn { IsNullable: false };
         }
 
+        // Text is ordered character for character whatever the database compares it as: the
+        // order a database keeps for text is its own, and differs from one to the next.
         var order = read.OrderBy.Select(term => term.Output >= 0 && term.Output < outputs.Count
-            ? OrderNullsLastSql(ordered(term.Output), term.Descending)
+            ? OrderNullsLastSql(
+                outputs[term.Output],
+                IsText(read.Outputs[term.Output]) ? CheckTextSql(outputs[term.Output]) : outputs[term.Output],
+                term.Descending,
+                canBeNothing(term.Output))
             : throw new ArgumentException($"The read is ordered by output {term.Output}, which it does not have.")).ToList();
 
         // The page is cut by the number of the row, and one row more than the limit is asked
@@ -438,30 +516,37 @@ public abstract partial class SqlDbController
         values.Add(new SqlParameterValue(offset, SqlDataKind.Int64, query.Offset));
         var limit = $"p{values.Count}";
         values.Add(new SqlParameterValue(limit, SqlDataKind.Int64, (long)query.Limit));
-
+        var page = $"r.n > @{offset} AND r.n <= @{offset} + @{limit} + 1";
+        var numbered =
+            $"SELECT ROW_NUMBER() OVER {(order.Count > 0 ? $"(ORDER BY {string.Join(", ", order)})" : NoOrderSql)} AS n,\n       " +
+            string.Join(",\n       ", outputs.Select((output, at) => $"{output} AS c{at.ToString(CultureInfo.InvariantCulture)}")) +
+            $"\nFROM {from}";
         var counts = Enumerable.Range(0, checks.Count).Select(at => $"k{at.ToString(CultureInfo.InvariantCulture)}").ToList();
-        var returned = counts.Select(count => ReadAsKindSql($"k.{count}", SqlDataKind.Int64))
-            .Append(ReadAsKindSql("r.n", SqlDataKind.Int64))
-            .Concat(kinds.Select((kind, at) => ReadAsKindSql($"r.c{at.ToString(CultureInfo.InvariantCulture)}", kind)));
-        var holds = string.Concat(counts.Select(count => $"k.{count} = 0 AND "));
+        var returned = string.Join(
+            ", ",
+            counts.Select(count => ReadAsKindSql($"k.{count}", SqlDataKind.Int64))
+                .Append(ReadAsKindSql("r.n", SqlDataKind.Int64))
+                .Concat(kinds.Select((kind, at) => ReadAsKindSql($"r.c{at.ToString(CultureInfo.InvariantCulture)}", kind))));
 
-        // The one row of k holds the count of each check. The rows are joined to it only where
-        // every count is nothing, so a key that does not hold gives back that row alone.
-        var sql =
-            $"""
-            SELECT {string.Join(", ", returned)}
-            FROM (
-                SELECT {(checks.Count > 0 ? string.Join(",\n           ", checks) : "1 AS one")}
-            ) AS k
-            LEFT JOIN (
-                SELECT ROW_NUMBER() OVER {(order.Count > 0 ? $"(ORDER BY {string.Join(", ", order)})" : NoOrderSql)} AS n,
-                       {string.Join(",\n           ", outputs.Select((output, at) => $"{output} AS c{at.ToString(CultureInfo.InvariantCulture)}"))}
-                FROM {from}
-            ) AS r ON {holds}r.n > @{offset} AND r.n <= @{offset} + @{limit} + 1
-            ORDER BY r.n
-            """;
-        return new SqlReadStatement(sql, values, checks.Count, kinds, query.RunAs);
+        // With nothing to check, the rows are numbered and the page is cut from them. With
+        // checks, the one row of k holds each of them, and the rows are joined to it only
+        // where every one is nothing: what does not hold gives back that row alone.
+        var sql = checks.Count == 0
+            ? $"SELECT {returned}\nFROM (\n{Indented(numbered)}\n) AS r\nWHERE {page}\nORDER BY r.n"
+            : $"SELECT {returned}\nFROM (\n{Indented($"SELECT {string.Join(",\n       ", checks)}")}\n) AS k\n" +
+              $"LEFT JOIN (\n{Indented(numbered)}\n) AS r ON {string.Concat(counts.Select(count => $"k.{count} = 0 AND "))}{page}\nORDER BY r.n";
+        return new SqlReadStatement(sql, values, query.KeyChecks.Count, query.RowsRequired.Count, kinds, query.RunAs);
     }
+
+    /// <summary>A piece of a statement that was written over several lines, on one.</summary>
+    private static string OnOneLine(string sql) => string.Join(' ', sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>A piece of a statement set four spaces in, line for line.</summary>
+    private static string Indented(string sql) => "    " + sql.Replace("\n", "\n    ", StringComparison.Ordinal);
+
+    /// <summary>What a relation is read under in a read: small letters and digits, a letter first, so that it is written as it is.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex("^[a-z][a-z0-9]*$")]
+    private static partial System.Text.RegularExpressions.Regex ReadAlias();
 
     private void CheckReadKind(SqlDataKind kind, string what)
     {

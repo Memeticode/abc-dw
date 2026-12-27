@@ -2,14 +2,14 @@
 
 Milestone D turns one node of a bound semantic query into one read of the database, on PostgreSQL and on SQL Server, and returns one typed page of rows. This document began as the proposal for it, written to be reviewed before any of D's code existed. It now also records what was decided and what each slice built.
 
-**Status on 2026-12-26.** The proposal was approved with amendments, which are under [Decisions](#decisions). The first three slices are built and verified on both engines: see [D1 as built](#d1-as-built), [D2 as built](#d2-as-built) and [D3 as built](#d3-as-built). The [numeric policy](#numeric-policy) was agreed before D2 and tried on both engines as its first step.
+**Status on 2026-12-26.** The proposal was approved with amendments, which are under [Decisions](#decisions). All four slices are built and verified on both engines: see [D1 as built](#d1-as-built), [D2 as built](#d2-as-built), [D3 as built](#d3-as-built) and [D4 as built](#d4-as-built). The statements shown in those sections are the ones the engines write now, after they were [made shorter](#shorter-statements) on 2026-12-27. The [numeric policy](#numeric-policy) was agreed before D2 and tried on both engines as its first step.
 
 | Slice | Holds | State |
 | --- | --- | --- |
 | D1 | Reading as the consumer, one view of the data, the catalog read from the database, member queries, key verification, text benchmarks | Built |
 | D2 | Grouping, conditional aggregation, current measures, division between current measures | Built |
 | D3 | Total measures, division across scopes, summaries, averages. Parent measures have no row to stand under until D4. | Built |
-| D4 | Opening a row, following relationships, paging, parity of both engines | Not started |
+| D4 | Opening a row, following relationships, paging, parity of both engines | Built |
 
 Sections 2 to 9 are the proposal as it was reviewed. Where D1 came out differently, the section says so and [D1 as built](#d1-as-built) has what is there.
 
@@ -30,6 +30,8 @@ Sections 2 to 9 are the proposal as it was reviewed. Where D1 came out different
 13. [Numeric policy](#numeric-policy)
 14. [D2 as built](#d2-as-built)
 15. [D3 as built](#d3-as-built)
+16. [Shorter statements](#shorter-statements)
+17. [D4 as built](#d4-as-built)
 
 ## What is already decided
 
@@ -312,7 +314,7 @@ The brief's two other share tests fall out of this: MA's share of the total is 3
 
 ## Exact text
 
-> **As built in D1.** Both engines compare, group and order text through one expression each: `COLLATE "C"` on PostgreSQL, and the idiom of the reference checks on SQL Server. Equality with a value is asked both ways, after the measurements. Fixed-width columns were decided and are read without their filling. See [D1 as built](#d1-as-built).
+> **As built in D1, and made shorter since.** SQL Server compares, groups and orders text through the idiom of the reference checks. PostgreSQL compares and groups it as it is, which is exact there, and orders it under `COLLATE "C"`: see [Shorter statements](#shorter-statements). Equality with a value is asked both ways, after the measurements. Fixed-width columns were decided and are read without their filling. See [D1 as built](#d1-as-built).
 
 **PostgreSQL.** Over `text` and `varchar` under an ordinary (deterministic) collation, `=`, `GROUP BY` and `IS NOT DISTINCT FROM` already compare every character, so the statement above is exact as written. Two things are not covered by that and are not yet tried:
 
@@ -481,15 +483,15 @@ PostgreSQL:
 -- values: p0 String, p1 String, p2 Int64, p3 Int64
 SELECT k.k0::bigint, r.n::bigint, r.c0::bigint, r.c1::text
 FROM (
-    SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS "k" GROUP BY "k"."party_key" HAVING count(*) > 1 OR count("k"."party_key") < count(*)) AS broken) AS k0
+    SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS k GROUP BY k."party_key" HAVING count(*) > 1 OR count(k."party_key") < count(*)) AS broken) AS k0
 ) AS k
 LEFT JOIN (
-    SELECT ROW_NUMBER() OVER (ORDER BY "t0"."contact_key" ASC NULLS LAST) AS n,
-           "t0"."contact_key" AS c0,
-           "j1"."full_name" AS c1
-    FROM "reference"."contact" AS "t0"
-        LEFT JOIN "source_crm"."party" AS "j1" ON "j1"."party_key" = "t0"."callee_ref"
-    WHERE ("t0"."outcome" = @p0 AND ("t0"."outcome") COLLATE "C" = (@p0) COLLATE "C") AND ("j1"."nation" = @p1 AND ("j1"."nation") COLLATE "C" = (@p1) COLLATE "C")
+    SELECT ROW_NUMBER() OVER (ORDER BY t0."contact_key") AS n,
+           t0."contact_key" AS c0,
+           j1."full_name" AS c1
+    FROM "reference"."contact" AS t0
+        LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref"
+    WHERE t0."outcome" = @p0 AND j1."nation" = @p1
 ) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
 ORDER BY r.n
 ```
@@ -500,15 +502,15 @@ SQL Server:
 -- values: p0 String, p1 String, p2 Int64, p3 Int64
 SELECT k.k0, r.n, r.c0, r.c1
 FROM (
-    SELECT (SELECT COUNT_BIG(*) FROM (SELECT 1 AS one FROM [source_crm].[party] AS [k] GROUP BY [k].[party_key] HAVING COUNT_BIG(*) > 1 OR COUNT_BIG([k].[party_key]) < COUNT_BIG(*)) AS broken) AS k0
+    SELECT (SELECT COUNT_BIG(*) FROM (SELECT 1 AS one FROM [source_crm].[party] AS k GROUP BY k.[party_key] HAVING COUNT_BIG(*) > 1 OR COUNT_BIG(k.[party_key]) < COUNT_BIG(*)) AS broken) AS k0
 ) AS k
 LEFT JOIN (
-    SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN [t0].[contact_key] IS NULL THEN 1 ELSE 0 END, [t0].[contact_key] ASC) AS n,
-           [t0].[contact_key] AS c0,
-           [j1].[full_name] AS c1
-    FROM [reference].[contact] AS [t0]
-        LEFT JOIN [source_crm].[party] AS [j1] ON [j1].[party_key] = [t0].[callee_ref]
-    WHERE ([t0].[outcome] = @p0 AND ([t0].[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2) AND ([j1].[nation] = @p1 AND ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2)
+    SELECT ROW_NUMBER() OVER (ORDER BY t0.[contact_key]) AS n,
+           t0.[contact_key] AS c0,
+           j1.[full_name] AS c1
+    FROM [reference].[contact] AS t0
+        LEFT JOIN [source_crm].[party] AS j1 ON j1.[party_key] = t0.[callee_ref]
+    WHERE t0.[outcome] = @p0 AND (t0.[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 AND j1.[nation] = @p1 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
 ) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
 ORDER BY r.n
 ```
@@ -517,8 +519,8 @@ Both are kept under `tests/engines/AbcDw.Engine.ContractTests/Semantic/Statement
 
 How to read it, where it differs from the proposal's statement:
 
-- **Text is exact by one expression on each engine.** PostgreSQL compares under `COLLATE "C"`. SQL Server puts a character that comes before every other at the end of both sides and compares under the binary collation `Latin1_General_100_BIN2`, which is what AbcDw's checks of references already did. It makes spaces at the end count and orders `MA` before `MA `, which the proposal's two-part form did not settle.
-- **Equality with a value is asked twice**, once as the column itself compares and once exactly. What is exactly equal is also equal the first way, so the rows are the same, and the first is what an index on the column answers. The measurements below are why.
+- **Text is exact in the shortest way each engine allows.** PostgreSQL compares text character for character by itself, so its conditions are plain. SQL Server puts a character that comes before every other at the end of both sides and compares under the binary collation `Latin1_General_100_BIN2`, which is what AbcDw's checks of references already did. It makes spaces at the end count and orders `MA` before `MA `, which the proposal's two-part form did not settle.
+- **On SQL Server, equality with a value is asked twice**, once as the column itself compares and once exactly. What is exactly equal is also equal the first way, so the rows are the same, and the first is what an index on the column answers. The measurements below are why. It is the one place where a statement is longer than being right needs.
 - **The key check counts a group that has a row with nothing in a key column** by setting the count of filled values against the count of rows, since a column that is grouped by an expression cannot be named by itself.
 - **What tells a row apart is an output like any other**, after what is shown. Here the call's ID is shown, so nothing is added. A query that shows only the person and the status gets the ID as a third output, which the page gives as the row's identity and not as a column.
 
@@ -664,22 +666,22 @@ PostgreSQL:
 -- values: p0 String, p1 String, p2 Int64, p3 Int64
 SELECT k.k0::bigint, r.n::bigint, r.c0::text, r.c1::bigint, r.c2::bigint, r.c3::numeric
 FROM (
-    SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS "k" GROUP BY "k"."party_key" HAVING count(*) > 1 OR count("k"."party_key") < count(*)) AS broken) AS k0
+    SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS k GROUP BY k."party_key" HAVING count(*) > 1 OR count(k."party_key") < count(*)) AS broken) AS k0
 ) AS k
 LEFT JOIN (
-    SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C" ASC NULLS LAST) AS n,
+    SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C") AS n,
            g.g0 AS c0,
            g.m0 AS c1,
            g.m1 AS c2,
-           round((g.m1)::numeric(26, 10) / NULLIF((g.m0)::numeric(38, 10), 0), 10) AS c3
+           round(g.m1::numeric(26, 10) / NULLIF(g.m0::numeric(38, 10), 0), 10) AS c3
     FROM (
-        SELECT MIN("j1"."nation") AS g0,
+        SELECT j1."nation" AS g0,
                count(*) AS m0,
-               count(CASE WHEN "t0"."outcome" = @p1 AND ("t0"."outcome") COLLATE "C" = (@p1) COLLATE "C" THEN 1 END) AS m1
-        FROM "reference"."contact" AS "t0"
-            LEFT JOIN "source_crm"."party" AS "j1" ON "j1"."party_key" = "t0"."callee_ref"
-        WHERE "j1"."nation" = @p0 AND ("j1"."nation") COLLATE "C" = (@p0) COLLATE "C"
-        GROUP BY ("j1"."nation") COLLATE "C"
+               count(CASE WHEN t0."outcome" = @p1 THEN 1 END) AS m1
+        FROM "reference"."contact" AS t0
+            LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref"
+        WHERE j1."nation" = @p0
+        GROUP BY j1."nation"
     ) AS g
 ) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
 ORDER BY r.n
@@ -691,22 +693,22 @@ SQL Server:
 -- values: p0 String, p1 String, p2 Int64, p3 Int64
 SELECT k.k0, r.n, r.c0, r.c1, r.c2, r.c3
 FROM (
-    SELECT (SELECT COUNT_BIG(*) FROM (SELECT 1 AS one FROM [source_crm].[party] AS [k] GROUP BY [k].[party_key] HAVING COUNT_BIG(*) > 1 OR COUNT_BIG([k].[party_key]) < COUNT_BIG(*)) AS broken) AS k0
+    SELECT (SELECT COUNT_BIG(*) FROM (SELECT 1 AS one FROM [source_crm].[party] AS k GROUP BY k.[party_key] HAVING COUNT_BIG(*) > 1 OR COUNT_BIG(k.[party_key]) < COUNT_BIG(*)) AS broken) AS k0
 ) AS k
 LEFT JOIN (
-    SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 IS NULL THEN 1 ELSE 0 END, (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 ASC) AS n,
+    SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN g.g0 IS NULL THEN 1 ELSE 0 END, (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2) AS n,
            g.g0 AS c0,
            g.m0 AS c1,
            g.m1 AS c2,
            CAST(ROUND(CAST(g.m1 AS decimal(26, 10)) / NULLIF(CAST(g.m0 AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS c3
     FROM (
-        SELECT MIN([j1].[nation]) AS g0,
+        SELECT MIN(j1.[nation]) AS g0,
                COUNT_BIG(*) AS m0,
-               COUNT_BIG(CASE WHEN [t0].[outcome] = @p1 AND ([t0].[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 THEN 1 END) AS m1
-        FROM [reference].[contact] AS [t0]
-            LEFT JOIN [source_crm].[party] AS [j1] ON [j1].[party_key] = [t0].[callee_ref]
-        WHERE [j1].[nation] = @p0 AND ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
-        GROUP BY ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+               COUNT_BIG(CASE WHEN t0.[outcome] = @p1 AND (t0.[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 THEN 1 END) AS m1
+        FROM [reference].[contact] AS t0
+            LEFT JOIN [source_crm].[party] AS j1 ON j1.[party_key] = t0.[callee_ref]
+        WHERE j1.[nation] = @p0 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+        GROUP BY (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2
     ) AS g
 ) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
 ORDER BY r.n
@@ -770,35 +772,35 @@ PostgreSQL:
 -- values: p0 String, p1 String, p2 Int64, p3 Int64
 SELECT k.k0::bigint, r.n::bigint, r.c0::text, r.c1::bigint, r.c2::numeric, r.c3::bigint, r.c4::numeric
 FROM (
-    SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS "k" GROUP BY "k"."party_key" HAVING count(*) > 1 OR count("k"."party_key") < count(*)) AS broken) AS k0
+    SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS k GROUP BY k."party_key" HAVING count(*) > 1 OR count(k."party_key") < count(*)) AS broken) AS k0
 ) AS k
 LEFT JOIN (
-    SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C" ASC NULLS LAST) AS n,
+    SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C") AS n,
            g.g0 AS c0,
            g.m0 AS c1,
-           round((g.m0)::numeric(26, 10) / NULLIF((p0.m0)::numeric(38, 10), 0), 10) AS c2,
+           round(g.m0::numeric(26, 10) / NULLIF(p0.m0::numeric(38, 10), 0), 10) AS c2,
            p0.m0 AS c3,
-           round((g.m1)::numeric(26, 10) / NULLIF((p1.m0)::numeric(38, 10), 0), 10) AS c4
+           round(g.m1::numeric(26, 10) / NULLIF(p1.m0::numeric(38, 10), 0), 10) AS c4
     FROM (
-        SELECT MIN("j1"."region") AS g0,
+        SELECT j1."region" AS g0,
                count(*) AS m0,
-               count(CASE WHEN "t0"."outcome" = @p1 AND ("t0"."outcome") COLLATE "C" = (@p1) COLLATE "C" THEN 1 END) AS m1
-        FROM "reference"."contact" AS "t0"
-            LEFT JOIN "source_crm"."party" AS "j1" ON "j1"."party_key" = "t0"."callee_ref"
-        WHERE "j1"."nation" = @p0 AND ("j1"."nation") COLLATE "C" = (@p0) COLLATE "C"
-        GROUP BY ("j1"."region") COLLATE "C"
+               count(CASE WHEN t0."outcome" = @p1 THEN 1 END) AS m1
+        FROM "reference"."contact" AS t0
+            LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref"
+        WHERE j1."nation" = @p0
+        GROUP BY j1."region"
     ) AS g
     CROSS JOIN (
         SELECT count(*) AS m0
-        FROM "reference"."contact" AS "t0"
-            LEFT JOIN "source_crm"."party" AS "j1" ON "j1"."party_key" = "t0"."callee_ref"
-        WHERE "j1"."nation" = @p0 AND ("j1"."nation") COLLATE "C" = (@p0) COLLATE "C"
+        FROM "reference"."contact" AS t0
+            LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref"
+        WHERE j1."nation" = @p0
     ) AS p0
     CROSS JOIN (
         SELECT count(*) AS m0
-        FROM "reference"."contact" AS "t0"
-            LEFT JOIN "source_crm"."party" AS "j1" ON "j1"."party_key" = "t0"."callee_ref"
-        WHERE ("t0"."outcome" = @p1 AND ("t0"."outcome") COLLATE "C" = (@p1) COLLATE "C") AND ("j1"."nation" = @p0 AND ("j1"."nation") COLLATE "C" = (@p0) COLLATE "C")
+        FROM "reference"."contact" AS t0
+            LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref"
+        WHERE t0."outcome" = @p1 AND j1."nation" = @p0
     ) AS p1
 ) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
 ORDER BY r.n
@@ -810,35 +812,35 @@ SQL Server:
 -- values: p0 String, p1 String, p2 Int64, p3 Int64
 SELECT k.k0, r.n, r.c0, r.c1, r.c2, r.c3, r.c4
 FROM (
-    SELECT (SELECT COUNT_BIG(*) FROM (SELECT 1 AS one FROM [source_crm].[party] AS [k] GROUP BY [k].[party_key] HAVING COUNT_BIG(*) > 1 OR COUNT_BIG([k].[party_key]) < COUNT_BIG(*)) AS broken) AS k0
+    SELECT (SELECT COUNT_BIG(*) FROM (SELECT 1 AS one FROM [source_crm].[party] AS k GROUP BY k.[party_key] HAVING COUNT_BIG(*) > 1 OR COUNT_BIG(k.[party_key]) < COUNT_BIG(*)) AS broken) AS k0
 ) AS k
 LEFT JOIN (
-    SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 IS NULL THEN 1 ELSE 0 END, (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 ASC) AS n,
+    SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN g.g0 IS NULL THEN 1 ELSE 0 END, (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2) AS n,
            g.g0 AS c0,
            g.m0 AS c1,
            CAST(ROUND(CAST(g.m0 AS decimal(26, 10)) / NULLIF(CAST(p0.m0 AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS c2,
            p0.m0 AS c3,
            CAST(ROUND(CAST(g.m1 AS decimal(26, 10)) / NULLIF(CAST(p1.m0 AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS c4
     FROM (
-        SELECT MIN([j1].[region]) AS g0,
+        SELECT MIN(j1.[region]) AS g0,
                COUNT_BIG(*) AS m0,
-               COUNT_BIG(CASE WHEN [t0].[outcome] = @p1 AND ([t0].[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 THEN 1 END) AS m1
-        FROM [reference].[contact] AS [t0]
-            LEFT JOIN [source_crm].[party] AS [j1] ON [j1].[party_key] = [t0].[callee_ref]
-        WHERE [j1].[nation] = @p0 AND ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
-        GROUP BY ([j1].[region] + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+               COUNT_BIG(CASE WHEN t0.[outcome] = @p1 AND (t0.[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 THEN 1 END) AS m1
+        FROM [reference].[contact] AS t0
+            LEFT JOIN [source_crm].[party] AS j1 ON j1.[party_key] = t0.[callee_ref]
+        WHERE j1.[nation] = @p0 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+        GROUP BY (j1.[region] + NCHAR(0)) COLLATE Latin1_General_100_BIN2
     ) AS g
     CROSS JOIN (
         SELECT COUNT_BIG(*) AS m0
-        FROM [reference].[contact] AS [t0]
-            LEFT JOIN [source_crm].[party] AS [j1] ON [j1].[party_key] = [t0].[callee_ref]
-        WHERE [j1].[nation] = @p0 AND ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+        FROM [reference].[contact] AS t0
+            LEFT JOIN [source_crm].[party] AS j1 ON j1.[party_key] = t0.[callee_ref]
+        WHERE j1.[nation] = @p0 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
     ) AS p0
     CROSS JOIN (
         SELECT COUNT_BIG(*) AS m0
-        FROM [reference].[contact] AS [t0]
-            LEFT JOIN [source_crm].[party] AS [j1] ON [j1].[party_key] = [t0].[callee_ref]
-        WHERE ([t0].[outcome] = @p1 AND ([t0].[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2) AND ([j1].[nation] = @p0 AND ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2)
+        FROM [reference].[contact] AS t0
+            LEFT JOIN [source_crm].[party] AS j1 ON j1.[party_key] = t0.[callee_ref]
+        WHERE t0.[outcome] = @p1 AND (t0.[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 AND j1.[nation] = @p0 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
     ) AS p1
 ) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
 ORDER BY r.n
@@ -879,3 +881,214 @@ The brief's acceptance row "filter only the state node to MA: the parent share s
 - The rows under a row, and measures over the row above: D4.
 - A segment worked out by an expression of its own, and the smallest or largest of text, are still refused as not read yet.
 - No timing of reads with values worked out once. Each is one more read of the relation in the same statement.
+
+## Shorter statements
+
+On 2026-12-27 the instruction was that generated SQL be as simple as possible. The statements were read again with that in mind, and the writer now leaves out whatever the case at hand does not need. Every statement in the "as built" sections is as it is written now.
+
+| Before | Now | Why it is still right |
+| --- | --- | --- |
+| On PostgreSQL every text comparison went through `COLLATE "C"`, and an equality was asked twice | `t0."outcome" = @p0` | PostgreSQL compares text character for character unless a column has a collation made not to. The catalog says which columns those are, and only they keep the expression. |
+| On PostgreSQL a text group was `MIN(x)` grouped by `(x) COLLATE "C"` | `x` grouped by `x` | The same. |
+| Aliases were quoted: `"t0"."outcome"` | `t0."outcome"` | An alias is written by AbcDw and is small letters and digits. |
+| Every statement had the row of checks, `k`, joined to the rows | With no check, the rows are numbered and the page is cut: no `k`, no join | There is nothing to check. |
+| `ORDER BY x ASC NULLS LAST`, and on SQL Server a term that puts nothing last for every column | `ORDER BY x`, and the term only where a row can have nothing there | Ascending is what an order is unless said. PostgreSQL puts nothing last that way by itself. A key and a count are never nothing. |
+| A condition in brackets wherever conditions were combined | Brackets only where `AND` and `OR` meet | |
+
+SQL Server's statements are longer than PostgreSQL's and stay so: it does not compare text exactly by itself, so each comparison of text carries the expression that does. One thing there is longer than it has to be for the answer to be right: an equality with a value is asked both as the column compares and exactly, because that is what lets an index on the column find the rows (4 ms against 138 ms at a million rows). Asked only exactly, the statement would be shorter and every such filter would read the whole table.
+
+## D4 as built
+
+D4 reads a node under the rows above it: the members of a row, with measures over the row above, and what a row leads to through a field.
+
+### What is there
+
+| Part | What it does |
+| --- | --- |
+| `ReadQuery.RowsRequired`, `SqlReadResult.MissingRows` | Sets of rows that each have to hold a row for any row to be given, in the same statement, and which one did not. |
+| `SqlReadAmong` | The condition that a value is among the values a column has in other rows: the thing a row leads to is found by it. |
+| The compiler | Takes the rows above from the request and writes them into the node's members as the plan says: a value for each part of each row above, the row a branch starts from, and the members of a measure over the row above. It adds the rows that have to be there. |
+| `QueryPage.Version`, `QueryPageRequest.Version` | A mark of what a page was read from, which a request for a page below can carry. |
+| `PathNotFound`, `StaleRequest` | The two new ways a page says it was not read. |
+
+### Which rows above are asked about
+
+A row that is opened is established to be a row of its node for whoever asks, under every condition that node's members meet, restrictions included, before anything under it is given. Not every row above needs asking:
+
+| Row above | Asked about | Why |
+| --- | --- | --- |
+| The one directly above | Always | It is what tells a page with no rows from a row that is not there. |
+| Further up, where each node's members are among those of the row above it | No | A row that has a member stands in a row that has one. The members of a state under a country are calls of that country. |
+| The row a node is reached from through a field | Always, however far up | What a thing leads to says nothing of whether the thing may be read. A customer's orders do not carry the restriction on customers. |
+| A node of one row | No, the row above it instead | It has its row whenever the row above is there. |
+
+A row that was never there, one a load took away, and one outside what the caller may read get the same answer in the same words.
+
+### The states under a country, as each engine writes it
+
+The `states` node of `calls-by-country.query.json` under the row `country = US`. `p0` is the status that makes a hot lead, `p1` the country of the row above.
+
+PostgreSQL:
+
+```sql
+-- values: p0 String, p1 String, p2 Int64, p3 Int64
+SELECT k.k0::bigint, k.k1::bigint, r.n::bigint, r.c0::text, r.c1::bigint, r.c2::bigint, r.c3::numeric, r.c4::numeric
+FROM (
+    SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS k GROUP BY k."party_key" HAVING count(*) > 1 OR count(k."party_key") < count(*)) AS broken) AS k0,
+           CASE WHEN EXISTS (SELECT 1 FROM "reference"."contact" AS t0 LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref" WHERE j1."nation" = @p1) THEN 0 ELSE 1 END AS k1
+) AS k
+LEFT JOIN (
+    SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C") AS n,
+           g.g0 AS c0,
+           g.m0 AS c1,
+           g.m1 AS c2,
+           round(g.m1::numeric(26, 10) / NULLIF(g.m0::numeric(38, 10), 0), 10) AS c3,
+           round(g.m0::numeric(26, 10) / NULLIF(p0.m0::numeric(38, 10), 0), 10) AS c4
+    FROM (
+        SELECT j1."region" AS g0,
+               count(*) AS m0,
+               count(CASE WHEN t0."outcome" = @p0 THEN 1 END) AS m1
+        FROM "reference"."contact" AS t0
+            LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref"
+        WHERE j1."nation" = @p1
+        GROUP BY j1."region"
+    ) AS g
+    CROSS JOIN (
+        SELECT count(*) AS m0
+        FROM "reference"."contact" AS t0
+            LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref"
+        WHERE j1."nation" = @p1
+    ) AS p0
+) AS r ON k.k0 = 0 AND k.k1 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
+ORDER BY r.n
+```
+
+SQL Server:
+
+```sql
+-- values: p0 String, p1 String, p2 Int64, p3 Int64
+SELECT k.k0, k.k1, r.n, r.c0, r.c1, r.c2, r.c3, r.c4
+FROM (
+    SELECT (SELECT COUNT_BIG(*) FROM (SELECT 1 AS one FROM [source_crm].[party] AS k GROUP BY k.[party_key] HAVING COUNT_BIG(*) > 1 OR COUNT_BIG(k.[party_key]) < COUNT_BIG(*)) AS broken) AS k0,
+           CASE WHEN EXISTS (SELECT 1 FROM [reference].[contact] AS t0 LEFT JOIN [source_crm].[party] AS j1 ON j1.[party_key] = t0.[callee_ref] WHERE j1.[nation] = @p1 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2) THEN 0 ELSE 1 END AS k1
+) AS k
+LEFT JOIN (
+    SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN g.g0 IS NULL THEN 1 ELSE 0 END, (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2) AS n,
+           g.g0 AS c0,
+           g.m0 AS c1,
+           g.m1 AS c2,
+           CAST(ROUND(CAST(g.m1 AS decimal(26, 10)) / NULLIF(CAST(g.m0 AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS c3,
+           CAST(ROUND(CAST(g.m0 AS decimal(26, 10)) / NULLIF(CAST(p0.m0 AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS c4
+    FROM (
+        SELECT MIN(j1.[region]) AS g0,
+               COUNT_BIG(*) AS m0,
+               COUNT_BIG(CASE WHEN t0.[outcome] = @p0 AND (t0.[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 THEN 1 END) AS m1
+        FROM [reference].[contact] AS t0
+            LEFT JOIN [source_crm].[party] AS j1 ON j1.[party_key] = t0.[callee_ref]
+        WHERE j1.[nation] = @p1 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+        GROUP BY (j1.[region] + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+    ) AS g
+    CROSS JOIN (
+        SELECT COUNT_BIG(*) AS m0
+        FROM [reference].[contact] AS t0
+            LEFT JOIN [source_crm].[party] AS j1 ON j1.[party_key] = t0.[callee_ref]
+        WHERE j1.[nation] = @p1 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+    ) AS p0
+) AS r ON k.k0 = 0 AND k.k1 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
+ORDER BY r.n
+```
+
+- **`k1` is the row above**: whether any call is in the country, under the same conditions the countries node has.
+- **`g` is the states**, narrowed to the country.
+- **`p0` is the row above as a measure**: the country's calls, which each state is a share of. It has the country and not the state node's own filter, where it has one.
+
+### A customer's orders, and an order's customer
+
+Customers at the root, each opening into its orders by status, with each status's share of the customer's orders. On PostgreSQL:
+
+```sql
+-- values: p0 Int64, p1 Int64, p2 Int64
+SELECT k.k0::bigint, r.n::bigint, r.c0::text, r.c1::bigint, r.c2::numeric, r.c3::numeric
+FROM (
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM "reference"."account" AS t0 WHERE t0."account_no" = @p0) THEN 0 ELSE 1 END AS k0
+) AS k
+LEFT JOIN (
+    SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C") AS n,
+           g.g0 AS c0,
+           g.m0 AS c1,
+           g.m1 AS c2,
+           round(g.m1::numeric(26, 10) / NULLIF(p0.m0::numeric(38, 10), 0), 10) AS c3
+    FROM (
+        SELECT t0."state" AS g0,
+               count(*) AS m0,
+               sum(t0."net") AS m1
+        FROM "reference"."sale" AS t0
+        WHERE t0."account_ref" = @p0
+        GROUP BY t0."state"
+    ) AS g
+    CROSS JOIN (
+        SELECT sum(t0."net") AS m0
+        FROM "reference"."sale" AS t0
+        WHERE t0."account_ref" = @p0
+    ) AS p0
+) AS r ON k.k0 = 0 AND r.n > @p1 AND r.n <= @p1 + @p2 + 1
+ORDER BY r.n
+```
+
+- **The branch starts from the customer**: the orders whose customer is the row's key.
+- **`k0` asks whether the customer is there** for whoever asks. With a restriction on customers, it would carry that restriction, which the orders do not.
+- **Over all rows of the branch is over the customer's orders.**
+
+The other way, an order's customer is looked up from the order, on PostgreSQL:
+
+```sql
+-- values: p0 Int64, p1 Int64, p2 Int64
+SELECT k.k0::bigint, r.n::bigint, r.c0::text, r.c1::integer
+FROM (
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM "reference"."sale" AS t0 WHERE t0."sale_key" = @p0) THEN 0 ELSE 1 END AS k0
+) AS k
+LEFT JOIN (
+    SELECT ROW_NUMBER() OVER (ORDER BY t0."account_no") AS n,
+           t0."title" AS c0,
+           t0."account_no" AS c1
+    FROM "reference"."account" AS t0
+    WHERE t0."account_no" IN (SELECT s."account_ref" FROM "reference"."sale" AS s WHERE s."sale_key" = @p0)
+) AS r ON k.k0 = 0 AND r.n > @p1 AND r.n <= @p1 + @p2 + 1
+ORDER BY r.n
+```
+
+### What was run
+
+On both engines, through the Core entry point:
+
+| Request | Returned |
+| --- | --- |
+| The states under US and under CA, opened by the identity the countries page gave, with its version | What the fixture keeps: MA 3 / 1 / 0.3333 with 0.6 of the country, NH 2 / 2 / 1 with 0.4; ON 5 / 1 / 0.2 with 1 |
+| The states under US, one at a time | NH on the second page with its 0.4 |
+| The calls under US, MA | Calls 1, 2, 3 with the person and the status |
+| A state of the same name under another country | Its own calls, and not the other's |
+| Calls that lead to no person | One row with no country, opened with nothing, with one row with no state, opened with nothing, with the call |
+| The states under US where the state node is filtered to MA | MA 3, 0.6 of the country's 5, and 1 of what the node has over all rows |
+| The same under CA, where the filter leaves no state | A page with no rows, which was read |
+| The states under a country that was never there | `PathNotFound` |
+| The states under US, for a caller restricted to Canada | `PathNotFound`, in the same words |
+| The calls under CA, NH, and under a country that is not there | `PathNotFound`, naming the node of the row that is not there |
+| The states under US with the version of a page read before the person set a filter | `StaleRequest`; read again under the filter, the versions agree and the page is read |
+| The calls under US, NH after a load took NH's calls away | `PathNotFound`, and the states under US are then MA alone |
+| A customer's orders by status | open 2 / 30.00 / 0.6 and shipped 1 / 20.00 / 0.4, of that customer's orders |
+| The orders under one of those rows | The two open orders, each told by its key |
+| A customer with no order | A page with no rows, which was read |
+| Another customer's orders, asked for by key by a caller restricted to one customer, at the first level and one below | `PathNotFound`, as for a customer that was never there |
+| An order's customer; that of an order with none; that of an order that is not there | The customer; a page with no rows; `PathNotFound` |
+| A line of an order, told by the order's number and its own: opened by both; by a pair no line has; by one part alone | What is under that line alone; `PathNotFound`, also where the order's number differs only in a capital or a space; `InvalidPath` |
+
+### What was seen
+
+- **On SQL Server a key the database holds on a text column is held as the column compares**, which under the usual collations ignores capitals: a table keyed on an order's number cannot hold both `A` and `a`. That is stricter than a query needs, so such a key is proof all the same. A query still tells `A` from `a`: asked for under `a`, a line kept under `A` is not found.
+
+### What D4 does not do, and what was not tried
+
+- A branch that starts from a row told apart by more than one value, where the field leads to many, is refused as not read yet.
+- A segment worked out by an expression of its own, the smallest or largest of text, and an output that holds JSON are still refused as not read yet.
+- No timing of pages under a row. Each asks one more question in the same statement, which stops at the first row it finds.
+- Logging, a time limit of a read's own, and reading the catalog once for several pages are as they were: not built.

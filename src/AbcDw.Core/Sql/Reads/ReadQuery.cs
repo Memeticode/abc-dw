@@ -31,6 +31,13 @@ public sealed record ReadQuery : ISqlQuery<SqlReadResult>
     /// <summary>What has to hold for the rows to count each thing once. Rows are returned only when all of it holds.</summary>
     public IReadOnlyList<SqlKeyCheck> KeyChecks { get; init; } = [];
 
+    /// <summary>
+    /// Sets of rows that each have to hold a row for any row to be returned: the row a page
+    /// is read under is established to be there, for whoever asks, by one. Where one holds
+    /// no row, no row is returned, and the answer says which.
+    /// </summary>
+    public IReadOnlyList<SqlReadRows> RowsRequired { get; init; } = [];
+
     /// <summary>The values the read names, each under its name and of its kind.</summary>
     public IReadOnlyList<SqlReadValue> Values { get; init; } = [];
 
@@ -152,6 +159,12 @@ public sealed record SqlReadResult
     /// does not hold.
     /// </summary>
     public int? BrokenKeyCheck { get; init; }
+
+    /// <summary>
+    /// The place among <see cref="ReadQuery.RowsRequired"/> of the first set that held no
+    /// row, or null when each held one. When it is set there are no rows.
+    /// </summary>
+    public int? MissingRows { get; init; }
 }
 
 /// <summary>

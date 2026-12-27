@@ -27,6 +27,31 @@ public sealed record SqlReadColumn(string Alias, SqlColumnName Column, SqlDataKi
     : SqlReadExpression
 {
     public override SqlDataKind Kind => DataKind;
+
+    /// <summary>
+    /// For text: whether the database itself compares the column character for character.
+    /// Such a column is compared, joined, and grouped as it is. Any other is compared through
+    /// an expression that compares exactly, which is longer and is right either way.
+    /// </summary>
+    public bool ComparesExactly { get; init; }
+
+    /// <summary>
+    /// Whether a row can have nothing here. Where it cannot, an order by it needs nothing to
+    /// put such rows last. True unless it is known not to.
+    /// </summary>
+    public bool IsNullable { get; init; } = true;
+}
+
+/// <summary>
+/// The condition that a value is among the values a column has in a set of rows: the rows a
+/// thing leads to are found by it, without the read being joined to them.
+/// </summary>
+/// <param name="Value">The value.</param>
+/// <param name="In">The rows.</param>
+/// <param name="Of">The column of those rows, under an alias of theirs.</param>
+public sealed record SqlReadAmong(SqlReadExpression Value, SqlReadRows In, SqlReadColumn Of) : SqlReadExpression
+{
+    public override SqlDataKind Kind => SqlDataKind.Boolean;
 }
 
 /// <summary>A value sent with the query.</summary>

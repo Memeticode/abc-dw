@@ -48,4 +48,12 @@ public sealed record SqlRelationColumn(
     /// reads the column without them.
     /// </summary>
     public bool IsFixedWidth { get; init; }
+
+    /// <summary>
+    /// For a column of text: whether the database itself compares it character for character,
+    /// so that capitals and spaces at the end count. A <see cref="ReadQuery"/> compares such
+    /// a column as it is, and any other through an expression that compares exactly. False
+    /// unless the engine says so of the column.
+    /// </summary>
+    public bool ComparesExactly { get; init; }
 }

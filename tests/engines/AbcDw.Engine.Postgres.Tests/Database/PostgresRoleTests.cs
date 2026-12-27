@@ -189,6 +189,62 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Equal("false", await AskAsync("SELECT has_schema_privilege('abcdw_consumer', 'transform', 'CREATE')::text"));
     }
 
+    // Text the database compares character for character, and text it was told not to
+
+    [Fact]
+    public async Task ATextColumnIsComparedAsItIsUnlessItsCollationTakesDifferentTextForTheSame()
+    {
+        // Two columns of the same words: one as PostgreSQL has text by default, one with a collation made to ignore capitals.
+        var table = new SqlObjectName("warehouse", SqlEngineFixture.Unique("words"));
+        await ExecuteAsync(
+            $"""
+            CREATE COLLATION IF NOT EXISTS public.abcdw_ignores_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+            CREATE TABLE warehouse.{table.Name} (id int PRIMARY KEY, plain text, loose text COLLATE public.abcdw_ignores_case);
+            INSERT INTO warehouse.{table.Name} VALUES (1, 'MA', 'MA'), (2, 'ma', 'ma'), (3, 'MA ', 'MA ');
+            GRANT SELECT ON warehouse.{table.Name} TO abcdw_consumer;
+            """);
+
+        // The database says which is which.
+        var columns = (await Controller.QueryAsync(new GetRelationColumnsQuery(table)))!.ToDictionary(column => column.Name);
+        Assert.True(columns["plain"].ComparesExactly);
+        Assert.False(columns["loose"].ComparesExactly);
+
+        // Either is compared character for character by a read: the first as it is, the second through the expression that does.
+        async Task<(int[] Found, string Statement)> FoundAsync(string column)
+        {
+            var read = new ReadQuery
+            {
+                Read = new()
+                {
+                    From = new(table, "t0"),
+                    Where = new SqlReadComparison(
+                        SqlReadComparisonOperator.Equal,
+                        new SqlReadColumn("t0", new(column), SqlDataKind.String) { ComparesExactly = columns[column].ComparesExactly },
+                        new SqlReadParameter("word", SqlDataKind.String)),
+                    Outputs = [new SqlReadColumn("t0", new("id"), SqlDataKind.Int32)],
+                    OrderBy = [new(0)],
+                },
+                Values = [new("word", SqlDataKind.String, "MA")],
+                Limit = 10,
+                RunAs = AbcDwRoles.ConsumerReads,
+            };
+            return (
+                (await Controller.QueryAsync(read)).Rows.Select(row => (int)row[0]!).ToArray(),
+                (await Controller.QueryAsync(new GetReadStatementQuery(read))).Sql);
+        }
+
+        var plain = await FoundAsync("plain");
+        var loose = await FoundAsync("loose");
+        Assert.Equal([1], plain.Found);
+        Assert.Equal([1], loose.Found);
+        Assert.Contains("""WHERE t0."plain" = @p0""" + "\n", plain.Statement);
+        Assert.DoesNotContain("COLLATE", plain.Statement);
+        Assert.Contains("""COLLATE "C" """.TrimEnd(), loose.Statement);
+
+        // Left to itself, the second column takes "ma" for "MA": that is what the expression is there against.
+        Assert.Equal("2", await AskAsync($"SELECT count(*) FROM warehouse.{table.Name} WHERE loose = 'MA'"));
+    }
+
     // What is read from another PostgreSQL, twice in one statement
 
     [Fact]

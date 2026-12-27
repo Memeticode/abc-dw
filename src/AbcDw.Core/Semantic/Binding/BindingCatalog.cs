@@ -64,7 +64,12 @@ public sealed class CatalogRelation
 /// spaces are no part of the value: <c>MA</c> in such a column is <c>MA</c>, as it is in a
 /// column that keeps what it is given.
 /// </param>
-public sealed record CatalogColumn(string Name, SqlDataKind DataKind, bool IsNullable = true, bool IsFixedWidth = false);
+/// <param name="ComparesExactly">
+/// For text: whether the database itself compares the column character for character. Where
+/// it does, a query compares the column as it is.
+/// </param>
+public sealed record CatalogColumn(
+    string Name, SqlDataKind DataKind, bool IsNullable = true, bool IsFixedWidth = false, bool ComparesExactly = false);
 
 /// <summary>What AbcDw has a relation registered as. Only these are read by a query.</summary>
 public enum CatalogRelationKind

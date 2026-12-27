@@ -93,6 +93,7 @@ public abstract partial class SqlDbController
                 column.Readings is { Count: > 0 } readings ? readings : null)
             {
                 IsFixedWidth = IsFixedWidthText(column.TypeName),
+                ComparesExactly = column.ComparesExactly,
             };
         }
         catch (NotSupportedException)

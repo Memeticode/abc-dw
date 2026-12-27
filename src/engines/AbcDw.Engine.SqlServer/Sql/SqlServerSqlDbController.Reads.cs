@@ -6,8 +6,8 @@ namespace AbcDw.Engine.SqlServer;
 public sealed partial class SqlServerSqlDbController
 {
     // SQL Server puts nothing first, so a row with nothing is put behind the others by a term of its own.
-    protected override string OrderNullsLastSql(string expression, bool descending) =>
-        $"CASE WHEN {expression} IS NULL THEN 1 ELSE 0 END, {expression} {(descending ? "DESC" : "ASC")}";
+    protected override string OrderNullsLastSql(string value, string compared, bool descending, bool canBeNothing) =>
+        $"{(canBeNothing ? $"CASE WHEN {value} IS NULL THEN 1 ELSE 0 END, " : "")}{compared}{(descending ? " DESC" : "")}";
 
     protected override string CountSql(string what) => $"COUNT_BIG({what})";
 
@@ -45,7 +45,7 @@ public sealed partial class SqlServerSqlDbController
     // moment only where the database is set to: the read is refused before this where it is not.
     protected override async Task<List<object?[]>> RunReadAsync(SqlReadStatement statement, CancellationToken cancellationToken)
     {
-        SqlDataKind[] kinds = [.. Enumerable.Repeat(SqlDataKind.Int64, statement.KeyChecks + 1), .. statement.Outputs];
+        SqlDataKind[] kinds = [.. Enumerable.Repeat(SqlDataKind.Int64, statement.Leading), .. statement.Outputs];
         var (sql, values) = ThroughRoutine(statement.RunAs, statement.Sql, statement.Values);
 
         // Inside a batch the rows are read as the batch has left them.
@@ -62,7 +62,10 @@ public sealed partial class SqlServerSqlDbController
                 var row = new object?[kinds.Length];
                 for (var i = 0; i < kinds.Length; i++)
                 {
-                    row[i] = reader.IsDBNull(i) ? null : ReadValue(reader, i, kinds[i]);
+                    // A check is a small whole number of whatever width SQL Server gave it.
+                    row[i] = reader.IsDBNull(i) ? null
+                        : i < statement.Leading ? Convert.ToInt64(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)
+                        : ReadValue(reader, i, kinds[i]);
                 }
 
                 rows.Add(row);

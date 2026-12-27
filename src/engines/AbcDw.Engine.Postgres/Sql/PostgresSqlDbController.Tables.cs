@@ -181,7 +181,8 @@ public sealed partial class PostgresSqlDbController
                    CASE WHEN c.relkind IN ('r', 'p') AND t.typname = 'numeric' AND a.atttypmod >= 4
                         THEN (((a.atttypmod - 4) & 2047) # 1024) - 1024 END,
                    CASE WHEN c.relkind IN ('r', 'p') THEN col_description(c.oid, a.attnum) END,
-                   t.typname::text, own_shape.is_one AND NOT postgis.installed, own_shape.is_one AND postgis.installed
+                   t.typname::text, own_shape.is_one AND NOT postgis.installed, own_shape.is_one AND postgis.installed,
+                   COALESCE((SELECT co.collisdeterministic FROM pg_collation co WHERE co.oid = a.attcollation), true)
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -210,7 +211,11 @@ public sealed partial class PostgresSqlDbController
                 reader.IsDBNull(9) ? null : reader.GetString(9),
                 ShownTypeName: reader.GetString(10),
                 WhyUnusable: reader.GetBoolean(11) ? ShapesNeedPostGis(reader.GetString(10)) : null,
-                Readings: reader.GetBoolean(12) ? ReadingsOfOwnShapes : null),
+                Readings: reader.GetBoolean(12) ? ReadingsOfOwnShapes : null,
+
+                // PostgreSQL compares text character for character, unless the column has a
+                // collation that was made to take different text for the same.
+                ComparesExactly: reader.GetBoolean(13)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name),

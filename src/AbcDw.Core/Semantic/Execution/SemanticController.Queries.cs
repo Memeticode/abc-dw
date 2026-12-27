@@ -52,6 +52,7 @@ public sealed partial class SemanticController
             Failure = new(code, message) { Physical = physical },
             Offset = request.Offset,
             Limit = request.Limit,
+            Version = read.Version,
         };
 
         SqlReadResult answer;
@@ -91,9 +92,19 @@ public sealed partial class SemanticController
                 $"{check.Relation.Schema}.{check.Relation.Name} ({string.Join(", ", check.Columns.Select(column => column.Name))})");
         }
 
+        if (answer.MissingRows is { } missing)
+        {
+            // The same is said whether the row was never there, is there no longer, or is outside what may be read.
+            return Refused(
+                QueryPageFailureCode.PathNotFound,
+                $"The row of node '{read.Compiled.Above[missing]}' that node '{read.Node.Id}' was asked under is not a row of that node " +
+                "now. Read the page it was taken from again.");
+        }
+
         return new()
         {
             Node = read.Node.Id,
+            Version = read.Version,
             Columns = read.Columns,
             Rows = answer.Rows
                 .Select(row => new QueryPageRow(
@@ -126,7 +137,7 @@ public sealed partial class SemanticController
             : null;
 
     /// <summary>A page that is ready to be read: its node, what it shows, and the read that gives it.</summary>
-    private sealed record ReadyPage(PlannedNode Node, IReadOnlyList<QueryColumn> Columns, QueryCompiler.Compiled Compiled);
+    private sealed record ReadyPage(PlannedNode Node, IReadOnlyList<QueryColumn> Columns, QueryCompiler.Compiled Compiled, string Version);
 
     /// <summary>
     /// Everything that comes before a page is read: the query is described and found in the
@@ -149,6 +160,7 @@ public sealed partial class SemanticController
                 nameof(request.Limit), request.Limit, $"The limit must be between 1 and {QueryPageRequest.MaxLimit}.");
         }
 
+        string? version = null;
         (QueryPage?, ReadyPage?) Refused(string code, string message, QueryPageFailure? with = null) => (
             new()
             {
@@ -156,6 +168,7 @@ public sealed partial class SemanticController
                 Failure = (with ?? new QueryPageFailure(code, message)) with { Code = code, Message = message },
                 Offset = request.Offset,
                 Limit = request.Limit,
+                Version = version,
             },
             null);
 
@@ -198,6 +211,17 @@ public sealed partial class SemanticController
                 new("", "") { Errors = binding.Description.Errors, Diagnostics = binding.Diagnostics });
         }
 
+        // What the page is read from, as a mark. A request that carries the mark of the page its
+        // rows above were taken from is answered only while nothing of that has changed.
+        version = VersionOf(plan, context);
+        if (request.Version is { } seen && seen != version)
+        {
+            return Refused(
+                QueryPageFailureCode.StaleRequest,
+                "The definitions, the columns, or the restrictions and filters have changed since the rows this page is asked " +
+                "under were read. Read the pages above it again.");
+        }
+
         if (Find(plan.Root, request.Node) is not { } node)
         {
             return Refused(QueryPageFailureCode.NodeNotFound, $"The query has no node '{request.Node}'.");
@@ -216,14 +240,28 @@ public sealed partial class SemanticController
         QueryCompiler.Compiled compiled;
         try
         {
-            compiled = new QueryCompiler(plan, catalog).Compile(node, request.Offset, request.Limit);
+            compiled = new QueryCompiler(plan, catalog).Compile(node, request.Ancestors, request.Offset, request.Limit);
         }
         catch (NotSupportedException notYet)
         {
             return Refused(QueryPageFailureCode.NotReadYet, notYet.Message);
         }
 
-        return (null, new(node, FindDescription(binding.Description.Root!, node.Id)!.Columns, compiled));
+        return (null, new(node, FindDescription(binding.Description.Root!, node.Id)!.Columns, compiled, version));
+    }
+
+    /// <summary>
+    /// A mark of what a plan was made from and the context it was asked under: another text
+    /// for another state of any definition, mapping, or column the query reads, or for other
+    /// restrictions or filters. It tells states apart and says nothing of what either holds.
+    /// </summary>
+    private static string VersionOf(QueryPlan plan, QueryContext? context)
+    {
+        var parts = plan.Dependencies.Select(part => $"{part.Kind} {part.Id} {part.Signature}")
+            .Concat((context?.Restrictions ?? []).Select(each => $"restriction {each.Id} {each.Entity} {ExpressionText.Write(each.Condition)}"))
+            .Concat((context?.Filters ?? []).Select(each => $"filter {each.Id} {each.Entity} {ExpressionText.Write(each.Condition)}"));
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", parts)));
+        return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
     }
 
     private static PlannedNode? Find(PlannedNode node, string id) =>

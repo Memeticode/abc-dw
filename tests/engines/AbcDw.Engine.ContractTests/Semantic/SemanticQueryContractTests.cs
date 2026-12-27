@@ -682,21 +682,395 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal("100.0000000000", ((decimal)page.Rows[0].Values["length"]!).ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    // The rows under a row
+
+    /// <summary>A row of a page as the row a page below is asked under.</summary>
+    private static QueryRowKey Row(QueryPage page, string value, string? output = null) => new(
+        page.Node, page.Rows.Single(row => Equals(row.Values[output ?? "label"], value)).Identity);
+
+    private static QueryRowKey Row(string node, string component, object? value) =>
+        new(node, new Dictionary<string, object?> { [component] = value });
+
+    private Task<QueryPage> OpenAsync(
+        string json, string node, QueryRowKey[] under, QueryContext? context = null, string? version = null, int limit = 100, long offset = 0) =>
+        Semantic.ExecuteAsync(Query(json), context, new() { Node = node, Ancestors = under, Version = version, Limit = limit, Offset = offset });
+
+    [Fact]
+    public async Task TheStatesUnderACountryAndTheCallsUnderAStateAreReadWhenTheirRowIsOpenedAndAreWhatTheFixtureKeeps()
+    {
+        var data = await SeedAsync();
+        var query = Fixture("calls-by-country.query.json");
+        var countries = await PageAsync(query);
+        var expected = FixtureRows("states");
+
+        foreach (var country in new[] { "US", "CA" })
+        {
+            // The row is opened by what told it apart on the page above, with that page's mark.
+            var states = await OpenAsync(query, "states", [Row(countries, country)], version: countries.Version);
+
+            Assert.True(states.IsRead, states.Failure?.Message);
+            Assert.Equal(["label", "calls", "hot", "hot-rate", "share-of-parent"], states.Columns.Select(column => column.Id));
+            var kept = expected.Where(row => row["under"].GetString() == country).ToArray();
+            Assert.Equal(kept.Select(row => row["label"].GetString()), states.Rows.Select(row => row.Values["label"]));
+            Assert.Equal(kept.Select(row => (object?)row["calls"].GetInt64()), states.Rows.Select(row => row.Values["calls"]));
+            Assert.Equal(kept.Select(row => (object?)row["hot"].GetInt64()), states.Rows.Select(row => row.Values["hot"]));
+            Assert.Equal(kept.Select(row => (decimal?)row["hot-rate"].GetDecimal()), states.Rows.Select(row => ToFour(row.Values["hot-rate"])));
+            Assert.Equal(kept.Select(row => (decimal?)row["share-of-parent"].GetDecimal()), states.Rows.Select(row => ToFour(row.Values["share-of-parent"])));
+            Assert.Equal(countries.Version, states.Version);
+            Assert.Equal([new QueryPageChild("calls", QueryChildScope.ParentMembers, null)], states.Children);
+        }
+
+        var underTheStates = await OpenAsync(query, "states", [Row(countries, "US")]);
+        Assert.Equal<object?[]>(
+            [["MA", 3L, 1L, 0.3333333333m, 0.6m], ["NH", 2L, 2L, 1m, 0.4m]], Shown(underTheStates, "label", "calls", "hot", "hot-rate", "share-of-parent"));
+
+        // One state at a time: what a state is a share of is the country, whichever page the state is on.
+        var second = await OpenAsync(query, "states", [Row(countries, "US")], limit: 1, offset: 1);
+        Assert.Equal<object?[]>([["NH", 2L, 2L, 1m, 0.4m]], Shown(second, "label", "calls", "hot", "hot-rate", "share-of-parent"));
+        Assert.False(second.HasMore);
+
+        // The calls of Massachusetts in the States, each with the person called and its status.
+        var calls = await OpenAsync(query, "calls", [Row(countries, "US"), Row(underTheStates, "MA")], version: underTheStates.Version);
+        Assert.True(calls.IsRead, calls.Failure?.Message);
+        Assert.Equal<object?[]>(
+            [[1L, "Person of MA", "hot"], [2L, "Person of MA", "cold"], [3L, "Person of MA", "cold"]], Shown(calls, "call-id", "person", "status"));
+        Assert.Empty(calls.Children);
+
+        // A state of the same name in another country is another row: opened under Canada, it has Canada's calls.
+        await InsertAsync(data.PeopleTable, ["party_key", "full_name", "nation", "region"], [70, "Person of the other MA", "CA", "MA"]);
+        await InsertAsync(
+            data.Calls, ["contact_key", "outcome", "seconds", "made_on", "callee_ref"], [71L, "hot", 1m, new DateOnly(2026, 4, 1), 70]);
+        var canadian = await OpenAsync(query, "calls", [Row("countries", "country", "CA"), Row("states", "state", "MA")]);
+        Assert.Equal(new object?[] { 71L }, Of(canadian, "call-id"));
+        Assert.Equal(new object?[] { 1L, 2L, 3L }, Of(await OpenAsync(query, "calls", [Row("countries", "country", "US"), Row("states", "state", "MA")]), "call-id"));
+
+        // Calls that lead to no person have no country and no state: their rows are opened with nothing.
+        await InsertAsync(
+            data.Calls, ["contact_key", "outcome", "seconds", "made_on", "callee_ref"], [72L, "cold", 1m, new DateOnly(2026, 4, 2), null]);
+        var nowhere = await OpenAsync(query, "states", [Row("countries", "country", null)]);
+        Assert.Equal<object?[]>([[null, 1L, 0L, 0m, 1m]], Shown(nowhere, "label", "calls", "hot", "hot-rate", "share-of-parent"));
+        Assert.Equal(
+            new object?[] { 72L }, Of(await OpenAsync(query, "calls", [Row("countries", "country", null), Row("states", "state", null)]), "call-id"));
+
+        AssertStatement("states-under-country", await StatementAsync(data, query, null, "states", Row("countries", "country", "US")));
+        AssertStatement(
+            "calls-under-state", await StatementAsync(data, query, null, "calls", Row("countries", "country", "US"), Row("states", "state", "MA")));
+    }
+
+    [Fact]
+    public async Task ANodesOwnFilterIsLeftOutOfWhatItsRowsAreAShareOfAboveAndKeptInWhatTheyAreAShareOfOverAll()
+    {
+        await SeedAsync();
+        const string filtered =
+            """
+            {
+              "root": {
+                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "segments": [{ "id": "label", "segment": "country" }],
+                "children": [{ "scope": "parentMembers", "node": {
+                  "id": "states", "kind": "aggregate", "source": { "universalOf": "call" },
+                  "filter": "equals(person.state, \"MA\")",
+                  "segments": [{ "id": "label", "segment": "state" }],
+                  "attributes": [{ "id": "calls", "attribute": "total-calls" }],
+                  "calculations": [
+                    { "id": "share-of-parent", "divide": [{ "attribute": "total-calls", "scope": "current" }, { "attribute": "total-calls", "scope": "parent" }] },
+                    { "id": "share-of-total", "divide": [{ "attribute": "total-calls", "scope": "current" }, { "attribute": "total-calls", "scope": "total" }] },
+                    { "id": "of-the-country", "measure": { "attribute": "total-calls", "scope": "parent" } }
+                  ] } }]
+              }
+            }
+            """;
+
+        var states = await OpenAsync(filtered, "states", [Row("countries", "country", "US")]);
+
+        // Only Massachusetts is left of the States. It is still three of the country's five calls,
+        // and it is all of what the node has over all rows, which keeps the node's filter.
+        Assert.True(states.IsRead, states.Failure?.Message);
+        Assert.Equal<object?[]>([["MA", 3L, 0.6m, 1m, 5L]], Shown(states, "label", "calls", "share-of-parent", "share-of-total", "of-the-country"));
+
+        // A country none of whose states is left by the filter has a page with no rows, which was read: the country is there.
+        var none = await OpenAsync(filtered, "states", [Row("countries", "country", "CA")]);
+        Assert.True(none.IsRead, none.Failure?.Message);
+        Assert.Empty(none.Rows);
+    }
+
+    [Fact]
+    public async Task ARowAboveThatIsNotThereForWhoeverAsksIsSaidAndIsAnotherThingThanAPageWithNoRows()
+    {
+        var data = await SeedAsync();
+        var query = Fixture("calls-by-country.query.json");
+        var countries = await PageAsync(query);
+
+        // A country that was never there. Knowing how a row is told apart is not enough to read under it.
+        var forged = await OpenAsync(query, "states", [Row("countries", "country", "ZZ")]);
+        Assert.False(forged.IsRead);
+        Assert.Empty(forged.Rows);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, forged.Failure!.Code);
+        Assert.Contains("node 'countries'", forged.Failure.Message);
+
+        // A country that is there, and that the application does not let this caller read: the same is said, and no more.
+        var onlyCanada = new QueryContext { Restrictions = [Condition("region", "call", CountryIs("CA"))] };
+        var outside = await OpenAsync(query, "states", [Row("countries", "country", "US")], onlyCanada);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, outside.Failure?.Code);
+        Assert.Equal(forged.Failure.Message, outside.Failure!.Message);
+        Assert.Equal(new object?[] { "ON" }, Of(await OpenAsync(query, "states", [Row("countries", "country", "CA")], onlyCanada), "label"));
+
+        // Deeper down, the row directly above is what is asked about: a state that is not in that country.
+        var misplaced = await OpenAsync(query, "calls", [Row("countries", "country", "CA"), Row("states", "state", "NH")]);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, misplaced.Failure?.Code);
+        Assert.Contains("node 'states'", misplaced.Failure!.Message);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, (await OpenAsync(query, "calls", [Row("countries", "country", "ZZ"), Row("states", "state", "MA")])).Failure?.Code);
+
+        // A page asked for with the mark of the page above is told when what that page was read from has changed:
+        // here the person set a filter in between.
+        var since = new QueryContext
+        {
+            Filters =
+            [
+                Condition("since", "call", CallFixture.Apply("greater-than-or-equals", CallFixture.Field("placed-on"), CallFixture.Value(ValueKind.Date, "2026-03-02"))),
+            ],
+        };
+        var stale = await OpenAsync(query, "states", [Row(countries, "US")], since, countries.Version);
+        Assert.Equal(QueryPageFailureCode.StaleRequest, stale.Failure?.Code);
+        Assert.Empty(stale.Rows);
+        Assert.NotEqual(countries.Version, stale.Version);
+
+        // Read again under the filter, the pages have one mark, and the page below is read with it.
+        var again = await PageAsync(query, since);
+        Assert.Equal(stale.Version, again.Version);
+        Assert.Equal(new object?[] { "MA", "NH" }, Of(await OpenAsync(query, "states", [Row(again, "US")], since, again.Version), "label"));
+
+        // A row that a load took away between two pages is no longer there to read under.
+        var underTheStates = await OpenAsync(query, "states", [Row(countries, "US")], version: countries.Version);
+        await Engine.RunSqlAsync(Controller, $"DELETE FROM {data.Calls.Schema}.{data.Calls.Name} WHERE contact_key IN (4, 5)");
+        var gone = await OpenAsync(query, "calls", [Row(countries, "US"), Row(underTheStates, "NH")], version: underTheStates.Version);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, gone.Failure?.Code);
+        Assert.Equal(new object?[] { "MA" }, Of(await OpenAsync(query, "states", [Row(countries, "US")], version: countries.Version), "label"));
+    }
+
+    [Fact]
+    public async Task ARowToldByTwoValuesIsOpenedByBothAndBothAreComparedAsTheyAreWritten()
+    {
+        // A line of an order is told by the order's number and its own: neither alone tells a line.
+        await Semantic.SaveAsync(new Entity
+        {
+            Id = "order-line",
+            AttributeFields =
+            [
+                new() { Id = "order-number", Kind = ValueKind.Text }, new() { Id = "line-number", Kind = ValueKind.Integer },
+                new() { Id = "amount", Kind = ValueKind.Number },
+            ],
+            KeyFields = ["order-number", "line-number"],
+            UniversalPopulation = new()
+            {
+                AttributeFields = [new() { Id = "total", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) }],
+            },
+        });
+        var lines = new SqlObjectName("reference", Unique("line"));
+        await Engine.RunSqlAsync(
+            Controller, $"CREATE TABLE reference.{lines.Name} (doc varchar(10) NOT NULL, pos int NOT NULL, net decimal(12, 2), PRIMARY KEY (doc, pos))");
+        await Engine.RunSqlAsync(Controller, $"GRANT SELECT ON reference.{lines.Name} TO abcdw_consumer");
+        await InsertAsync(lines, ["doc", "pos", "net"], ["A", 1, 10.00m], ["A", 2, 20.00m], ["B", 1, 5.00m]);
+        await Semantic.SaveAsync(Mapped("order-line", lines, ("order-number", "doc"), ("line-number", "pos"), ("amount", "net")));
+        const string query =
+            """
+            {
+              "root": {
+                "id": "lines", "kind": "members", "source": { "universalOf": "order-line" }, "fields": [{ "id": "amount", "path": "amount" }],
+                "children": [{ "scope": "parentMembers", "node": {
+                    "id": "of-the-line", "kind": "aggregate", "source": { "universalOf": "order-line" }, "attributes": [{ "id": "total", "attribute": "total" }] } }]
+              }
+            }
+            """;
+
+        // Both parts tell a row, in the order of the key, and neither is shown.
+        var page = await PageAsync(query);
+        Assert.True(page.IsRead, page.Failure?.Message);
+        Assert.Equal(
+            [("A", 1L), ("A", 2L), ("B", 1L)], page.Rows.Select(row => ((string)row.Identity["order-number"]!, (long)row.Identity["line-number"]!)));
+        Assert.All(page.Rows, row => Assert.Equal(["amount"], row.Values.Keys));
+
+        // A line is opened by both, and what is under it is of that line alone.
+        QueryRowKey Line(string order, long line) =>
+            new("lines", new Dictionary<string, object?> { ["order-number"] = order, ["line-number"] = line });
+        Assert.Equal(new object?[] { 20.00m }, Of(await OpenAsync(query, "of-the-line", [Line("A", 2)], version: page.Version), "total"));
+
+        // A pair that tells no line is no row to open, also where each part is one some line has, and where
+        // the order's number differs from one only in a capital or in a space at the end.
+        Assert.Equal(QueryPageFailureCode.PathNotFound, (await OpenAsync(query, "of-the-line", [Line("B", 2)])).Failure?.Code);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, (await OpenAsync(query, "of-the-line", [Line("a", 2)])).Failure?.Code);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, (await OpenAsync(query, "of-the-line", [Line("A ", 1)])).Failure?.Code);
+
+        // A row given with one part only is not a row of the node at all.
+        var half = await OpenAsync(query, "of-the-line", [Row("lines", "order-number", "A")]);
+        Assert.Equal(QueryPageFailureCode.InvalidPath, half.Failure?.Code);
+    }
+
+    // What a thing leads to
+
+    /// <summary>Customers and their orders, each in a table with a key, and the two entities mapped to them.</summary>
+    private async Task<(SqlObjectName Customers, SqlObjectName Orders)> SeedShopAsync()
+    {
+        await Semantic.SaveAsync(new Entity
+        {
+            Id = "customer",
+            AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
+            KeyFields = ["id"],
+        });
+        await Semantic.SaveAsync(new Entity
+        {
+            Id = "order",
+            AttributeFields =
+            [
+                new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "status", Kind = ValueKind.Text }, new() { Id = "amount", Kind = ValueKind.Number },
+            ],
+            RelationFields = [new() { Id = "customer", Target = "customer" }],
+            KeyFields = ["id"],
+            UniversalPopulation = new()
+            {
+                SegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
+                AttributeFields =
+                [
+                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
+                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
+                ],
+            },
+        });
+        await Semantic.SaveAsync(new Population { Id = "orders", ComprisedOf = "order" });
+        await Semantic.SaveAsync(new Entity
+        {
+            Id = "customer",
+            AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
+            PopulationFields = [new() { Id = "orders", Target = "orders", Relation = "customer" }],
+            KeyFields = ["id"],
+        });
+
+        var customers = new SqlObjectName("reference", Unique("account"));
+        var orders = new SqlObjectName("reference", Unique("sale"));
+        await Engine.RunSqlAsync(Controller, $"CREATE TABLE reference.{customers.Name} (account_no int NOT NULL PRIMARY KEY, title varchar(40))");
+        await Engine.RunSqlAsync(
+            Controller, $"CREATE TABLE reference.{orders.Name} (sale_key int NOT NULL PRIMARY KEY, state varchar(10), net decimal(12, 2), account_ref int)");
+        await Engine.RunSqlAsync(Controller, $"GRANT SELECT ON reference.{customers.Name} TO abcdw_consumer");
+        await Engine.RunSqlAsync(Controller, $"GRANT SELECT ON reference.{orders.Name} TO abcdw_consumer");
+        await InsertAsync(customers, ["account_no", "title"], [1, "Ada"], [2, "Grace"], [3, "Edsger"]);
+        await InsertAsync(
+            orders,
+            ["sale_key", "state", "net", "account_ref"],
+            [101, "open", 10.00m, 1], [102, "open", 20.00m, 1], [103, "shipped", 20.00m, 1],
+            [104, "open", 5.00m, 2],
+            [105, "open", 7.00m, null]);
+        await Semantic.SaveAsync(Mapped("customer", customers, ("id", "account_no"), ("name", "title")));
+        await Semantic.SaveAsync(Mapped("order", orders, ("id", "sale_key"), ("status", "state"), ("amount", "net"), ("customer", "account_ref")));
+        return (customers, orders);
+    }
+
+    private const string CustomersWithTheirOrders =
+        """
+        {
+          "root": {
+            "id": "customers", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }],
+            "children": [
+              { "scope": "related", "through": "orders", "node": {
+                "id": "by-status", "kind": "aggregate", "source": { "universalOf": "order" },
+                "segments": [{ "id": "status", "segment": "status" }],
+                "attributes": [{ "id": "orders", "attribute": "order-count" }, { "id": "amount", "attribute": "total-amount" }],
+                "calculations": [{ "id": "share", "divide": [{ "attribute": "total-amount", "scope": "current" }, { "attribute": "total-amount", "scope": "total" }] }],
+                "children": [{ "scope": "parentMembers", "node": {
+                  "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }] } }] } }
+            ]
+          }
+        }
+        """;
+
+    [Fact]
+    public async Task ACustomersOrdersAreReadFromTheCustomersRowAndOnlyWhereThatRowMayBeRead()
+    {
+        var shop = await SeedShopAsync();
+
+        var customers = await PageAsync(CustomersWithTheirOrders);
+
+        // A customer is told by its key, which the page does not show, and opens into its orders by status.
+        Assert.True(customers.IsRead, customers.Failure?.Message);
+        Assert.Equal(new object?[] { "Ada", "Grace", "Edsger" }, Of(customers, "name"));
+        Assert.Equal([new QueryPageChild("by-status", QueryChildScope.Related, "orders")], customers.Children);
+        var ada = Row(customers, "Ada", "name");
+        Assert.Equal(1L, ada.Identity["id"]);
+
+        // Ada's orders: what all rows of the branch are is her orders, and not everyone's.
+        var byStatus = await OpenAsync(CustomersWithTheirOrders, "by-status", [ada], version: customers.Version);
+        Assert.True(byStatus.IsRead, byStatus.Failure?.Message);
+        Assert.Equal<object?[]>([["open", 2L, 30.00m, 0.6m], ["shipped", 1L, 20.00m, 0.4m]], Shown(byStatus, "status", "orders", "amount", "share"));
+
+        // A row of the branch opens further, into the orders themselves.
+        var open = await OpenAsync(CustomersWithTheirOrders, "orders", [ada, Row(byStatus, "open", "status")], version: byStatus.Version);
+        Assert.Equal(new object?[] { 10.00m, 20.00m }, Of(open, "amount"));
+        Assert.Equal(new object?[] { 101L, 102L }, open.Rows.Select(row => row.Identity["id"]));
+
+        // A customer with no order has a page with no rows. An order that leads to no customer is under none.
+        var edsger = await OpenAsync(CustomersWithTheirOrders, "by-status", [Row(customers, "Edsger", "name")]);
+        Assert.True(edsger.IsRead, edsger.Failure?.Message);
+        Assert.Empty(edsger.Rows);
+
+        // The application lets this caller read one customer. The orders of another are asked for by its key, which is
+        // known: they are not read, and the answer is the one a customer that was never there gets.
+        var onlyAda = new QueryContext
+        {
+            Restrictions = [Condition("mine", "customer", CallFixture.Apply("equals", CallFixture.Field("name"), CallFixture.Value(ValueKind.Text, "Ada")))],
+        };
+        var grace = Row("customers", "id", 2L);
+        Assert.Equal<object?[]>([["open", 1L, 5.00m, 1m]], Shown(await OpenAsync(CustomersWithTheirOrders, "by-status", [grace]), "status", "orders", "amount", "share"));
+        var refused = await OpenAsync(CustomersWithTheirOrders, "by-status", [grace], onlyAda);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, refused.Failure?.Code);
+        Assert.Empty(refused.Rows);
+        Assert.Equal(
+            refused.Failure!.Message, (await OpenAsync(CustomersWithTheirOrders, "by-status", [Row("customers", "id", 999L)], onlyAda)).Failure?.Message);
+
+        // Further down the same holds: the customer the branch starts from is asked about again, and not only the row directly above.
+        var deeper = await OpenAsync(CustomersWithTheirOrders, "orders", [grace, Row("by-status", "status", "open")], onlyAda);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, deeper.Failure?.Code);
+        Assert.Equal(new object?[] { 30.00m }, Of(await OpenAsync(CustomersWithTheirOrders, "by-status", [ada], onlyAda), "amount").Take(1));
+
+        (string, string)[] named = [(shop.Orders.Name, "sale"), (shop.Customers.Name, "account")];
+        AssertStatement("orders-of-customer", await StatementAsync(named, CustomersWithTheirOrders, null, "by-status", ada));
+
+        // The other way: an order leads to one customer, which is read from the order's row.
+        const string ordersWithTheirBuyer =
+            """
+            {
+              "root": {
+                "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }],
+                "children": [{ "scope": "related", "through": "customer", "node": {
+                  "id": "buyer", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }] } }]
+              }
+            }
+            """;
+        Assert.Equal(new object?[] { "Grace" }, Of(await OpenAsync(ordersWithTheirBuyer, "buyer", [Row("orders", "id", 104L)]), "name"));
+        var nobody = await OpenAsync(ordersWithTheirBuyer, "buyer", [Row("orders", "id", 105L)]);
+        Assert.True(nobody.IsRead, nobody.Failure?.Message);
+        Assert.Empty(nobody.Rows);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, (await OpenAsync(ordersWithTheirBuyer, "buyer", [Row("orders", "id", 999L)])).Failure?.Code);
+        AssertStatement("buyer-of-order", await StatementAsync(named, ordersWithTheirBuyer, null, "buyer", Row("orders", "id", 104L)));
+    }
+
     // What is asked of the database
 
     /// <summary>
     /// The statement of a page as the engine writes it, with the kinds of its values in a
     /// first line, and the names a test gave its relations put back to plain ones.
     /// </summary>
-    private async Task<string> StatementAsync(Data data, string json, QueryContext? context = null)
+    private Task<string> StatementAsync(Data data, string json, QueryContext? context = null, string? node = null, params QueryRowKey[] ancestors) =>
+        StatementAsync([(data.Calls.Name, "contact"), (data.People.Schema, "source_crm")], json, context, node, ancestors);
+
+    private async Task<string> StatementAsync(
+        (string Given, string Plain)[] names, string json, QueryContext? context, string? node, params QueryRowKey[] ancestors)
     {
         var statement = await Semantic.GetStatementAsync(
-            Query(json), context, new() { Node = JsonDocument.Parse(json).RootElement.GetProperty("root").GetProperty("id").GetString()! });
+            Query(json),
+            context,
+            new() { Node = node ?? JsonDocument.Parse(json).RootElement.GetProperty("root").GetProperty("id").GetString()!, Ancestors = ancestors });
         Assert.NotNull(statement);
-        return $"-- values: {string.Join(", ", statement.Parameters.Select((kind, at) => $"p{at} {kind}"))}\n{statement.Sql}"
-            .Replace("\r\n", "\n")
-            .Replace(data.Calls.Name, "contact")
-            .Replace(data.People.Schema, "source_crm");
+        var text = $"-- values: {string.Join(", ", statement.Parameters.Select((kind, at) => $"p{at} {kind}"))}\n{statement.Sql}".Replace("\r\n", "\n");
+        return names.Aggregate(text, (written, name) => written.Replace(name.Given, name.Plain));
     }
 
     /// <summary>
@@ -809,11 +1183,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal(QueryPageFailureCode.InvalidQuery, unknown.Failure?.Code);
         Assert.NotEmpty(unknown.Failure!.Errors);
 
-        // The rows under a row come with what follows.
         var countries = Fixture("calls-by-country.query.json");
-        Assert.Equal(
-            QueryPageFailureCode.NotReadYet,
-            (await PageAsync(countries, node: "states", ancestors: new QueryRowKey("countries", new Dictionary<string, object?> { ["country"] = "US" }))).Failure?.Code);
 
         // A measure over the row above has no row above it at the root: that is said of the query, before anything is read.
         var noParent = await PageAsync(
@@ -827,16 +1197,6 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
             }
             """);
         Assert.Equal(QueryPageFailureCode.InvalidQuery, noParent.Failure?.Code);
-        var calls = await PageAsync(
-            countries,
-            node: "calls",
-            ancestors:
-            [
-                new("countries", new Dictionary<string, object?> { ["country"] = "US" }),
-                new("states", new Dictionary<string, object?> { ["state"] = "MA" }),
-            ]);
-        Assert.Equal(QueryPageFailureCode.NotReadYet, calls.Failure?.Code);
-
         // Rows above that are not the rows the node is under: one too few, and a value of another kind.
         var short_ = await PageAsync(countries, node: "calls", ancestors: new QueryRowKey("countries", new Dictionary<string, object?> { ["country"] = "US" }));
         Assert.Equal(QueryPageFailureCode.InvalidPath, short_.Failure?.Code);

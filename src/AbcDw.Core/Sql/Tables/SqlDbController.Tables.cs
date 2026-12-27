@@ -27,6 +27,10 @@ public abstract partial class SqlDbController
     /// that no data kind represents its type: what the database lacks to read it, for one.
     /// </param>
     /// <param name="Readings">The other ways the column can be read, or null when there are none.</param>
+    /// <param name="ComparesExactly">
+    /// For a column of text: whether the database itself compares it character for character,
+    /// capitals and spaces at the end counting. False unless the engine says so.
+    /// </param>
     /// <remarks>
     /// Everything after <paramref name="IsNullable"/> is reported for the columns of tables
     /// only, and the three sizes for the columns of a query as well. Engines disagree on what
@@ -45,7 +49,8 @@ public abstract partial class SqlDbController
         string? Comment = null,
         string? ShownTypeName = null,
         string? WhyUnusable = null,
-        IReadOnlyList<SqlColumnReading>? Readings = null);
+        IReadOnlyList<SqlColumnReading>? Readings = null,
+        bool ComparesExactly = false);
 
     /// <summary>Maps one of the engine's type names, as its system catalog gives it, to a data kind.</summary>
     /// <param name="typeName">The type name, for example <c>int4</c> or <c>nvarchar</c>.</param>

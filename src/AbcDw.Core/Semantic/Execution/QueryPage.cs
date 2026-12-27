@@ -13,6 +13,14 @@ public sealed record QueryPageRequest
     /// </summary>
     public IReadOnlyList<QueryRowKey> Ancestors { get; init; } = [];
 
+    /// <summary>
+    /// The <see cref="QueryPage.Version"/> of the page the rows above were taken from, or null
+    /// to ask whatever has changed since. With it, a page under rows that were read from
+    /// other definitions, other columns, or another context is not read: it is told to be
+    /// stale. It says what the caller has seen, and gives no leave to read anything.
+    /// </summary>
+    public string? Version { get; init; }
+
     /// <summary>How many rows to skip before the first one returned.</summary>
     public long Offset { get; init; }
 
@@ -69,6 +77,15 @@ public sealed class QueryPage
 
     /// <summary>Whether rows follow the last one here.</summary>
     public bool HasMore { get; init; }
+
+    /// <summary>
+    /// What the page was read from, as a mark: every definition, mapping, and column the query
+    /// reads, and the restrictions and filters it was asked under. Another mark means one of
+    /// them has changed. A page below is asked for with it, to be told when the rows it is
+    /// asked under are of an earlier state. Null for a page that was refused before the query
+    /// was found in the data.
+    /// </summary>
+    public string? Version { get; init; }
 }
 
 /// <summary>One row of a page.</summary>
@@ -122,6 +139,19 @@ public static class QueryPageFailureCode
     /// another thing than a page with no rows, which was read.
     /// </summary>
     public const string InvalidPath = "InvalidPath";
+
+    /// <summary>
+    /// A row the page was asked under is not a row of its node for whoever asks: it was never
+    /// one, it is one no longer, or it is outside what they may read. Which of these is not
+    /// said. Reading the page above again shows the rows there are.
+    /// </summary>
+    public const string PathNotFound = "PathNotFound";
+
+    /// <summary>
+    /// The definitions, the columns, or the context have changed since the page the rows above
+    /// were taken from was read. The pages above are to be read again.
+    /// </summary>
+    public const string StaleRequest = "StaleRequest";
 
     /// <summary>The database lacks the routine queries are read through as the consumer. Setting the database up makes it.</summary>
     public const string ConsumerReadsNotSetUp = "ConsumerReadsNotSetUp";

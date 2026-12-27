@@ -579,6 +579,73 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
         await Assert.ThrowsAsync<NotSupportedException>(() => ReadAsync(new SqlRead { From = new(words, "t0"), Outputs = [Count()] }));
     }
 
+    // What has to be there, and what a row leads to
+
+    [Fact]
+    public async Task NoRowIsReadUnlessTheRowsItRequiresAreThereAndAValueIsFoundAmongTheValuesOfOtherRows()
+    {
+        var owners = await MakeAsync("owners", "id int NOT NULL PRIMARY KEY, name varchar(20), region varchar(5)");
+        var things = await MakeAsync("things", "id int NOT NULL PRIMARY KEY, owner_id int, code varchar(5)");
+        await InsertAsync(owners, ["id", "name", "region"], [1, "Ada", "MA"], [2, "Grace", "ma"], [3, "Edsger", null]);
+        await InsertAsync(things, ["id", "owner_id", "code"], [10, 1, "MA"], [11, 1, "ma"], [12, 2, "MA"], [13, null, "MA "]);
+        var read = new SqlRead
+        {
+            From = new(things, "t0"),
+            Where = Compare(SqlReadComparisonOperator.Equal, Column("t0", "owner_id", SqlDataKind.Int32), Named("owner", SqlDataKind.Int32)),
+            Outputs = [Column("t0", "id", SqlDataKind.Int32)],
+            OrderBy = [new(0)],
+        };
+        SqlReadRows Owner(string by) => new(
+            new(owners, "t0"),
+            [],
+            Compare(SqlReadComparisonOperator.Equal, Column("t0", "id", SqlDataKind.Int32), Named(by, SqlDataKind.Int32)));
+        Task<SqlReadResult> UnderAsync(int owner, params SqlReadRows[] required) => Controller.QueryAsync(new ReadQuery
+        {
+            Read = read,
+            RowsRequired = required,
+            Values = [new("owner", SqlDataKind.Int32, owner), new("other", SqlDataKind.Int32, 99)],
+            Limit = 10,
+            RunAs = AbcDwRoles.ConsumerReads,
+        });
+
+        // The owner is there: its things are read. An owner that is there and has none gives a page with no rows.
+        var ada = await UnderAsync(1, Owner("owner"));
+        Assert.Null(ada.MissingRows);
+        Assert.Equal([10, 11], ada.Rows.Select(row => (int)row[0]!));
+        var edsger = await UnderAsync(3, Owner("owner"));
+        Assert.Null(edsger.MissingRows);
+        Assert.Empty(edsger.Rows);
+
+        // An owner that is not there: nothing is read, and the answer says which rows were missing, which is another thing.
+        var nobody = await UnderAsync(7, Owner("owner"));
+        Assert.Equal(0, nobody.MissingRows);
+        Assert.Empty(nobody.Rows);
+        Assert.Equal(1, (await UnderAsync(1, Owner("owner"), Owner("other"))).MissingRows);
+        Assert.Empty((await UnderAsync(1, Owner("owner"), Owner("other"))).Rows);
+
+        // The owners whose region is among the codes of the things, compared character for character: "MA" and "ma" are, and nothing is not.
+        Task<SqlReadResult> AmongAsync(bool exactly) => ReadAsync(new SqlRead
+        {
+            From = new(owners, "t0"),
+            Where = new SqlReadAmong(
+                Column("t0", "region", SqlDataKind.String) with { ComparesExactly = exactly },
+                new(new(things, "s"), [], Compare(SqlReadComparisonOperator.NotEqual, Column("s", "id", SqlDataKind.Int32), Named("thing", SqlDataKind.Int32))),
+                Column("s", "code", SqlDataKind.String) with { ComparesExactly = exactly }),
+            Outputs = [Column("t0", "name", SqlDataKind.String)],
+            OrderBy = [new(0)],
+        }, values: new SqlReadValue("thing", SqlDataKind.Int32, 11));
+        Assert.Equal(["Ada"], (await AmongAsync(exactly: false)).Rows.Select(row => (string?)row[0]));
+
+        // With nothing to check, the statement is the numbered rows and the page cut from them, and no more.
+        var plain = (await Controller.QueryAsync(new GetReadStatementQuery(new ReadQuery
+        {
+            Read = read, Values = [new("owner", SqlDataKind.Int32, 1)], Limit = 10, RunAs = AbcDwRoles.ConsumerReads,
+        }))).Sql;
+        Assert.DoesNotContain("AS k", plain);
+        Assert.DoesNotContain("LEFT JOIN", plain);
+        Assert.Contains("WHERE r.n > @p1 AND r.n <= @p1 + @p2 + 1", plain);
+    }
+
     [Fact]
     public async Task WhatTheConsumerMayNotReadIsNotReadAndNothingElseIsUsedInItsPlace()
     {
