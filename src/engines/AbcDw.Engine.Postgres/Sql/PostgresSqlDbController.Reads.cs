@@ -14,6 +14,24 @@ public sealed partial class PostgresSqlDbController
 
     protected override string NoOrderSql => "()";
 
+    // PostgreSQL adds integers up as a 64-bit integer or a numeric as their width has it:
+    // taken as numeric first, the sum is one whatever the width.
+    protected override string SumSql(string value, SqlDataKind kind) => kind switch
+    {
+        SqlDataKind.Decimal => $"sum({value})",
+        SqlDataKind.Float32 or SqlDataKind.Float64 => $"sum(({value})::double precision)",
+        _ => $"sum(({value})::numeric)",
+    };
+
+    // PostgreSQL divides numerics to the place the result needs and rounds there, so the
+    // result is right to ten places, and rounding it to ten gives it that many.
+    protected override string DivisionSql(string numerator, string denominator, bool isExact) => isExact
+        ? $"round(({numerator})::numeric(26, 10) / NULLIF(({denominator})::numeric(38, 10), 0), 10)"
+        : $"({numerator})::double precision / NULLIF(({denominator})::double precision, 0)";
+
+    protected override bool IsNumberOutOfRange(Exception exception) =>
+        exception is PostgresException { SqlState: PostgresErrorCodes.NumericValueOutOfRange };
+
     // character(n), which PostgreSQL calls bpchar: text filled with blanks.
     protected override bool IsFixedWidthText(string typeName) => typeName == "bpchar";
 

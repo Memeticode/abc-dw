@@ -84,3 +84,104 @@ public enum SqlReadLogicOperator
     /// <summary>The one does not hold. Where it cannot be told whether it holds, neither can this.</summary>
     Not,
 }
+
+/// <summary>
+/// One value worked out from the rows of a group: how many there are, or the sum, the
+/// average, the smallest, or the largest of something each row has. It is an output of a
+/// grouped read.
+/// </summary>
+/// <param name="Function">What is worked out.</param>
+/// <param name="Of">
+/// What each row gives to it. Null for a count of rows. A count that is given something
+/// counts the rows that have it.
+/// </param>
+/// <param name="When">
+/// A condition a row meets to be taken, or null when every row of the group is. A group in
+/// which no row meets it is still a row of the answer: its count is zero, and its sum,
+/// smallest, and largest are nothing.
+/// </param>
+/// <remarks>
+/// What goes in exact comes out exact. A count is a 64-bit integer. A sum of integers or
+/// decimals is a decimal, worked out so that a sum of integers cannot run out of 64 bits,
+/// and a sum of floating-point numbers is one. An average is the sum over the count of the
+/// rows that have a value, divided as <see cref="SqlReadDivision"/> divides: exact to ten
+/// decimal places where the values are exact, and never the engine's own average, which
+/// the engines round differently. The smallest and the largest are of the kind they are
+/// taken of.
+/// </remarks>
+public sealed record SqlReadAggregate(SqlReadAggregateFunction Function, SqlReadExpression? Of = null, SqlReadExpression? When = null)
+    : SqlReadExpression
+{
+    public override SqlDataKind Kind => Function switch
+    {
+        SqlReadAggregateFunction.Count => SqlDataKind.Int64,
+        SqlReadAggregateFunction.Sum or SqlReadAggregateFunction.Average => IsExact(Of?.Kind) ? SqlDataKind.Decimal : SqlDataKind.Float64,
+        _ => Of?.Kind ?? SqlDataKind.Int64,
+    };
+
+    /// <summary>Whether a kind of number is held exactly: an integer or a decimal, and not a floating-point number.</summary>
+    internal static bool IsExact(SqlDataKind? kind) =>
+        kind is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64 or SqlDataKind.Decimal;
+}
+
+/// <summary>What a <see cref="SqlReadAggregate"/> works out.</summary>
+public enum SqlReadAggregateFunction
+{
+    /// <summary>How many rows.</summary>
+    Count,
+
+    /// <summary>The sum of a number each row has. Nothing where no row has one.</summary>
+    Sum,
+
+    /// <summary>The average of a number each row has, over the rows that have one. Nothing where no row has one.</summary>
+    Average,
+
+    /// <summary>The smallest of a number or a date each row has.</summary>
+    Minimum,
+
+    /// <summary>The largest of a number or a date each row has.</summary>
+    Maximum,
+}
+
+/// <summary>
+/// The rows of a relation, with what is joined to it, that meet a condition: what a
+/// <see cref="SqlReadOnce"/> works a value out from.
+/// </summary>
+/// <param name="From">The relation the rows are read from.</param>
+/// <param name="Joins">What is joined to it. A join keeps every row.</param>
+/// <param name="Where">The condition a row meets, or null when every row does.</param>
+public sealed record SqlReadRows(SqlReadSource From, IReadOnlyList<SqlReadJoin> Joins, SqlReadExpression? Where);
+
+/// <summary>
+/// One value worked out once for all the rows of a grouped read, from rows of its own: a
+/// total every row is set against, such as the count a row's count is a share of.
+/// </summary>
+/// <param name="Over">
+/// The rows it is worked out from. They are read by themselves, under their own condition,
+/// and not taken from the rows the answer is grouped from: those may be fewer. Values that
+/// name the same <see cref="SqlReadRows"/>, the very same one, are read together, once.
+/// </param>
+/// <param name="Aggregate">What is worked out from them.</param>
+public sealed record SqlReadOnce(SqlReadRows Over, SqlReadAggregate Aggregate) : SqlReadExpression
+{
+    public override SqlDataKind Kind => Aggregate.Kind;
+}
+
+/// <summary>
+/// One value divided by another, in a grouped read: each an aggregate of the group or a
+/// <see cref="SqlReadOnce"/>. It is nothing where either is nothing or the second is zero.
+/// </summary>
+/// <param name="Numerator">What is divided.</param>
+/// <param name="Denominator">What it is divided by.</param>
+/// <remarks>
+/// Where both are exact, so is the result: a decimal rounded to ten decimal places, a half
+/// going away from zero, the same digits on every engine. It takes a numerator of up to
+/// sixteen digits before its decimal point and ten after, and fails with
+/// <see cref="SqlNumberOutOfRangeException"/> beyond that. Where either is a floating-point
+/// number, so is the result.
+/// </remarks>
+public sealed record SqlReadDivision(SqlReadExpression Numerator, SqlReadExpression Denominator) : SqlReadExpression
+{
+    public override SqlDataKind Kind =>
+        SqlReadAggregate.IsExact(Numerator.Kind) && SqlReadAggregate.IsExact(Denominator.Kind) ? SqlDataKind.Decimal : SqlDataKind.Float64;
+}

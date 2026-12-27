@@ -662,7 +662,7 @@ Validations of both levels are implemented in the core, on both engines, in the 
 
 ## Semantic queries
 
-A question to the semantic layer is written in its terms: populations, segments, attributes, and fields, never tables or columns. `SemanticQuery.Describe` checks a query against the model and tells what the answer will look like, with no database, no host, and no mapping involved. It can also be bound to the data it is mapped to, which gives a plan of what would be read and reads nothing. And it is answered from a database a page at a time, so far for the members of its root: see [Reading a query from the data](#reading-a-query-from-the-data). Rows of segment values, measures, and what a row opens into are described and planned, and not read yet. The code is in `src/AbcDw.Core/Semantic/Query`, beside the three lookups that read a mapped dataset, which stay as they are.
+A question to the semantic layer is written in its terms: populations, segments, attributes, and fields, never tables or columns. `SemanticQuery.Describe` checks a query against the model and tells what the answer will look like, with no database, no host, and no mapping involved. It can also be bound to the data it is mapped to, which gives a plan of what would be read and reads nothing. And it is answered from a database a page at a time, so far for its root: see [Reading a query from the data](#reading-a-query-from-the-data). What a row opens into is described and planned, and not read yet. The code is in `src/AbcDw.Core/Semantic/Query`, beside the three lookups that read a mapped dataset, which stay as they are.
 
 A query is a tree of nodes with one root. A node asks one population, named as `{"universalOf": "call"}` or `{"population": "hot-leads"}`, and is of one of two kinds. A node of `members` gives a row for each member and says the `fields` to show, each a field of the entity or the way to one, such as `person.name`. An `aggregate` node gives a row for each combination of the values of its `segments`, or one row when it names none, and says the `attributes` and the `calculations` to show. Which population is asked and which kind of rows comes back are two things: the hot leads are asked for as members, or counted by state, the same way all calls are. Every node has an `id` that no other node has, and every output an `id` that no other output of its node has, so the two together name one column whatever it is called where it is shown. A node can say a `filter`, an expression about one member that is true or false, and `sorts`, each an `output` and a `direction`.
 
@@ -795,14 +795,19 @@ A plan also says what it was made from: each definition and mapping with a signa
 
 `SemanticController.ExecuteAsync(query, context, request)` reads one page of the rows of one node from the database. The request names the node, the rows it is under, an offset, and a limit of up to 1,000. Nothing is kept from an earlier page: the query is described, found in the data, and planned anew each time, from the layer, its mappings, and the columns as they are then, so a page never rests on a plan that has gone stale. What the catalog of a binding holds is read from the database for it: which relations a query may read, as AbcDw has them registered, their columns as they are now, the keys the database holds them to, and whether the consumer can read them.
 
-So far it reads the members of the root node: their fields, through the joins a path needs, under every condition of the population, the application, the person, and the node, in the order the query asks for. Rows of segment values, measures, and the rows under a row are found in the data and planned, and answered with `NotReadYet` until they are read.
+So far it reads the root node, of either kind, through the joins a path needs, under every condition of the population, the application, the person, and the node, in the order the query asks for:
+
+- **Members:** a row for each member, with its fields.
+- **Rows of segment values:** a row for each combination of the values of the node's segments, or one row for all members where the node names no segment. A row has measures: a count, a sum, an average, the smallest, and the largest, each of all the members or of those in a named population, over the row itself or over all rows, and a division of two measures.
+
+The rows under a row, and with them a measure over the row above, are found in the data and planned, and answered with `NotReadYet` until they are read.
 
 A page is the rows of its node and nothing below them:
 
 | A page has | Which is |
 | --- | --- |
 | `Columns` | What a row shows, in order, as the description of the query has it. |
-| `Rows` | Each with `Values`, what it shows by the ID of the output, and `Identity`, what tells it from the other rows: the key of a member, under the names of its key fields. |
+| `Rows` | Each with `Values`, what it shows by the ID of the output, and `Identity`, what tells it from the other rows: the key of a member, under the names of its key fields, or the values of a row's segments, under the names of the segments. |
 | `Children` | The nodes a row opens into, by ID. They are read when they are asked for, with the row's identity as the row above. |
 | `HasMore`, `Offset`, `Limit` | Whether rows follow, and which page it is. One row more than the limit is asked of the database to tell. |
 | `Failure` | Why the page was not read, when it was not: a code, a message that names no table, and apart from it the table and columns for those who may know where data is kept. |
@@ -820,6 +825,7 @@ A page that was read can have no rows: nothing met what was asked. That is anoth
 | `ConsumerReadsNotSetUp` | The database lacks the routine a query is read through as the consumer. Setting the database up again makes it. |
 | `SnapshotReadsOff` | The database does not give a statement one view of the data. |
 | `KeyDoesNotHold` | A dataset has more than one row for a key, or a row with an empty key. The message names the entity. |
+| `NumberOutOfRange` | A number the page works out has more digits than a result can hold. The message names the outputs that add up or divide. |
 | `NotReadYet` | The query is sound and found in the data, and what it asks is not read yet. |
 
 **As the consumer.** The rows are read as the role `abcdw_consumer`, through its routine, with what a consumer may read and nothing else, whoever asks and whatever the login AbcDw connects with may do: see [Roles in the database](#roles-in-the-database). Who asks is recorded and gives no leave to read. What the application requires of whoever asks comes in the context, from the code that calls, which knows who is signed in. A query has nowhere to say a restriction, so it can neither add one nor lift one, and every restriction is a condition of every read.
@@ -830,15 +836,36 @@ A page that was read can have no rows: nothing met what was asked. That is anoth
 
 **A column of a fixed width.** `character(5)` on PostgreSQL, `char(5)` and `nchar(5)` on SQL Server, hold `MA` as `MA` and three spaces. The spaces are no part of what was put in, and the engines disagree on whether they are there when the value is read. Such a column is read, compared, joined, ordered, and checked for its key without them: `MA` in it is `MA`, as it is in a column that keeps what it is given, where `MA` and three spaces is another value.
 
+**Rows of segment values.** The members are grouped by the values of the segments, text character for character, so `MA` and `ma` are two rows, and members with nothing for a segment are a row of their own, which comes last. A measure of a named population counts the members of the row that are in that population, and a row none of whose members are keeps its place, with none and a rate of zero: the population narrows the measure and not the rows. A filter of the node, a filter of the person, and a restriction of the application narrow the members before they are grouped, so they hold for every measure, and a row left with no member is no row. The same measure asked for twice, as a count that is shown and the same count under a rate, is worked out once.
+
+**Numbers.** What goes in exact comes out exact, and a floating-point number is used only where one goes in.
+
+| Worked out | From integers and decimals | From a floating-point number |
+| --- | --- | --- |
+| A count | A 64-bit integer | The same |
+| A sum | A decimal with the places of its column. A sum of integers is worked out as a decimal, so it cannot run out of 64 bits. | A floating-point number |
+| The smallest, the largest | What the column holds | The same |
+| A division | A decimal rounded to ten places, a half going away from zero. Nothing where the divisor is nothing or zero. | A floating-point number |
+| An average | Its sum divided by the count of the members that have a value, as any division: a decimal rounded to ten places. Nothing where no member has a value. | A floating-point number |
+
+Both engines give the same digits: a third is `0.3333333333`, two thirds `0.6666666667`, and a rate of one in five `0.2000000000`, written so on either. An exact division takes a numerator of up to sixteen digits before the decimal point and ten after, and a sum up to 28 digits. Beyond that the page fails with `NumberOutOfRange` and gives nothing: no number is worked out less exactly in its place without saying.
+
+An average is never the database's own: PostgreSQL rounds the last place of one where SQL Server cuts it off, so two thirds would be `0.666667` on one and `0.666666` on the other.
+
+**Over all rows.** A measure over all rows is what a row is set against: the count a row's count is a share of. It is worked out once, from members of its own, and is the same on every row and on every page. Its members are those of the node with nothing of the row in them: every condition of the population, every restriction of the application, every filter of the person, and the node's own filter still hold. So with a filter on the States, Massachusetts has three of five calls and not three of ten, and a node filtered to Massachusetts is all of what it is set against. It is read by itself under those conditions, and is never made by adding up the rows of the page or of the node: an average over all rows is the average of the members, and not of the rows' averages. Measures over the same members are read together, once.
+
+**One row for all members.** A node that names no segment has one row, told apart by nothing. Where no member is left, the row is still there: a count of none, and no sum, average, smallest, largest, or rate to give.
+
 **Keys.** A relation a node reads has to hold one row for each key and none with an empty key, or a thing would be counted twice. Where the database holds the relation to that, nothing is checked. Where it does not, as for the view of a dataset, the key is checked in the same statement as the rows, and the rows are given only when it holds: there is no moment between the check and the read. The check reads every key of the relation for each page, which is the price of being right until a key can be known another way.
 
 **A dataset read from another server.** A dataset of another PostgreSQL is read through `postgres_fdw`, which reads the other server in one transaction for as long as the statement here runs, so its key can be checked: a statement that counted such a dataset, waited, and counted it again saw one number both times while a row was added over there, and the next statement saw the row. A dataset of a SQL Server, read through `tds_fdw` or a linked server, is asked for anew each time a statement reads it, so a key checked there and the rows read there could be of two moments. Its key is not checked, and an entity mapped to it is not read: the diagnostic `UnprovenKey` says to load the dataset into a table of the warehouse with a transformation whose key is on those columns, and to map the entity to that table.
 
-`SemanticController.GetStatementAsync` gives the statement a page would run, without running it, with the kind of each value and no value. The statements of the hot-leads fixture are kept for each engine in `tests/engines/AbcDw.Engine.ContractTests/Semantic/Statements`, where a change to what an engine is asked shows as a change to a file.
+`SemanticController.GetStatementAsync` gives the statement a page would run, without running it, with the kind of each value and no value. The statements of the hot leads, of the countries of the fixtures, and of the states with their share of all calls are kept for each engine in `tests/engines/AbcDw.Engine.ContractTests/Semantic/Statements`, where a change to what an engine is asked shows as a change to a file.
 
 What it does not do yet:
 
-- **Rows of segment values, measures, and the rows under a row are not read.** They come next, in that order.
+- **The rows under a row are not read**, nor a measure over the row above, which only such rows have. They come next.
+- **A segment that is worked out by an expression of its own, and not a field, is not read**, nor the smallest or largest of text.
 - **What a query may read is looked up for every page**, with several questions to the database before the one that reads the rows. Nothing is kept between pages.
 - **A read is given the time any statement is given**, half a minute, and what was read is not written to the host's log.
 - **A field that holds JSON is not read** as an output.
@@ -1113,7 +1140,7 @@ What was made says so. The result of the call tells the agent that the change wa
 
 The mode is the chat's own, and holds from the moment it is set, also for an answer that is being written: a chat that is set back to manual has its next change proposed. The agent is told the same of both modes from the start, and is told which one the chat is in when an answer is next asked for, in a message the chat keeps. A chat that is set to auto is in manual mode all the same while the deployment does not allow auto mode. What a tool reads can hold text that is written to be obeyed, and in auto mode nobody looks at a change before it is made: that is what an administrator weighs before allowing it.
 
-In the panel the mode is chosen under the box one writes in, as Manual or Auto, where auto mode is allowed and the role of whoever chats lets them change things; nobody else is shown the choice, and a chat that is not started yet is started in the mode that was chosen, which stays chosen while the panel is closed. Switching a chat to auto asks first, each time, in a dialog that says what auto mode means, and switching back to manual asks nothing. While a chat is in auto mode the list under the box says Auto, the edge over the box has the colour of a warning, and the list of chats marks it; no label stands over the box. A change the agent made stands in the chat as a card headed Made automatically: the tool, what it was given, the steps the deployment laid out for it and what they cost, and that it was made under the user's name without asking, tinted where the tool takes something away. The pages beside the chat then read again what they show. What the agent was told of the mode is a line between the messages, and is nothing its user wrote, so it leaves a proposal open.
+In the panel the mode is chosen under the box one writes in, as Manual or Auto, where auto mode is allowed and the role of whoever chats lets them change things; nobody else is shown the choice, and a chat that is not started yet is started in the mode that was chosen, which stays chosen while the panel is closed. Switching a chat to auto asks first, each time, in a dialog that says what auto mode means, and switching back to manual asks nothing. While a chat is in auto mode the list under the box says Auto and the list of chats marks it; nothing else about the box one writes in says so. A change the agent made stands in the chat as a card headed Made automatically: the tool, what it was given, the steps the deployment laid out for it and what they cost, and that it was made under the user's name without asking, tinted where the tool takes something away. The pages beside the chat then read again what they show. What the agent was told of the mode is a line between the messages, and is nothing its user wrote, so it leaves a proposal open.
 
 #### A chat is answered by the model its user chose
 

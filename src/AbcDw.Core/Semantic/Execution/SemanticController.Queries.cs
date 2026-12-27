@@ -68,6 +68,18 @@ public sealed partial class SemanticController
                 "for the database on the Administration page.");
         }
 
+        catch (SqlNumberOutOfRangeException)
+        {
+            var worked = read.Node.Outputs
+                .Where(output => output.Divide is not null || output.Measure is { Aggregate: "sum" })
+                .Select(output => $"'{output.Id}'");
+            return Refused(
+                QueryPageFailureCode.NumberOutOfRange,
+                $"A number worked out for node '{read.Node.Id}' has more digits than a result can hold: a sum of more than 28 digits, " +
+                "or a division whose numerator has more than sixteen digits before its decimal point. Nothing was given less " +
+                $"exactly in its place. The outputs that add up or divide are {string.Join(", ", worked)}.");
+        }
+
         if (answer.BrokenKeyCheck is { } broken)
         {
             var check = read.Compiled.Checks[broken];

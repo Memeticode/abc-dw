@@ -1060,11 +1060,6 @@ pre.agent-proposal-input {
   font-size: 12px;
 }
 
-/* The edge above the box to write in has the colour of a warning while the chat is in auto mode. */
-.agent-write.auto {
-  border-top: 2px solid var(--warn);
-}
-
 /* The user's chats, each with what is done to it at the end of its line. */
 .agent-chats {
   display: grid;

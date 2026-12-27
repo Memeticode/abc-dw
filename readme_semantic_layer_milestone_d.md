@@ -2,13 +2,13 @@
 
 Milestone D turns one node of a bound semantic query into one read of the database, on PostgreSQL and on SQL Server, and returns one typed page of rows. This document began as the proposal for it, written to be reviewed before any of D's code existed. It now also records what was decided and what each slice built.
 
-**Status on 2026-12-26.** The proposal was approved with amendments, which are under [Decisions](#decisions). The first slice, D1, is built and verified on both engines: see [D1 as built](#d1-as-built). One thing is put for a decision before the second slice: the [numeric policy](#numeric-policy-proposed-for-d2).
+**Status on 2026-12-26.** The proposal was approved with amendments, which are under [Decisions](#decisions). The first three slices are built and verified on both engines: see [D1 as built](#d1-as-built), [D2 as built](#d2-as-built) and [D3 as built](#d3-as-built). The [numeric policy](#numeric-policy) was agreed before D2 and tried on both engines as its first step.
 
 | Slice | Holds | State |
 | --- | --- | --- |
 | D1 | Reading as the consumer, one view of the data, the catalog read from the database, member queries, key verification, text benchmarks | Built |
-| D2 | Grouping, conditional aggregation, current measures, division between current measures | Waits on the numeric policy |
-| D3 | Parent and total measures, division across scopes, summaries, averages | Not started |
+| D2 | Grouping, conditional aggregation, current measures, division between current measures | Built |
+| D3 | Total measures, division across scopes, summaries, averages. Parent measures have no row to stand under until D4. | Built |
 | D4 | Opening a row, following relationships, paging, parity of both engines | Not started |
 
 Sections 2 to 9 are the proposal as it was reviewed. Where D1 came out differently, the section says so and [D1 as built](#d1-as-built) has what is there.
@@ -27,7 +27,9 @@ Sections 2 to 9 are the proposal as it was reviewed. Where D1 came out different
 10. [Decisions](#decisions)
 11. [Delivery](#delivery)
 12. [D1 as built](#d1-as-built)
-13. [Numeric policy, proposed for D2](#numeric-policy-proposed-for-d2)
+13. [Numeric policy](#numeric-policy)
+14. [D2 as built](#d2-as-built)
+15. [D3 as built](#d3-as-built)
 
 ## What is already decided
 
@@ -92,7 +94,7 @@ The catalog that binding reads is filled from the database by an adapter, which 
 
 ## The read contract under Core/Sql
 
-One new query. The block below is the contract as D1 built it: `Read`, `KeyChecks`, `Values`, `Limit`, `Offset`, `RunAs`. D2 adds `GroupBy` and `Aggregates` to `SqlRead`, and D3 the reads that give one row, as the proposal set out.
+One new query. The block below is the contract as it is built so far: D1's `Read`, `KeyChecks`, `Values`, `Limit`, `Offset` and `RunAs`, and D2's `GroupBy` with the aggregates and the division among the expressions. D3's values worked out once, each from rows of its own, are the last two records.
 
 ```csharp
 /// Reads one page of rows worked out from a relation and what is joined to it, as a role,
@@ -120,12 +122,22 @@ public sealed record SqlRead
     public IReadOnlyList<SqlReadJoin> Joins { get; init; } = [];    // keeps every row; relation, alias, condition
     public SqlReadExpression? Where { get; init; }
 
+    /// Null: a row for each row read. Empty: one row for all of them. Otherwise a row for each group.
+    public IReadOnlyList<SqlReadExpression>? GroupBy { get; init; }
+
     /// What a row returns, in order: what is shown, then what tells a row apart and is not shown.
+    /// In a grouped read: one of GroupBy, a SqlReadAggregate, or a SqlReadDivision of two.
     public required IReadOnlyList<SqlReadExpression> Outputs { get; init; }
     public IReadOnlyList<SqlReadOrder> OrderBy { get; init; } = []; // an output by its place, and a direction; nothing is always last
 
-    // D2: GroupBy and Aggregates. D3: Once, the reads that give one row each.
 }
+
+public sealed record SqlReadAggregate(SqlReadAggregateFunction Function, SqlReadExpression? Of = null, SqlReadExpression? When = null);
+public sealed record SqlReadDivision(SqlReadExpression Numerator, SqlReadExpression Denominator);
+
+/// The rows a value is worked out from once, and the value: read by themselves, under their own condition.
+public sealed record SqlReadRows(SqlReadSource From, IReadOnlyList<SqlReadJoin> Joins, SqlReadExpression? Where);
+public sealed record SqlReadOnce(SqlReadRows Over, SqlReadAggregate Aggregate);
 
 public sealed record SqlKeyCheck(SqlReadSource Relation, IReadOnlyList<SqlReadColumn> Columns);
 public sealed record SqlReadValue(string Name, SqlDataKind Kind, object? Value);
@@ -424,7 +436,7 @@ It holds for what is shown, for filters, groups, joins, the order of rows, the i
 | | Amendment | Where it lands |
 | --- | --- | --- |
 | A | Text that differs only in capitals or in spaces at the end has one order, proven by paging `MA`, `MA `, `MA  `, `ma` one at a time and getting each once. | D1 for the order of member rows and at the level of the read. D2 for rows of segment values. |
-| B | An explicit numeric policy before division is built: exact decimal arithmetic for integers and decimals where practical, floating point for approximate inputs. | [Proposed below](#numeric-policy-proposed-for-d2), for a decision before D2. |
+| B | An explicit numeric policy before division is built: exact decimal arithmetic for integers and decimals where practical, floating point for approximate inputs. | [Agreed](#numeric-policy), and built with D2. |
 | C | What tells a row apart travels to the page whether or not it is shown, and is no column of the report. | D1. |
 | D | Knowing the key of a row above gives no leave to open it. Each row above is established to be in its authorized members before rows below it are returned, and an empty page is told from a path that is not valid. | The contract tells the two apart from D1 on (`InvalidPath` is a failure, an empty page is a page). Establishing each row above comes with opening a row, in D4. Until then no page under a row is read at all. |
 | | Division between measures of the row itself comes with D2, and across scopes with D3. | D2, D3. |
@@ -581,9 +593,9 @@ What they say:
 - No measurement on PostgreSQL beyond the one on indexes, and none of member paging deep into a large table on either engine beyond the two page cases above.
 - A consumer's login is a member of the role that owns the routine on PostgreSQL, as an engineer's is of the engineer's routine, so it could drop or alter the routine. AbcDw then reads nothing or is refused. A routine owned by a role nobody is given would close that, and is not built.
 
-## Numeric policy, proposed for D2
+## Numeric policy
 
-D2 brings sums, averages and division, so what a number is has to be settled first. This is the proposal. The scale of a division is the one number in it that is a choice.
+Agreed on 2026-12-26, before D2, and tried on both engines as the first step of D2.
 
 **The rule:** what goes in exact comes out exact. Floating point is used only where an input is floating point.
 
@@ -591,16 +603,279 @@ D2 brings sums, averages and division, so what a number is has to be settled fir
 | --- | --- | --- |
 | Count | A 64-bit integer | The same |
 | Sum | Exact. An integer sum is worked out as a decimal so that it cannot run out of 64 bits. A decimal sum keeps the scale of its column. | Double |
-| Average | Exact decimal, with six decimal places or the scale of the column, whichever is more | Double |
+| Average | Its sum over the count of the rows that have a value, as any division: exact decimal, rounded to ten places | Double |
 | Smallest, largest | The column's own type | The same |
 | Division | Exact decimal, rounded to **ten decimal places**, half away from zero. Nothing where the divisor is nothing or zero. | Double |
 
-- **Why a scale has to be said for division.** One third has no end as a decimal, and the engines stop at different places if left to themselves: PostgreSQL keeps about sixteen significant digits, and SQL Server works the scale out from the types of the two sides and can fall back to six places. Ten places is enough for a share shown to four and for a unit cost to a hundredth of a cent, and both engines can give exactly ten.
-- **What is returned.** A decimal as a .NET `decimal` and a double as a `double`, as D1 already returns a number of a member. A page says which by the value itself.
-- **Overflow.** A result that does not fit 38 digits fails with a diagnostic that names the output. It is not turned into floating point without saying.
+- **What is returned.** A decimal as a .NET `decimal` and a double as a `double`. A page says which by the value itself.
+- **Overflow.** A result that does not fit fails with `NumberOutOfRange`, which names the outputs that add up or divide. It is not turned into floating point without saying.
 - **Mixed inputs.** A division of an exact value by a floating-point one is floating point.
 - **For comparing with fixtures**, a ratio is rounded to four places in the test. The result keeps its ten.
 
-Before any of it is written, the first step of D2 is to run each row of this table on both engines against the same values, edge cases among them (a third, two thirds, a sum past 64 bits, a divisor of zero, nothing), and to show that both give the same digits.
+### What the trial showed
 
-**To decide:** whether ten decimal places is the scale of a division, and whether an average's six is enough.
+The same twelve rows and fourteen divisions on PostgreSQL 17 and SQL Server 2025, by hand, before anything was written.
+
+| Tried | PostgreSQL | SQL Server |
+| --- | --- | --- |
+| Count, and a count of the rows that meet a condition | Same | Same |
+| Sum of `int`, of `bigint` past 64 bits (18,446,744,073,709,551,614), of `decimal(12,2)` | Same digits, same scale | Same |
+| Smallest, largest | Same | Same |
+| 1/3, 2/3, -2/3 | `0.3333333333`, `0.6666666667`, `-0.6666666667` | Same |
+| 499 / 10,000,000,000,000 (just under a half in the eleventh place) | `0.0000000000` | Same |
+| 5 / 100,000,000,000 and its negative (a half exactly) | `0.0000000001`, `-0.0000000001` | Same |
+| A divisor of zero, a numerator or a divisor of nothing | Nothing | Nothing |
+| 1,234,567,890,123,456 / 7 | `176366841446208.0000000000` | Same |
+| A numerator of 10,000,000,000,000,000 | An error | An error |
+| Floating-point 2/3 | `0.6666666666666666` | Same |
+| Average of 1, 1, 0 with the engine's own `AVG` | `0.666667` | `0.666666` |
+
+Three things follow:
+
+- **How an exact division is written.** Each side is taken to ten decimal places first, the numerator with up to sixteen digits before them, and the quotient is rounded to ten. PostgreSQL divides to the place the result needs and rounds there. SQL Server works the places of a quotient out from the types of its two sides: with these it gives twelve, cut off and not rounded, which rounding to ten then makes right. Left to itself, with wider types, SQL Server falls back to six places.
+- **The limits.** An exact division takes a numerator below ten quadrillion. A sum takes 28 digits, which is what a .NET `decimal` holds. Beyond either, both engines fail and the page says `NumberOutOfRange`.
+- **Averages cannot use SQL Server's `AVG`**, which cuts off where PostgreSQL rounds. So an average is written as its sum over its count, through the same exact division, on both engines.
+
+**One change from what was first agreed.** The table first gave an average "six decimal places or the scale of the column, whichever is more". The catalog does not know a column's scale for a view, and the choice was left to me on 2026-12-26. An average is a sum over a count, so it is divided as every other ratio is and has ten places. That needed nothing new, and the digits were already shown to agree.
+
+## D2 as built
+
+D2 reads the root node where it has a row for each combination of segment values: the segments, the measures of the row itself, and a division of two such measures. An average, a measure over the row above or over all rows, a node of one row, and the rows under a row still answer `NotReadYet`.
+
+### What is there
+
+| Part | What it does |
+| --- | --- |
+| `SqlRead.GroupBy` | What the rows read are grouped by. Text is grouped character for character, and a fixed-width column by what was put in. |
+| `SqlReadAggregate` | A count, a sum, the smallest, or the largest over the rows of a group, with an optional condition a row meets to be taken. |
+| `SqlReadDivision` | One aggregate divided by another, exact where both are. |
+| `SqlNumberOutOfRangeException` | What a read fails with where a number does not fit. |
+| The compiler | An aggregate node to a grouped read. The node's own conditions narrow the rows before they are grouped. What a measure asks beyond them, such as a named population, is the condition of its aggregate. |
+
+A measure is checked before it is written: it has to be of the row itself, and it has to count among the node's own members. A measure that left a condition of the node out is refused, not read.
+
+### The countries page, as each engine writes it
+
+The root of `calls-by-country.query.json`, with a restriction on the country that the calling code requires. `p0` is the country, `p1` the status that makes a hot lead, `p2` and `p3` the page.
+
+PostgreSQL:
+
+```sql
+-- values: p0 String, p1 String, p2 Int64, p3 Int64
+SELECT k.k0::bigint, r.n::bigint, r.c0::text, r.c1::bigint, r.c2::bigint, r.c3::numeric
+FROM (
+    SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS "k" GROUP BY "k"."party_key" HAVING count(*) > 1 OR count("k"."party_key") < count(*)) AS broken) AS k0
+) AS k
+LEFT JOIN (
+    SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C" ASC NULLS LAST) AS n,
+           g.g0 AS c0,
+           g.m0 AS c1,
+           g.m1 AS c2,
+           round((g.m1)::numeric(26, 10) / NULLIF((g.m0)::numeric(38, 10), 0), 10) AS c3
+    FROM (
+        SELECT MIN("j1"."nation") AS g0,
+               count(*) AS m0,
+               count(CASE WHEN "t0"."outcome" = @p1 AND ("t0"."outcome") COLLATE "C" = (@p1) COLLATE "C" THEN 1 END) AS m1
+        FROM "reference"."contact" AS "t0"
+            LEFT JOIN "source_crm"."party" AS "j1" ON "j1"."party_key" = "t0"."callee_ref"
+        WHERE "j1"."nation" = @p0 AND ("j1"."nation") COLLATE "C" = (@p0) COLLATE "C"
+        GROUP BY ("j1"."nation") COLLATE "C"
+    ) AS g
+) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
+ORDER BY r.n
+```
+
+SQL Server:
+
+```sql
+-- values: p0 String, p1 String, p2 Int64, p3 Int64
+SELECT k.k0, r.n, r.c0, r.c1, r.c2, r.c3
+FROM (
+    SELECT (SELECT COUNT_BIG(*) FROM (SELECT 1 AS one FROM [source_crm].[party] AS [k] GROUP BY [k].[party_key] HAVING COUNT_BIG(*) > 1 OR COUNT_BIG([k].[party_key]) < COUNT_BIG(*)) AS broken) AS k0
+) AS k
+LEFT JOIN (
+    SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 IS NULL THEN 1 ELSE 0 END, (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 ASC) AS n,
+           g.g0 AS c0,
+           g.m0 AS c1,
+           g.m1 AS c2,
+           CAST(ROUND(CAST(g.m1 AS decimal(26, 10)) / NULLIF(CAST(g.m0 AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS c3
+    FROM (
+        SELECT MIN([j1].[nation]) AS g0,
+               COUNT_BIG(*) AS m0,
+               COUNT_BIG(CASE WHEN [t0].[outcome] = @p1 AND ([t0].[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 THEN 1 END) AS m1
+        FROM [reference].[contact] AS [t0]
+            LEFT JOIN [source_crm].[party] AS [j1] ON [j1].[party_key] = [t0].[callee_ref]
+        WHERE [j1].[nation] = @p0 AND ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+        GROUP BY ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+    ) AS g
+) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
+ORDER BY r.n
+```
+
+How to read it:
+
+- **`g` groups the members** and works out each measure once. The count of hot leads is `m1`, used for the output `hot` and again under the rate: the same value stated twice in the plan is sent once, so the two read as one aggregate.
+- **The restriction is in the `WHERE` of `g`**, before anything is grouped, so it holds for every measure of every row.
+- **The population is a condition inside the count**, so a country with no hot lead keeps its row.
+- **Text is grouped by what it is compared as**, and the group is given its text as it is written, which every row of the group shares.
+- **The rate is worked out last**, from the two counts, to ten places.
+- **The rows are numbered after grouping**, so a page is cut from the rows of the answer.
+
+### What was run
+
+On both engines, through the Core entry point:
+
+| Request | Returned |
+| --- | --- |
+| The countries of the fixture | CA 5 / 1 / 0.2 and US 5 / 3 / 0.6, compared with the rows the fixture keeps; the rates written `0.2000000000` and `0.6000000000`; each row told by its country and opening into the states |
+| With a country whose calls are all cold, a call to nobody, and a call to someone not among the people | MX 2 / 0 / 0 keeps its row; the calls that lead to no person are one row with no country, last, 2 / 1 / 0.5 |
+| Ordered by the rate, the largest first, three rows at a time | US, the row with no country, CA, with more to come; then MX |
+| With the node filtered to cold calls | CA 4, MX 2, US 2, no country 1, and no hot lead in any |
+| With a restriction from the fifth of March | CA 5 / 1 / 0.2 and US 1 / 1 / 1: the count, the hot leads, and both sides of the rate are of the calls that are left |
+| With a restriction to Canada | CA alone |
+| Countries `MA`, `MA `, `MA  ` and `ma` beside CA and US, one row at a time, both ways | Six rows, each once, in one order |
+| A sum, the largest, the smallest of a date, a sum of a named population, a sum over a count | CA 400.00 / 100.00 / 6 March / 60.00 / 80, US 150.00 / 50.00 / 1 March / 100.00 / 30, the last written `80.0000000000` |
+| The same with one call of ten quadrillion seconds | `NumberOutOfRange`, naming the three outputs that add up or divide, and no rows |
+| An average, a node of one row, the states under US | `NotReadYet` |
+
+At the level of the read, on both engines: counts with and without a condition, sums of integers, decimals and floating-point numbers, the smallest of a date, the largest of a decimal, exact and floating-point divisions, in one grouped read, with the same digits and the same scale; a group no row counts for keeps its row; ordering by a share with ties broken; one row for all rows, also over no rows (a count of zero and no sum); five groups of text that differ in capitals or spaces, paged one at a time both ways; a `char(5)` column grouped by what was put in; the ten divisions of the trial; a sum past 64 bits; and the refusal of a numerator that is too large.
+
+### What D2 does not do, and what was seen
+
+- An average, measures over the row above or all rows, the node of one row, and rows under a row: D3 and D4.
+- A segment worked out by an expression of its own, and the smallest or largest of text, are refused as not read yet.
+- No timing of grouped reads beyond the group-by cases of the D1 benchmark.
+- **Seen and not looked into:** on SQL Server, a decimal with eleven decimal places that a test added through the row commands arrived with ten, so a division of it gave another last digit than on PostgreSQL. Seeded as SQL, both engines agree. That is in how rows are added, not in reading them. A value sent with a read is not affected: one with eleven places finds its row on both engines.
+
+## D3 as built
+
+D3 reads, at the root: a node of one row for all its members, averages, and measures over all rows, alone or under a division. What is left answers `NotReadYet`: the rows under a row, and with them a measure over the row above, which the description already refuses at a root.
+
+### What is there
+
+| Part | What it does |
+| --- | --- |
+| `SqlReadAggregateFunction.Average` | The sum over the count of the rows that have a value, written with the engine's exact division. |
+| `SqlReadRows`, `SqlReadOnce` | A value worked out once for all rows, from rows of its own. Values over the very same rows are read together. |
+| A grouped read by nothing | One row, also where no row is read. |
+| The compiler | A measure the plan marks as worked out once becomes a `SqlReadOnce` over the members the plan gives it, every condition among them. Measures with the same members share one set of rows. Each read is given only the joins it needs. |
+
+### The states with their share of all calls, as each engine writes it
+
+Calls by state at the root, each with its share of all calls, the count of all calls, and its share of all hot leads, with a filter on the country that the person set. `p0` is the country, `p1` the status that makes a hot lead.
+
+PostgreSQL:
+
+```sql
+-- values: p0 String, p1 String, p2 Int64, p3 Int64
+SELECT k.k0::bigint, r.n::bigint, r.c0::text, r.c1::bigint, r.c2::numeric, r.c3::bigint, r.c4::numeric
+FROM (
+    SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS "k" GROUP BY "k"."party_key" HAVING count(*) > 1 OR count("k"."party_key") < count(*)) AS broken) AS k0
+) AS k
+LEFT JOIN (
+    SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C" ASC NULLS LAST) AS n,
+           g.g0 AS c0,
+           g.m0 AS c1,
+           round((g.m0)::numeric(26, 10) / NULLIF((p0.m0)::numeric(38, 10), 0), 10) AS c2,
+           p0.m0 AS c3,
+           round((g.m1)::numeric(26, 10) / NULLIF((p1.m0)::numeric(38, 10), 0), 10) AS c4
+    FROM (
+        SELECT MIN("j1"."region") AS g0,
+               count(*) AS m0,
+               count(CASE WHEN "t0"."outcome" = @p1 AND ("t0"."outcome") COLLATE "C" = (@p1) COLLATE "C" THEN 1 END) AS m1
+        FROM "reference"."contact" AS "t0"
+            LEFT JOIN "source_crm"."party" AS "j1" ON "j1"."party_key" = "t0"."callee_ref"
+        WHERE "j1"."nation" = @p0 AND ("j1"."nation") COLLATE "C" = (@p0) COLLATE "C"
+        GROUP BY ("j1"."region") COLLATE "C"
+    ) AS g
+    CROSS JOIN (
+        SELECT count(*) AS m0
+        FROM "reference"."contact" AS "t0"
+            LEFT JOIN "source_crm"."party" AS "j1" ON "j1"."party_key" = "t0"."callee_ref"
+        WHERE "j1"."nation" = @p0 AND ("j1"."nation") COLLATE "C" = (@p0) COLLATE "C"
+    ) AS p0
+    CROSS JOIN (
+        SELECT count(*) AS m0
+        FROM "reference"."contact" AS "t0"
+            LEFT JOIN "source_crm"."party" AS "j1" ON "j1"."party_key" = "t0"."callee_ref"
+        WHERE ("t0"."outcome" = @p1 AND ("t0"."outcome") COLLATE "C" = (@p1) COLLATE "C") AND ("j1"."nation" = @p0 AND ("j1"."nation") COLLATE "C" = (@p0) COLLATE "C")
+    ) AS p1
+) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
+ORDER BY r.n
+```
+
+SQL Server:
+
+```sql
+-- values: p0 String, p1 String, p2 Int64, p3 Int64
+SELECT k.k0, r.n, r.c0, r.c1, r.c2, r.c3, r.c4
+FROM (
+    SELECT (SELECT COUNT_BIG(*) FROM (SELECT 1 AS one FROM [source_crm].[party] AS [k] GROUP BY [k].[party_key] HAVING COUNT_BIG(*) > 1 OR COUNT_BIG([k].[party_key]) < COUNT_BIG(*)) AS broken) AS k0
+) AS k
+LEFT JOIN (
+    SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 IS NULL THEN 1 ELSE 0 END, (g.g0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 ASC) AS n,
+           g.g0 AS c0,
+           g.m0 AS c1,
+           CAST(ROUND(CAST(g.m0 AS decimal(26, 10)) / NULLIF(CAST(p0.m0 AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS c2,
+           p0.m0 AS c3,
+           CAST(ROUND(CAST(g.m1 AS decimal(26, 10)) / NULLIF(CAST(p1.m0 AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS c4
+    FROM (
+        SELECT MIN([j1].[region]) AS g0,
+               COUNT_BIG(*) AS m0,
+               COUNT_BIG(CASE WHEN [t0].[outcome] = @p1 AND ([t0].[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 THEN 1 END) AS m1
+        FROM [reference].[contact] AS [t0]
+            LEFT JOIN [source_crm].[party] AS [j1] ON [j1].[party_key] = [t0].[callee_ref]
+        WHERE [j1].[nation] = @p0 AND ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+        GROUP BY ([j1].[region] + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+    ) AS g
+    CROSS JOIN (
+        SELECT COUNT_BIG(*) AS m0
+        FROM [reference].[contact] AS [t0]
+            LEFT JOIN [source_crm].[party] AS [j1] ON [j1].[party_key] = [t0].[callee_ref]
+        WHERE [j1].[nation] = @p0 AND ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+    ) AS p0
+    CROSS JOIN (
+        SELECT COUNT_BIG(*) AS m0
+        FROM [reference].[contact] AS [t0]
+            LEFT JOIN [source_crm].[party] AS [j1] ON [j1].[party_key] = [t0].[callee_ref]
+        WHERE ([t0].[outcome] = @p1 AND ([t0].[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2) AND ([j1].[nation] = @p0 AND ([j1].[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2)
+    ) AS p1
+) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
+ORDER BY r.n
+```
+
+How to read it, against the proposal's statement for the states page:
+
+- **`p0` and `p1` are the one-row reads the proposal called `p`**, each with its whole `WHERE`. Nothing is taken from `g`: a total is not `g` with its `GROUP BY` dropped.
+- **The person's filter is in all three.** A measure over all rows keeps every filter and every restriction. Only what belongs to a row is left out.
+- **`p0` is used twice**, for the share and for the count of all calls that is shown, and read once.
+- **`p1` has the population's condition in its `WHERE`**, since its members are the hot leads. In `g` the same condition is inside a count, so that a state with no hot lead keeps its row.
+- **Divisions come last**, to ten places.
+
+### What was run
+
+On both engines, through the Core entry point:
+
+| Request | Returned |
+| --- | --- |
+| All calls, as one row | 10 calls, 4 hot, a rate of 0.4, compared with what the fixture keeps, and an average of 55 seconds; told apart by nothing |
+| The same where a restriction leaves no call | One row: no calls, no hot leads, and no rate and no average |
+| States with their share of all calls | MA 3, 0.3 of 10; NH 2, 0.2; ON 5, 0.5; and of the four hot leads 0.25, 0.5, 0.25 |
+| With the person's filter on the States | MA 0.6 of 5, NH 0.4 |
+| With the node filtered to Massachusetts, with and without that filter | MA 3, a share of 1, of 3 |
+| With a restriction from the fifth of March | NH 1 of 6, ON 5 of 6, each half of the two hot leads that are left |
+| One state at a time | NH on the second page with the same shares as on the page of all |
+| Averages by country, with a sixth, long call to Canada and a call of unknown length to the States | CA 100, US 30 (the call of unknown length is no part of it); of the hot leads 60 and 33.3333333333; over all rows 68.1818181818 on both rows, and not the 65 the two averages average to; each set against it 1.4666666667 and 0.44 |
+| A measure over the row above, at the root | `InvalidQuery`: there is no row above |
+
+At the level of the read: averages of integers, decimals and floating-point numbers, with a condition, and where no row has a value; a count of the rows that have a value; values worked out once over all rows and over rows with a condition of their own, shown and under a division; the rows the groups are made from narrowed without what is worked out once changing; two sets of rows giving two reads beside the groups and no third; and an answer of one row made only of what is worked out once.
+
+### Parent measures
+
+The brief's acceptance row "filter only the state node to MA: the parent share stays 0.6, the total share becomes 1" is half shown: the total share is, at the root. The parent share needs the states read under a country, which is opening a row, D4. The compiler already writes a measure from whatever members the plan gives it, so D4 adds the values of the rows above to those members and does not change how a measure is read.
+
+### What D3 does not do
+
+- The rows under a row, and measures over the row above: D4.
+- A segment worked out by an expression of its own, and the smallest or largest of text, are still refused as not read yet.
+- No timing of reads with values worked out once. Each is one more read of the relation in the same statement.

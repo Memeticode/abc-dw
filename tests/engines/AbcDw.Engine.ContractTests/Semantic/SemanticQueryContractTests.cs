@@ -325,6 +325,363 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         Assert.All(Of(page, "status"), status => Assert.Equal("hot", status));
     }
 
+    // Rows of segment values
+
+    /// <summary>The rows the fixture says a node of calls by country gives, by the name of each output.</summary>
+    private static IReadOnlyList<IReadOnlyDictionary<string, JsonElement>> FixtureRows(string node)
+    {
+        using var rows = JsonDocument.Parse(Fixture("calls-by-country.rows.json"));
+        return rows.RootElement.GetProperty(node).EnumerateArray()
+            .Select(row => (IReadOnlyDictionary<string, JsonElement>)row.EnumerateObject().ToDictionary(each => each.Name, each => each.Value.Clone()))
+            .ToArray();
+    }
+
+    /// <summary>A ratio as the fixture writes it: to four decimal places. The page keeps all ten.</summary>
+    private static decimal? ToFour(object? ratio) => ratio is null ? null : Math.Round((decimal)ratio, 4, MidpointRounding.AwayFromZero);
+
+    /// <summary>Calls by country, the countries alone, with what is given as the rest of the root.</summary>
+    private static string Countries(string rest = "") =>
+        $$"""
+        {
+          "root": {
+            "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+            "segments": [{ "id": "label", "segment": "country" }],
+            "attributes": [{ "id": "calls", "attribute": "total-calls" }],
+            "calculations": [
+              { "id": "hot", "measure": { "attribute": "total-calls", "scope": "current", "population": "hot-leads" } },
+              { "id": "hot-rate", "divide": [{ "attribute": "total-calls", "scope": "current", "population": "hot-leads" }, { "attribute": "total-calls", "scope": "current" }] }
+            ]{{rest}}
+          }
+        }
+        """;
+
+    private static object?[][] Shown(QueryPage page, params string[] outputs) =>
+        page.Rows.Select(row => outputs.Select(output => row.Values[output]).ToArray()).ToArray();
+
+    [Fact]
+    public async Task TheCountriesOfTheFixtureAreCountedWithTheirHotLeadsAndTheRateOfThem()
+    {
+        await SeedAsync();
+
+        var page = await PageAsync(Fixture("calls-by-country.query.json"));
+
+        Assert.True(page.IsRead, page.Failure?.Message);
+        Assert.Equal(["label", "calls", "hot", "hot-rate"], page.Columns.Select(column => column.Id));
+
+        // The numbers are the ones the fixture keeps, which a test of the core works out again from the calls.
+        var expected = FixtureRows("countries");
+        Assert.Equal(expected.Select(row => row["label"].GetString()), page.Rows.Select(row => row.Values["label"]));
+        Assert.Equal(expected.Select(row => (object?)row["calls"].GetInt64()), page.Rows.Select(row => row.Values["calls"]));
+        Assert.Equal(expected.Select(row => (object?)row["hot"].GetInt64()), page.Rows.Select(row => row.Values["hot"]));
+        Assert.Equal(expected.Select(row => (decimal?)row["hot-rate"].GetDecimal()), page.Rows.Select(row => ToFour(row.Values["hot-rate"])));
+        Assert.Equal<object?[]>([["CA", 5L, 1L, 0.2m], ["US", 5L, 3L, 0.6m]], Shown(page, "label", "calls", "hot", "hot-rate"));
+
+        // A rate is exact, to ten places, and is written so on either engine.
+        Assert.Equal(["0.2000000000", "0.6000000000"], page.Rows.Select(row => ((decimal)row.Values["hot-rate"]!).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+        // A row is told by the value of its segment, and opens into the states, which are read when they are asked for.
+        Assert.Equal(new object?[] { "CA", "US" }, page.Rows.Select(row => Assert.Single(row.Identity).Value));
+        Assert.All(page.Rows, row => Assert.Equal("country", Assert.Single(row.Identity).Key));
+        Assert.Equal([new QueryPageChild("states", QueryChildScope.ParentMembers, null)], page.Children);
+        Assert.False(page.HasMore);
+    }
+
+    [Fact]
+    public async Task ACountryWithNoHotLeadKeepsItsRowAndCallsToNobodyAreARowOfTheirOwn()
+    {
+        var data = await SeedAsync();
+
+        // A country whose calls are all cold, a call to nobody, and a call to someone who is not among the people.
+        await InsertAsync(data.PeopleTable, ["party_key", "full_name", "nation", "region"], [50, "Person of JAL", "MX", "JAL"]);
+        await InsertAsync(
+            data.Calls,
+            ["contact_key", "outcome", "seconds", "made_on", "callee_ref"],
+            [31L, "cold", 1m, new DateOnly(2026, 3, 11), 50],
+            [32L, "cold", 1m, new DateOnly(2026, 3, 12), 50],
+            [33L, "hot", 1m, new DateOnly(2026, 3, 13), null],
+            [34L, "cold", 1m, new DateOnly(2026, 3, 14), 99]);
+
+        var page = await PageAsync(Countries());
+
+        // None of Mexico's calls is hot: it has a row all the same, with none and a rate of zero. Calls that lead
+        // to no person have no country, and are one row, which comes last.
+        Assert.True(page.IsRead, page.Failure?.Message);
+        Assert.Equal<object?[]>(
+            [["CA", 5L, 1L, 0.2m], ["MX", 2L, 0L, 0m], ["US", 5L, 3L, 0.6m], [null, 2L, 1L, 0.5m]],
+            Shown(page, "label", "calls", "hot", "hot-rate"));
+        Assert.Null(page.Rows[3].Identity["country"]);
+
+        // Ordered by the rate, the largest first, then as the rows are told apart, and a page at a time.
+        var byRate = Countries(""", "sorts": [{ "output": "hot-rate", "direction": "descending" }]""");
+        var first = await PageAsync(byRate, limit: 3);
+        var second = await PageAsync(byRate, limit: 3, offset: 3);
+        Assert.Equal(new object?[] { "US", null, "CA" }, Of(first, "label"));
+        Assert.True(first.HasMore);
+        Assert.Equal(new object?[] { "MX" }, Of(second, "label"));
+        Assert.False(second.HasMore);
+
+        // A node's own filter narrows the rows that are grouped, and with them what every measure counts.
+        var cold = await PageAsync(Countries(""", "filter": "equals(status, \"cold\")" """));
+        Assert.Equal<object?[]>(
+            [["CA", 4L, 0L, 0m], ["MX", 2L, 0L, 0m], ["US", 2L, 0L, 0m], [null, 1L, 0L, 0m]], Shown(cold, "label", "calls", "hot", "hot-rate"));
+    }
+
+    [Fact]
+    public async Task WhatTheApplicationRequiresHoldsForEveryMeasureOfARow()
+    {
+        await SeedAsync();
+        var fromTheFifth = Condition(
+            "since", "call",
+            CallFixture.Apply("greater-than-or-equals", CallFixture.Field("placed-on"), CallFixture.Value(ValueKind.Date, "2026-03-05")));
+
+        // Calls 5 to 10 are left: one in the States, which is hot, and five in Canada, of which one is.
+        var restricted = await PageAsync(Countries(), new() { Restrictions = [fromTheFifth] });
+
+        // The count, the count of hot leads, and both sides of the rate are all of the calls that are left.
+        Assert.True(restricted.IsRead, restricted.Failure?.Message);
+        Assert.Equal<object?[]>([["CA", 5L, 1L, 0.2m], ["US", 1L, 1L, 1m]], Shown(restricted, "label", "calls", "hot", "hot-rate"));
+
+        // A restriction that leaves a country no call leaves it no row.
+        var inCanada = await PageAsync(Countries(), new() { Restrictions = [Condition("region", "call", CountryIs("CA"))] });
+        Assert.Equal<object?[]>([["CA", 5L, 1L, 0.2m]], Shown(inCanada, "label", "calls", "hot", "hot-rate"));
+    }
+
+    [Fact]
+    public async Task CountriesThatDifferOnlyInCapitalsOrSpacesAtTheEndAreFourRowsAndEachIsOnOnePage()
+    {
+        var data = await SeedAsync();
+        await InsertAsync(
+            data.PeopleTable,
+            ["party_key", "full_name", "nation", "region"],
+            [61, "One", "MA", "x"], [62, "Two", "MA ", "x"], [63, "Three", "MA  ", "x"], [64, "Four", "ma", "x"]);
+        await InsertAsync(
+            data.Calls,
+            ["contact_key", "outcome", "seconds", "made_on", "callee_ref"],
+            [41L, "hot", 1m, new DateOnly(2026, 4, 1), 61],
+            [42L, "hot", 1m, new DateOnly(2026, 4, 2), 62],
+            [43L, "cold", 1m, new DateOnly(2026, 4, 3), 63],
+            [44L, "cold", 1m, new DateOnly(2026, 4, 4), 64],
+            [45L, "cold", 1m, new DateOnly(2026, 4, 5), 61]);
+        async Task<(object? Label, object? Calls)[]> PagedAsync(string direction)
+        {
+            var seen = new List<(object?, object?)>();
+            for (var offset = 0; ; offset++)
+            {
+                var one = await PageAsync(Countries($$""", "sorts": [{ "output": "label", "direction": "{{direction}}" }]"""), limit: 1, offset: offset);
+                Assert.True(one.IsRead, one.Failure?.Message);
+                seen.AddRange(one.Rows.Select(row => (row.Values["label"], row.Values["calls"])));
+                if (!one.HasMore)
+                {
+                    return [.. seen];
+                }
+            }
+        }
+
+        // Each country is a row as it is written, and is given once whichever way the order goes.
+        Assert.Equal(
+            (IEnumerable<(object?, object?)>)[("CA", 5L), ("MA", 2L), ("MA ", 1L), ("MA  ", 1L), ("US", 5L), ("ma", 1L)], await PagedAsync("ascending"));
+        Assert.Equal(
+            (IEnumerable<(object?, object?)>)[("ma", 1L), ("US", 5L), ("MA  ", 1L), ("MA ", 1L), ("MA", 2L), ("CA", 5L)], await PagedAsync("descending"));
+    }
+
+    [Fact]
+    public async Task ASumTheSmallestTheLargestAndADivisionOfSumsAreWorkedOutExactlyAndANumberThatDoesNotFitIsSaid()
+    {
+        // The seconds are in a column wide enough for a number an exact division does not take.
+        var data = await SeedAsync("contact_key bigint NOT NULL PRIMARY KEY, outcome varchar(20), seconds decimal(30, 2), made_on date, callee_ref int");
+        await Semantic.SaveAsync(CallFixture.Call(new UniversalPopulation
+        {
+            SegmentFields = CallFixture.OfAllCalls.SegmentFields,
+            AttributeFields =
+            [
+                .. CallFixture.OfAllCalls.AttributeFields,
+                new() { Id = "total-duration", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("duration")) },
+                new() { Id = "longest", Kind = ValueKind.Number, Expression = CallFixture.Apply("maximum", CallFixture.Field("duration")) },
+                new() { Id = "first-placed", Kind = ValueKind.Date, Expression = CallFixture.Apply("minimum", CallFixture.Field("placed-on")) },
+            ],
+        }));
+        const string lengths =
+            """
+            {
+              "root": {
+                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "segments": [{ "id": "label", "segment": "country" }],
+                "attributes": [
+                  { "id": "seconds", "attribute": "total-duration" }, { "id": "longest", "attribute": "longest" },
+                  { "id": "first", "attribute": "first-placed" }
+                ],
+                "calculations": [
+                  { "id": "hot-seconds", "measure": { "attribute": "total-duration", "scope": "current", "population": "hot-leads" } },
+                  { "id": "seconds-a-call", "divide": [{ "attribute": "total-duration", "scope": "current" }, { "attribute": "total-calls", "scope": "current" }] }
+                ]
+              }
+            }
+            """;
+
+        var page = await PageAsync(lengths);
+
+        // A call of the fixture lasts ten seconds for each of its ID: calls 1 to 5 are to the States, 6 to 10 to Canada.
+        Assert.True(page.IsRead, page.Failure?.Message);
+        Assert.Equal<object?[]>(
+            [
+                ["CA", 400.00m, 100.00m, new DateOnly(2026, 3, 6), 60.00m, 80m],
+                ["US", 150.00m, 50.00m, new DateOnly(2026, 3, 1), 100.00m, 30m],
+            ],
+            Shown(page, "label", "seconds", "longest", "first", "hot-seconds", "seconds-a-call"));
+        Assert.Equal("80.0000000000", ((decimal)page.Rows[0].Values["seconds-a-call"]!).ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        // One call far longer than any is: its country's seconds no longer divide exactly, and the page says so and gives nothing.
+        await InsertAsync(
+            data.Calls, ["contact_key", "outcome", "seconds", "made_on", "callee_ref"], [51L, "cold", 10000000000000000m, new DateOnly(2026, 5, 1), 1]);
+        var tooLarge = await PageAsync(lengths);
+        Assert.False(tooLarge.IsRead);
+        Assert.Empty(tooLarge.Rows);
+        Assert.Equal(QueryPageFailureCode.NumberOutOfRange, tooLarge.Failure!.Code);
+        Assert.Contains("'seconds', 'hot-seconds', 'seconds-a-call'", tooLarge.Failure.Message);
+    }
+
+    // One row for all members, and what is worked out over all rows
+
+    /// <summary>The calls by state at the root, each with its share of all calls, with what is given as the rest of the root.</summary>
+    private static string States(string rest = "") =>
+        $$"""
+        {
+          "root": {
+            "id": "states", "kind": "aggregate", "source": { "universalOf": "call" },
+            "segments": [{ "id": "label", "segment": "state" }],
+            "attributes": [{ "id": "calls", "attribute": "total-calls" }],
+            "calculations": [
+              { "id": "share-of-total", "divide": [{ "attribute": "total-calls", "scope": "current" }, { "attribute": "total-calls", "scope": "total" }] },
+              { "id": "all", "measure": { "attribute": "total-calls", "scope": "total" } },
+              { "id": "share-of-hot", "divide": [
+                  { "attribute": "total-calls", "scope": "current", "population": "hot-leads" },
+                  { "attribute": "total-calls", "scope": "total", "population": "hot-leads" }] }
+            ]{{rest}}
+          }
+        }
+        """;
+
+    [Fact]
+    public async Task AllCallsAreOneRowWithTheirCountTheirHotLeadsTheRateAndTheAverageAlsoWhereThereAreNone()
+    {
+        await SeedAsync();
+        const string all =
+            """
+            {
+              "root": {
+                "id": "all", "kind": "aggregate", "source": { "universalOf": "call" },
+                "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "length", "attribute": "average-duration" }],
+                "calculations": [
+                  { "id": "hot", "measure": { "attribute": "total-calls", "scope": "current", "population": "hot-leads" } },
+                  { "id": "hot-rate", "divide": [{ "attribute": "total-calls", "scope": "current", "population": "hot-leads" }, { "attribute": "total-calls", "scope": "current" }] }
+                ]
+              }
+            }
+            """;
+
+        var page = await PageAsync(all);
+
+        // The numbers the fixture keeps for all calls. A call lasts ten seconds for each of its ID, so 55 on average.
+        Assert.True(page.IsRead, page.Failure?.Message);
+        using (var rows = JsonDocument.Parse(Fixture("calls-by-country.rows.json")))
+        {
+            var expected = rows.RootElement.GetProperty("all");
+            var row = Assert.Single(page.Rows);
+            Assert.Equal(expected.GetProperty("calls").GetInt64(), row.Values["calls"]);
+            Assert.Equal(expected.GetProperty("hot").GetInt64(), row.Values["hot"]);
+            Assert.Equal(expected.GetProperty("hot-rate").GetDecimal(), ToFour(row.Values["hot-rate"]));
+            Assert.Equal<object?[]>([[10L, 55m, 4L, 0.4m]], Shown(page, "calls", "length", "hot", "hot-rate"));
+
+            // One row is told apart by nothing: there is no other.
+            Assert.Empty(row.Identity);
+        }
+
+        Assert.False(page.HasMore);
+        Assert.Empty((await PageAsync(all, offset: 1)).Rows);
+
+        // Where no call is left there is still the one row: none of them, none hot, and no rate and no average to give.
+        var none = await PageAsync(all, new() { Restrictions = [Condition("nowhere", "call", CountryIs("Atlantis"))] });
+        Assert.True(none.IsRead, none.Failure?.Message);
+        Assert.Equal<object?[]>([[0L, null, 0L, null]], Shown(none, "calls", "length", "hot", "hot-rate"));
+    }
+
+    [Fact]
+    public async Task ARowsShareOfAllRowsIsSetAgainstACountOfItsOwnWhichKeepsEveryFilterAndEveryRestriction()
+    {
+        var data = await SeedAsync();
+
+        var page = await PageAsync(States());
+
+        // Three of the ten calls are to Massachusetts, and one of the four hot ones.
+        Assert.True(page.IsRead, page.Failure?.Message);
+        Assert.Equal<object?[]>(
+            [["MA", 3L, 0.3m, 10L, 0.25m], ["NH", 2L, 0.2m, 10L, 0.5m], ["ON", 5L, 0.5m, 10L, 0.25m]],
+            Shown(page, "label", "calls", "share-of-total", "all", "share-of-hot"));
+
+        // With the person's filter on the States, all rows are the calls there: Massachusetts has three of five.
+        var inTheStates = new QueryContext { Filters = [Condition("where", "call", CountryIs("US"))] };
+        Assert.Equal<object?[]>(
+            [["MA", 3L, 0.6m, 5L], ["NH", 2L, 0.4m, 5L]], Shown(await PageAsync(States(), inTheStates), "label", "calls", "share-of-total", "all"));
+
+        // The node's own filter is kept by what is worked out over all rows: filtered to Massachusetts, it is all of them.
+        var onlyMassachusetts = States(""", "filter": "equals(person.state, \"MA\")" """);
+        Assert.Equal<object?[]>([["MA", 3L, 1m, 3L]], Shown(await PageAsync(onlyMassachusetts), "label", "calls", "share-of-total", "all"));
+        Assert.Equal<object?[]>(
+            [["MA", 3L, 1m, 3L]], Shown(await PageAsync(onlyMassachusetts, inTheStates), "label", "calls", "share-of-total", "all"));
+
+        // What the application requires holds for what is worked out over all rows as it does for each row.
+        var fromTheFifth = Condition(
+            "since", "call",
+            CallFixture.Apply("greater-than-or-equals", CallFixture.Field("placed-on"), CallFixture.Value(ValueKind.Date, "2026-03-05")));
+        Assert.Equal<object?[]>(
+            [["NH", 1L, 0.1666666667m, 6L, 0.5m], ["ON", 5L, 0.8333333333m, 6L, 0.5m]],
+            Shown(await PageAsync(States(), new() { Restrictions = [fromTheFifth] }), "label", "calls", "share-of-total", "all", "share-of-hot"));
+
+        // The rows of a page are cut after everything is worked out: one state at a time, the shares are what they were.
+        var second = await PageAsync(States(), limit: 1, offset: 1);
+        Assert.Equal<object?[]>([["NH", 2L, 0.2m, 10L, 0.5m]], Shown(second, "label", "calls", "share-of-total", "all", "share-of-hot"));
+        Assert.True(second.HasMore);
+
+        AssertStatement("state-shares", await StatementAsync(data, States(), inTheStates));
+    }
+
+    [Fact]
+    public async Task AnAverageIsWorkedOutFromTheCallsThemselvesWhateverItIsOverAndNeverFromOtherAverages()
+    {
+        var data = await SeedAsync();
+
+        // A sixth call to Canada, far longer than the others, and a call to the States whose length is not known.
+        await InsertAsync(
+            data.Calls,
+            ["contact_key", "outcome", "seconds", "made_on", "callee_ref"],
+            [11L, "cold", 200m, new DateOnly(2026, 3, 11), 3],
+            [12L, "cold", null, new DateOnly(2026, 3, 12), 1]);
+
+        var page = await PageAsync(
+            """
+            {
+              "root": {
+                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "segments": [{ "id": "label", "segment": "country" }],
+                "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "length", "attribute": "average-duration" }],
+                "calculations": [
+                  { "id": "hot-length", "measure": { "attribute": "average-duration", "scope": "current", "population": "hot-leads" } },
+                  { "id": "overall", "measure": { "attribute": "average-duration", "scope": "total" } },
+                  { "id": "against-overall", "divide": [{ "attribute": "average-duration", "scope": "current" }, { "attribute": "average-duration", "scope": "total" }] }
+                ]
+              }
+            }
+            """);
+
+        // Canada: six calls of 600 seconds. The States: six calls, five of them of a known length, 150 seconds in all.
+        // Over all rows: eleven calls of a known length, 750 seconds, so 68.18 and not the 65 that the two averages average to.
+        Assert.True(page.IsRead, page.Failure?.Message);
+        Assert.Equal<object?[]>(
+            [["CA", 6L, 100m, 60m, 68.1818181818m, 1.4666666667m], ["US", 6L, 30m, 33.3333333333m, 68.1818181818m, 0.44m]],
+            Shown(page, "label", "calls", "length", "hot-length", "overall", "against-overall"));
+        Assert.Equal("100.0000000000", ((decimal)page.Rows[0].Values["length"]!).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     // What is asked of the database
 
     /// <summary>
@@ -383,6 +740,9 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         Assert.DoesNotContain("'hot'", hotLeads);
         Assert.DoesNotContain("'US'", hotLeads);
         AssertStatement("hot-leads", hotLeads);
+
+        // The countries: what a row is grouped by, each measure once, and the rate worked out from two of them.
+        AssertStatement("countries", await StatementAsync(data, Fixture("calls-by-country.query.json"), restricted));
 
         // Nothing is written for a page that would not be read.
         Assert.Null(await Semantic.GetStatementAsync(Query(Fixture("hot-leads.query.json")), null, new() { Node = "no-such-node" }));
@@ -449,9 +809,24 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal(QueryPageFailureCode.InvalidQuery, unknown.Failure?.Code);
         Assert.NotEmpty(unknown.Failure!.Errors);
 
-        // Rows of segment values, and the rows under a row, come with what follows.
+        // The rows under a row come with what follows.
         var countries = Fixture("calls-by-country.query.json");
-        Assert.Equal(QueryPageFailureCode.NotReadYet, (await PageAsync(countries)).Failure?.Code);
+        Assert.Equal(
+            QueryPageFailureCode.NotReadYet,
+            (await PageAsync(countries, node: "states", ancestors: new QueryRowKey("countries", new Dictionary<string, object?> { ["country"] = "US" }))).Failure?.Code);
+
+        // A measure over the row above has no row above it at the root: that is said of the query, before anything is read.
+        var noParent = await PageAsync(
+            """
+            {
+              "root": {
+                "id": "states", "kind": "aggregate", "source": { "universalOf": "call" },
+                "segments": [{ "id": "label", "segment": "state" }],
+                "calculations": [{ "id": "of-parent", "measure": { "attribute": "total-calls", "scope": "parent" } }]
+              }
+            }
+            """);
+        Assert.Equal(QueryPageFailureCode.InvalidQuery, noParent.Failure?.Code);
         var calls = await PageAsync(
             countries,
             node: "calls",

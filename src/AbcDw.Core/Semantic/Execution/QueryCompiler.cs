@@ -30,11 +30,9 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
     /// <exception cref="NotSupportedException">The node asks for something that is not read yet. The message says what.</exception>
     public Compiled Compile(PlannedNode node, long offset, int limit)
     {
-        if (node.Kind != QueryNodeKind.Members)
-        {
-            throw new NotSupportedException(
-                $"Node '{node.Id}' has a row for each combination of segment values. Such rows are not read yet: only the members of a node are.");
-        }
+        // A row for each member, or a row for each combination of the values of the node's
+        // segments, which is one row for all members where the node has no segment.
+        var isGrouped = node.Kind != QueryNodeKind.Members;
 
         if (node.Ancestors.Count > 0 || node.Members.Start is not null || node.Members.Rows.Count > 0)
         {
@@ -61,9 +59,12 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                     return Column(column.Alias, relations[column.Alias], column.Column);
 
                 case PlannedConstant constant:
+                    // The same value stated in two places is sent once, so that what is asked
+                    // for twice, as a count and the same count in a share, reads as the same thing.
                     var stated = plan.Constants.First(each => each.Parameter == constant.Parameter);
-                    values[stated.Parameter] = new(stated.Parameter, DataKindOf(stated.Kind), ValueText.Parse(stated.Kind, stated.Text));
-                    return new SqlReadParameter(stated.Parameter, DataKindOf(stated.Kind));
+                    var first = plan.Constants.First(each => each.Kind == stated.Kind && each.Text == stated.Text);
+                    values[first.Parameter] = new(first.Parameter, DataKindOf(first.Kind), ValueText.Parse(first.Kind, first.Text));
+                    return new SqlReadParameter(first.Parameter, DataKindOf(first.Kind));
 
                 case PlannedFunction { Function: "and" or "or" or "not" } combined:
                     return new SqlReadLogic(
@@ -86,20 +87,155 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             }
         }
 
+        // The joins a set of expressions needs: those the expressions name, and those on the way to them.
+        IReadOnlyList<SqlReadJoin> JoinsFor(IEnumerable<PlannedExpression> used)
+        {
+            var named = new HashSet<string>(StringComparer.Ordinal);
+            void Walk(PlannedExpression expression)
+            {
+                switch (expression)
+                {
+                    case PlannedColumn column:
+                        named.Add(column.Alias);
+                        break;
+                    case PlannedFunction function:
+                        foreach (var argument in function.Arguments)
+                        {
+                            Walk(argument);
+                        }
+
+                        break;
+                }
+            }
+
+            foreach (var expression in used)
+            {
+                Walk(expression);
+            }
+
+            for (var grown = true; grown;)
+            {
+                grown = node.Source.Joins.Any(join => named.Contains(join.Alias) && named.Add(join.FromAlias));
+            }
+
+            return node.Source.Joins
+                .Where(join => named.Contains(join.Alias))
+                .Select(join => new SqlReadJoin(
+                    new(join.Relation, join.Alias),
+                    new SqlReadComparison(
+                        SqlReadComparisonOperator.Equal,
+                        Column(join.Alias, join.Relation, join.KeyColumn),
+                        Column(join.FromAlias, relations[join.FromAlias], join.FromColumn))))
+                .ToArray();
+        }
+
+        static SqlReadExpression? All(IReadOnlyList<SqlReadExpression> conditions) => conditions.Count switch
+        {
+            0 => null,
+            1 => conditions[0],
+            _ => new SqlReadLogic(SqlReadLogicOperator.And, conditions),
+        };
+
+        SqlReadAggregate Aggregated(PlannedOutput output, PlannedMeasure measure, SqlReadExpression? when) => measure.Aggregate switch
+        {
+            "count" => new(SqlReadAggregateFunction.Count, null, when),
+            "sum" => new(SqlReadAggregateFunction.Sum, Said(measure.Argument!), when),
+            "average" => new(SqlReadAggregateFunction.Average, Said(measure.Argument!), when),
+            "minimum" => new(SqlReadAggregateFunction.Minimum, Said(measure.Argument!), when),
+            "maximum" => new(SqlReadAggregateFunction.Maximum, Said(measure.Argument!), when),
+            _ => throw new NotSupportedException(
+                $"Output '{output.Id}' of node '{node.Id}' is worked out by '{measure.Aggregate}', which is not read yet."),
+        };
+
+        // The measures that are worked out once for all rows, each with the rows that count for
+        // it. Those that count the same rows are read together: the rows are one thing, made
+        // here once, with the joins everything worked out from them needs.
+        static string MembersOf(PlannedMeasure measure) =>
+            string.Join("\n", measure.Members.Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}"));
+        var overAll = node.Outputs
+            .SelectMany(output => output.Divide ?? (output.Measure is { } one ? [one] : []))
+            .Where(measure => !measure.IsPerRow && measure.Members.Start is null && measure.Members.Rows.Count == 0)
+            .GroupBy(MembersOf)
+            .ToDictionary(
+                same => same.Key,
+                same =>
+                {
+                    var conditions = same.First().Members.Predicates.Select(predicate => predicate.Condition).ToArray();
+                    return new SqlReadRows(
+                        new(node.Source.Relation, node.Source.Alias),
+                        JoinsFor(conditions.Concat(same.Select(measure => measure.Argument).OfType<PlannedExpression>())),
+                        All(conditions.Select(Said).ToArray()));
+                },
+                StringComparer.Ordinal);
+
+        // A measure of the row itself is one aggregate over the rows of a group. The rows that
+        // count for it are the plan's: those of the node, which the read is narrowed to, and
+        // whatever more the measure asks, such as a named population, which is the condition
+        // of the aggregate. A measure over all rows is an aggregate over rows of its own,
+        // every condition of which the plan states: nothing is taken from the rows of the node.
+        var ofTheNode = node.Members.Predicates.Select(predicate => (predicate.Origin, predicate.Reference)).ToHashSet();
+        SqlReadExpression Measured(PlannedOutput output, PlannedMeasure measure)
+        {
+            if (measure.Members.Start is not null || measure.Members.Rows.Count > 0)
+            {
+                throw new NotSupportedException(
+                    $"Output '{output.Id}' of node '{node.Id}' is worked out within a row above. Such a measure is not read yet.");
+            }
+
+            if (!measure.IsPerRow)
+            {
+                return new SqlReadOnce(overAll[MembersOf(measure)], Aggregated(output, measure, null));
+            }
+
+            var asked = measure.Members.Predicates.Select(predicate => (predicate.Origin, predicate.Reference)).ToHashSet();
+            if (!ofTheNode.IsSubsetOf(asked))
+            {
+                // A measure of the row itself counts among the row's members. One that left a condition of the node out would not.
+                throw new NotSupportedException(
+                    $"Output '{output.Id}' of node '{node.Id}' counts rows the node itself does not have. Such a measure is not read yet.");
+            }
+
+            var more = measure.Members.Predicates
+                .Where(predicate => !ofTheNode.Contains((predicate.Origin, predicate.Reference)))
+                .Select(predicate => Said(predicate.Condition))
+                .ToArray();
+            return Aggregated(output, measure, All(more));
+        }
+
         // What a row shows comes first, in the order of the outputs. What tells a row apart
         // and is not shown follows, so that it is read and is no column of the page.
         var outputs = new List<SqlReadExpression>();
         var shown = new List<(string Id, int Place, ValueKind Kind)>();
         foreach (var output in node.Outputs)
         {
-            if (output.Value is not PlannedColumn || output.Kind == ValueKind.JSON)
+            SqlReadExpression read;
+            if (output.Value is PlannedColumn && output.Kind != ValueKind.JSON)
+            {
+                read = Said(output.Value);
+            }
+            else if (isGrouped && output.Measure is { } measure)
+            {
+                read = Measured(output, measure);
+            }
+            else if (isGrouped && output.Divide is [var divided, var by])
+            {
+                read = new SqlReadDivision(Measured(output, divided), Measured(output, by));
+            }
+            else
             {
                 throw new NotSupportedException(
-                    $"Output '{output.Id}' of node '{node.Id}' is not a plain field of a member, or holds JSON. Such an output is not read yet.");
+                    $"Output '{output.Id}' of node '{node.Id}' is worked out by an expression of its own, or holds JSON. Such an output " +
+                    "is not read yet: a plain field, a measure, and a division of two measures are.");
             }
 
             shown.Add((output.Id, outputs.Count, output.Kind));
-            outputs.Add(Said(output.Value));
+            outputs.Add(read);
+        }
+
+        if (isGrouped && node.Identity.Any(part => part.Expression is not PlannedColumn))
+        {
+            throw new NotSupportedException(
+                $"A segment of node '{node.Id}' is worked out by an expression of its own. Such a segment is not read yet: one that is a field is.");
         }
 
         var identity = new List<(string Component, int Place, ValueKind Kind)>();
@@ -125,6 +261,17 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
 
         // Every condition of the members, whatever states it: the population, the application, the person, the node.
         var conditions = node.Members.Predicates.Select(predicate => Said(predicate.Condition)).ToArray();
+
+        // What the read itself is worked out from, which says the joins it needs: what a row
+        // shows and is told by, its conditions, and the measures of the row itself.
+        var ofTheRead = node.Members.Predicates.Select(predicate => predicate.Condition)
+            .Concat(node.Identity.Select(part => part.Expression))
+            .Concat(node.Outputs.Select(output => output.Value).OfType<PlannedExpression>())
+            .Concat(node.Outputs
+                .SelectMany(output => output.Divide ?? (output.Measure is { } one ? [one] : []))
+                .Where(measure => measure.IsPerRow)
+                .SelectMany(measure => measure.Members.Predicates.Select(predicate => predicate.Condition).Append(measure.Argument))
+                .OfType<PlannedExpression>());
         var checks = node.KeyChecks.Where(check => check.Proof == KeyProof.CheckedAtExecution).ToArray();
         return new(
             new ReadQuery
@@ -132,20 +279,9 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 Read = new()
                 {
                     From = new(node.Source.Relation, node.Source.Alias),
-                    Joins = node.Source.Joins
-                        .Select(join => new SqlReadJoin(
-                            new(join.Relation, join.Alias),
-                            new SqlReadComparison(
-                                SqlReadComparisonOperator.Equal,
-                                Column(join.Alias, join.Relation, join.KeyColumn),
-                                Column(join.FromAlias, relations[join.FromAlias], join.FromColumn))))
-                        .ToArray(),
-                    Where = conditions.Length switch
-                    {
-                        0 => null,
-                        1 => conditions[0],
-                        _ => new SqlReadLogic(SqlReadLogicOperator.And, conditions),
-                    },
+                    Joins = JoinsFor(ofTheRead),
+                    Where = All(conditions),
+                    GroupBy = isGrouped ? node.Identity.Select(part => Said(part.Expression)).ToArray() : null,
                     Outputs = outputs,
                     OrderBy = order,
                 },

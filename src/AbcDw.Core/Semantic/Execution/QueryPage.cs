@@ -132,6 +132,13 @@ public static class QueryPageFailureCode
     /// <summary>A dataset has more than one row for a key, or a row with an empty key. Nothing was read, since a thing would be counted twice.</summary>
     public const string KeyDoesNotHold = "KeyDoesNotHold";
 
+    /// <summary>
+    /// A number the page works out has more digits than a result can hold: a sum of more than
+    /// 28 digits, or an exact division whose numerator has more than sixteen digits before its
+    /// decimal point. Nothing is given, and no number is given less exactly in its place.
+    /// </summary>
+    public const string NumberOutOfRange = "NumberOutOfRange";
+
     /// <summary>The query is sound and found in the data, and what it asks is not read yet.</summary>
     public const string NotReadYet = "NotReadYet";
 }

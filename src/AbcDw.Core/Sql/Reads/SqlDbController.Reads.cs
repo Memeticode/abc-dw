@@ -48,6 +48,29 @@ public abstract partial class SqlDbController
     /// <param name="column">The column, quoted, with its alias.</param>
     protected abstract string UnpaddedSql(string column);
 
+    /// <summary>
+    /// The sum of a number over the rows of a group, exact where the number is: a sum of
+    /// integers is worked out as a decimal, so that it cannot run out of 64 bits.
+    /// </summary>
+    /// <param name="value">What is added up.</param>
+    /// <param name="kind">The kind of number it is.</param>
+    protected abstract string SumSql(string value, SqlDataKind kind);
+
+    /// <summary>
+    /// One number divided by another, nothing where the second is nothing or zero. Where
+    /// both are exact, the result is a decimal rounded to ten decimal places, a half going
+    /// away from zero, with the same digits on every engine: each side is taken to ten
+    /// decimal places first, the first with up to sixteen digits before them. Otherwise it
+    /// is a floating-point number.
+    /// </summary>
+    protected abstract string DivisionSql(string numerator, string denominator, bool isExact);
+
+    /// <summary>Whether an exception is the database saying a number it worked out does not fit its type.</summary>
+    protected abstract bool IsNumberOutOfRange(Exception exception);
+
+    private static bool IsNumber(SqlDataKind kind) =>
+        SqlReadAggregate.IsExact(kind) || kind is SqlDataKind.Float32 or SqlDataKind.Float64;
+
     /// <summary>A value that is true or false, as a condition.</summary>
     protected virtual string TruthSql(string value) => value;
 
@@ -70,7 +93,17 @@ public abstract partial class SqlDbController
             throw new SnapshotReadsRequiredException();
         }
 
-        var answer = await RunReadAsync(statement, cancellationToken);
+        List<object?[]> answer;
+        try
+        {
+            answer = await RunReadAsync(statement, cancellationToken);
+        }
+        catch (Exception tooLarge) when (tooLarge is OverflowException || IsNumberOutOfRange(tooLarge))
+        {
+            // The database could not hold the number, or it has more digits than a decimal here holds.
+            throw new SqlNumberOutOfRangeException(tooLarge);
+        }
+
         var checks = statement.KeyChecks;
         var broken = answer.Count > 0
             ? Enumerable.Range(0, checks).Where(check => Convert.ToInt64(answer[0][check], CultureInfo.InvariantCulture) != 0).ToArray()
@@ -93,14 +126,23 @@ public abstract partial class SqlDbController
     private SqlReadStatement ReadStatement(ReadQuery query)
     {
         var read = query.Read;
-        var aliases = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var source in read.Joins.Select(join => join.To).Prepend(read.From))
+        // The names the relations of a read are read under. A value worked out once has rows of
+        // its own, and so names of its own: they are the ones that hold while it is written.
+        static HashSet<string> AliasesOf(SqlReadSource from, IEnumerable<SqlReadJoin> joined)
         {
-            if (!aliases.Add(source.Alias))
+            var named = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var source in joined.Select(join => join.To).Prepend(from))
             {
-                throw new ArgumentException($"The read names two relations '{source.Alias}'. Each has a name of its own.");
+                if (!named.Add(source.Alias))
+                {
+                    throw new ArgumentException($"The read names two relations '{source.Alias}'. Each has a name of its own.");
+                }
             }
+
+            return named;
         }
+
+        var aliases = AliasesOf(read.From, read.Joins);
 
         if (read.Outputs.Count == 0)
         {
@@ -146,7 +188,8 @@ public abstract partial class SqlDbController
                         : throw new ArgumentException($"The read names value '{parameter.Name}', which it is not given.");
 
                 default:
-                    throw new NotSupportedException("A read does not return a condition as a value.");
+                    throw new NotSupportedException(
+                        "A read takes a column or a value there: a condition is no value, and an aggregate is an output of a grouped read.");
             }
         }
 
@@ -226,13 +269,168 @@ public abstract partial class SqlDbController
                 $"GROUP BY {grouped} HAVING {CountSql("*")} > 1 OR {filled}) AS broken) AS k{at.ToString(CultureInfo.InvariantCulture)}";
         }).ToList();
 
-        var outputs = read.Outputs.Select(Value).ToList();
         var kinds = read.Outputs.Select(output => output.Kind).ToList();
-        var order = read.OrderBy.Select(term => term.Output >= 0 && term.Output < outputs.Count
-            ? OrderNullsLastSql(Compared(read.Outputs[term.Output]), term.Descending)
-            : throw new ArgumentException($"The read is ordered by output {term.Output}, which it does not have.")).ToList();
         var joins = string.Concat(read.Joins.Select(join => $"\n        LEFT JOIN {Named(join.To)} ON {Condition(join.On)}"));
         var where = read.Where is null ? "" : $"\n    WHERE {Condition(read.Where)}";
+        var from = $"{Named(read.From)}{joins}{where}";
+        List<string> outputs;
+        Func<int, string> ordered;
+        if (read.GroupBy is { } groups)
+        {
+            // The rows are grouped first, in a read of its own that gives each group's values
+            // and aggregates. What is worked out once for all rows is read beside it, each
+            // from rows of its own. What the answer returns, and its order, is worked out from those.
+            var aggregates = new List<SqlReadAggregate>();
+            var onces = new List<(SqlReadRows Rows, List<SqlReadAggregate> Aggregates)>();
+
+            // The same aggregate asked for twice, as by a count and a share of it, is worked out once.
+            static string Placed(List<SqlReadAggregate> among, SqlReadAggregate aggregate)
+            {
+                var at = among.IndexOf(aggregate);
+                if (at < 0)
+                {
+                    at = among.Count;
+                    among.Add(aggregate);
+                }
+
+                return $"m{at.ToString(CultureInfo.InvariantCulture)}";
+            }
+
+            // An aggregate of the group, or a value worked out once: what an output is, or is divided from.
+            string? Operand(SqlReadExpression expression)
+            {
+                switch (expression)
+                {
+                    case SqlReadAggregate aggregate:
+                        return $"g.{Placed(aggregates, aggregate)}";
+
+                    case SqlReadOnce once:
+                        var at = onces.FindIndex(each => ReferenceEquals(each.Rows, once.Over));
+                        if (at < 0)
+                        {
+                            at = onces.Count;
+                            onces.Add((once.Over, []));
+                        }
+
+                        return $"p{at.ToString(CultureInfo.InvariantCulture)}.{Placed(onces[at].Aggregates, once.Aggregate)}";
+
+                    default:
+                        return null;
+                }
+            }
+
+            string Grouped(SqlReadExpression expression)
+            {
+                if (Operand(expression) is { } operand)
+                {
+                    return operand;
+                }
+
+                if (expression is SqlReadDivision division)
+                {
+                    return Operand(division.Numerator) is { } numerator && Operand(division.Denominator) is { } denominator
+                        && IsNumber(division.Numerator.Kind) && IsNumber(division.Denominator.Kind)
+                        ? DivisionSql(numerator, denominator, division.Kind == SqlDataKind.Decimal)
+                        : throw new ArgumentException("A division is of two numbers, each an aggregate or a value worked out once.");
+                }
+
+                for (var at = 0; at < groups.Count; at++)
+                {
+                    if (groups[at] == expression)
+                    {
+                        return $"g.g{at.ToString(CultureInfo.InvariantCulture)}";
+                    }
+                }
+
+                throw new ArgumentException(
+                    "An output of a grouped read is one of what it is grouped by, an aggregate, a value worked out once, or a " +
+                    "division of two of those.");
+            }
+
+            string AggregateSql(SqlReadAggregate aggregate)
+            {
+                // A row the condition does not hold for gives nothing, which no aggregate takes.
+                string Taken(string value) => aggregate.When is null ? value : $"CASE WHEN {Condition(aggregate.When)} THEN {value} END";
+                switch (aggregate)
+                {
+                    case { Function: SqlReadAggregateFunction.Count, Of: null }:
+                        return CountSql(aggregate.When is null ? "*" : Taken("1"));
+
+                    case { Function: SqlReadAggregateFunction.Count, Of: { } of }:
+                        return CountSql(Taken(Value(of)));
+
+                    case { Function: SqlReadAggregateFunction.Sum, Of: { } of } when IsNumber(of.Kind):
+                        return SumSql(Taken(Value(of)), of.Kind);
+
+                    // The sum over the count of the rows that have a value, divided as any two
+                    // numbers are: the engines' own averages round differently.
+                    case { Function: SqlReadAggregateFunction.Average, Of: { } of } when IsNumber(of.Kind):
+                        return DivisionSql(SumSql(Taken(Value(of)), of.Kind), CountSql(Taken(Value(of))), SqlReadAggregate.IsExact(of.Kind));
+
+                    case { Function: SqlReadAggregateFunction.Minimum or SqlReadAggregateFunction.Maximum, Of: { } of }
+                        when IsNumber(of.Kind) || of.Kind is SqlDataKind.Date or SqlDataKind.Time or SqlDataKind.DateTime or SqlDataKind.DateTimeOffset:
+                        return $"{(aggregate.Function == SqlReadAggregateFunction.Minimum ? "MIN" : "MAX")}({Taken(Value(of))})";
+
+                    default:
+                        throw new NotSupportedException(
+                            $"A read does not work out {aggregate.Function} of {(aggregate.Of is null ? "nothing" : $"a value of kind {aggregate.Of.Kind}")}.");
+                }
+            }
+
+            string Selected(IEnumerable<SqlReadAggregate> among) => string.Join(
+                ",\n           ",
+                among.Select((aggregate, at) => $"{AggregateSql(aggregate)} AS m{at.ToString(CultureInfo.InvariantCulture)}"));
+
+            outputs = read.Outputs.Select(Grouped).ToList();
+            ordered = at => read.Outputs[at].Kind == SqlDataKind.String ? CheckTextSql(outputs[at]) : outputs[at];
+
+            // Text is grouped character for character, by what it is compared as. Every row of
+            // a group then has the same text, and the group is given it as it is written.
+            var keys = groups
+                .Select((group, at) =>
+                    $"{(group.Kind == SqlDataKind.String ? $"MIN({Value(group)})" : Value(group))} AS g{at.ToString(CultureInfo.InvariantCulture)}")
+                .ToList();
+            if (keys.Count == 0 && aggregates.Count == 0)
+            {
+                // One row whatever is read, for an answer made only of what is worked out once.
+                keys.Add($"{CountSql("*")} AS g0");
+            }
+
+            var selected = string.Join(",\n           ", aggregates.Count > 0 ? keys.Append(Selected(aggregates)) : keys);
+            var groupBy = groups.Count > 0 ? $"\n    GROUP BY {string.Join(", ", groups.Select(Compared))}" : "";
+
+            // Each set of rows a value is worked out once from is read by itself, under its own
+            // condition and its own names, and gives one row, which stands beside every group.
+            var beside = onces.Select((once, at) =>
+            {
+                var ofTheRead = aliases;
+                aliases = AliasesOf(once.Rows.From, once.Rows.Joins);
+                try
+                {
+                    var itsJoins = string.Concat(once.Rows.Joins.Select(join => $"\n        LEFT JOIN {Named(join.To)} ON {Condition(join.On)}"));
+                    var itsWhere = once.Rows.Where is null ? "" : $"\n    WHERE {Condition(once.Rows.Where)}";
+                    return
+                        $"\nCROSS JOIN (\n    SELECT {Selected(once.Aggregates)}\n    FROM {Named(once.Rows.From)}{itsJoins}{itsWhere}\n) " +
+                        $"AS p{at.ToString(CultureInfo.InvariantCulture)}";
+                }
+                finally
+                {
+                    aliases = ofTheRead;
+                }
+            }).ToList();
+            from =
+                ($"(\n    SELECT {selected}\n    FROM {from}{groupBy}\n) AS g" + string.Concat(beside))
+                    .Replace("\n", "\n    ", StringComparison.Ordinal);
+        }
+        else
+        {
+            outputs = read.Outputs.Select(Value).ToList();
+            ordered = at => Compared(read.Outputs[at]);
+        }
+
+        var order = read.OrderBy.Select(term => term.Output >= 0 && term.Output < outputs.Count
+            ? OrderNullsLastSql(ordered(term.Output), term.Descending)
+            : throw new ArgumentException($"The read is ordered by output {term.Output}, which it does not have.")).ToList();
 
         // The page is cut by the number of the row, and one row more than the limit is asked
         // for, which tells whether rows follow.
@@ -258,7 +456,7 @@ public abstract partial class SqlDbController
             LEFT JOIN (
                 SELECT ROW_NUMBER() OVER {(order.Count > 0 ? $"(ORDER BY {string.Join(", ", order)})" : NoOrderSql)} AS n,
                        {string.Join(",\n           ", outputs.Select((output, at) => $"{output} AS c{at.ToString(CultureInfo.InvariantCulture)}"))}
-                FROM {Named(read.From)}{joins}{where}
+                FROM {from}
             ) AS r ON {holds}r.n > @{offset} AND r.n <= @{offset} + @{limit} + 1
             ORDER BY r.n
             """;

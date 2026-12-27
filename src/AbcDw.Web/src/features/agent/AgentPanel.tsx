@@ -655,7 +655,7 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
         {stop.isError && <ErrorNote error={stop.error} />}
       </div>
 
-      <form className={isAuto ? 'agent-write auto' : 'agent-write'} onSubmit={submit}>
+      <form className="agent-write" onSubmit={submit}>
         {send.isError && <ErrorNote error={send.error} />}
         {setMode.isError && <ErrorNote error={setMode.error} />}
         {setModel.isError && <ErrorNote error={setModel.error} />}

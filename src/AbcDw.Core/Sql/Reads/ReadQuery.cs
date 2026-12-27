@@ -88,7 +88,20 @@ public sealed record SqlRead
     /// <summary>The condition a row meets to be read, or null when every row is.</summary>
     public SqlReadExpression? Where { get; init; }
 
-    /// <summary>What each row returns, in order. A value of the answer is found by its place here.</summary>
+    /// <summary>
+    /// What the rows read are grouped by, or null when each row read is a row of the answer.
+    /// With it, the answer has a row for each combination of these values, nothing being a
+    /// value of its own, and one row when the list is empty. Text is grouped character for
+    /// character.
+    /// </summary>
+    public IReadOnlyList<SqlReadExpression>? GroupBy { get; init; }
+
+    /// <summary>
+    /// What each row returns, in order. A value of the answer is found by its place here.
+    /// In a grouped read an output is one of <see cref="GroupBy"/>, a
+    /// <see cref="SqlReadAggregate"/>, a <see cref="SqlReadOnce"/>, or a
+    /// <see cref="SqlReadDivision"/> of two of the last two kinds.
+    /// </summary>
     public required IReadOnlyList<SqlReadExpression> Outputs { get; init; }
 
     /// <summary>The order of the rows, the most significant first. It has to tell every row from every other, or a page is not the same page each time.</summary>
@@ -140,6 +153,15 @@ public sealed record SqlReadResult
     /// </summary>
     public int? BrokenKeyCheck { get; init; }
 }
+
+/// <summary>
+/// A number a <see cref="ReadQuery"/> works out does not fit what a result can hold: a sum
+/// of more than 38 digits, or an exact division whose numerator has more than sixteen digits
+/// before its decimal point. Nothing is returned, and no number is given less exactly in
+/// its place.
+/// </summary>
+public sealed class SqlNumberOutOfRangeException(Exception inner)
+    : InvalidOperationException("A number the read works out has more digits than a result can hold.", inner);
 
 /// <summary>
 /// A <see cref="ReadQuery"/> was asked of a database that does not give a statement one view

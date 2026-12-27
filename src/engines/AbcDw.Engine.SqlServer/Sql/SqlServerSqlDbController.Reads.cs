@@ -11,6 +11,25 @@ public sealed partial class SqlServerSqlDbController
 
     protected override string CountSql(string what) => $"COUNT_BIG({what})";
 
+    // SQL Server adds integers up as an integer of their own width, which a sum can run out
+    // of: taken as a decimal first, it cannot.
+    protected override string SumSql(string value, SqlDataKind kind) => kind switch
+    {
+        SqlDataKind.Decimal => $"SUM({value})",
+        SqlDataKind.Float32 or SqlDataKind.Float64 => $"SUM(CAST({value} AS float))",
+        _ => $"SUM(CAST({value} AS decimal(38, 0)))",
+    };
+
+    // SQL Server works the places of a quotient out from the types of the two sides: these
+    // give it twelve, cut off and not rounded, which rounding to ten then makes right. The
+    // result is said to have ten, so that it is written as PostgreSQL writes it.
+    protected override string DivisionSql(string numerator, string denominator, bool isExact) => isExact
+        ? $"CAST(ROUND(CAST({numerator} AS decimal(26, 10)) / NULLIF(CAST({denominator} AS decimal(38, 10)), 0), 10) AS decimal(38, 10))"
+        : $"CAST({numerator} AS float) / NULLIF(CAST({denominator} AS float), 0)";
+
+    protected override bool IsNumberOutOfRange(Exception exception) =>
+        exception is SqlException error && error.Errors.Cast<SqlError>().Any(each => each.Number == 8115);
+
     // SQL Server numbers rows only in an order, and takes one that says nothing.
     protected override string NoOrderSql => "(ORDER BY (SELECT NULL))";
 
