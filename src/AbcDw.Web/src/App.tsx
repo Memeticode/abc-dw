@@ -14,7 +14,7 @@ import {
 import { ConnectionDetail, ThisDatabaseConnection } from './features/dataSources/ConnectionDetail'
 import { ConnectionsView } from './features/dataSources/ConnectionsView'
 import { DataSourceDetail } from './features/dataSources/DataSourceDetail'
-import { DataSourcesHome, DataSourcesPage } from './features/dataSources/DataSourcesPage'
+import { DataSourcesPage, DataSourcesStart } from './features/dataSources/DataSourcesPage'
 import { DatasetDetail } from './features/dataSources/DatasetDetail'
 import { RelationPreview } from './features/dataSources/RelationPreview'
 import { DataTransformationPage } from './features/dataTransformation/DataTransformationPage'
@@ -98,7 +98,8 @@ function Shell() {
                 <Route path="connections" element={<Navigate to="/data-sources/connections" replace />} />
               </Route>
               <Route path="data-sources" element={<DataSourcesPage />}>
-                <Route index element={<DataSourcesHome />} />
+                {/* The feature opens on where connections are managed, for those who are shown that. */}
+                <Route index element={<DataSourcesStart />} />
                 {/* The list this address once opened is now part of the tree. */}
                 <Route path="sources" element={<Navigate to="/data-sources" replace />} />
                 {/* Where connections are managed, which the heading at the top of the tree opens. */}

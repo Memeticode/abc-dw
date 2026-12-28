@@ -67,13 +67,15 @@ test('an entity and a population are mapped in forms, read through their mapping
     ],
   })
 
-  // An entity that is not mapped says so, on its Mapping tab and on its Data tab.
+  // An entity that is not mapped opens on its definition, and says that it is not mapped on its
+  // Mapping tab and on its Entities tab.
   await page.goto('/semantic-layer/entities/sales-order')
   const views = page.getByRole('navigation', { name: 'Views of the entity' })
-  await expect(views.getByRole('link')).toHaveText(['Definition', 'Mapping', 'Data', 'History'])
-  await views.getByRole('link', { name: 'Data' }).click()
-  await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order\?tab=data$/)
-  await expect(page).toHaveTitle('sales-order · Data · Semantic Layer · AbcDw')
+  await expect(views.getByRole('link')).toHaveText(['Entities', 'Definition', 'Mapping', 'History'])
+  await expect(views.getByRole('link', { name: 'Definition' })).toHaveAttribute('aria-current', 'page')
+  await views.getByRole('link', { name: 'Entities' }).click()
+  await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order\?tab=entities$/)
+  await expect(page).toHaveTitle('sales-order · Entities · Semantic Layer · AbcDw')
   await expect(page.getByRole('heading', { name: 'There is no mapping to read through' })).toBeVisible()
   await page.getByRole('link', { name: 'Map it' }).click()
   await expect(page).toHaveURL(/\?tab=mapping$/)
@@ -111,8 +113,10 @@ test('an entity and a population are mapped in forms, read through their mapping
     /customer\s*Key of Customer\s*customer_id/,
   ])
 
-  // Its things, read through the mapping, in the order of their key.
-  await views.getByRole('link', { name: 'Data' }).click()
+  // Its things, read through the mapping, in the order of their key. Now that it is mapped,
+  // they are what the entity opens on.
+  await views.getByRole('link', { name: 'Entities' }).click()
+  await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order$/)
   const things = page.getByRole('table', { name: 'The things of Sales Order' })
   await expect(things.locator('thead th')).toHaveText([/order-number\s*key/, 'status', 'amount', 'customer'])
   await expect(things.locator('tbody tr')).toHaveText([/A-1\s*open\s*100\s*17/, /A-2\s*shipped\s*50\.5\s*17/, /B-3\s*open\s*250\s*18/])
@@ -214,7 +218,7 @@ test('an entity and a population are mapped in forms, read through their mapping
     keyFields: ['order-number'],
     universalPopulation: { name: 'Orders' },
   })
-  await page.goto('/semantic-layer/entities/sales-order?tab=data')
+  await page.goto('/semantic-layer/entities/sales-order')
   await expect(page.getByRole('heading', { name: 'Orders', exact: true })).toBeVisible()
   await expect(page.getByText('1–3 of 3 Orders')).toBeVisible()
 })

@@ -24,18 +24,19 @@ import { RemoveDialog } from './RemoveDialog'
 import { SemanticHistory } from './SemanticHistory'
 import { entityPath, kindHeldWord, populationPath, semanticPath } from './words'
 
-// The definition comes first and is what the view opens on: it says what the rest is about.
+// The entities themselves come first, then what is said of them, where they are read, and what was done.
 const tabs = [
+  { id: 'entities', label: 'Entities' },
   { id: 'definition', label: 'Definition' },
   { id: 'mapping', label: 'Mapping' },
-  { id: 'data', label: 'Data' },
   { id: 'history', label: 'History' },
 ] as const
 
 /**
  * The entity the address names. It is headed by what all its things are called together, and
- * says three things: what is known of each one, what is said of all of them together, which
- * every population of them has too, and the populations there are of them.
+ * opens on the entities themselves, read through its mapping. Its definition says three
+ * things: what is known of each one, what is said of all of them together, which every
+ * population of them has too, and the populations there are of them.
  */
 export function EntityDetail() {
   const { id = '' } = useParams()
@@ -66,10 +67,13 @@ export function EntityDetail() {
 function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'definition'
+  const isMapped = layer.entityMappings.some((each) => each.entity === entity.id)
+  // The view opens on the entities themselves. One that is not mapped has none to show yet,
+  // and opens on its definition.
+  const opensOn = isMapped ? 'entities' : 'definition'
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? opensOn
   const [doing, setDoing] = useState<'change' | 'remove' | 'population' | null>(null)
 
-  const isMapped = layer.entityMappings.some((each) => each.entity === entity.id)
   const mapped = new Set(layer.populationMappings.map((each) => each.population))
   const populations = layer.populations.filter((population) => population.comprisedOf === entity.id)
   const keys = new Set(entity.keyFields)
@@ -112,7 +116,7 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
         {tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={{ search: candidate.id === 'definition' ? '' : `?tab=${candidate.id}` }}
+            to={{ search: candidate.id === opensOn ? '' : `?tab=${candidate.id}` }}
             className={candidate.id === tab ? 'active' : undefined}
             aria-current={candidate.id === tab ? 'page' : undefined}
           >
@@ -254,7 +258,7 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
         </div>
       )}
       {tab === 'mapping' && <EntityMappingTab entity={entity} layer={layer} />}
-      {tab === 'data' && <EntityData entity={entity} layer={layer} />}
+      {tab === 'entities' && <EntityData entity={entity} layer={layer} />}
       {tab === 'history' && <SemanticHistory of="entity" id={entity.id} />}
 
       {doing === 'change' && (

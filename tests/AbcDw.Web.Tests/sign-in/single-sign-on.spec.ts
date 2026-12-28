@@ -160,8 +160,8 @@ test('an administrator adds a sign-in method, and someone they added signs in th
   await expect(page).toHaveURL(new RegExp(`^${provider}/protocol/openid-connect/auth`))
   await signInAtTheProvider(page, ana)
 
-  // Back, she is on that page, under her name, with what an engineer may do.
-  await expect(page).toHaveURL(/\/data-sources$/)
+  // Back, she is on that page, which opens on its connections, under her name, with what an engineer may do.
+  await expect(page).toHaveURL(/\/data-sources\/connections$/)
   await expect(page.getByRole('heading', { level: 1, name: 'Data Sources' })).toBeVisible()
   await expect(features(page).getByText(ana.name, { exact: true })).toBeVisible()
   await expect(features(page).getByRole('link')).toHaveText(['Administration', 'Reference Data', 'Data Sources', 'Data Transformation', 'Semantic Layer', 'Reports'])

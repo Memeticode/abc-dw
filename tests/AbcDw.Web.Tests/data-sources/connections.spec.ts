@@ -40,11 +40,21 @@ const tree = (page: Page) => page.getByRole('complementary', { name: 'Connection
 test('a connection is made, changed, and deleted under Connections, at the top of the list', async ({ page, request }) => {
   await enableConnections(request)
 
-  // The heading at the top of the list opens the view beside it, at an address the tab names.
+  // The feature opens on the view the heading at the top of the list stands for, at an address the tab names.
   await page.goto('/data-sources')
+  await expect(page).toHaveURL(/\/data-sources\/connections$/)
   await expect(tree(page).getByRole('heading')).toHaveText(['Connections', 'Sources'])
   const heading = tree(page).getByRole('link', { name: 'Connections', exact: true })
+  await expect(heading).toHaveAttribute('aria-current', 'page')
+
+  // From something else that is open, the heading leads back to it, and so does the feature in the navigation.
+  await tree(page).getByRole('link', { name: 'This database' }).click()
+  await expect(page.getByRole('heading', { level: 2, name: 'This database' })).toBeVisible()
+  await expect(heading).not.toHaveAttribute('aria-current', 'page')
   await heading.click()
+  await expect(page).toHaveURL(/\/data-sources\/connections$/)
+  await tree(page).getByRole('link', { name: 'This database' }).click()
+  await page.getByRole('navigation', { name: 'Features' }).getByRole('link', { name: 'Data Sources' }).click()
   await expect(page).toHaveURL(/\/data-sources\/connections$/)
   await expect(heading).toHaveAttribute('aria-current', 'page')
   await expect(page).toHaveTitle('Connections · Data Sources · AbcDw')
@@ -145,7 +155,7 @@ test('the tree shows a connection without its login, and its page there manages 
   // No connection is made from the tree: its heading has no button for it.
   await expect(tree(page).getByRole('heading', { name: 'Sources' })).toBeVisible()
   await expect(tree(page).locator('.list-pane-header').getByRole('button')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /New connection|^New$/ })).toHaveCount(0)
+  await expect(tree(page).getByRole('button', { name: /New connection|^New$/ })).toHaveCount(0)
 
   await tree(page).getByRole('link', { name: 'erp_server' }).click()
   await expect(page.getByRole('heading', { level: 2, name: 'erp_server' })).toBeVisible()

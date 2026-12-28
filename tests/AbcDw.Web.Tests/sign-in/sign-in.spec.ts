@@ -57,10 +57,10 @@ test.describe('someone who is not signed in', () => {
     await expect(page.getByRole('alert')).toContainText('The name or the password is not right')
     await expect(signInHeading(page)).toBeVisible()
 
-    // The right one opens the page the address named, under the user's name.
+    // The right one opens the page the address named, under the user's name. That page opens on its connections.
     await signIn(page, administrator.name.toUpperCase(), administrator.password)
     await expect(page.getByRole('heading', { level: 1, name: 'Data Sources' })).toBeVisible()
-    await expect(page).toHaveURL(/\/data-sources$/)
+    await expect(page).toHaveURL(/\/data-sources\/connections$/)
     await expect(features(page).getByText(administrator.name)).toBeVisible()
 
     // Signed out, the way in is all there is again, and coming back does not change that.
@@ -199,8 +199,11 @@ test('an administrator adds a user, who chooses a password of their own and is o
   await ben.goto('/administration')
   await expect(ben.getByRole('heading', { name: 'Administration is not for your role' })).toBeVisible()
 
-  // Nor is how a connection signs in: the list of Data Sources has no heading for it, and its address says so.
+  // Nor is how a connection signs in: Data Sources does not open on it for him, the list has no heading for
+  // it, and its address says so.
   await ben.goto('/data-sources')
+  await expect(ben.getByRole('heading', { name: 'Nothing selected' })).toBeVisible()
+  await expect(ben).toHaveURL(/\/data-sources$/)
   await expect(sources(ben).getByRole('heading')).toHaveText(['Sources'])
   await expect(sources(ben).getByRole('link', { name: 'This database' })).toBeVisible()
   await expect(sources(ben).getByRole('link', { name: 'Connections', exact: true })).toHaveCount(0)

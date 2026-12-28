@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link, Outlet } from 'react-router'
+import { Navigate, Outlet } from 'react-router'
 import { isNotSetUp } from '../../api/client'
 import { dataSourceKeys, listDataSources } from '../../api/dataSources'
 import { Split } from '../../components/Split'
@@ -13,8 +13,8 @@ import { SourceTree } from './SourceTree'
  * The Data Sources feature. It has three levels: a connection reaches a server, a source is
  * one collection of data on it, and a dataset is one table or view of a source. The tree on
  * the left shows all three, and what is picked in it is open on the right. Above the tree is
- * the heading that opens where connections are managed. Until the database has the tables
- * that record them, the page says so in their place.
+ * the heading that opens where connections are managed, which is what the feature opens on.
+ * Until the database has the tables that record them, the page says so in their place.
  */
 export function DataSourcesPage() {
   // The tree reads the same answer. Here it only tells whether there is anything to show.
@@ -37,26 +37,31 @@ export function DataSourcesPage() {
   )
 }
 
-/** What is shown beside the tree while nothing is open: what its three levels are, and what is not built yet. */
-export function DataSourcesHome() {
+/**
+ * What the feature opens on, beside the tree, before anything is picked in it: where
+ * connections are managed, for those who are shown that, as the heading at the top of the list
+ * would open it, and for a consumer, who is not, what the three levels are.
+ */
+export function DataSourcesStart() {
   const allowed = useAllowed()
+  return allowed.seeAdministration ? <Navigate to="/data-sources/connections" replace /> : <DataSourcesHome />
+}
 
+/**
+ * What a consumer is shown beside the tree while nothing is open: what its three levels are,
+ * and what is not built yet. It says nothing of where connections are managed, which a
+ * consumer is not shown.
+ */
+function DataSourcesHome() {
   return (
     <div className="explainer">
       <h2>Nothing selected</h2>
       <p>Pick a connection, a source, or a dataset on the left.</p>
       <p>
         A <strong>connection</strong> says how to get into a server that holds data. It is made once,
-        however many sources are later read from that server. An administrator makes, changes, and deletes
-        connections
-        {allowed.seeAdministration && (
-          <>
-            {' '}
-            under <Link to="/data-sources/connections">Connections</Link>, at the top of the list on the left
-          </>
-        )}
-        . In the tree each is shown with the databases of its server, and read through. This database is a
-        connection that is built in.
+        however many sources are later read from that server, and an administrator makes, changes, and
+        deletes it. In the tree each is shown with the databases of its server, and read through. This
+        database is a connection that is built in.
       </p>
       <p>
         A <strong>source</strong> is one collection of data on a connection: this database, or one database
