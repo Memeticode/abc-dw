@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import {
+  allLabelOf,
   labelOf,
   listExpressionFunctions,
   savePopulation,
@@ -78,6 +79,8 @@ export function PopulationDialog({
   })
 
   const entities: Choice[] = layer.entities.map((each) => ({ id: each.id, label: labelOf(each) }))
+  // A population is made of the things of an entity, so there the entity goes by what they are called together.
+  const made: Choice[] = layer.entities.map((each) => ({ id: each.id, label: allLabelOf(each) }))
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -144,7 +147,7 @@ export function PopulationDialog({
             <label htmlFor={`${formId}-entity`}>Comprised of</label>
             <select id={`${formId}-entity`} value={draft.comprisedOf} onChange={(event) => set({ comprisedOf: event.target.value })}>
               <option value="">Choose an entity…</option>
-              {entities.map((each) => (
+              {made.map((each) => (
                 <option key={each.id} value={each.id}>
                   {each.label}
                 </option>

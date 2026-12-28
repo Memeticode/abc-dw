@@ -11,6 +11,7 @@ import {
 import { getReadable, transformationKeys } from '../../api/transformations'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
+import { fieldsOf } from './inherited'
 import { datasetText, likelyColumn, readablesOf } from './mapping'
 import { ColumnChoice, DatasetField, MappingTable } from './MappingFields'
 import { kindHeldWord, kindWord } from './words'
@@ -51,12 +52,14 @@ export function PopulationMappingDialog({
   const [why, setWhy] = useState('')
 
   const entityLabel = (id: string) => labelOf(layer.entities.find((each) => each.id === id) ?? { id })
-  const segments = population.segmentFields.map((field) => ({
+  // Every field the population has can be read from the dataset, the ones it has from its entity too.
+  const had = fieldsOf(population, layer)
+  const segments = had.segments.map(({ field }) => ({
     id: field.id,
     holds: field.target !== undefined ? `Key of ${entityLabel(field.target)}` : kindWord(field.kind ?? 'text'),
   }))
   // A field has one source: one that is worked out by its expression is not read from a dataset too.
-  const attributes = population.attributeFields.map((field) => ({
+  const attributes = had.attributes.map(({ field }) => ({
     id: field.id,
     holds: kindHeldWord(field.kind, field.forms),
     cannot:

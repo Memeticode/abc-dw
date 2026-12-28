@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
+  allLabelOf,
   getSemanticLayer,
   labelOf,
   removePopulation,
@@ -14,11 +15,13 @@ import { PencilIcon, TrashIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
 import { PopulationData } from './DataTabs'
 import { FieldTable } from './FieldTable'
+import { fieldsOf } from './inherited'
+import { AttributeTable, SegmentTable } from './PopulationFieldTables'
 import { PopulationDialog } from './PopulationDialog'
 import { PopulationMappingTab } from './PopulationMappingTab'
 import { RemoveDialog } from './RemoveDialog'
 import { SemanticHistory } from './SemanticHistory'
-import { entityPath, formsWord, kindHeldWord, kindWord } from './words'
+import { entityPath, formsWord } from './words'
 
 // The definition comes first and is what the view opens on: it says what the rest is about.
 const tabs = [
@@ -28,7 +31,11 @@ const tabs = [
   { id: 'history', label: 'History' },
 ] as const
 
-/** The population the address names. */
+/**
+ * The population the address names. It shows every field the population has: the segments and
+ * attributes its entity says of all its things, which say where they come from and are changed
+ * there, and then its own.
+ */
 export function PopulationDetail() {
   const { id = '' } = useParams()
   const layer = useQuery({ queryKey: semanticKeys.layer, queryFn: getSemanticLayer })
@@ -55,10 +62,6 @@ export function PopulationDetail() {
   )
 }
 
-/** How a field is worked out, or that it is read from a mapping. */
-const worked = (expression: string | undefined) =>
-  expression ? <span className="mono">{expression}</span> : <span className="null">read from a mapping</span>
-
 function Loaded({ population, layer }: { population: Population; layer: SemanticLayer }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -66,8 +69,14 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
   const [doing, setDoing] = useState<'change' | 'remove' | null>(null)
 
   const isMapped = layer.populationMappings.some((each) => each.population === population.id)
+  // Its entity is named in two ways: by what all its things are called together where the
+  // population is said to be made of them, and by what one is called where one is meant.
+  const { entity, segments, attributes } = fieldsOf(population, layer)
   const entityLabel = (id: string) => labelOf(layer.entities.find((each) => each.id === id) ?? { id })
   const entityLink = (id: string) => <Link to={entityPath(id)}>{entityLabel(id)}</Link>
+  const allLabel = entity ? allLabelOf(entity) : population.comprisedOf
+  const allLink = <Link to={entityPath(population.comprisedOf)}>{allLabel}</Link>
+  const inheritedFrom = <>from {allLink}</>
 
   return (
     <div className="detail">
@@ -75,7 +84,7 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
         <div>
           <h2>{labelOf(population)}</h2>
           <p className="muted">
-            population: <span className="mono">{population.id}</span> · comprised of {entityLink(population.comprisedOf)} ·{' '}
+            population: <span className="mono">{population.id}</span> · comprised of {allLink} ·{' '}
             {isMapped ? 'mapped to data' : 'not mapped yet'}
           </p>
         </div>
@@ -119,7 +128,7 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
               <dl className="values members">
                 <div>
                   <dt>Comprised of</dt>
-                  <dd>{entityLink(population.comprisedOf)}</dd>
+                  <dd>{allLink}</dd>
                 </div>
                 <div>
                   <dt>Condition</dt>
@@ -127,7 +136,7 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
                     {population.condition ? (
                       <span className="mono">{population.condition}</span>
                     ) : (
-                      `Every one of ${entityLabel(population.comprisedOf)} is a member.`
+                      `Every ${entityLabel(population.comprisedOf)} is a member.`
                     )}
                   </dd>
                 </div>
@@ -136,36 +145,18 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
           </Section>
 
           <Section title="Segment fields">
-            {population.segmentFields.length === 0 ? (
+            {segments.length === 0 ? (
               <p className="muted">The members are not told apart by anything.</p>
             ) : (
-              <FieldTable
-                label="Segment fields"
-                headings={['Told apart by', 'Worked out as', 'Values']}
-                rows={population.segmentFields.map((field) => ({
-                  ...field,
-                  cells: [
-                    field.target !== undefined ? <>One of {entityLink(field.target)}</> : kindWord(field.kind ?? 'text'),
-                    worked(field.expression),
-                    field.values.length === 0 ? <span className="null">not listed</span> : field.values.join(', '),
-                  ],
-                }))}
-              />
+              <SegmentTable label="Segment fields" fields={segments} layer={layer} inheritedFrom={inheritedFrom} />
             )}
           </Section>
 
           <Section title="Attribute fields">
-            {population.attributeFields.length === 0 ? (
+            {attributes.length === 0 ? (
               <p className="muted">Nothing is said of all the members.</p>
             ) : (
-              <FieldTable
-                label="Attribute fields"
-                headings={['Holds', 'Worked out as']}
-                rows={population.attributeFields.map((field) => ({
-                  ...field,
-                  cells: [kindHeldWord(field.kind, field.forms), worked(field.expression)],
-                }))}
-              />
+              <AttributeTable label="Attribute fields" fields={attributes} inheritedFrom={inheritedFrom} />
             )}
           </Section>
 

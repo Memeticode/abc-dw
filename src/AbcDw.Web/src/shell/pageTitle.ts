@@ -30,10 +30,11 @@ const views: View[] = [
   { path: '/administration/users', says: () => ['Users'] },
   { path: '/administration/secrets', says: () => ['Secrets'] },
   { path: '/administration/agents', says: () => ['Agents'] },
-  { path: '/administration/connections', says: () => ['Connections'] },
-  // The two addresses that lead on to the feature's own page.
+  // The address connections were managed at once, which leads on to where they are now.
+  { path: '/administration/connections', says: () => [] },
+  // The address that leads on to the feature's own page.
   { path: '/data-sources/sources', says: () => [] },
-  { path: '/data-sources/connections', says: () => [] },
+  { path: '/data-sources/connections', says: () => ['Connections'] },
   { path: '/data-sources/sources/:sourceId', says: ({ sourceId }) => [sourceId], tabbed: true },
   {
     path: '/data-sources/sources/:sourceId/datasets/:datasetId',

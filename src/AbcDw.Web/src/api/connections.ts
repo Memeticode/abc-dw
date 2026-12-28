@@ -33,8 +33,8 @@ export const defaultDatabases: Record<ConnectionKind, string> = {
 
 /**
  * Whether this deployment's database can do something with connections of a kind:
- * `Available` when it can, `CanBeEnabled` when something is missing that the Administration
- * page can install, and `NotAvailable` when nothing AbcDw may do changes that.
+ * `Available` when it can, `CanBeEnabled` when something is missing that can be installed
+ * where connections are managed, and `NotAvailable` when nothing AbcDw may do changes that.
  */
 export type Availability = 'Available' | 'CanBeEnabled' | 'NotAvailable'
 

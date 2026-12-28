@@ -14,6 +14,7 @@ import {
 } from '../../api/semantic'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { Pager } from '../../components/Pager'
+import { fieldsOf } from './inherited'
 import { datasetText, valueText } from './mapping'
 
 /** A value of the data in a cell: as it is written, or that there is none. */
@@ -105,7 +106,8 @@ export function EntityData({ entity, layer }: { entity: Entity; layer: SemanticL
             page={page}
             pageSize={pageSize}
             total={things.data.total}
-            noun="things"
+            // They are counted by what they are called together, and as things while they have no such name.
+            noun={entity.universalPopulation?.name ?? 'things'}
             onPage={setPage}
             onPageSize={(size) => {
               setPageSize(size)
@@ -177,7 +179,8 @@ export function PopulationData({ population, layer }: { population: Population; 
     return <NotMapped what={labelOf(population)} />
   }
 
-  const nameOf = new Map(population.attributeFields.map((field) => [field.id, field.name]))
+  // The fields it has from its entity are read through its mapping as its own are.
+  const nameOf = new Map(fieldsOf(population, layer).attributes.map(({ field }) => [field.id, field.name]))
   return (
     <div className="tab-content scroll">
       <p className="muted">

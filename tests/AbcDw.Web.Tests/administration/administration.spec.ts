@@ -15,7 +15,6 @@ const everySection = [
   ['Users', 'users'],
   ['Secrets', 'secrets'],
   ['Agents', 'agents'],
-  ['Connections', 'connections'],
 ] as const
 
 test('the sections are listed on the left, the first is open to begin with, and each opens beside the list', async ({ page }) => {

@@ -6,13 +6,13 @@ import { EmptyState } from './components/Feedback'
 import {
   AdministrationPage,
   AgentsSection,
-  ConnectionsSection,
   DatabaseSection,
   EnvironmentSection,
   SecretsSection,
   UsersSection,
 } from './features/administration/AdministrationPage'
 import { ConnectionDetail, ThisDatabaseConnection } from './features/dataSources/ConnectionDetail'
+import { ConnectionsView } from './features/dataSources/ConnectionsView'
 import { DataSourceDetail } from './features/dataSources/DataSourceDetail'
 import { DataSourcesHome, DataSourcesPage } from './features/dataSources/DataSourcesPage'
 import { DatasetDetail } from './features/dataSources/DatasetDetail'
@@ -94,13 +94,15 @@ function Shell() {
                 <Route path="users" element={<UsersSection />} />
                 <Route path="secrets" element={<SecretsSection />} />
                 <Route path="agents" element={<AgentsSection />} />
-                <Route path="connections" element={<ConnectionsSection />} />
+                {/* Connections were a section here once. They are managed on Data Sources now. */}
+                <Route path="connections" element={<Navigate to="/data-sources/connections" replace />} />
               </Route>
               <Route path="data-sources" element={<DataSourcesPage />}>
                 <Route index element={<DataSourcesHome />} />
-                {/* The two lists these addresses once opened are now one tree. */}
+                {/* The list this address once opened is now part of the tree. */}
                 <Route path="sources" element={<Navigate to="/data-sources" replace />} />
-                <Route path="connections" element={<Navigate to="/data-sources" replace />} />
+                {/* Where connections are managed, which the heading at the top of the tree opens. */}
+                <Route path="connections" element={<ConnectionsView />} />
                 <Route path="sources/:sourceId" element={<DataSourceDetail />} />
                 <Route path="sources/:sourceId/datasets/:datasetId" element={<DatasetDetail />} />
                 <Route path="sources/:sourceId/relations/:schema/:name" element={<RelationPreview />} />

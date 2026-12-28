@@ -10,7 +10,7 @@
 # The server's superuser is postgres, password postgres_dev_only, which AbcDw never signs in as.
 # Every password here is for these throwaway containers and must not be used anywhere else.
 #
-# To make a connection to the second server, under Connections on the Administration page:
+# To make a connection to the second server, under Connections on the Data Sources page:
 #
 #   server    source-postgres      (its name on the network the two containers share)
 #   port      5432

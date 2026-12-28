@@ -84,7 +84,7 @@ test('under a page, the panel leaves the scrolling to the panes of the page', as
   // its own pane and not sideways, so the last is still reached, and the page does not scroll.
   await page.goto('/administration/agents')
   const sections = page.getByRole('complementary', { name: 'Sections of Administration' })
-  const last = sections.getByRole('link', { name: 'Connections' })
+  const last = sections.getByRole('link', { name: 'Agents' })
   await expect(last).toBeAttached()
   await expect(panel(page)).toBeVisible()
   expect(await scrollsDown(feature)).toBe(0)

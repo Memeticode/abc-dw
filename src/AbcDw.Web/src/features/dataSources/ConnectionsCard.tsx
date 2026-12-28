@@ -27,7 +27,7 @@ import { NewConnectionDialog } from './NewConnectionDialog'
  * The connections to other servers: where each goes, the login it signs in with, whether its
  * server answers, and the sources that are read through it, with the ways to make one, to
  * change one, and to delete one. This is the one place where a connection is managed. The
- * Data Sources page shows the connections and reads through them, and changes none.
+ * tree beside it shows the connections and reads through them, and changes none.
  *
  * A password is typed here and handed to the database. It is never shown again, here or
  * anywhere.
@@ -64,7 +64,8 @@ export function ConnectionsCard() {
           <div className="note" role="status">
             <p>
               Connections are recorded in the database, which is not set up yet. Set it up under{' '}
-              <Link to="/administration/engine">Engine</Link>, and connections can be made here.
+              <Link to="/administration/engine">Engine</Link> on the Administration page, and connections can be
+              made here.
             </p>
           </div>
         ) : (

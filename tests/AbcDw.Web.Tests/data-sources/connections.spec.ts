@@ -2,9 +2,10 @@ import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from '../support/app.ts'
 import { readEnvironment, sql } from '../support/environment.ts'
 
-// Connections to other servers: made, changed, and deleted on the Administration page and
-// nowhere else, and shown on the Data Sources page with no more than someone who registers
-// sources needs: the kind of server, where it is, and its version, and nothing of its login.
+// Connections to other servers: made, changed, and deleted under Connections, the heading at
+// the top of the list of the Data Sources page, and nowhere else, and shown in the tree under
+// it with no more than someone who registers sources needs: the kind of server, where it is,
+// and its version, and nothing of its login.
 
 /**
  * What a connection to the test's own server is made of. The server is reached as the
@@ -31,14 +32,23 @@ async function createConnection(request: APIRequestContext, id: string) {
   expect(answer.status(), await answer.text()).toBe(201)
 }
 
-/** The section of the Administration page that manages connections. */
-const part = (page: Page) => page.locator('section[aria-labelledby="connection-kinds"]')
+/** The view of the Data Sources page that manages connections. */
+const part = (page: Page) => page.locator('section[aria-labelledby="connections"]')
 
 const tree = (page: Page) => page.getByRole('complementary', { name: 'Connections, sources, and datasets' })
 
-test('a connection is made, changed, and deleted on the Administration page', async ({ page, request }) => {
+test('a connection is made, changed, and deleted under Connections, at the top of the list', async ({ page, request }) => {
   await enableConnections(request)
-  await page.goto('/administration/connections')
+
+  // The heading at the top of the list opens the view beside it, at an address the tab names.
+  await page.goto('/data-sources')
+  await expect(tree(page).getByRole('heading')).toHaveText(['Connections', 'Sources'])
+  const heading = tree(page).getByRole('link', { name: 'Connections', exact: true })
+  await heading.click()
+  await expect(page).toHaveURL(/\/data-sources\/connections$/)
+  await expect(heading).toHaveAttribute('aria-current', 'page')
+  await expect(page).toHaveTitle('Connections · Data Sources · AbcDw')
+  await expect(page.getByRole('region', { name: 'Connections', exact: true })).toBeVisible()
   await expect(part(page).getByText('There is no connection yet.')).toBeVisible()
 
   await part(page).getByRole('button', { name: 'New connection' }).click()
@@ -56,6 +66,9 @@ test('a connection is made, changed, and deleted on the Administration page', as
   await creating.getByRole('button', { name: 'Review' }).click()
   await page.getByRole('dialog', { name: 'Create connection erp_server' }).getByRole('button', { name: 'Create connection' }).click()
   await expect(creating).toBeHidden()
+
+  // It heads the tree beside the view at once, and opening its own page there leaves the heading.
+  await expect(tree(page).getByRole('link', { name: /^erp_server/ })).toBeVisible()
 
   // It is listed where it was made, with where it goes, as whom, and whether its server answers.
   const row = part(page).locator('table.connections tbody tr', { hasText: 'erp_server' })
@@ -108,20 +121,37 @@ test('a connection is made, changed, and deleted on the Administration page', as
   await row.getByRole('button', { name: 'Delete connection erp_server' }).click()
   await page.getByRole('dialog', { name: 'Delete connection erp_server' }).getByRole('button', { name: 'Delete connection' }).click()
   await expect(part(page).getByText('There is no connection yet.')).toBeVisible()
+  await expect(tree(page).getByRole('link', { name: /^erp_server/ })).toHaveCount(0)
   expect(await (await request.get('/api/connections')).json()).toEqual([])
 })
 
-test('the Data Sources page shows a connection without its login, and manages none', async ({ page, request }) => {
+test('the address connections were managed at on the Administration page leads on, and is no section there', async ({
+  page,
+}) => {
+  await page.goto('/administration/connections')
+  await expect(page).toHaveURL(/\/data-sources\/connections$/)
+  await expect(page.getByRole('region', { name: 'Connections', exact: true })).toBeVisible()
+
+  await page.goto('/administration')
+  const sections = page.getByRole('complementary', { name: 'Sections of Administration' })
+  await expect(sections.getByRole('link', { name: 'Engine' })).toBeVisible()
+  await expect(sections.getByRole('link', { name: 'Connections' })).toHaveCount(0)
+})
+
+test('the tree shows a connection without its login, and its page there manages none', async ({ page, request }) => {
   await createConnection(request, 'erp_server')
   await page.goto('/data-sources')
 
-  // No connection is made from here: the top of the tree has no button for it.
-  await expect(tree(page).getByRole('heading', { name: 'Connections' })).toBeVisible()
+  // No connection is made from the tree: its heading has no button for it.
+  await expect(tree(page).getByRole('heading', { name: 'Sources' })).toBeVisible()
   await expect(tree(page).locator('.list-pane-header').getByRole('button')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /New connection|^New$/ })).toHaveCount(0)
 
   await tree(page).getByRole('link', { name: 'erp_server' }).click()
   await expect(page.getByRole('heading', { level: 2, name: 'erp_server' })).toBeVisible()
+
+  // Its own page is not where connections are managed, so the heading above the tree is not the one that is open.
+  await expect(tree(page).getByRole('link', { name: 'Connections', exact: true })).not.toHaveAttribute('aria-current', 'page')
 
   // What is said of it: the kind of server, where it is, and its version, and whether it answers.
   const server = page.locator('.connection-card', { hasText: 'Server' }).first()
@@ -216,7 +246,7 @@ test('a table of this database that is a dataset is not offered again, also not 
   await expect(page.getByRole('button', { name: 'Register as dataset' })).toHaveCount(0)
 })
 
-test('a server that is not reached says why on the Administration page, and only that it was not on Data Sources', async ({
+test('a server that is not reached says why where connections are managed, and only that it was not on its own page', async ({
   page,
   request,
 }) => {
@@ -233,7 +263,9 @@ test('a server that is not reached says why on the Administration page, and only
   await expect(detail).not.toContainText('reader_of_gone')
   await expect(detail).not.toContainText(/could not translate|could not connect/i)
 
-  await page.goto('/administration/connections')
+  // Its own page leads to where the reason is said, for someone who is shown that.
+  await detail.getByRole('alert').getByRole('link', { name: 'Connections' }).click()
+  await expect(page).toHaveURL(/\/data-sources\/connections$/)
   const row = part(page).locator('table.connections tbody tr', { hasText: 'gone' }).first()
   await expect(row.locator('.badge')).toHaveText('Not reachable', { timeout: 20_000 })
   await expect(row).toContainText('reader_of_gone')

@@ -9,12 +9,18 @@ import { readEnvironment, requestHeader, sql, startHost, templateDatabase } from
 /** The section of the Administration page that keeps secrets. */
 const secrets = (page: Page) => page.locator('section[aria-labelledby="secrets"]')
 
-/** The section that manages connections. */
-const connections = (page: Page) => page.locator('section[aria-labelledby="connection-kinds"]')
+/** The view that manages connections, which is on the Data Sources page. */
+const connections = (page: Page) => page.locator('section[aria-labelledby="connections"]')
 
-/** Opens a section of the Administration page from the list on the left. */
-const open = (page: Page, section: 'Secrets' | 'Connections') =>
-  page.getByRole('complementary', { name: 'Sections of Administration' }).getByRole('link', { name: section }).click()
+/** Goes from one to the other as someone would: by the feature, and then by its heading in the list on the left. */
+async function open(page: Page, section: 'Secrets' | 'Connections') {
+  const [feature, list] =
+    section === 'Secrets'
+      ? ['Administration', 'Sections of Administration']
+      : ['Data Sources', 'Connections, sources, and datasets']
+  await page.getByRole('navigation', { name: 'Features' }).getByRole('link', { name: feature }).click()
+  await page.getByRole('complementary', { name: list }).getByRole('link', { name: section, exact: true }).click()
+}
 
 test('a secret is kept under a name, is never shown again, and is what a connection signs in with', async ({
   app,

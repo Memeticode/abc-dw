@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, type CSSProperties } from 'react'
 import { NavLink, useNavigate } from 'react-router'
-import { getSemanticLayer, labelOf, semanticKeys, type Entity } from '../../api/semantic'
+import { allLabelOf, getSemanticLayer, labelOf, semanticKeys, type Entity } from '../../api/semantic'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { ChevronRightIcon, HierarchyIcon, PlusIcon, SearchIcon } from '../../components/icons'
 import { EntityDialog } from './EntityDialog'
@@ -11,10 +11,14 @@ import { entityPath, populationPath, semanticPath } from './words'
 const matches = (named: { id: string; name?: string; description?: string }, wanted: string) =>
   [named.id, named.name ?? '', named.description ?? ''].some((text) => text.toLowerCase().includes(wanted))
 
+/** An entity is found by what one of its things is called and by what all of them are called together. */
+const entityMatches = (entity: Entity, wanted: string) =>
+  matches(entity, wanted) || (entity.universalPopulation?.name ?? '').toLowerCase().includes(wanted)
+
 /**
- * The entities there are, each with its populations under it, with a way to find one by its
- * ID, its name, or its description, and to define a new entity or a new population of one.
- * Above them is the way to the graph of them all.
+ * The entities there are, each under what all its things are called together and with its
+ * populations under it, with a way to find one by its ID, a name, or its description, and to
+ * define a new entity or a new population of one. Above them is the way to the graph of them all.
  */
 export function SemanticList() {
   const layer = useQuery({ queryKey: semanticKeys.layer, queryFn: getSemanticLayer })
@@ -32,10 +36,10 @@ export function SemanticList() {
     .map((entity) => ({
       entity,
       populations: populationsOf(entity).filter(
-        (population) => wanted === '' || matches(entity, wanted) || matches(population, wanted),
+        (population) => wanted === '' || entityMatches(entity, wanted) || matches(population, wanted),
       ),
     }))
-    .filter(({ entity, populations }) => wanted === '' || matches(entity, wanted) || populations.length > 0)
+    .filter(({ entity, populations }) => wanted === '' || entityMatches(entity, wanted) || populations.length > 0)
 
   const toggle = (entity: string) => {
     const next = new Set(folded)
@@ -110,7 +114,7 @@ export function SemanticList() {
                         type="button"
                         className={open ? 'tree-toggle open' : 'tree-toggle'}
                         aria-expanded={open}
-                        aria-label={`${open ? 'Hide' : 'Show'} the populations of ${labelOf(entity)}`}
+                        aria-label={`${open ? 'Hide' : 'Show'} the populations of ${allLabelOf(entity)}`}
                         onClick={() => toggle(entity.id)}
                       >
                         <ChevronRightIcon />
@@ -121,14 +125,19 @@ export function SemanticList() {
                     <NavLink
                       to={entityPath(entity.id)}
                       className={({ isActive }) => (isActive ? 'tree-link active' : 'tree-link')}
-                      title={[entity.id, entity.description].filter((text) => text !== undefined).join('\n\n')}
+                      title={[
+                        entity.universalPopulation?.name === undefined ? entity.id : `${entity.id} · each one: ${labelOf(entity)}`,
+                        entity.description,
+                      ]
+                        .filter((text) => text !== undefined)
+                        .join('\n\n')}
                     >
-                      <span className="tree-name plain">{labelOf(entity)}</span>
+                      <span className="tree-name plain">{allLabelOf(entity)}</span>
                     </NavLink>
                     <button
                       type="button"
                       className="icon-button tree-add for-change"
-                      aria-label={`New population of ${labelOf(entity)}`}
+                      aria-label={`New population of ${allLabelOf(entity)}`}
                       title="Define a population of it"
                       onClick={() => setDefining({ populationOf: entity.id })}
                     >

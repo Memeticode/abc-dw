@@ -17,6 +17,9 @@ const users = (page: Page) =>
 /** The list of the sections of the Administration page. */
 const sections = (page: Page) => page.getByRole('complementary', { name: 'Sections of Administration' })
 
+/** The list of the Data Sources page: the heading that opens where connections are managed, and the tree under it. */
+const sources = (page: Page) => page.getByRole('complementary', { name: 'Connections, sources, and datasets' })
+
 const signInHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Sign in' })
 
 /** Opens the window under the administrator's name at the foot of the navigation, and chooses one of its items. */
@@ -195,6 +198,14 @@ test('an administrator adds a user, who chooses a password of their own and is o
   await expect(ben.getByRole('button', { name: /Add|Import/ })).toHaveCount(0)
   await ben.goto('/administration')
   await expect(ben.getByRole('heading', { name: 'Administration is not for your role' })).toBeVisible()
+
+  // Nor is how a connection signs in: the list of Data Sources has no heading for it, and its address says so.
+  await ben.goto('/data-sources')
+  await expect(sources(ben).getByRole('heading')).toHaveText(['Sources'])
+  await expect(sources(ben).getByRole('link', { name: 'This database' })).toBeVisible()
+  await expect(sources(ben).getByRole('link', { name: 'Connections', exact: true })).toHaveCount(0)
+  await ben.goto('/data-sources/connections')
+  await expect(ben.getByRole('heading', { name: 'Managing connections is not for your role' })).toBeVisible()
   await ben.goto('/data-transformation/new')
   await expect(ben.getByRole('heading', { name: 'This is not for your role' })).toBeVisible()
 
@@ -222,14 +233,22 @@ test('an administrator adds a user, who chooses a password of their own and is o
   await expect(users(ben).getByText('Administrators add and change users.')).toBeVisible()
 
   // No section offers him a change.
-  for (const section of ['Engine', 'Environment', 'Users', 'Secrets', 'Connections']) {
+  for (const section of ['Engine', 'Environment', 'Users', 'Secrets']) {
     await sections(ben).getByRole('link', { name: section, exact: true }).click()
     await expect(ben.getByRole('region', { name: section, exact: true })).toBeVisible()
     await ben.waitForLoadState('networkidle')
     await expect(
-      ben.getByRole('button', { name: /New user|New method|New secret|New connection|Change user|Remove user|Save/ }),
+      ben.getByRole('button', { name: /New user|New method|New secret|Change user|Remove user|Save/ }),
     ).toHaveCount(0)
   }
+
+  // Nor does where connections are managed, which he reads on Data Sources.
+  await features(ben).getByRole('link', { name: 'Data Sources' }).click()
+  await sources(ben).getByRole('link', { name: 'Connections', exact: true }).click()
+  await expect(ben.getByRole('region', { name: 'Connections', exact: true })).toBeVisible()
+  await expect(ben.getByText('There is no connection yet.')).toBeVisible()
+  await ben.waitForLoadState('networkidle')
+  await expect(ben.getByRole('button', { name: /New connection|Enable|Install/ })).toHaveCount(0)
 })
 
 test('a user changes their own password, which the one they have is asked for', async ({ page }) => {

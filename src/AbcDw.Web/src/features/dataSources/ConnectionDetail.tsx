@@ -14,6 +14,7 @@ import {
 import { dataSourceKeys, listDataSources } from '../../api/dataSources'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PlusIcon } from '../../components/icons'
+import { useAllowed } from '../../shell/session'
 import { NewDataSourceDialog } from './NewDataSourceDialog'
 import { sourceReading } from './registered'
 
@@ -49,11 +50,12 @@ function Detail({ id }: { id: string }) {
 /**
  * A connection as someone who registers sources needs it: which server it reaches, and the
  * databases on that server, each of which can become a source. What it signs in with is not
- * part of this, and it is not changed or deleted from here: a connection is managed on the
- * Administration page.
+ * part of this, and it is not changed or deleted from here: a connection is managed under
+ * Connections, at the top of the list, which is not shown to everyone who is shown this.
  */
 function Loaded({ connection }: { connection: Connection }) {
   const navigate = useNavigate()
+  const allowed = useAllowed()
 
   // The database a new source is being made for, or null when none is.
   const [addingSource, setAddingSource] = useState<string | null>(null)
@@ -128,7 +130,17 @@ function Loaded({ connection }: { connection: Connection }) {
           {/* Why it was not reached can name the login, so it is said where the connection is managed. */}
           {(state.isError || (state.data && !state.data.reached)) && (
             <div className="note error" role="alert">
-              <p>The server was not reached. Why is said where connections are managed, on the Administration page.</p>
+              <p>
+                The server was not reached.{' '}
+                {allowed.seeAdministration ? (
+                  <>
+                    Why is said where connections are managed, under{' '}
+                    <Link to="/data-sources/connections">Connections</Link> at the top of the list.
+                  </>
+                ) : (
+                  'Why is said where connections are managed, which takes an engineer or an administrator.'
+                )}
+              </p>
               <button type="button" className="button small" onClick={() => state.refetch()}>
                 Try again
               </button>

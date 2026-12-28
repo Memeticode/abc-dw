@@ -1203,7 +1203,8 @@ pre.agent-proposal-input {
   padding-top: 8px;
 }
 
-.admin-intro {
+/* What a view is for, under its heading: no wider than reads well. */
+.detail-intro {
   max-width: 78ch;
 }
 
@@ -1518,9 +1519,9 @@ pre.agent-proposal-input {
   border-bottom: none;
 }
 
-/* The connections to other servers, on the Administration page: a heading with the button
-   that makes one beside it, and under it the list, in which what is wrong with a connection
-   is said under its row. */
+/* A list with a heading of its own in a view, as the connections to other servers are where
+   they are managed: the heading with the button that makes one beside it, and under it the
+   list, in which what is wrong with a connection is said under its row. */
 .connections-part {
   display: grid;
   gap: 10px;
@@ -5596,4 +5597,49 @@ a.list-pane-heading.active .tree-toggle {
 
 .report-errors li > span {
   display: block;
+}
+
+/*
+ * A group of the parts of a definition under a heading of its own, as what an entity says of
+ * each of its things, and of all of them together. Its parts are headed one step smaller.
+ */
+.definition-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.definition-group > header {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.definition-group > header h3 {
+  font-size: 15px;
+}
+
+.definition-group > header p {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.definition-group > header .described-text {
+  margin-top: 6px;
+}
+
+details.section > summary h4 {
+  display: inline;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Where a field comes from when what shows it did not declare it, after its ID. */
+.field-origin {
+  margin-left: 8px;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 12px;
+  white-space: nowrap;
 }

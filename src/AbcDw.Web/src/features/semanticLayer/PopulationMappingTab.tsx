@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { labelOf, removePopulationMapping, type Population, type SemanticLayer } from '../../api/semantic'
+import { allLabelOf, labelOf, removePopulationMapping, type Population, type SemanticLayer } from '../../api/semantic'
 import { PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
+import { fieldsOf } from './inherited'
 import { datasetText } from './mapping'
 import { PopulationMappingDialog } from './PopulationMappingDialog'
 import { RemoveDialog } from './RemoveDialog'
@@ -19,6 +20,9 @@ export function PopulationMappingTab({ population, layer }: { population: Popula
   const segmentOf = new Map((mapping?.segments ?? []).map((each) => [each.field, each]))
   const columnOf = new Map((mapping?.attributes ?? []).map((each) => [each.field, each.column.name]))
   const entityLabel = (id: string) => labelOf(layer.entities.find((each) => each.id === id) ?? { id })
+  // Every field the population has, the ones it has from its entity too, which say so.
+  const { entity, segments, attributes } = fieldsOf(population, layer)
+  const inherited = <span className="field-origin">from {entity ? allLabelOf(entity) : population.comprisedOf}</span>
 
   return (
     <div className="tab-content scroll">
@@ -70,7 +74,7 @@ export function PopulationMappingTab({ population, layer }: { population: Popula
           </Section>
 
           <Section title="Segments">
-            {population.segmentFields.length === 0 ? (
+            {segments.length === 0 ? (
               <p className="muted">The members are not told apart by anything.</p>
             ) : (
               <div className="panel">
@@ -85,11 +89,14 @@ export function PopulationMappingTab({ population, layer }: { population: Popula
                     </tr>
                   </thead>
                   <tbody>
-                    {population.segmentFields.map((field) => {
+                    {segments.map(({ field, isInherited }) => {
                       const mapped = segmentOf.get(field.id)
                       return (
                         <tr key={field.id}>
-                          <td className="mono">{field.id}</td>
+                          <td>
+                            <span className="mono">{field.id}</span>
+                            {isInherited && inherited}
+                          </td>
                           <td>{field.target !== undefined ? `Key of ${entityLabel(field.target)}` : kindWord(field.kind ?? 'text')}</td>
                           <td>{mapped ? <span className="mono">{mapped.column.name}</span> : <span className="null">not in the dataset</span>}</td>
                           <td>
@@ -111,7 +118,7 @@ export function PopulationMappingTab({ population, layer }: { population: Popula
           </Section>
 
           <Section title="Attribute fields">
-            {population.attributeFields.length === 0 ? (
+            {attributes.length === 0 ? (
               <p className="muted">Nothing is said of all the members.</p>
             ) : (
               <div className="panel">
@@ -126,9 +133,12 @@ export function PopulationMappingTab({ population, layer }: { population: Popula
                     </tr>
                   </thead>
                   <tbody>
-                    {population.attributeFields.map((field) => (
+                    {attributes.map(({ field, isInherited }) => (
                       <tr key={field.id}>
-                        <td className="mono">{field.id}</td>
+                        <td>
+                          <span className="mono">{field.id}</span>
+                          {isInherited && inherited}
+                        </td>
                         <td>{kindHeldWord(field.kind, field.forms)}</td>
                         <td>
                           {columnOf.has(field.id) ? (

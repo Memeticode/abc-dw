@@ -1,18 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { Outlet } from 'react-router'
+import { Link, Outlet } from 'react-router'
 import { isNotSetUp } from '../../api/client'
 import { dataSourceKeys, listDataSources } from '../../api/dataSources'
 import { Split } from '../../components/Split'
 import { DatabaseNotSetUp } from '../../shell/DatabaseNotSetUp'
 import { FeatureHeader } from '../../shell/FeatureHeader'
 import { PlannedParts } from '../../shell/PlannedFeature'
+import { useAllowed } from '../../shell/session'
 import { SourceTree } from './SourceTree'
 
 /**
  * The Data Sources feature. It has three levels: a connection reaches a server, a source is
  * one collection of data on it, and a dataset is one table or view of a source. The tree on
- * the left shows all three, and what is picked in it is open on the right. Until the
- * database has the tables that record them, the page says so in their place.
+ * the left shows all three, and what is picked in it is open on the right. Above the tree is
+ * the heading that opens where connections are managed. Until the database has the tables
+ * that record them, the page says so in their place.
  */
 export function DataSourcesPage() {
   // The tree reads the same answer. Here it only tells whether there is anything to show.
@@ -37,15 +39,24 @@ export function DataSourcesPage() {
 
 /** What is shown beside the tree while nothing is open: what its three levels are, and what is not built yet. */
 export function DataSourcesHome() {
+  const allowed = useAllowed()
+
   return (
     <div className="explainer">
       <h2>Nothing selected</h2>
       <p>Pick a connection, a source, or a dataset on the left.</p>
       <p>
         A <strong>connection</strong> says how to get into a server that holds data. It is made once,
-        however many sources are later read from that server, and it is made, changed, and deleted on the
-        Administration page: here it is shown, with the databases of its server, and read through. This
-        database is a connection that is built in.
+        however many sources are later read from that server. An administrator makes, changes, and deletes
+        connections
+        {allowed.seeAdministration && (
+          <>
+            {' '}
+            under <Link to="/data-sources/connections">Connections</Link>, at the top of the list on the left
+          </>
+        )}
+        . In the tree each is shown with the databases of its server, and read through. This database is a
+        connection that is built in.
       </p>
       <p>
         A <strong>source</strong> is one collection of data on a connection: this database, or one database

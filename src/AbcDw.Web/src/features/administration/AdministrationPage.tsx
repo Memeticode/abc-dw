@@ -8,9 +8,7 @@ import { FeatureHeader } from '../../shell/FeatureHeader'
 import { useAllowed } from '../../shell/session'
 import { AdministrationList } from './AdministrationList'
 import { AgentCard } from './AgentCard'
-import { ConnectionKindsCard } from './ConnectionKindsCard'
 import { ShapesCard } from './ShapesCard'
-import { ConnectionsCard } from './ConnectionsCard'
 import { DatabaseCard } from './DatabaseCard'
 import { EnvironmentCard } from './EnvironmentCard'
 import { SecretsCard } from './SecretsCard'
@@ -48,7 +46,7 @@ function Section({ id, title, intro, children }: { id: string; title: string; in
       <header className="detail-header">
         <div>
           <h2 id={id}>{title}</h2>
-          {intro && <p className="muted admin-intro">{intro}</p>}
+          {intro && <p className="muted detail-intro">{intro}</p>}
         </div>
       </header>
       <div className="detail-body">{children}</div>
@@ -127,19 +125,6 @@ export function AgentsSection() {
       intro="An agent is something a user chats with, which reads what the warehouse holds and proposes changes for them, with the access that user has and no more. Whether this deployment offers one, and which providers and models may answer for it, is said here. Where one is offered, everyone who is signed in finds it at the foot of the navigation, and chats with it in a panel beside the page. So far the agent reads what the warehouse holds for a user, with that user's access: reference data, data sources, transformations, and validations. It proposes changes to them, each of which that user confirms before it is made. How the deployment is set up it cannot see yet."
     >
       <AgentCard />
-    </Section>
-  )
-}
-
-export function ConnectionsSection() {
-  return (
-    <Section
-      id="connection-kinds"
-      title="Connections"
-      intro="A connection says how to get into a server that holds data: where it is and which login to use. It is made, changed, and deleted here and nowhere else. The Data Sources page shows the connections there are and registers sources on them. What the database can connect to depends on its engine, on what is installed in it, and on what its login may do, and what a kind of connection needs is installed here too."
-    >
-      <ConnectionKindsCard />
-      <ConnectionsCard />
     </Section>
   )
 }

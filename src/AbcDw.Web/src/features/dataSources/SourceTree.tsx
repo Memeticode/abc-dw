@@ -36,6 +36,9 @@ import { datasetsByRelation, sourceReading } from "./registered";
  */
 const thisDatabasePath = "/data-sources/connections/this-database";
 
+/** The address of the view where connections are managed, which the heading above the tree opens. */
+const connectionsPath = "/data-sources/connections";
+
 const connectionPath = (id: string) =>
   `/data-sources/connections/${encodeURIComponent(id)}`;
 const sourcePath = (id: string) =>
@@ -117,13 +120,16 @@ const pointedAt = (description: string | null, reads: string | null) =>
   undefined;
 
 /**
- * Everything there is to read data from, as a tree: connections, the sources on each, and
- * the datasets of each source. Beside what is registered it shows what is not yet: the
- * databases of a connection's server that are no source, and the tables and views of a
+ * Everything there is to read data from, under two headings. Connections, at the top, shows
+ * nothing here: it opens the view where connections are managed beside the list, for those
+ * who are shown how a connection signs in. Sources is a tree: connections, the sources on
+ * each, and the datasets of each source. Beside what is registered it shows what is not yet:
+ * the databases of a connection's server that are no source, and the tables and views of a
  * source that are no dataset. Those are asked for when their branch is opened, and each can
  * be registered from here.
  */
 export function SourceTree() {
+  const allowed = useAllowed();
   const connections = useQuery({
     queryKey: connectionKeys.all,
     queryFn: listConnections,
@@ -214,59 +220,80 @@ export function SourceTree() {
       className="list-pane"
       aria-label="Connections, sources, and datasets"
     >
-      <header className="list-pane-header">
-        <h2>Connections</h2>
-      </header>
-
-      <label className="search">
-        <SearchIcon />
-        <input
-          type="search"
-          placeholder="Find a connection, source, or dataset"
-          aria-label="Find a connection, source, or dataset"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      </label>
-
-      {connections.isPending || sources.isPending ? (
-        <Loading label="Loading…" />
-      ) : connections.isError || sources.isError ? (
-        <div className="pad">
-          <ErrorNote
-            error={connections.error ?? sources.error}
-            onRetry={() => {
-              void connections.refetch();
-              void sources.refetch();
-            }}
-          />
-        </div>
-      ) : (
-        <>
-          <ul className="tree">
-            {showsThisDatabase && (
-              <ThisDatabase sources={sourcesOn(null)} tree={tree} />
-            )}
-            {shownConnections.map((connection) => (
-              <ConnectionBranch
-                key={connection.id}
-                connection={connection}
-                sources={sourcesOn(connection.id)}
-                tree={tree}
-              />
-            ))}
-            {!showsThisDatabase && shownConnections.length === 0 && (
-              <li className="tree-note">
-                Nothing that is registered has that in its name or its description.
-              </li>
-            )}
-          </ul>
-          <p className="tree-legend">
-            What is shown in grey is on a server and not registered yet.{" "}
-            <PlusIcon /> registers it.
-          </p>
-        </>
+      {/* Where connections are managed comes first, and the tree of what is read through them after. */}
+      {allowed.seeAdministration && (
+        <h2 className="list-pane-section">
+          <NavLink
+            to={connectionsPath}
+            end
+            className={({ isActive }) =>
+              isActive ? "active list-pane-heading" : "list-pane-heading"
+            }
+          >
+            <span className="tree-toggle">
+              <ServerIcon />
+            </span>
+            Connections
+          </NavLink>
+        </h2>
       )}
+
+      <section className="list-pane-section">
+        <header className="list-pane-header">
+          <h2>Sources</h2>
+        </header>
+
+        <label className="search">
+          <SearchIcon />
+          <input
+            type="search"
+            placeholder="Find a connection, source, or dataset"
+            aria-label="Find a connection, source, or dataset"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </label>
+
+        {connections.isPending || sources.isPending ? (
+          <Loading label="Loading…" />
+        ) : connections.isError || sources.isError ? (
+          <div className="pad">
+            <ErrorNote
+              error={connections.error ?? sources.error}
+              onRetry={() => {
+                void connections.refetch();
+                void sources.refetch();
+              }}
+            />
+          </div>
+        ) : (
+          <>
+            <ul className="tree">
+              {showsThisDatabase && (
+                <ThisDatabase sources={sourcesOn(null)} tree={tree} />
+              )}
+              {shownConnections.map((connection) => (
+                <ConnectionBranch
+                  key={connection.id}
+                  connection={connection}
+                  sources={sourcesOn(connection.id)}
+                  tree={tree}
+                />
+              ))}
+              {!showsThisDatabase && shownConnections.length === 0 && (
+                <li className="tree-note">
+                  Nothing that is registered has that in its name or its
+                  description.
+                </li>
+              )}
+            </ul>
+            <p className="tree-legend">
+              What is shown in grey is on a server and not registered yet.{" "}
+              <PlusIcon /> registers it.
+            </p>
+          </>
+        )}
+      </section>
 
       {allSources
         .filter((source) => source.id === registeringMany)

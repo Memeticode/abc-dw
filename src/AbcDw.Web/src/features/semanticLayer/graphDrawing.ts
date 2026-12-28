@@ -1,10 +1,13 @@
-import { labelOf, type Entity, type SemanticLayer } from '../../api/semantic'
+import { allLabelOf, labelOf, type Entity, type SemanticLayer } from '../../api/semantic'
+import { allOfThem } from './inherited'
 import { layOutLayers, type GraphLayout } from '../../components/layeredLayout'
-import { entityPath, heldWord, kindHeldWord, populationPath } from './words'
+import { entityPath, heldWord, kindHeldWord, kindWord, populationPath } from './words'
 
-// The semantic layer as a drawing: a box for each entity with its populations inside it, and
-// its fields under them when the box is open, and a line for each relation field to the entity
-// it leads to. This works out what is in each box, where each box goes, and how each line runs.
+// The semantic layer as a drawing: a box for each entity, headed by what all its things are
+// called together, with its populations inside it, and under them when the box is open the
+// fields of each thing and then what is said of all of them together, and a line for each
+// relation field to the entity it leads to. This works out what is in each box, where each box
+// goes, and how each line runs.
 
 /** How wide a letter of a name is, in the monospaced type the names are in. */
 const letterWidth = 7.3
@@ -15,17 +18,20 @@ export const rowHeight = 20
 export const padding = 10
 /** The room before a name for what marks it: whether a population is mapped, or a field is part of the key. */
 export const markWidth = 16
-/** The room between the populations of an open box and its fields, where a rule is drawn. */
+/** The room between the parts of an open box, such as its populations and its fields, where a rule is drawn. */
 export const ruleGap = 7
 const longestName = 36
 
 export const shortened = (text: string, longest = longestName) =>
   text.length > longest ? `${text.slice(0, longest - 1)}…` : text
 
-/** A row of a box: a population of the entity, or one of its fields. */
+/**
+ * A row of a box: a population of the entity, one of its fields, or the words that head the
+ * fields that are said of all its things together.
+ */
 export interface GraphRow {
   key: string
-  is: 'population' | 'field'
+  is: 'population' | 'field' | 'caption'
   text: string
   /** What stands at the end of the row: what a field holds or leads to. Nothing for a population. */
   note: string
@@ -43,15 +49,22 @@ export interface GraphRow {
 export interface GraphBox {
   /** The ID of the entity. */
   key: string
+  /** What all the things of the entity are called together. */
   title: string
+  /** What one of them is called. */
+  one: string
   to: string
   isMapped: boolean
   /** Whether its fields are shown. */
   isOpen: boolean
   hasFields: boolean
-  /** Its populations, and after them its fields when it is open. */
+  /**
+   * Its populations, and after them when it is open the fields of each thing, and then what
+   * is said of all of them together under words that say so.
+   */
   rows: GraphRow[]
-  populationCount: number
+  /** The rows that a rule is drawn over, which are the first of each part but the first part. */
+  rules: number[]
   says: string
   x: number
   y: number
@@ -136,25 +149,70 @@ function contentOf(entity: Entity, layer: SemanticLayer, isOpen: boolean): Conte
     ),
   ]
 
+  // What is said of all of them together. Its fields have IDs of their own, which one of them
+  // can share with a field of each thing, so their rows are told apart from those.
+  const ofAll = (id: string, note: string, says: string, expression: string | undefined): GraphRow => ({
+    key: `all:${id}`,
+    is: 'field',
+    text: id,
+    note,
+    isKey: false,
+    isMapped: false,
+    to: null,
+    says: `${says}${expression === undefined ? '' : `, worked out as ${expression}`}`,
+  })
+  const said = entity.universalPopulation
+  const fieldsOfAll: GraphRow[] = [
+    ...(said?.segmentFields ?? []).map((each) =>
+      ofAll(
+        each.id,
+        each.target !== undefined ? `→ ${entityLabel(each.target)}` : kindWord(each.kind ?? 'text'),
+        `${each.id}: what they and every population of them are told apart by`,
+        each.expression,
+      ),
+    ),
+    ...(said?.attributeFields ?? []).map((each) =>
+      ofAll(
+        each.id,
+        kindHeldWord(each.kind, each.forms),
+        `${each.id}: said of them together, and of every population of them`,
+        each.expression,
+      ),
+    ),
+  ]
+  const caption: GraphRow = {
+    key: 'caption:all',
+    is: 'caption',
+    text: allOfThem(entity),
+    note: '',
+    isKey: false,
+    isMapped: false,
+    to: null,
+    says: 'What is said of them together, which every population of them has too',
+  }
+
+  // The parts of the box, each with a rule over it but the first. A box that is not open has its populations alone.
+  const parts = [populations, ...(isOpen ? [fields, fieldsOfAll.length === 0 ? [] : [caption, ...fieldsOfAll]] : [])].filter(
+    (part) => part.length > 0,
+  )
+  const rules = parts.slice(0, -1).reduce<number[]>((starts, part) => [...starts, (starts.at(-1) ?? 0) + part.length], [])
+
   const isMapped = layer.entityMappings.some((each) => each.entity === entity.id)
   return {
     key: entity.id,
-    title: labelOf(entity),
+    title: allLabelOf(entity),
+    one: labelOf(entity),
     to: entityPath(entity.id),
     isMapped,
     isOpen,
-    hasFields: fields.length > 0,
-    rows: isOpen ? [...populations, ...fields] : populations,
-    populationCount: populations.length,
+    hasFields: fields.length + fieldsOfAll.length > 0,
+    rows: parts.flat(),
+    rules,
     says:
       `Entity ${entity.id}, ${isMapped ? 'which is mapped' : 'which is not mapped yet'}` +
       (entity.description === undefined ? '' : `\n\n${entity.description}`),
   }
 }
-
-/** Whether a rule is drawn in a box, between its populations and its fields. */
-export const hasRule = (box: { populationCount: number; rows: GraphRow[] }) =>
-  box.populationCount > 0 && box.rows.length > box.populationCount
 
 function sizeOf(box: Content) {
   // The control that opens the box, the title, and the mark that says whether the entity is mapped.
@@ -167,15 +225,15 @@ function sizeOf(box: Content) {
   )
   return {
     width: Math.ceil(Math.max(170, forTitle, ...forRows) + padding * 2),
-    height: headerHeight + box.rows.length * rowHeight + (hasRule(box) ? ruleGap : 0) + (box.rows.length > 0 ? 6 : 2),
+    height: headerHeight + box.rows.length * rowHeight + box.rules.length * ruleGap + (box.rows.length > 0 ? 6 : 2),
   }
 }
 
 /** How far down a box the middle of a row is, or of its heading when no row is named. */
 export function yOfRow(box: GraphBox, row: number | null): number {
   if (row === null) return box.y + headerHeight / 2
-  const afterRule = hasRule(box) && row >= box.populationCount ? ruleGap : 0
-  return box.y + headerHeight + afterRule + row * rowHeight + rowHeight / 2
+  const rulesOver = box.rules.filter((first) => first <= row).length
+  return box.y + headerHeight + rulesOver * ruleGap + row * rowHeight + rowHeight / 2
 }
 
 /**
@@ -311,9 +369,9 @@ export function drawSemanticLayer(layer: SemanticLayer, open: ReadonlySet<string
       label: lead.label,
       says:
         lead.of !== null
-          ? `${labelOf(lead.of)} says of all its members: ${lead.field.id}, ${heldWord(to.title, forms)}`
-          : `${from.title}.${lead.field.id} leads to one of ${to.title}` +
-            lead.back.map((field) => `, and ${to.title}.${field.id} leads back to the many`).join(''),
+          ? `${labelOf(lead.of)} says of all its members: ${lead.field.id}, ${heldWord(to.one, forms)}`
+          : `${from.one}.${lead.field.id} leads to one of ${to.one}` +
+            lead.back.map((field) => `, and ${to.one}.${field.id} leads back to the many`).join(''),
       ...courseOf(from, row < 0 ? null : row, to),
     }
   })

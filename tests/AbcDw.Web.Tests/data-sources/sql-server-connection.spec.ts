@@ -98,8 +98,8 @@ test.afterAll(() => {
   }
 })
 
-/** The section of the Administration page that manages connections. */
-const part = (page: Page) => page.locator('section[aria-labelledby="connection-kinds"]')
+/** The view of the Data Sources page that manages connections. */
+const part = (page: Page) => page.locator('section[aria-labelledby="connections"]')
 
 test('a SQL Server is connected to, a database of it becomes a source, and a table of it a dataset', async ({
   page,
@@ -109,7 +109,7 @@ test('a SQL Server is connected to, a database of it becomes a source, and a tab
   const enabled = await request.post('/api/administration/database/connection-kinds/SqlServer/enable')
   expect(enabled.status(), await enabled.text()).toBe(200)
 
-  await page.goto('/administration/connections')
+  await page.goto('/data-sources/connections')
   await part(page).getByRole('button', { name: 'New connection' }).click()
   const creating = page.getByRole('dialog', { name: 'New connection' })
   await creating.getByLabel('ID').fill('sales_server')

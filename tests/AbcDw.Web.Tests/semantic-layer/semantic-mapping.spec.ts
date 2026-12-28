@@ -199,4 +199,22 @@ test('an entity and a population are mapped in forms, read through their mapping
   await expect(entries.nth(1)).toContainText('The cube is being rebuilt.')
   await populationViews.getByRole('link', { name: 'Data' }).click()
   await expect(page.getByRole('heading', { name: 'There is no mapping to read through' })).toBeVisible()
+
+  // Once the things of the entity have a name together, they are counted by it.
+  await define(request, '/entities/sales-order', {
+    id: 'sales-order',
+    name: 'Sales Order',
+    attributeFields: [
+      { id: 'order-number', kind: 'text' },
+      { id: 'status', kind: 'text' },
+      { id: 'amount', kind: 'number' },
+      { id: 'tags', kind: 'text', forms: ['list'] },
+    ],
+    relationFields: [{ id: 'customer', target: 'customer' }],
+    keyFields: ['order-number'],
+    universalPopulation: { name: 'Orders' },
+  })
+  await page.goto('/semantic-layer/entities/sales-order?tab=data')
+  await expect(page.getByRole('heading', { name: 'Orders', exact: true })).toBeVisible()
+  await expect(page.getByText('1–3 of 3 Orders')).toBeVisible()
 })

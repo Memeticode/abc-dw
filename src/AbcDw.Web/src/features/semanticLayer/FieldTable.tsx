@@ -8,6 +8,8 @@ export interface FieldRow {
   description?: string
   /** Whether it is part of the key of its entity. */
   isKey?: boolean
+  /** Where the field comes from, when what shows it did not declare it: said after its ID. */
+  origin?: ReactNode
   /** What stands under each of the headings after ID and Name. */
   cells: ReactNode[]
 }
@@ -15,7 +17,7 @@ export interface FieldRow {
 /**
  * The fields of one kind that a definition has: each with its ID, with what it stands for
  * under it, what it is called, and what else its kind of field says. A key field has a key
- * before its ID.
+ * before its ID, and a field that comes from elsewhere says from where after it.
  */
 export function FieldTable({ label, headings, rows }: { label: string; headings: string[]; rows: FieldRow[] }) {
   return (
@@ -37,6 +39,7 @@ export function FieldTable({ label, headings, rows }: { label: string; headings:
                 <span className="mono">
                   {row.isKey && <KeyIcon />} {row.id}
                 </span>
+                {row.origin && <span className="field-origin">{row.origin}</span>}
                 {row.description && <p className="column-comment">{row.description}</p>}
               </td>
               <td>{row.name ?? <span className="null">none</span>}</td>

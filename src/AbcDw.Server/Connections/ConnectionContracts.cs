@@ -155,7 +155,7 @@ public sealed record ConnectionStateDto(
 /// <param name="Kind">The kind of connection.</param>
 /// <param name="Availability">
 /// <c>Available</c> when connections of the kind can be made, <c>CanBeEnabled</c> when
-/// something is missing that the Administration page can install, and <c>NotAvailable</c>
+/// something is missing that can be installed where connections are managed, and <c>NotAvailable</c>
 /// when nothing AbcDw may do changes that.
 /// </param>
 /// <param name="Reason">Why connections of the kind cannot be made as things are. Null when they can.</param>

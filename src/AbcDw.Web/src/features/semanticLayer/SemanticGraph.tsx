@@ -8,7 +8,6 @@ import { useGraphLayout } from '../../components/useGraphLayout'
 import { GraphLayoutChoice } from '../dataTransformation/GraphLayoutChoice'
 import {
   drawSemanticLayer,
-  hasRule,
   headerHeight,
   markWidth,
   padding,
@@ -35,8 +34,9 @@ type Pointed = { box: string } | { line: string }
 /**
  * The semantic layer drawn, which is what the feature opens on: a box for each entity with
  * its populations inside it, and a line for each relation field to the entity it leads to. A
- * box shows its fields when it is opened, one at a time or all at once, and the browser
- * remembers which were open. An entity and a population each lead to their page.
+ * box shows its fields when it is opened, one at a time or all at once: those of each thing,
+ * and then what is said of all of them together. The browser remembers which were open. An
+ * entity and a population each lead to their page.
  */
 export function SemanticGraphView() {
   const layer = useQuery({ queryKey: semanticKeys.layer, queryFn: getSemanticLayer })
@@ -56,9 +56,10 @@ export function SemanticGraphView() {
             <h2>Graph</h2>
           </div>
           <p className="muted">
-            Each entity with its populations inside it, and a line for each relation to the entity it leads to: the
-            crow&apos;s foot is at the many that lead, and the bar at the one they lead to. A dashed line is something a
-            population says of all its members. An entity and a population each lead to their page.
+            Each entity, under what its things are called together, with its populations inside it, and a line for each
+            relation to the entity it leads to: the crow&apos;s foot is at the many that lead, and the bar at the one
+            they lead to. A dashed line is something a population says of all its members. An entity and a population
+            each lead to their page.
           </p>
         </div>
         <div className="detail-actions level">
@@ -266,15 +267,25 @@ function Drawing({
               <title>{box.isMapped ? 'Mapped to data' : 'Not mapped yet'}</title>
             </circle>
 
-            {hasRule(box) && (
+            {box.rules.map((first) => (
               <path
+                key={first}
                 className="box-rule"
-                d={`M ${box.x} ${yOfRow(box, box.populationCount) - rowHeight / 2 - ruleGap / 2 + 1} h ${box.width}`}
+                d={`M ${box.x} ${yOfRow(box, first) - rowHeight / 2 - ruleGap / 2 + 1} h ${box.width}`}
               />
-            )}
+            ))}
 
             {box.rows.map((row, index) => {
               const middle = yOfRow(box, index)
+              if (row.is === 'caption') {
+                return (
+                  <text key={row.key} className="er-tag" x={box.x + padding} y={middle + 4}>
+                    <title>{row.says}</title>
+                    {shortened(row.text)}
+                  </text>
+                )
+              }
+
               const words = (
                 <>
                   <title>{row.says}</title>

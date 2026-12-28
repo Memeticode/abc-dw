@@ -44,6 +44,24 @@ export interface Entity extends Named {
   populationFields: EntityPopulationField[]
   /** The IDs of the fields that tell one thing from another. */
   keyFields: string[]
+  /**
+   * What the entity says of all its things together. Left out when it says nothing. When an
+   * entity is saved, leaving it out keeps what is kept of it, and stating it puts it in its place.
+   */
+  universalPopulation?: UniversalPopulation
+}
+
+/**
+ * What an entity says of its universal population, the population of every one of its things:
+ * what they are called together, and the segments and attributes that every population of the
+ * entity has too.
+ */
+export interface UniversalPopulation {
+  /** What all the things are called together, such as Sales Orders. */
+  name?: string
+  description?: string
+  segmentFields: PopulationSegmentField[]
+  attributeFields: PopulationAttributeField[]
 }
 
 /** Something the members of a population are told apart by: a value, or a thing of an entity. */
@@ -161,6 +179,13 @@ export const semanticKeys = {
 
 /** What something goes by: its name, or its ID when it has none. */
 export const labelOf = (named: { id: string; name?: string }) => named.name ?? named.id
+
+/**
+ * What all the things of an entity go by together, such as Sales Orders: the name of its
+ * universal population, or what one of them goes by while it has none. It is what the entity
+ * is headed by, and `labelOf` what one of its things is called.
+ */
+export const allLabelOf = (entity: Entity) => entity.universalPopulation?.name ?? labelOf(entity)
 
 export const getSemanticLayer = () => api.get<SemanticLayer>('/semantic?expressions=text')
 

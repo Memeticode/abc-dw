@@ -1,4 +1,4 @@
-import type { Entity, Population, ValueKind } from '../../api/semantic'
+import type { Entity, Population, UniversalPopulation, ValueKind } from '../../api/semantic'
 import { formsKey, formsOf } from './words'
 
 // What the forms that define an entity and a population hold while they are being filled in,
@@ -56,8 +56,16 @@ export interface SegmentDraft extends FieldDraft {
 
 export interface EntityDraft {
   id: string
+  /** What one of its things is called. */
   name: string
+  /** What all its things are called together: the name of its universal population. */
+  allName: string
   description: string
+  /**
+   * What else the entity says of all its things together, which this form does not show. It
+   * is sent back as it came, so that giving them a name takes none of it away.
+   */
+  universal: UniversalPopulation | undefined
   attributes: AttributeDraft[]
   relations: RelationDraft[]
   populations: PopulationFieldDraft[]
@@ -104,7 +112,9 @@ export function draftOfEntity(entity?: Entity): EntityDraft {
     return {
       id: '',
       name: '',
+      allName: '',
       description: '',
+      universal: undefined,
       attributes: [{ ...blankAttribute(), isKey: true }],
       relations: [],
       populations: [],
@@ -115,6 +125,8 @@ export function draftOfEntity(entity?: Entity): EntityDraft {
   const keys = new Set(entity.keyFields)
   return {
     ...named(entity),
+    allName: entity.universalPopulation?.name ?? '',
+    universal: entity.universalPopulation,
     attributes: entity.attributeFields.map((field) => ({
       ...named(field),
       kind: field.kind,
@@ -133,8 +145,13 @@ export function draftOfEntity(entity?: Entity): EntityDraft {
   }
 }
 
-/** The entity a form says. The key fields it had keep their order, and those ticked since come after them. */
+/**
+ * The entity a form says. The key fields it had keep their order, and those ticked since come
+ * after them. What it says of all its things together is stated only when there is something
+ * to state: with nothing kept and no name given it is left out, which leaves it as it is.
+ */
 export function entityOf(draft: EntityDraft): Entity {
+  const allName = said(draft.allName)
   const ticked = [...draft.attributes, ...draft.relations].filter((field) => field.isKey).map((field) => field.id.trim())
   const placeOf = (id: string) => {
     const place = draft.keyOrder.indexOf(id)
@@ -147,6 +164,15 @@ export function entityOf(draft: EntityDraft): Entity {
     populationFields: draft.populations.map((field) => ({ ...saidOf(field), target: field.target, relation: field.relation })),
     // A sort keeps the order of those that compare the same, so the new ones stay in the order of the form.
     keyFields: [...ticked].sort((a, b) => placeOf(a) - placeOf(b)),
+    universalPopulation:
+      draft.universal === undefined && allName === undefined
+        ? undefined
+        : {
+            ...draft.universal,
+            name: allName,
+            segmentFields: draft.universal?.segmentFields ?? [],
+            attributeFields: draft.universal?.attributeFields ?? [],
+          },
   }
 }
 

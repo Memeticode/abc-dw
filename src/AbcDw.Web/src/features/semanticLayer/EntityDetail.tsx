@@ -1,7 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { getSemanticLayer, labelOf, removeEntity, semanticKeys, type Entity, type SemanticLayer } from '../../api/semantic'
+import {
+  allLabelOf,
+  getSemanticLayer,
+  labelOf,
+  removeEntity,
+  semanticKeys,
+  type Entity,
+  type SemanticLayer,
+} from '../../api/semantic'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
@@ -9,6 +17,8 @@ import { EntityData } from './DataTabs'
 import { EntityDialog } from './EntityDialog'
 import { EntityMappingTab } from './EntityMappingTab'
 import { FieldTable } from './FieldTable'
+import { allOfThem } from './inherited'
+import { AttributeTable, SegmentTable } from './PopulationFieldTables'
 import { PopulationDialog } from './PopulationDialog'
 import { RemoveDialog } from './RemoveDialog'
 import { SemanticHistory } from './SemanticHistory'
@@ -22,7 +32,11 @@ const tabs = [
   { id: 'history', label: 'History' },
 ] as const
 
-/** The entity the address names. */
+/**
+ * The entity the address names. It is headed by what all its things are called together, and
+ * says three things: what is known of each one, what is said of all of them together, which
+ * every population of them has too, and the populations there are of them.
+ */
 export function EntityDetail() {
   const { id = '' } = useParams()
   const layer = useQuery({ queryKey: semanticKeys.layer, queryFn: getSemanticLayer })
@@ -59,6 +73,10 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
   const mapped = new Set(layer.populationMappings.map((each) => each.population))
   const populations = layer.populations.filter((population) => population.comprisedOf === entity.id)
   const keys = new Set(entity.keyFields)
+  // What the entity says of all its things together. None of it is inherited here: it is where it is declared.
+  const all = entity.universalPopulation
+  const allSegments = (all?.segmentFields ?? []).map((field) => ({ field, isInherited: false }))
+  const allAttributes = (all?.attributeFields ?? []).map((field) => ({ field, isInherited: false }))
   const entityLink = (id: string) => {
     const target = layer.entities.find((each) => each.id === id)
     return <Link to={entityPath(id)}>{target ? labelOf(target) : id}</Link>
@@ -72,9 +90,10 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
     <div className="detail">
       <header className="detail-header">
         <div>
-          <h2>{labelOf(entity)}</h2>
+          <h2>{allLabelOf(entity)}</h2>
           <p className="muted">
-            entity: <span className="mono">{entity.id}</span> · {isMapped ? 'mapped to data' : 'not mapped yet'}
+            entity: <span className="mono">{entity.id}</span>
+            {all?.name !== undefined && <> · each one: {labelOf(entity)}</>} · {isMapped ? 'mapped to data' : 'not mapped yet'}
           </p>
         </div>
         <div className="detail-actions">
@@ -112,6 +131,87 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
             )}
           </div>
 
+          <section className="definition-group" aria-label={`Each ${labelOf(entity)}`}>
+            <header>
+              <h3>Each {labelOf(entity)}</h3>
+              <p className="muted">What is known of one of them.</p>
+            </header>
+
+            <Section sub title="Attribute fields">
+              {entity.attributeFields.length === 0 ? (
+                <p className="muted">No field holds a value.</p>
+              ) : (
+                <FieldTable
+                  label="Attribute fields"
+                  headings={['Holds']}
+                  rows={entity.attributeFields.map((field) => ({
+                    ...field,
+                    isKey: keys.has(field.id),
+                    cells: [kindHeldWord(field.kind, field.forms)],
+                  }))}
+                />
+              )}
+            </Section>
+
+            <Section sub title="Relation fields">
+              {entity.relationFields.length === 0 ? (
+                <p className="muted">No field leads to another entity.</p>
+              ) : (
+                <FieldTable
+                  label="Relation fields"
+                  headings={['Leads to']}
+                  rows={entity.relationFields.map((field) => ({
+                    ...field,
+                    isKey: keys.has(field.id),
+                    cells: [<>One of {entityLink(field.target)}</>],
+                  }))}
+                />
+              )}
+            </Section>
+
+            <Section sub title="Population fields">
+              {entity.populationFields.length === 0 ? (
+                <p className="muted">No field leads to a population.</p>
+              ) : (
+                <FieldTable
+                  label="Population fields"
+                  headings={['Leads to', 'Led back by']}
+                  rows={entity.populationFields.map((field) => ({
+                    ...field,
+                    cells: [<>Many: {populationLink(field.target)}</>, <span key="back" className="mono">{field.relation}</span>],
+                  }))}
+                />
+              )}
+            </Section>
+          </section>
+
+          <section className="definition-group" aria-label={allOfThem(entity)}>
+            <header>
+              <h3>{allOfThem(entity)}</h3>
+              <p className="muted">
+                What is said of them together: its universal population. Every population of them has these fields too,
+                worked out over its own members.
+              </p>
+              {all?.description && <p className="described-text">{all.description}</p>}
+            </header>
+
+            <Section sub title="Segment fields">
+              {allSegments.length === 0 ? (
+                <p className="muted">They are not told apart by anything yet.</p>
+              ) : (
+                <SegmentTable label="Segment fields of all of them" fields={allSegments} layer={layer} />
+              )}
+            </Section>
+
+            <Section sub title="Attribute fields">
+              {allAttributes.length === 0 ? (
+                <p className="muted">Nothing is said of them together yet.</p>
+              ) : (
+                <AttributeTable label="Attribute fields of all of them" fields={allAttributes} />
+              )}
+            </Section>
+          </section>
+
           <Section
             title="Populations"
             actions={
@@ -147,53 +247,6 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
                       {mapped.has(population.id) ? 'mapped' : 'not mapped yet'}
                     </>,
                   ],
-                }))}
-              />
-            )}
-          </Section>
-
-          <Section title="Attribute fields">
-            {entity.attributeFields.length === 0 ? (
-              <p className="muted">No field holds a value.</p>
-            ) : (
-              <FieldTable
-                label="Attribute fields"
-                headings={['Holds']}
-                rows={entity.attributeFields.map((field) => ({
-                  ...field,
-                  isKey: keys.has(field.id),
-                  cells: [kindHeldWord(field.kind, field.forms)],
-                }))}
-              />
-            )}
-          </Section>
-
-          <Section title="Relation fields">
-            {entity.relationFields.length === 0 ? (
-              <p className="muted">No field leads to another entity.</p>
-            ) : (
-              <FieldTable
-                label="Relation fields"
-                headings={['Leads to']}
-                rows={entity.relationFields.map((field) => ({
-                  ...field,
-                  isKey: keys.has(field.id),
-                  cells: [<>One of {entityLink(field.target)}</>],
-                }))}
-              />
-            )}
-          </Section>
-
-          <Section title="Population fields">
-            {entity.populationFields.length === 0 ? (
-              <p className="muted">No field leads to a population.</p>
-            ) : (
-              <FieldTable
-                label="Population fields"
-                headings={['Leads to', 'Led back by']}
-                rows={entity.populationFields.map((field) => ({
-                  ...field,
-                  cells: [<>Many: {populationLink(field.target)}</>, <span key="back" className="mono">{field.relation}</span>],
                 }))}
               />
             )}

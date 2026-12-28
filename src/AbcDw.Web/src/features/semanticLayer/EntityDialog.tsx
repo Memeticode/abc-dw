@@ -7,7 +7,8 @@ import { draftOfEntity, entityOf, type EntityDraft } from './drafts'
 import { AttributeDrafts, PopulationFieldDrafts, RelationDrafts, type Choice } from './FieldDrafts'
 
 /**
- * The form that defines an entity: a new one, or the one given, whose ID then stays. Whether
+ * The form that defines an entity: a new one, or the one given, whose ID then stays. It asks
+ * what one of its things is called and what all of them are called together. Whether
  * what was filled in holds together is for the server to say, in its own words, and the form
  * stays open with them until it does.
  */
@@ -102,6 +103,27 @@ export function EntityDialog({
               ? 'The ID is what everything else names the entity by, so it stays.'
               : 'Lower-case letters, digits, underscores, and hyphens, such as sales-order. Everything else names the entity by its ID, so it cannot be changed later.'}
           </p>
+
+          <div className="field">
+            <label htmlFor={`${formId}-all-name`}>
+              <span>Name of all of them</span>
+              <span className="field-kind">Optional</span>
+            </label>
+            <input
+              id={`${formId}-all-name`}
+              type="text"
+              value={draft.allName}
+              maxLength={200}
+              autoComplete="off"
+              aria-describedby={`${formId}-all-name-hint`}
+              onChange={(event) => set({ allName: event.target.value })}
+            />
+            <p className="field-hint" id={`${formId}-all-name-hint`}>
+              What they are called together, such as Sales Orders, where the name above is what one of them is called,
+              such as Sales Order. It heads the entity on its page, in the list, and in the graph. Left empty, the name
+              of one stands there.
+            </p>
+          </div>
 
           <div className="field">
             <label htmlFor={`${formId}-description`}>

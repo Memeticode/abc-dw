@@ -121,7 +121,7 @@ export function ConnectionKindsCard() {
           ) : (
             <p>
               This installs in the database what a connection to a {kindLabels[installing.kind]} needs. It makes
-              no connection: those are made on the Data Sources page.
+              no connection: one is made after it, with New connection.
             </p>
           )}
         </ConfirmChangeDialog>
