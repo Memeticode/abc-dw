@@ -122,6 +122,50 @@ test('an entity and a population are mapped in forms, read through their mapping
   await expect(things.locator('tbody tr')).toHaveText([/A-1\s*open\s*100\s*17/, /A-2\s*shipped\s*50\.5\s*17/, /B-3\s*open\s*250\s*18/])
   await expect(page.getByText('1–3 of 3 things')).toBeVisible()
 
+  // A field orders them when its heading is chosen: upwards, then downwards, then by the key again.
+  const numbers = things.locator('tbody tr td:first-child')
+  const amount = things.getByRole('button', { name: 'amount', exact: true })
+  await amount.click()
+  await expect(numbers).toHaveText(['A-2', 'A-1', 'B-3'])
+  await expect(things.locator('thead th').nth(2)).toHaveAttribute('aria-sort', 'ascending')
+  await amount.click()
+  await expect(numbers).toHaveText(['B-3', 'A-1', 'A-2'])
+  await expect(things.locator('thead th').nth(2)).toHaveAttribute('aria-sort', 'descending')
+
+  // They are narrowed by filters on their fields, and counted as what is left. A field that
+  // leads to another entity is compared as the key of what it leads to.
+  const filter = page.getByRole('form', { name: 'Add a filter' })
+  await expect(filter.getByLabel('Column to filter on').locator('option')).toHaveText(['order-number', 'status', 'amount', 'customer'])
+  await filter.getByLabel('Column to filter on').selectOption('status')
+  await filter.getByLabel('How to compare').selectOption({ label: 'is' })
+  await filter.getByLabel('Value to compare with').fill('open')
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expect(numbers).toHaveText(['B-3', 'A-1'])
+  await expect(page.getByText('1–2 of 2 things')).toBeVisible()
+  await filter.getByLabel('Column to filter on').selectOption('customer')
+  await filter.getByLabel('How to compare').selectOption({ label: 'is at least' })
+  await filter.getByLabel('Value to compare with').fill('18')
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expect(numbers).toHaveText(['B-3'])
+  await expect(page.getByRole('list', { name: 'Filters in force' }).locator('.chip')).toHaveText([/status is “open”/, /customer is at least “18”/])
+
+  // Filters that leave none stay in sight to be taken away, and a value that is none of the field's is refused in words.
+  await filter.getByLabel('Column to filter on').selectOption('amount')
+  await filter.getByLabel('How to compare').selectOption({ label: 'is greater than' })
+  await filter.getByLabel('Value to compare with').fill('1000')
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expect(page.getByRole('heading', { name: 'None meets the filters' })).toBeVisible()
+  await page.getByRole('button', { name: 'Remove the filter on amount' }).click()
+  await expect(numbers).toHaveText(['B-3'])
+  await filter.getByLabel('Value to compare with').fill('a lot')
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expect(page.getByRole('alert')).toContainText("Field 'amount' of entity 'sales-order' cannot take that value.")
+  await page.getByRole('button', { name: 'Clear all' }).click()
+  await expect(numbers).toHaveText(['B-3', 'A-1', 'A-2'])
+  await amount.click()
+  await expect(numbers).toHaveText(['A-1', 'A-2', 'B-3'])
+  await expect(page.getByText('1–3 of 3 things')).toBeVisible()
+
   // Its history: what was done to its definition, and to its mapping, with why.
   await views.getByRole('link', { name: 'History' }).click()
   const entries = page.locator('details.revision')

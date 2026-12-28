@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { sessionKeys, signOut } from '../api/session'
+import { discardAllDrafts } from '../features/reports/drafts'
 import { KeyIcon, SignOutIcon, UserIcon } from '../components/icons'
 import { ChangePasswordDialog } from './ChangePasswordDialog'
 import { useUser } from './session'
@@ -34,6 +35,7 @@ export function UserMenu() {
   const leaving = useMutation({
     mutationFn: signOut,
     onSettled: () => {
+      discardAllDrafts()
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== sessionKeys.session[0] })
       return queryClient.invalidateQueries({ queryKey: sessionKeys.session })
     },

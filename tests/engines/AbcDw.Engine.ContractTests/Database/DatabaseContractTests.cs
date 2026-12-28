@@ -204,6 +204,7 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
                 "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
                 "refresh_run_type", "refresh_execution_load",
                 "refresh_schedule", "refresh_schedule_change", "refresh_schedule_occurrence",
+                "transformation_tag",
                 "validation", "validation_change", "validation_result", "validation_check",
                 "reference_change", "reference_change_column", "reference_change_description", "reference_check",
                 "object", "object_revision", "report", "report_revision",

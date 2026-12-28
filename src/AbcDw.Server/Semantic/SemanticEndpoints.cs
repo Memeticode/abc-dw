@@ -21,7 +21,7 @@ namespace AbcDw.Server;
 /// <item><term>PUT /semantic/populations/{id}/mapping</term><description>Gives a population its mapping.</description></item>
 /// <item><term>DELETE on each of those four</term><description>Removes it. <c>?comment=</c> says why.</description></item>
 /// <item><term>GET …/history on each of those four</term><description>Its history, the latest entry first. <c>?expressions=text</c> gives each expression as a line of text.</description></item>
-/// <item><term>GET /semantic/entities/{id}/things</term><description>The things of an entity, from its mapping: <c>fields</c>, <c>where=field:value</c>, <c>limit</c>, <c>offset</c>.</description></item>
+/// <item><term>GET /semantic/entities/{id}/things</term><description>The things of an entity, from its mapping: <c>fields</c>, <c>where=field:value</c>, <c>filter=field:operator:value</c>, <c>sort=field,-field</c>, <c>limit</c>, <c>offset</c>.</description></item>
 /// <item><term>GET /semantic/populations/{id}/values</term><description>What a population says of its members: <c>attributes</c>, and <c>at=segment:value</c> for each segment to narrow by.</description></item>
 /// <item><term>GET /semantic/populations/{id}/segments/{segment}/values</term><description>The values a segment has: <c>limit</c>, <c>offset</c>.</description></item>
 /// </list>
@@ -207,7 +207,7 @@ internal static class SemanticEndpoints
     }
 
     private static async Task<IResult> GetThingsAsync(
-        string id, string[]? fields, string[]? where, int? limit, int? offset,
+        string id, string[]? fields, string[]? where, string[]? filter, string? sort, int? limit, int? offset,
         HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
         var context = ApiUser.Context(http);
@@ -221,7 +221,17 @@ internal static class SemanticEndpoints
             ?? throw new ArgumentException($"Entity '{id}' has no mapping, so its things cannot be read.");
         var query = new EntityFieldValuesQuery
         {
-            Entity = id, Fields = fields ?? [], Where = Pairs("value of a field", where), Limit = limit ?? 100, Offset = offset ?? 0,
+            Entity = id,
+            Fields = fields ?? [],
+            Where = Pairs("value of a field", where),
+            // Written as the filters and the sort of every other page of rows are, with fields where those name columns.
+            Filters = (filter ?? [])
+                .Select(text => RowRequests.ReadFilterParts(text, "field"))
+                .Select(parts => new EntityFieldFilter(parts.Name, parts.Operator, parts.Value))
+                .ToArray(),
+            Sorts = RowRequests.ReadSorts(sort).Select(each => new EntityFieldSort(each.Column.Name, each.Descending)).ToArray(),
+            Limit = limit ?? 100,
+            Offset = offset ?? 0,
         };
         var rows = await sql.QueryAsync(query.ToRowsQuery(layer.Model, mapping), context, cancellationToken);
         return Results.Ok(new JsonObject

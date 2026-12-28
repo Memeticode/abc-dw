@@ -21,6 +21,7 @@ import { DataTransformationPage } from './features/dataTransformation/DataTransf
 import { TransformationGraphView } from './features/dataTransformation/TransformationGraphView'
 import { RefreshRuns } from './features/dataTransformation/RefreshRuns'
 import { RefreshSchedules } from './features/dataTransformation/RefreshSchedules'
+import { TransformationMetadata } from './features/dataTransformation/TransformationMetadata'
 import { RunDetail } from './features/dataTransformation/RunDetail'
 import { TransformationDetail } from './features/dataTransformation/TransformationDetail'
 import { ChangeTransformation, NewTransformation } from './features/dataTransformation/TransformationEditor'
@@ -116,6 +117,7 @@ function Shell() {
                 <Route path="schedules" element={<RefreshSchedules />} />
                 <Route path="runs" element={<RefreshRuns />} />
                 <Route path="graph" element={<TransformationGraphView />} />
+                <Route path="metadata" element={<TransformationMetadata />} />
                 <Route
                   path="new"
                   element={

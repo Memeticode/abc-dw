@@ -274,6 +274,37 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         var all = await ReadAsync(await own.Client.GetAsync(Path + "/entities/sales-order/things?limit=2"), HttpStatusCode.OK);
         Assert.Equal((3, 2), (all["total"]!.GetValue<long>(), all["things"]!.AsArray().Count));
 
+        // Narrowed by how a field compares and in an order that is asked for, written as for every other page of rows,
+        // with fields where those name columns. What is counted is what meets the filters.
+        string[] Numbers(JsonNode answer) => answer["things"]!.AsArray().Select(thing => thing!["order-number"]!.GetValue<string>()).ToArray();
+        var largestFirst = await ReadAsync(
+            await own.Client.GetAsync(Path + "/entities/sales-order/things?sort=-amount&limit=2"), HttpStatusCode.OK);
+        Assert.Equal(["B-3", "A-1"], Numbers(largestFirst));
+        Assert.Equal(3, largestFirst["total"]!.GetValue<long>());
+        var byCustomerThenLatest = await ReadAsync(
+            await own.Client.GetAsync(Path + "/entities/sales-order/things?sort=customer,-order-number"), HttpStatusCode.OK);
+        Assert.Equal(["A-2", "A-1", "B-3"], Numbers(byCustomerThenLatest));
+        var filtered = await ReadAsync(
+            await own.Client.GetAsync(
+                Path + "/entities/sales-order/things?filter=amount:GreaterThanOrEqual:100&filter=order-number:StartsWith:A&filter=customer:IsNotNull"),
+            HttpStatusCode.OK);
+        Assert.Equal(["A-1"], Numbers(filtered));
+        Assert.Equal(1, filtered["total"]!.GetValue<long>());
+        var searched = await ReadAsync(
+            await own.Client.GetAsync(Path + "/entities/sales-order/things?filter=status:Contains:hip"), HttpStatusCode.OK);
+        Assert.Equal(["A-2"], Numbers(searched));
+        var misfit = await ReadAsync(
+            await own.Client.GetAsync(Path + "/entities/sales-order/things?filter=amount:Contains:1"), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "Field 'amount' of entity 'sales-order' cannot be compared with Contains, because it holds Number values.",
+            misfit["detail"]!.GetValue<string>());
+        var noValue = await ReadAsync(
+            await own.Client.GetAsync(Path + "/entities/sales-order/things?filter=amount:LessThan"), HttpStatusCode.BadRequest);
+        Assert.Equal("The filter 'amount:LessThan' needs a value, as field:operator:value.", noValue["detail"]!.GetValue<string>());
+        var noSuchField = await ReadAsync(
+            await own.Client.GetAsync(Path + "/entities/sales-order/things?sort=total"), HttpStatusCode.BadRequest);
+        Assert.Contains("Field 'total' of entity 'sales-order' is not read from", noSuchField["detail"]!.GetValue<string>());
+
         var ofAll = await ReadAsync(await own.Client.GetAsync(Path + "/populations/sales-orders/values"), HttpStatusCode.OK);
         var ofOpen = await ReadAsync(
             await own.Client.GetAsync(Path + "/populations/sales-orders/values?attributes=total-amount&at=status:open"), HttpStatusCode.OK);

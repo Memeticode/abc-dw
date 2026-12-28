@@ -127,6 +127,62 @@ public abstract class EntityMappingContractTests(SqlEngineFixture engine) : SqlC
     }
 
     [Fact]
+    public async Task TheThingsCanBeReadInAnOrderThatIsAskedFor()
+    {
+        var orders = await CreateSalesOrdersAsync();
+
+        var latestFirst = await ThingsAsync(orders, new() { Entity = "sales-order", Sorts = [new("ordered-on", Descending: true)] });
+        var byStatus = await ThingsAsync(orders, new()
+        {
+            Entity = "sales-order", Sorts = [new("status", Descending: true), new("order-number", Descending: true)],
+        });
+        var secondPage = await ThingsAsync(orders, new()
+        {
+            Entity = "sales-order", Sorts = [new("ordered-on", Descending: true)], Limit = 2, Offset = 2,
+        });
+
+        // Two orders of the same day stand in the order of their key, so a page holds the same things each time.
+        Assert.Equal(new object?[] { "C-4", "B-2", "A-1", "A-3" }, Of(latestFirst, "order-number"));
+        Assert.Equal(new object?[] { "A-3", "C-4", "B-2", "A-1" }, Of(byStatus, "order-number"));
+        Assert.Equal(new object?[] { "A-1", "A-3" }, Of(secondPage, "order-number"));
+    }
+
+    [Fact]
+    public async Task TheThingsCanBeNarrowedByHowAFieldComparesWithAValue()
+    {
+        var orders = await CreateSalesOrdersAsync();
+        async Task<object?[]> NumbersAsync(params EntityFieldFilter[] filters) =>
+            Of(await ThingsAsync(orders, new() { Entity = "sales-order", Filters = filters }), "order-number");
+
+        Assert.Equal(new object?[] { "A-1", "B-2" }, await NumbersAsync(new EntityFieldFilter("amount", SqlFilterOperator.GreaterThanOrEqual, "100")));
+        Assert.Equal(new object?[] { "A-3" }, await NumbersAsync(new EntityFieldFilter("amount", SqlFilterOperator.LessThan, "100")));
+        Assert.Equal(new object?[] { "B-2", "C-4" }, await NumbersAsync(new EntityFieldFilter("ordered-on", SqlFilterOperator.GreaterThan, "2026-03-01")));
+        Assert.Equal(new object?[] { "A-1", "A-3" }, await NumbersAsync(new EntityFieldFilter("order-number", SqlFilterOperator.StartsWith, "A")));
+        Assert.Equal(new object?[] { "A-3" }, await NumbersAsync(new EntityFieldFilter("status", SqlFilterOperator.Contains, "hip")));
+        Assert.Equal(new object?[] { "C-4" }, await NumbersAsync(new EntityFieldFilter("customer", SqlFilterOperator.IsNull)));
+        Assert.Equal(
+            new object?[] { "A-1", "B-2" },
+            await NumbersAsync(new EntityFieldFilter("customer", SqlFilterOperator.IsNotNull), new EntityFieldFilter("status", SqlFilterOperator.NotEqual, "shipped")));
+        Assert.Equal(new object?[] { "A-3" }, await NumbersAsync(new EntityFieldFilter("is-returned", SqlFilterOperator.Equal, "true")));
+
+        // With what a thing must have, and in an order: the open orders of customers up to 18, the largest first.
+        var open = await ThingsAsync(orders, new()
+        {
+            Entity = "sales-order",
+            Where = new Dictionary<string, string> { ["status"] = "open" },
+            Filters = [new("customer", SqlFilterOperator.LessThanOrEqual, "18")],
+            Sorts = [new("amount", Descending: true)],
+        });
+        Assert.Equal(new object?[] { "B-2", "A-1" }, Of(open, "order-number"));
+
+        // A Boolean is the same as a value or not, and does not come before or after one.
+        var refusal = await Assert.ThrowsAsync<ArgumentException>(() => NumbersAsync(new EntityFieldFilter("is-returned", SqlFilterOperator.LessThan, "true")));
+        Assert.Equal(
+            "Field 'is-returned' of entity 'sales-order' cannot be compared with LessThan, because it holds Boolean values.",
+            refusal.Message);
+    }
+
+    [Fact]
     public async Task AMappingIsRefusedWhenTheTableOrAColumnIsNotThereOrHoldsAnotherKindOfValue()
     {
         var orders = await CreateSalesOrdersAsync();

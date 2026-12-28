@@ -112,9 +112,11 @@ public sealed class ReportAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
                 Use("r1", "report_list"),
                 Use("r2", "report_get", """{"id":"call-performance"}"""),
                 Use("r3", "report_history", """{"id":"call-performance"}"""),
-                Use("r4", "report_page", $$"""{"report":"call-performance","query":"geography","node":"states","ancestors":[{"node":"countries","identity":{{us}}}],"limit":1,"offset":1}"""),
-                Use("r5", "report_page", """{"report":"call-performance","query":"geography","node":"states","ancestors":[{"node":"countries","identity":{"country":"ZZ"}}]}"""),
-                Use("r6", "report_get", """{"id":"never-there"}"""))
+                Use("r4", "report_page", $$"""{"report":"call-performance","revision":1,"query":"geography","node":"states","ancestors":[{"node":"countries","identity":{{us}}}],"limit":1,"offset":1}"""),
+                Use("r5", "report_page", """{"report":"call-performance","revision":1,"query":"geography","node":"states","ancestors":[{"node":"countries","identity":{"country":"ZZ"}}]}"""),
+                Use("r6", "report_get", """{"id":"never-there"}"""),
+                Use("r7", "report_page", """{"report":"call-performance","query":"overview","node":"summary"}"""),
+                Use("r8", "report_page", """{"report":"call-performance","revision":2,"query":"overview","node":"summary"}"""))
             .Says("New Hampshire has two of the five calls of the United States.");
         await ReadAsync(await own.Client.PostAsJsonAsync($"{Chats}/{id}/messages", new { text = "What share of the calls is New Hampshire's?" }), HttpStatusCode.Accepted);
         await ReadOnceAnsweredAsync(own.Client, id);
@@ -139,6 +141,12 @@ public sealed class ReportAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
         Assert.Contains("is not a row of that node now", read[4].Content, StringComparison.Ordinal);
         Assert.True(read[5].IsError);
         Assert.Contains("There is no report 'never-there'.", read[5].Content, StringComparison.Ordinal);
+
+        // A page of a kept report says the revision it was read at, and one the report is not at is told as such.
+        Assert.True(read[6].IsError);
+        Assert.Contains("says the revision the report was read at", read[6].Content, StringComparison.Ordinal);
+        Assert.True(read[7].IsError);
+        Assert.Contains("is at revision 1, and the page was asked of revision 2", read[7].Content, StringComparison.Ordinal);
 
         // A change says the revision it was made from. One made from another is proposed, and refused when it is confirmed.
         before = script.Requests.Count;
@@ -205,5 +213,43 @@ public sealed class ReportAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
         await ReadOnceAnsweredAsync(consumer, chat["id"]!.GetValue<Guid>());
         var history = await ReadAsync(await consumer.GetAsync($"{Reports}/call-performance/history"), HttpStatusCode.OK);
         Assert.Equal("carla", history[0]!["changedBy"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task WhatTheAgentWritesForOneReportIsNotSavedOverAnother()
+    {
+        var script = Script();
+        await using var own = await StartWithCallsAsync(script);
+        var other = CallReport.Definition(report =>
+        {
+            report["id"] = "other-calls";
+            report["title"] = "Other calls";
+        });
+        foreach (var each in new[] { CallReport.Definition(), other })
+        {
+            await ReadAsync(await own.Client.PutAsJsonAsync($"{Reports}/{each["id"]}", new { definition = each }), HttpStatusCode.OK);
+        }
+
+        // The tool names the report it saves apart from the definition. Both are at revision 1, so the revision tells nothing of which was read.
+        other["title"] = "Written for the other";
+        script
+            .Says(null, Use("s1", "report_save", $$"""{"id":"call-performance","definition":{{other.ToJsonString()}},"basedOn":1}"""))
+            .Says("I have proposed the change.")
+            .Says("It was refused: the definition is of another report.");
+        var chat = await AskAsync(own.Client, "Give the call report another title.");
+        var id = chat["id"]!.GetValue<Guid>();
+        var decided = await ReadAsync(await own.Client.PostAsJsonAsync($"{Chats}/{id}/proposals/s1", new { }), HttpStatusCode.Accepted);
+        Assert.True(decided["decisions"]![0]!["isError"]!.GetValue<bool>());
+        Assert.Contains(
+            "The definition is of 'other-calls', and the address names 'call-performance'", decided["decisions"]![0]!["content"]!.ToString(),
+            StringComparison.Ordinal);
+        await ReadOnceAnsweredAsync(own.Client, id);
+
+        foreach (var (report, title) in new[] { ("call-performance", "Call performance"), ("other-calls", "Other calls") })
+        {
+            var kept = await ReadAsync(await own.Client.GetAsync($"{Reports}/{report}"), HttpStatusCode.OK);
+            Assert.Equal((1, title), (kept["revision"]!.GetValue<int>(), kept["definition"]!["title"]!.GetValue<string>()));
+            Assert.Single((await ReadAsync(await own.Client.GetAsync($"{Reports}/{report}/history"), HttpStatusCode.OK)).AsArray());
+        }
     }
 }

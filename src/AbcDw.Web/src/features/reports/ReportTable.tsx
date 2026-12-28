@@ -60,7 +60,8 @@ function Level({
     return <Loading label="Reading the rows…" />
   }
 
-  if (pages.isError) {
+  // Rows that were read stay where they are when more of them cannot be: nothing is added to them, and why is said under them.
+  if (pages.isLoadingError) {
     return <PageFailure error={pages.error} sourceKey={sourceKey} onRetry={() => void pages.refetch()} />
   }
 
@@ -144,15 +145,23 @@ function Level({
           })}
         </tbody>
       </table>
-      {pages.hasNextPage && (
-        <button
-          type="button"
-          className="button small report-more"
-          disabled={pages.isFetchingNextPage}
-          onClick={() => void pages.fetchNextPage()}
-        >
-          {pages.isFetchingNextPage ? 'Reading…' : 'Show more rows'}
-        </button>
+      {pages.isError ? (
+        <PageFailure
+          error={pages.error}
+          sourceKey={sourceKey}
+          onRetry={() => void (pages.isFetchNextPageError ? pages.fetchNextPage() : pages.refetch())}
+        />
+      ) : (
+        pages.hasNextPage && (
+          <button
+            type="button"
+            className="button small report-more"
+            disabled={pages.isFetchingNextPage}
+            onClick={() => void pages.fetchNextPage()}
+          >
+            {pages.isFetchingNextPage ? 'Reading…' : 'Show more rows'}
+          </button>
+        )
       )}
     </>
   )

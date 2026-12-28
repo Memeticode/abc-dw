@@ -3,7 +3,7 @@ import { useId, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 import { isSettling, listTransformations, transformationKeys } from '../../api/transformations'
 import { ErrorNote, Loading } from '../../components/Feedback'
-import { ChevronRightIcon, HierarchyIcon, HistoryIcon, PlusIcon, SearchIcon } from '../../components/icons'
+import { ChevronRightIcon, HierarchyIcon, HistoryIcon, PlusIcon, SearchIcon, TagIcon } from '../../components/icons'
 import {
   refreshDotLabel,
   refreshStandingOf,
@@ -20,11 +20,11 @@ import { StatusDot } from './StatusDot'
 import { ValidationStatusBadge } from './ValidationBadges'
 
 /**
- * What the feature holds, under three headings. Transformations opens and closes the list of
+ * What the feature holds, under four headings. Transformations opens and closes the list of
  * them, each with a dot before its ID for how its latest refresh ended and a badge after it
  * for what its validations come to, with a way to find one by its name, to show only those
- * that stand a certain way, and to define a new one. Graph and Refresh show nothing here: each
- * opens its view beside the list.
+ * that stand a certain way, and to define a new one. Graph, Refresh, and Metadata show nothing
+ * here: each opens its view beside the list.
  */
 export function TransformationList() {
   const listId = useId()
@@ -207,6 +207,19 @@ export function TransformationList() {
           )}
         </div>
       </section>
+
+      {/* What transformations are described with besides their definitions, such as the tags, comes last. */}
+      <h2 className="list-pane-section">
+        <NavLink
+          to="/data-transformation/metadata"
+          className={({ isActive }) => (isActive ? 'active list-pane-heading' : 'list-pane-heading')}
+        >
+          <span className="tree-toggle">
+            <TagIcon />
+          </span>
+          Metadata
+        </NavLink>
+      </h2>
     </aside>
   )
 }

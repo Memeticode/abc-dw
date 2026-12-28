@@ -226,7 +226,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         Assert.True((await ReadAsync(await consumer.PostAsJsonAsync($"{Path}/describe", new { definition = Report() }), HttpStatusCode.OK))["holds"]!.GetValue<bool>());
 
         // A page is asked for by everyone too. Here nothing is mapped, which is said, and is no refusal of the person.
-        var unmapped = await ReadAsync(await PageAsync(consumer, new { report = Id, query = "overview", node = "summary" }), HttpStatusCode.Conflict);
+        var unmapped = await ReadAsync(await PageAsync(consumer, new { report = Id, revision = 3, query = "overview", node = "summary" }), HttpStatusCode.Conflict);
         Assert.Equal("NotBound", unmapped["code"]!.GetValue<string>());
 
         // Removing one takes an engineer.
@@ -244,7 +244,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
 
         // The count of all calls: one row, told by nothing.
-        var summary = await ReadAsync(await PageAsync(consumer, new { report = Id, query = "overview", node = "summary" }), HttpStatusCode.OK);
+        var summary = await ReadAsync(await PageAsync(consumer, new { report = Id, revision = 1, query = "overview", node = "summary" }), HttpStatusCode.OK);
         Assert.Equal(["10"], Of(summary, "calls"));
         Assert.Empty(summary["rows"]![0]!["identity"]!.AsObject());
         Assert.Equal(("calls", "integer", false), (
@@ -252,7 +252,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
             summary["columns"]![0]!["nullable"]!.GetValue<bool>()));
 
         // The countries, each with what it opens into.
-        var countries = await ReadAsync(await PageAsync(consumer, new { report = Id, query = "geography", node = "countries" }), HttpStatusCode.OK);
+        var countries = await ReadAsync(await PageAsync(consumer, new { report = Id, revision = 1, query = "geography", node = "countries" }), HttpStatusCode.OK);
         Assert.Equal(["CA", "US"], Of(countries, "label"));
         Assert.Equal(["5", "5"], Of(countries, "calls"));
         Assert.Equal(["1", "3"], Of(countries, "hot"));
@@ -264,7 +264,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         // The states under the United States, asked for with the row as the page gave it, and the page it came from.
         var us = new { node = "countries", identity = countries["rows"]![1]!["identity"]!.DeepClone() };
         var states = await ReadAsync(
-            await PageAsync(consumer, new { report = Id, query = "geography", node = "states", ancestors = new[] { us }, version }), HttpStatusCode.OK);
+            await PageAsync(consumer, new { report = Id, revision = 1, query = "geography", node = "states", ancestors = new[] { us }, version }), HttpStatusCode.OK);
         Assert.Equal(["MA", "NH"], Of(states, "label"));
         Assert.Equal(["3", "2"], Of(states, "calls"));
         Assert.Equal(["0.3333333333", "1"], Of(states, "hot-rate"));
@@ -272,7 +272,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
 
         // A page of one row from the second on: its share is still of the whole country, not of what the page shows.
         var second = await ReadAsync(
-            await PageAsync(consumer, new { report = Id, query = "geography", node = "states", ancestors = new[] { us }, offset = 1, limit = 1 }),
+            await PageAsync(consumer, new { report = Id, revision = 1, query = "geography", node = "states", ancestors = new[] { us }, offset = 1, limit = 1 }),
             HttpStatusCode.OK);
         Assert.Equal(["NH"], Of(second, "label"));
         Assert.Equal(["0.4"], Of(second, "share-of-parent"));
@@ -281,7 +281,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         // The calls under Massachusetts, each told by its key, which comes back as the text it was written as.
         var ma = new { node = "states", identity = states["rows"]![0]!["identity"]!.DeepClone() };
         var calls = await ReadAsync(
-            await PageAsync(consumer, new { report = Id, query = "geography", node = "calls", ancestors = new[] { us, ma } }), HttpStatusCode.OK);
+            await PageAsync(consumer, new { report = Id, revision = 1, query = "geography", node = "calls", ancestors = new[] { us, ma } }), HttpStatusCode.OK);
         Assert.Equal(["1", "2", "3"], Of(calls, "call-id"));
         Assert.Equal(["Person of MA", "Person of MA", "Person of MA"], Of(calls, "person"));
         Assert.Equal(["hot", "cold", "cold"], Of(calls, "status"));
@@ -328,7 +328,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         }
 
         object Under(object? country) => new { node = "countries", identity = new { country } };
-        object States(params object[] ancestors) => new { report = Id, query = "geography", node = "states", ancestors };
+        object States(params object[] ancestors) => new { report = Id, revision = 1, query = "geography", node = "states", ancestors };
 
         // A row that is not there, whether it was made up or is gone: the same answer, and no rows.
         var forged = await RefusedAsync(HttpStatusCode.Conflict, "PathNotFound", States(Under("ZZ")));
@@ -340,41 +340,41 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         await RefusedAsync(HttpStatusCode.BadRequest, "InvalidPath", States(new { node = "countries", identity = new { label = "US" } }));
         await RefusedAsync(HttpStatusCode.BadRequest, "InvalidPath", States(Under(840)));
         await RefusedAsync(HttpStatusCode.BadRequest, "InvalidPath", States(Under(new[] { "US" })));
-        await RefusedAsync(HttpStatusCode.BadRequest, "NodeNotFound", new { report = Id, query = "geography", node = "regions" });
+        await RefusedAsync(HttpStatusCode.BadRequest, "NodeNotFound", new { report = Id, revision = 1, query = "geography", node = "regions" });
 
         // A page asked under rows that were read before something changed.
         await RefusedAsync(
             HttpStatusCode.Conflict, "StaleRequest",
-            new { report = Id, query = "geography", node = "states", ancestors = new[] { Under("US") }, version = "0000000000000000" });
+            new { report = Id, revision = 1, query = "geography", node = "states", ancestors = new[] { Under("US") }, version = "0000000000000000" });
 
         // What a request may say, and nothing else: least of all what narrows the page.
-        await AssertProblemAsync(await PageAsync(consumer, new { report = "never-there", query = "overview", node = "summary" }), HttpStatusCode.NotFound);
-        await AssertProblemAsync(await PageAsync(consumer, new { report = Id, query = "regions", node = "summary" }), HttpStatusCode.NotFound, "has no query 'regions'");
+        await AssertProblemAsync(await PageAsync(consumer, new { report = "never-there", revision = 1, query = "overview", node = "summary" }), HttpStatusCode.NotFound);
+        await AssertProblemAsync(await PageAsync(consumer, new { report = Id, revision = 1, query = "regions", node = "summary" }), HttpStatusCode.NotFound, "has no query 'regions'");
         foreach (var request in new object[]
                  {
-                     new { report = Id, query = "overview", node = "summary", restrictions = Array.Empty<object>() },
-                     new { report = Id, query = "overview", node = "summary", filters = Array.Empty<object>() },
-                     new { report = Id, query = "overview", node = "summary", context = new { } },
+                     new { report = Id, revision = 1, query = "overview", node = "summary", restrictions = Array.Empty<object>() },
+                     new { report = Id, revision = 1, query = "overview", node = "summary", filters = Array.Empty<object>() },
+                     new { report = Id, revision = 1, query = "overview", node = "summary", context = new { } },
                      new { report = Id, definition = Report(), query = "overview", node = "summary" },
                      new { query = "overview", node = "summary" },
-                     new { report = Id, node = "summary" },
+                     new { report = Id, revision = 1, node = "summary" },
                  })
         {
             await AssertProblemAsync(await PageAsync(consumer, request), HttpStatusCode.BadRequest, "is not for a request to say");
         }
 
         await AssertProblemAsync(
-            await PageAsync(consumer, new { report = Id, query = "geography", node = "countries", ancestors = "US" }), HttpStatusCode.BadRequest, "are a list");
+            await PageAsync(consumer, new { report = Id, revision = 1, query = "geography", node = "countries", ancestors = "US" }), HttpStatusCode.BadRequest, "are a list");
         await AssertProblemAsync(
-            await PageAsync(consumer, new { report = Id, query = "overview", node = "summary", limit = 0 }), HttpStatusCode.BadRequest);
+            await PageAsync(consumer, new { report = Id, revision = 1, query = "overview", node = "summary", limit = 0 }), HttpStatusCode.BadRequest);
         await AssertProblemAsync(
             await PageAsync(consumer, new { definition = Report(report => report["root"]!["kind"] = "chart"), query = "overview", node = "summary" }),
             HttpStatusCode.BadRequest, "not written as a report");
 
         // A column the data no longer has: said to everyone, and where it was only to those who may know where data is kept.
         await Api.ExecuteAsync("ALTER TABLE reference.call DROP COLUMN status", database);
-        var asConsumer = await RefusedAsync(HttpStatusCode.Conflict, "NotBound", new { report = Id, query = "geography", node = "countries" });
-        var asEngineer = await RefusedAsync(HttpStatusCode.Conflict, "NotBound", new { report = Id, query = "geography", node = "countries" }, engineer);
+        var asConsumer = await RefusedAsync(HttpStatusCode.Conflict, "NotBound", new { report = Id, revision = 1, query = "geography", node = "countries" });
+        var asEngineer = await RefusedAsync(HttpStatusCode.Conflict, "NotBound", new { report = Id, revision = 1, query = "geography", node = "countries" }, engineer);
         Assert.Equal("ColumnMissing", asConsumer["diagnostics"]![0]!["code"]!.GetValue<string>());
         Assert.Null(asConsumer["diagnostics"]![0]!["physical"]);
         Assert.Null(asConsumer["physical"]);
@@ -382,5 +382,106 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         var where = asEngineer["diagnostics"]![0]!["physical"]!.GetValue<string>();
         Assert.Contains("call", where, StringComparison.Ordinal);
         Assert.Contains("status", where, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task APageOfAKeptReportIsAskedOfTheRevisionItWasReadAtAndRefusedOnceTheReportWasSavedAgain()
+    {
+        var (own, database) = await StartAsync();
+        await using var disposal = own;
+        await SeedAsync(own, database);
+        await ReadAsync(await PutAsync(own.Client, Report()), HttpStatusCode.OK);
+        var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
+        async Task<JsonNode> ChangedAsync(object request, int requested, int latest)
+        {
+            var answer = await ReadAsync(await PageAsync(consumer, request), HttpStatusCode.Conflict);
+            Assert.Equal(
+                ("ReportRevisionChanged", Id, requested, latest),
+                (answer["code"]!.GetValue<string>(), answer["report"]!.GetValue<string>(), answer["requested"]!.GetValue<int>(),
+                    answer["latest"]!.GetValue<int>()));
+            return answer;
+        }
+
+        // Someone opens the report at revision 1, and reads the countries.
+        var countries = await ReadAsync(await PageAsync(consumer, new { report = Id, revision = 1, query = "geography", node = "countries" }), HttpStatusCode.OK);
+        Assert.Equal(["0.2", "0.6"], Of(countries, "hot-rate"));
+        var us = new { node = "countries", identity = countries["rows"]![1]!["identity"]!.DeepClone() };
+        var version = countries["version"]!.GetValue<string>();
+
+        // A kept report is asked for at a revision, which is a whole number, and a definition that is not saved has none.
+        await AssertProblemAsync(await PageAsync(consumer, new { report = Id, query = "geography", node = "countries" }), HttpStatusCode.BadRequest, "says the revision");
+        foreach (var revision in new object?[] { "1", 1.5, null, new[] { 1 } })
+        {
+            await AssertProblemAsync(
+                await PageAsync(consumer, new { report = Id, revision, query = "geography", node = "countries" }), HttpStatusCode.BadRequest, "says the revision");
+        }
+
+        await AssertProblemAsync(
+            await PageAsync(consumer, new { definition = Report(), revision = 1, query = "overview", node = "summary" }), HttpStatusCode.BadRequest,
+            "has no revision");
+
+        // Someone else saves it again: the same query, node, and output, and another calculation under the same name.
+        var again = Report(report => report["queries"]![1]!["query"]!["root"]!["calculations"]![1]!["divide"]![1]!["scope"] = "total");
+        Assert.Equal(2, (await ReadAsync(await PutAsync(own.Client, again, basedOn: 1), HttpStatusCode.OK))["revision"]!.GetValue<int>());
+
+        // What the first still shows is of revision 1. Nothing more is read under it: not its first rows, not a later page, not the rows under a row.
+        var refused = await ChangedAsync(new { report = Id, revision = 1, query = "geography", node = "countries" }, 1, 2);
+        Assert.Contains("is at revision 2, and the page was asked of revision 1", refused["detail"]!.GetValue<string>(), StringComparison.Ordinal);
+        await ChangedAsync(new { report = Id, revision = 1, query = "geography", node = "countries", offset = 1, limit = 1 }, 1, 2);
+        await ChangedAsync(new { report = Id, revision = 1, query = "geography", node = "states", ancestors = new[] { us }, version }, 1, 2);
+        await ChangedAsync(new { report = Id, revision = 1, query = "overview", node = "summary" }, 1, 2);
+        await ChangedAsync(new { report = Id, revision = 3, query = "overview", node = "summary" }, 3, 2);
+
+        // Read again, it is at revision 2, and its pages are of what revision 2 asks.
+        Assert.Equal(2, (await ReadAsync(await consumer.GetAsync($"{Path}/{Id}"), HttpStatusCode.OK))["revision"]!.GetValue<int>());
+        var now = await ReadAsync(await PageAsync(consumer, new { report = Id, revision = 2, query = "geography", node = "countries" }), HttpStatusCode.OK);
+        Assert.Equal(["0.1", "0.3"], Of(now, "hot-rate"));
+
+        // Removed, there is no such report, whatever revision is said. Saved again under the same ID, it goes on from
+        // its history, so that no revision anyone read before is the one it is at.
+        Assert.Equal(HttpStatusCode.NoContent, (await own.Client.DeleteAsync($"{Path}/{Id}?basedOn=2")).StatusCode);
+        await AssertProblemAsync(await PageAsync(consumer, new { report = Id, revision = 2, query = "geography", node = "countries" }), HttpStatusCode.NotFound);
+        Assert.Equal(4, (await ReadAsync(await PutAsync(own.Client, Report()), HttpStatusCode.OK))["revision"]!.GetValue<int>());
+        await ChangedAsync(new { report = Id, revision = 1, query = "geography", node = "countries" }, 1, 4);
+        await ChangedAsync(new { report = Id, revision = 2, query = "geography", node = "states", ancestors = new[] { us }, version }, 2, 4);
+        var back = await ReadAsync(await PageAsync(consumer, new { report = Id, revision = 4, query = "geography", node = "countries" }), HttpStatusCode.OK);
+        Assert.Equal(["0.2", "0.6"], Of(back, "hot-rate"));
+
+        // A definition that is not saved is read as before, and says no revision.
+        var unsaved = await ReadAsync(await PageAsync(consumer, new { definition = again, query = "geography", node = "countries" }), HttpStatusCode.OK);
+        Assert.Equal(["0.1", "0.3"], Of(unsaved, "hot-rate"));
+    }
+
+    [Fact]
+    public async Task AReportIsSavedOnlyUnderTheIdItsDefinitionSaysSoThatWhatIsWrittenForOneIsNeverSavedOverAnother()
+    {
+        var (own, _) = await StartAsync();
+        await using var disposal = own;
+        var client = own.Client;
+        var other = Report(report =>
+        {
+            report["id"] = "other-calls";
+            report["title"] = "Other calls";
+        });
+
+        // Two reports at the same revision, so that the revision alone tells nothing of which one was read.
+        await ReadAsync(await PutAsync(client, Report()), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(client, other), HttpStatusCode.OK);
+        async Task<string> KeptAsync() =>
+            (await ReadAsync(await client.GetAsync($"{Path}/{Id}"), HttpStatusCode.OK)).ToJsonString()
+            + (await ReadAsync(await client.GetAsync($"{Path}/other-calls"), HttpStatusCode.OK)).ToJsonString()
+            + (await ReadAsync(await client.GetAsync($"{Path}/{Id}/history"), HttpStatusCode.OK)).ToJsonString()
+            + (await ReadAsync(await client.GetAsync($"{Path}/other-calls/history"), HttpStatusCode.OK)).ToJsonString();
+        var before = await KeptAsync();
+
+        // The one that was opened is named by the address. A definition of the other is refused there, whatever revision it says.
+        var changed = Report(report =>
+        {
+            report["id"] = "other-calls";
+            report["title"] = "Written while the first was open";
+        });
+        await AssertProblemAsync(await PutAsync(client, changed, basedOn: 1, id: Id), HttpStatusCode.BadRequest, "The definition is of 'other-calls', and the address names 'call-performance'");
+        await AssertProblemAsync(await PutAsync(client, changed, id: Id), HttpStatusCode.BadRequest, "the address names 'call-performance'");
+        Assert.Equal(before, await KeptAsync());
     }
 }

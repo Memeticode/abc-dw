@@ -5599,6 +5599,21 @@ a.list-pane-heading.active .tree-toggle {
   display: block;
 }
 
+/* What was written of a report that is no longer there, kept to be copied. */
+.report-left-behind {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.report-left-behind .report-definition {
+  min-height: 0;
+}
+
+.report-editor > .note {
+  margin-bottom: 10px;
+}
+
 /*
  * A group of the parts of a definition under a heading of its own, as what an entity says of
  * each of its things, and of all of them together. Its parts are headed one step smaller.
@@ -5642,4 +5657,124 @@ details.section > summary h4 {
   font-family: var(--font);
   font-size: 12px;
   white-space: nowrap;
+}
+
+/*
+ * A tag of the transformations: its name in a pill, in the colour of all writing so that it
+ * reads the same whatever colour the tag has, with a dot of that colour before it and a wash
+ * of it behind. A tag without a colour is a plain pill.
+ */
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 1px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.tag-chip.colored {
+  border-color: color-mix(in srgb, var(--tag) 45%, transparent);
+  background: color-mix(in srgb, var(--tag) 14%, var(--surface));
+}
+
+.tag-chip.colored::before {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tag);
+  content: '';
+}
+
+/*
+ * The colours a tag can have, as they are shown on a page: each dark enough to be told from a
+ * light page and light enough to be told from a dark one. A colour is one of these by its
+ * name, so the shade can be changed here alone.
+ */
+.tag-red {
+  --tag: #d92d20;
+}
+
+.tag-orange {
+  --tag: #d9620b;
+}
+
+.tag-yellow {
+  --tag: #b58a00;
+}
+
+.tag-green {
+  --tag: #2b8a3e;
+}
+
+.tag-teal {
+  --tag: #0b8a94;
+}
+
+.tag-blue {
+  --tag: #1c6fd1;
+}
+
+.tag-purple {
+  --tag: #7a4fe0;
+}
+
+.tag-pink {
+  --tag: #d6307c;
+}
+
+.tag-gray {
+  --tag: #6b7480;
+}
+
+@media (prefers-color-scheme: dark) {
+  .tag-red {
+    --tag: #ff7b72;
+  }
+
+  .tag-orange {
+    --tag: #ffa657;
+  }
+
+  .tag-yellow {
+    --tag: #e3b341;
+  }
+
+  .tag-green {
+    --tag: #56d364;
+  }
+
+  .tag-teal {
+    --tag: #39c5cf;
+  }
+
+  .tag-blue {
+    --tag: #79c0ff;
+  }
+
+  .tag-purple {
+    --tag: #d2a8ff;
+  }
+
+  .tag-pink {
+    --tag: #f778ba;
+  }
+
+  .tag-gray {
+    --tag: #b1bac4;
+  }
+}
+
+/* The colours of a tag to choose from: the dots of the form, each in its shade. */
+.swatch.tag-swatch span {
+  background: var(--tag);
 }

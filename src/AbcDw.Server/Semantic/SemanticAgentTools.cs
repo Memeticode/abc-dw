@@ -213,12 +213,20 @@ internal static class SemanticAgentTools
         Reads(
             "semantic_entity_things",
             "/semantic/entities/{id}/things",
-            "Reads a page of the things of an entity from its mapping, in the order of their key, with the value of each field, and counts them.",
+            "Reads a page of the things of an entity from its mapping, with the value of each field, and counts those that meet " +
+            "what is asked. They come in the order of their key unless another is asked for.",
             Takes(
                 [
                     Id("entity"),
                     ("fields", Texts("The IDs of the fields to read. Left out, every field the mapping reads.")),
                     ("where", Texts("Values a thing must have, each written field:value. For a relation field the value is the key of the thing it leads to.")),
+                    ("filter", Texts(
+                        "Other conditions a thing must meet, each written field:operator:value, such as amount:GreaterThan:100, " +
+                        "status:Contains:ship, or customer:IsNull. The operators are Equal, NotEqual, LessThan, LessThanOrEqual, " +
+                        "GreaterThan, GreaterThanOrEqual, Contains and StartsWith for text, and IsNull and IsNotNull, which take no value.")),
+                    ("sort", Text(
+                        "The fields to order by, with commas between them and a minus before one whose greatest comes first, " +
+                        "such as -ordered_on,status. Left out, the order of the key.")),
                     Limit, Offset,
                 ],
                 "id")) with

@@ -4,16 +4,19 @@ import { NavLink, useNavigate } from 'react-router'
 import { listReports, reportKeys } from '../../api/reports'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { PlusIcon, SearchIcon } from '../../components/icons'
+import { useIsDrafted } from './drafts'
 import { newReportPath, reportPath } from './words'
 
 /**
  * The reports there are, with a way to find one by its title or its ID and to write a new
  * one. A report that no longer holds against the semantic layer is marked, so that it is
- * seen before it is opened.
+ * seen before it is opened, and so is one of which something is written and not saved, the
+ * new one among them.
  */
 export function ReportList() {
   const reports = useQuery({ queryKey: reportKeys.list, queryFn: listReports })
   const navigate = useNavigate()
+  const isDrafted = useIsDrafted()
   const [search, setSearch] = useState('')
 
   const wanted = search.trim().toLowerCase()
@@ -43,6 +46,23 @@ export function ReportList() {
           />
         </label>
 
+        {isDrafted(null) && (
+          <ul className="tree">
+            <li>
+              <div className="tree-row" style={{ '--level': 0 } as CSSProperties}>
+                <NavLink
+                  to={newReportPath}
+                  className={({ isActive }) => (isActive ? 'tree-link active' : 'tree-link')}
+                  title="A new report that is written and not saved."
+                >
+                  <span className="tree-name plain">New report</span>
+                  <span className="badge warn">Unsaved</span>
+                </NavLink>
+              </div>
+            </li>
+          </ul>
+        )}
+
         {reports.isPending ? (
           <Loading label="Loading the reports…" />
         ) : reports.isError ? (
@@ -65,6 +85,7 @@ export function ReportList() {
                   >
                     <span className="tree-name plain">{report.title}</span>
                     {!report.holds && <span className="badge event-deleted">Does not hold</span>}
+                    {isDrafted(report.id) && <span className="badge warn">Unsaved</span>}
                   </NavLink>
                 </div>
               </li>

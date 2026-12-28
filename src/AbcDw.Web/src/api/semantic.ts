@@ -1,4 +1,5 @@
 import { api } from './client'
+import { rowsQuery, type RowsRequest } from './references'
 
 // The semantic layer endpoints of the API, with the shapes they take and return. An expression
 // is asked for and sent as a line of text, such as `sum(amount)`, never as its tree.
@@ -152,7 +153,7 @@ export interface SemanticRevision {
 /** A value as the data holds it. A whole number and a number with a fraction come as text, so that none of it is lost. */
 export type SemanticValue = string | number | boolean | null
 
-/** A page of the things of an entity, each with the value of its fields, and how many things there are. */
+/** A page of the things of an entity, each with the value of its fields, and how many things meet what was asked. */
 export interface Things {
   things: Record<string, SemanticValue>[]
   total: number
@@ -172,7 +173,7 @@ export const semanticKeys = {
   layer: ['semantic'] as const,
   functions: ['semantic', 'functions'] as const,
   history: (of: HistoryOf, id: string) => ['semantic', 'history', of, id] as const,
-  things: (entity: string, limit: number, offset: number) => ['semantic', 'things', entity, limit, offset] as const,
+  things: (entity: string, request: RowsRequest) => ['semantic', 'things', entity, request] as const,
   values: (population: string, at: string[]) => ['semantic', 'values', population, ...at] as const,
   segmentValues: (population: string, segment: string) => ['semantic', 'segment-values', population, segment] as const,
 }
@@ -237,9 +238,13 @@ const historyPaths: Record<HistoryOf, (id: string) => string> = {
 export const getSemanticHistory = (of: HistoryOf, id: string) =>
   api.get<SemanticRevision[]>(`${historyPaths[of](id)}?expressions=text`)
 
-/** A page of the things of an entity, read through its mapping, in the order of their key. */
-export const getThings = (entity: string, limit: number, offset: number) =>
-  api.get<Things>(`${entityPath(entity)}/things?limit=${limit}&offset=${offset}`)
+/**
+ * A page of the things of an entity, read through its mapping: those that meet the filters, in
+ * the order asked for, or in the order of their key. The request is written as for every other
+ * page of rows, with the IDs of fields where those name columns.
+ */
+export const getThings = (entity: string, request: RowsRequest) =>
+  api.get<Things>(`${entityPath(entity)}/things?${rowsQuery(request)}`)
 
 /**
  * What a population says of its members at the segment values given, each written

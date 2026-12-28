@@ -11,12 +11,15 @@ import { ReportErrors } from './ReportErrors'
  * is refused with the way to read it again: the dialog then stays open with those words.
  */
 export function SaveReportDialog({
+  id,
   definition,
   basedOn,
   onClose,
   onSaved,
   onReadAgain,
 }: {
+  /** The report that is saved: the one that was opened, or the ID the definition gives a report that is to be new. */
+  id: string
   definition: ReportDefinition
   /** The revision the definition was made from, or null for a report that is to be new. */
   basedOn: number | null
@@ -29,7 +32,7 @@ export function SaveReportDialog({
   const queryClient = useQueryClient()
   const [why, setWhy] = useState('')
   const saving = useMutation({
-    mutationFn: () => saveReport(definition, basedOn, why),
+    mutationFn: () => saveReport(id, definition, basedOn, why),
     onSuccess: async (saved) => {
       onSaved(saved.id)
       await queryClient.invalidateQueries({ queryKey: reportKeys.all })
@@ -44,7 +47,7 @@ export function SaveReportDialog({
   const errors = errorsOf(saving.error)
   const latest = latestOf(saving.error)
   return (
-    <Dialog title={basedOn === null ? 'Save the new report' : `Save report ${definition.id}`} onClose={onClose}>
+    <Dialog title={basedOn === null ? 'Save the new report' : `Save report ${id}`} onClose={onClose}>
       <form className="dialog-form" onSubmit={submit}>
         <div className="dialog-body">
           <p>

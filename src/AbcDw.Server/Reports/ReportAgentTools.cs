@@ -157,7 +157,8 @@ internal static class ReportAgentTools
             "Reads one page of the rows of a node of a query from the data, of a kept report or of a definition that is not saved, as the person asking may see them.",
             Takes(
                 [
-                    ("report", Text("The ID of a kept report. Give this or 'definition', not both.")),
+                    ("report", Text("The ID of a kept report. Give this with 'revision', or 'definition', not both.")),
+                    ("revision", Whole("The revision of the kept report, as report_get or report_list gave it. Said with 'report', and left out with 'definition'.", 1)),
                     ("definition", Definition),
                     ("query", Text("The ID of the query in the report.")),
                     ("node", Text("The ID of the node whose rows to read.")),
@@ -184,7 +185,9 @@ internal static class ReportAgentTools
                 "the nodes a row opens into, and 'hasMore'. To read the rows under a row, ask for a child node with 'ancestors'. A whole " +
                 "number and a decimal are written as text. A page that cannot be read says why with a 'code': NotBound when an entity " +
                 "is not mapped to data, with 'diagnostics' that say what is missing, PathNotFound when a row above is not there now, " +
-                "StaleRequest when the definitions changed since the rows above were read. Nothing in a request narrows what a person " +
+                "StaleRequest when the definitions changed since the rows above were read, ReportRevisionChanged when the kept report " +
+                "was saved again since the revision said, with the one it is at as 'latest': read it again with report_get then, and " +
+                "ask for its pages from the top. Nothing in a request narrows what a person " +
                 "may see: that is not yours to say. " + Written,
         },
 

@@ -20,7 +20,7 @@ namespace AbcDw.Server;
 /// <item><term>DELETE /reports/{id}</term><description>Removes it. <c>?basedOn=</c> says the revision that is removed, and <c>?comment=</c> why.</description></item>
 /// <item><term>GET /reports/{id}/history</term><description>Its history, the latest entry first.</description></item>
 /// <item><term>POST /reports/describe</term><description>Checks a definition that is not saved, and saves nothing.</description></item>
-/// <item><term>POST /reports/pages</term><description>Reads one page of the rows of a node of a query, of a kept report or of a definition that is not saved.</description></item>
+/// <item><term>POST /reports/pages</term><description>Reads one page of the rows of a node of a query, of a kept report at the revision it was read at, or of a definition that is not saved.</description></item>
 /// </list>
 /// <para>
 /// A report travels as <see cref="ReportDocument"/> writes it. A change says the revision it
@@ -36,12 +36,21 @@ namespace AbcDw.Server;
 /// say anything of it is refused. A page that cannot be read is a problem with a <c>code</c>.
 /// </para>
 /// <para>
+/// A page of a kept report says the <c>revision</c> the report was read at, so that what is
+/// read is asked of the definition whoever asks is looking at. Saved again since, the page is
+/// answered 409 with the code <c>ReportRevisionChanged</c>, the revision it said as
+/// <c>requested</c>, and the one the report is at as <c>latest</c>.
+/// </para>
+/// <para>
 /// Everyone who is signed in reads the reports, checks a definition, reads pages, and saves
 /// a report. Engineers remove one.
 /// </para>
 /// </remarks>
 internal static class ReportEndpoints
 {
+    /// <summary>The code of a page that was asked of a revision the report is no longer at.</summary>
+    private const string RevisionChanged = "ReportRevisionChanged";
+
     public static void MapReportEndpoints(this IEndpointRouteBuilder api)
     {
         var reports = api.MapGroup("/reports");
@@ -236,10 +245,10 @@ internal static class ReportEndpoints
     private static async Task<IResult> GetPageAsync(JsonElement request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
         const string shape =
-            "A page is asked for with 'report', the ID of a kept report, or 'definition', one that is not saved, and with 'query', 'node', " +
-            "and optionally 'ancestors', 'offset', 'limit', and 'version'. Nothing else is taken: what narrows a page beyond the rows it " +
-            "is under is not for a request to say.";
-        if (Said(request, "report", "definition", "query", "node", "ancestors", "offset", "limit", "version") is not { } said
+            "A page is asked for with 'report', the ID of a kept report, and 'revision', the revision it was read at, or with 'definition', " +
+            "a report that is not saved, and with 'query', 'node', and optionally 'ancestors', 'offset', 'limit', and 'version'. Nothing " +
+            "else is taken: what narrows a page beyond the rows it is under is not for a request to say.";
+        if (Said(request, "report", "revision", "definition", "query", "node", "ancestors", "offset", "limit", "version") is not { } said
             || said.ContainsKey("report") == said.ContainsKey("definition")
             || Text(said, "query") is not { } queryId
             || Text(said, "node") is not { } node)
@@ -255,12 +264,41 @@ internal static class ReportEndpoints
                 return ApiErrors.BadRequest(shape);
             }
 
+            if (!said.TryGetValue("revision", out var at) || at.ValueKind is not JsonValueKind.Number || !at.TryGetInt32(out var revision))
+            {
+                return ApiErrors.BadRequest(
+                    "A page of a kept report says the revision the report was read at, as 'revision', a whole number: the one " +
+                    "reading the report or listing the reports gave. Read the report first to learn it.");
+            }
+
+            // The report is read once, and the page is asked of what was read: never of a definition saved in between.
             if (await new ReportController(sql).GetAsync(kept.GetString()!, ApiUser.Context(http), cancellationToken) is not { } found)
             {
                 return ApiErrors.NotFound($"There is no report '{kept.GetString()}'.");
             }
 
+            if (found.Revision != revision)
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    title: "The page could not be read",
+                    detail:
+                        $"Report '{found.Definition.Id}' is at revision {found.Revision}, and the page was asked of revision {revision}. " +
+                        "Read the report again, and ask for its pages from the top.",
+                    extensions: new Dictionary<string, object?>
+                    {
+                        ["code"] = RevisionChanged,
+                        ["report"] = found.Definition.Id,
+                        ["requested"] = revision,
+                        ["latest"] = found.Revision,
+                    });
+            }
+
             report = found.Definition;
+        }
+        else if (said.ContainsKey("revision"))
+        {
+            return ApiErrors.BadRequest("A definition that is not saved has no revision: leave 'revision' out, which is said with 'report'.");
         }
         else if (ReportDocument.Read(said["definition"].GetRawText(), out var unread) is { } given)
         {

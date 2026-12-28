@@ -12,11 +12,11 @@ test('a schedule is created from a cron expression said in words, opened, change
   })
   expect(registered.status()).toBe(201)
 
-  // The feature opens on the graph, and its list has the graph first, then refreshing, then the transformations.
+  // The feature opens on the graph, and its list has the graph first, then refreshing, then the transformations, then the metadata.
   await page.goto('/data-transformation')
   await expect(page).toHaveURL(/\/data-transformation\/graph$/)
   const list = page.getByRole('complementary', { name: 'Data transformation' })
-  await expect(list.locator('.list-pane-heading')).toHaveText(['Graph', 'Refresh', 'Transformations'])
+  await expect(list.locator('.list-pane-heading')).toHaveText(['Graph', 'Refresh', 'Transformations', 'Metadata'])
   await expect(list.getByRole('link', { name: 'Graph', exact: true })).toHaveAttribute('aria-current', 'page')
 
   // Refreshing has two views: the schedules, which Refresh opens on, and the runs there were.

@@ -53,6 +53,7 @@ const views: View[] = [
   { path: '/data-transformation/schedules', says: () => ['Refresh schedules'] },
   { path: '/data-transformation/runs', says: () => ['Refresh runs'] },
   { path: '/data-transformation/graph', says: () => ['Graph'] },
+  { path: '/data-transformation/metadata', says: () => ['Metadata'] },
   { path: '/data-transformation/new', says: () => ['New transformation'] },
   { path: '/data-transformation/runs/:runId', says: () => ['Refresh run'] },
   { path: '/data-transformation/transformations/:id', says: ({ id }) => [id], tabbed: true },

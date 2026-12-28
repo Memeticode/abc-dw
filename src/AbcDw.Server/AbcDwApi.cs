@@ -170,6 +170,7 @@ public static class AbcDwApi
         api.MapDataSourceEndpoints();
         api.MapTransformationEndpoints();
         api.MapRefreshScheduleEndpoints();
+        api.MapTransformationTagEndpoints();
         api.MapValidationEndpoints();
         api.MapSemanticEndpoints();
         api.MapReportEndpoints();

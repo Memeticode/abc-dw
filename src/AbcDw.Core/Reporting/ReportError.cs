@@ -2,13 +2,16 @@ using AbcDw.Semantic;
 
 namespace AbcDw.Reporting;
 
-/// <summary>Something wrong with a report, found as it was read or described.</summary>
+/// <summary>Something wrong with a report, found as it was read or described, or with the values it is read with.</summary>
 /// <param name="Code">
 /// What kind of thing is wrong, which stays the same whatever the message comes to say: one
 /// of <see cref="ReportErrorCode"/>, or for something wrong with a query of the report, the
 /// <see cref="QueryErrorCode"/> the semantic layer gives it.
 /// </param>
-/// <param name="Path">Where it is, as a path into the report as JSON, such as <c>$.root.children[1].levels[2].columns[2].output</c>.</param>
+/// <param name="Path">
+/// Where it is, as a path into the report as JSON, such as <c>$.root.children[1].levels[2].columns[2].output</c>,
+/// or into the values a page is read with, such as <c>$.values.period.from</c>.
+/// </param>
 /// <param name="Element">The ID of the element it is in, or null when it is in none or the element has no ID that can be told.</param>
 /// <param name="Query">The ID of the query it is in or about, or null when it is about none.</param>
 /// <param name="Node">The ID of the node of that query it is in or about, or null when it is about none.</param>
@@ -49,6 +52,9 @@ public static class ReportErrorCode
 
     /// <summary>A format is said that there is not.</summary>
     public const string UnknownFormat = "UnknownFormat";
+
+    /// <summary>A day is written as something that is no day of the calendar, or with a time of day.</summary>
+    public const string InvalidDate = "InvalidDate";
 
     // As the report is described
 
@@ -114,4 +120,33 @@ public static class ReportErrorCode
 
     /// <summary>A format is asked of an output of a kind it is not for: a percentage of text.</summary>
     public const string IncompatibleFormat = "IncompatibleFormat";
+
+    /// <summary>A report declares parameters and is written in a version of the format that has none.</summary>
+    public const string ParametersNotInVersion = "ParametersNotInVersion";
+
+    /// <summary>A report declares more parameters than one, which is as many as it may for now.</summary>
+    public const string TooManyParameters = "TooManyParameters";
+
+    /// <summary>A parameter is bound to no query.</summary>
+    public const string NoBindings = "NoBindings";
+
+    /// <summary>A parameter is bound to the same query twice.</summary>
+    public const string DuplicateBinding = "DuplicateBinding";
+
+    /// <summary>A parameter is bound to a query that has a node about the things of another entity, which it cannot narrow yet.</summary>
+    public const string UnsupportedBindingScope = "UnsupportedBindingScope";
+
+    /// <summary>A parameter is bound to a field the entity of the query does not have.</summary>
+    public const string UnknownBindingField = "UnknownBindingField";
+
+    /// <summary>A parameter is bound to a field of a kind it is not for: a period to a text.</summary>
+    public const string IncompatibleBindingField = "IncompatibleBindingField";
+
+    // As a page is read with what a reader set
+
+    /// <summary>A value is given for a parameter the report does not declare.</summary>
+    public const string UnknownParameter = "UnknownParameter";
+
+    /// <summary>A period ends before it starts.</summary>
+    public const string ReversedRange = "ReversedRange";
 }

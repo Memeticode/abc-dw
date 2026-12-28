@@ -105,6 +105,7 @@ public sealed class AbcDwDatabaseTests
                 "transformation_registry.refresh_schedule",
                 "transformation_registry.refresh_schedule_change",
                 "transformation_registry.refresh_schedule_occurrence",
+                "transformation_registry.transformation_tag",
                 "validation_registry.validation",
                 "validation_registry.validation_change",
                 "validation_registry.validation_result",

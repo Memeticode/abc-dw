@@ -9,7 +9,11 @@ const starter = JSON.stringify(
   2,
 )
 
-/** A new report, written as its definition. Once it is saved it is opened as the report it is. */
+/**
+ * A new report, written as its definition. Once it is saved it is opened as the report it
+ * is. Until then what is written is kept while the browser tab is open, wherever else in the
+ * application the person goes.
+ */
 export function NewReport() {
   const navigate = useNavigate()
 
@@ -24,7 +28,7 @@ export function NewReport() {
           </p>
         </div>
       </header>
-      <ReportEditor startsAs={starter} basedOn={null} onSaved={(id) => void navigate(reportPath(id))} />
+      <ReportEditor id={null} startsAs={starter} basedOn={null} onSaved={(id) => void navigate(reportPath(id))} />
     </div>
   )
 }

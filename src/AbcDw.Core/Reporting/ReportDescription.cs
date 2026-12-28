@@ -11,7 +11,7 @@ namespace AbcDw.Reporting;
 /// </remarks>
 public sealed class ReportDescription
 {
-    /// <summary>Everything that was found wrong with the report, in the order of the report: its queries first, then its elements. None when it holds.</summary>
+    /// <summary>Everything that was found wrong with the report: its queries first, then its parameters, then its elements. None when it holds.</summary>
     public IReadOnlyList<ReportError> Errors { get; init; } = [];
 
     /// <summary>Whether nothing is wrong with the report.</summary>
@@ -23,6 +23,14 @@ public sealed class ReportDescription
     /// wrong with it is among the <see cref="Errors"/>.
     /// </summary>
     public IReadOnlyList<ReportQueryDescription> Queries { get; init; } = [];
+
+    /// <summary>
+    /// What is wrong with the parameters of the report, which are among the <see cref="Errors"/>
+    /// too, each with the queries it keeps from being narrowed as the report says: the query
+    /// of a binding that does not resolve, or every query a parameter is bound to when the
+    /// parameter itself is wrong.
+    /// </summary>
+    internal IReadOnlyList<(ReportError Error, IReadOnlySet<string> Queries)> ParameterFaults { get; init; } = [];
 }
 
 /// <summary>What one query of a report gives.</summary>

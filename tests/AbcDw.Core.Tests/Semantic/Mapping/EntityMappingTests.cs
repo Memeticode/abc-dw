@@ -163,6 +163,83 @@ public sealed class EntityMappingTests
     }
 
     [Fact]
+    public void TheThingsAreAskedForInAnOrderWithTheKeyAfterItToSettleIt()
+    {
+        var byStatus = new EntityFieldValuesQuery
+        {
+            Entity = "sales-order", Sorts = [new("status", Descending: true), new("customer")],
+        }.ToRowsQuery(Model, Mapping());
+        var byKey = new EntityFieldValuesQuery { Entity = "sales-order", Sorts = [new("order-number", Descending: true)] }
+            .ToRowsQuery(Model, Mapping());
+
+        Assert.Equal(
+            [new SqlSort(new("status"), Descending: true), new SqlSort(new("customer_id")), new SqlSort(new("order_id"))],
+            byStatus.Sorts);
+        Assert.Equal([new SqlSort(new("order_id"), Descending: true)], byKey.Sorts);
+    }
+
+    [Fact]
+    public void AConditionComparesAFieldWithAValueOfItsKind()
+    {
+        var query = new EntityFieldValuesQuery
+        {
+            Entity = "sales-order",
+            Where = new Dictionary<string, string> { ["status"] = "open" },
+            Filters =
+            [
+                new("ordered-on", SqlFilterOperator.GreaterThanOrEqual, "2026-03-01"),
+                new("customer", SqlFilterOperator.NotEqual, "17"),
+                new("order-number", SqlFilterOperator.StartsWith, "A-"),
+                new("status", SqlFilterOperator.Contains, "12"),
+                new("customer", SqlFilterOperator.IsNull),
+                new("ordered-on", SqlFilterOperator.IsNotNull, "ignored"),
+            ],
+        };
+
+        Assert.Equal(
+            [
+                new SqlFilter(new("status"), SqlFilterOperator.Equal, "open"),
+                new SqlFilter(new("ordered_on"), SqlFilterOperator.GreaterThanOrEqual, new DateOnly(2026, 3, 1)),
+                new SqlFilter(new("customer_id"), SqlFilterOperator.NotEqual, 17L),
+                new SqlFilter(new("order_id"), SqlFilterOperator.StartsWith, "A-"),
+                new SqlFilter(new("status"), SqlFilterOperator.Contains, "12"),
+                new SqlFilter(new("customer_id"), SqlFilterOperator.IsNull),
+                new SqlFilter(new("ordered_on"), SqlFilterOperator.IsNotNull),
+            ],
+            query.ToRowsQuery(Model, Mapping()).Filters);
+    }
+
+    [Fact]
+    public void AConditionOrAnOrderThatDoesNotFitItsFieldIsRefusedInTheWordsOfTheField()
+    {
+        string Refusal(EntityFieldValuesQuery query) => Assert.Throws<ArgumentException>(() => query.ToRowsQuery(Model, Mapping())).Message;
+
+        Assert.Equal(
+            "Field 'ordered-on' of entity 'sales-order' cannot be compared with Contains, because it holds Date values.",
+            Refusal(new() { Entity = "sales-order", Filters = [new("ordered-on", SqlFilterOperator.Contains, "2026")] }));
+        Assert.Equal(
+            "Field 'customer' of entity 'sales-order' cannot be compared with StartsWith, because it holds Integer values.",
+            Refusal(new() { Entity = "sales-order", Filters = [new("customer", SqlFilterOperator.StartsWith, "1")] }));
+        Assert.Equal(
+            "The LessThan condition on field 'customer' of entity 'sales-order' needs a value. IsNull and IsNotNull tell " +
+            "whether it has one.",
+            Refusal(new() { Entity = "sales-order", Filters = [new("customer", SqlFilterOperator.LessThan)] }));
+        Assert.Equal(
+            "Field 'ordered-on' of entity 'sales-order' cannot take that value. 'March' does not read as a value of kind " +
+            "Date. Write a date such as 2026-03-01.",
+            Refusal(new() { Entity = "sales-order", Filters = [new("ordered-on", SqlFilterOperator.LessThan, "March")] }));
+        Assert.Equal(
+            "Field 'tags' of entity 'sales-order' is not read from dataset 'warehouse.sales_orders'.",
+            Refusal(new() { Entity = "sales-order", Filters = [new("tags", SqlFilterOperator.IsNull)] }));
+        Assert.Equal(
+            "Field 'tags' of entity 'sales-order' is not read from dataset 'warehouse.sales_orders'.",
+            Refusal(new() { Entity = "sales-order", Sorts = [new("tags")] }));
+        Assert.Equal(
+            "The things of entity 'sales-order' are ordered by field 'status' more than once.",
+            Refusal(new() { Entity = "sales-order", Sorts = [new("status"), new("status", Descending: true)] }));
+    }
+
+    [Fact]
     public void WhatIsAskedMustBeReadFromTheDataset()
     {
         string Refusal(EntityFieldValuesQuery query) => Assert.Throws<ArgumentException>(() => query.ToRowsQuery(Model, Mapping())).Message;

@@ -131,8 +131,12 @@ export interface ReportPage {
   version: string | null
 }
 
-/** Where the pages of a report are read from: a kept report, or a definition that is not saved. */
-export type ReportSource = { report: string } | { definition: ReportDefinition }
+/**
+ * Where the pages of a report are read from: a kept report at the revision it was read at,
+ * or a definition that is not saved. A kept report that was saved again since is not read
+ * from: the page is refused, and says the revision the report is at.
+ */
+export type ReportSource = { report: string; revision: number } | { definition: ReportDefinition }
 
 /** Which rows of a node are asked for. */
 export interface PageRequest {
@@ -168,11 +172,15 @@ export const getReportHistory = (id: string) => api.get<ReportRevision[]>(`${rep
 export const describeReport = (definition: unknown) => api.post<ReportCheck>('/reports/describe', { definition })
 
 /**
- * Registers a report, or gives the one with its ID another definition. A change says the
- * revision it was made from, and a new report says none.
+ * Registers a report, or gives one another definition. A change says the revision it was
+ * made from, and a new report says none.
+ *
+ * `id` is the report that is saved: the one that was opened, for a change, and never the ID
+ * the definition happens to say, so that what was written for one report is not saved over
+ * another. The server refuses a definition of another ID.
  */
-export const saveReport = (definition: ReportDefinition, basedOn: number | null, comment: string) =>
-  api.put<{ id: string; revision: number; changed: boolean }>(reportPath(definition.id), {
+export const saveReport = (id: string, definition: ReportDefinition, basedOn: number | null, comment: string) =>
+  api.put<{ id: string; revision: number; changed: boolean }>(reportPath(id), {
     definition,
     basedOn,
     comment: why(comment),
@@ -197,6 +205,16 @@ export function errorsOf(error: unknown): ReportError[] {
 export function latestOf(error: unknown): number | null {
   const latest = error instanceof ApiError && error.status === 409 ? error.problem?.latest : undefined
   return typeof latest === 'number' ? latest : null
+}
+
+/**
+ * The revision a kept report is at, when a page of it was refused because the report was
+ * saved again since the revision the page was asked of. Null for any other error.
+ */
+export function revisionChangeOf(error: unknown): { report: string; latest: number } | null {
+  if (!(error instanceof ApiError) || error.code !== 'ReportRevisionChanged') return null
+  const { report, latest } = error.problem ?? {}
+  return typeof report === 'string' && typeof latest === 'number' ? { report, latest } : null
 }
 
 /** Whether a page was refused because the rows it was asked under are no longer what they were. */
