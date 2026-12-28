@@ -80,7 +80,20 @@ internal static class SemanticAgentTools
         "The entity, all of it: what is left out is taken away.",
         [
             .. Named,
-            ("attributeFields", ListOf(Thing(null, [.. Named, Kind, FormsOf], "id", "kind"), "What is known about each one as a value.")),
+            ("attributeFields", ListOf(
+                Thing(
+                    null,
+                    [
+                        .. Named, Kind, FormsOf,
+                        ("expression", Text(
+                            "How the value is worked out for each one from its other fields and what they lead to, written as " +
+                            "the expressions of a population are: multiply(quantity, unit-price), customer.country. Numbers are " +
+                            "worked out with add, subtract, multiply, and divide. Left out, the field is read from a mapping: a " +
+                            "field has one source, so one that is worked out is not mapped too, and a key field is never worked out.")),
+                    ],
+                    "id",
+                    "kind"),
+                "What is known about each one as a value.")),
             ("relationFields", ListOf(
                 Thing(null, [.. Named, ("target", Text("The ID of the entity the field leads to one of."))], "id", "target"),
                 "What is known about each one as another thing, such as the customer of a sales order.")),
@@ -97,6 +110,9 @@ internal static class SemanticAgentTools
                     "relation"),
                 "What is known about each one as a population, such as the sales orders of a customer: the other side of a relation field.")),
             ("keyFields", Texts("The IDs of the fields that together tell one from another: attribute fields that hold one value, or relation fields. At least one.")),
+            ("representationField", Text(
+                "The ID of the attribute field that stands for one of them where it is shown to people, such as the name of a " +
+                "customer in place of its number. One plain value. Left out, nothing stands for one but its key.")),
         ],
         "id",
         "keyFields");
@@ -180,6 +196,12 @@ internal static class SemanticAgentTools
     private static AgentToolBinding Reads(string name, string route, string summary, string takes) =>
         new(name, AreaName, "GET", route, summary, takes);
 
+    /// <summary>A tool that asks something too large for an address, and changes nothing.</summary>
+    private static AgentToolBinding Asks(string name, string route, string summary, string takes) =>
+        new(name, AreaName, "POST", route, summary, takes) { ChangesNothing = true };
+
+    private static JsonObject Free(string description) => new() { ["type"] = "object", ["description"] = description };
+
     private static AgentToolBinding Changes(string name, string method, string route, string summary, string takes) =>
         new(name, AreaName, method, route, summary, takes)
         {
@@ -210,29 +232,38 @@ internal static class SemanticAgentTools
 
         // Asking of the data
 
-        Reads(
-            "semantic_entity_things",
-            "/semantic/entities/{id}/things",
-            "Reads a page of the things of an entity from its mapping, with the value of each field, and counts those that meet " +
-            "what is asked. They come in the order of their key unless another is asked for.",
+        Asks(
+            "semantic_query_page",
+            "/semantic/queries/pages",
+            "Asks a query of the semantic layer and reads one page of its answer from the data, as the person asking may see it: " +
+            "the members of a population with their fields, or its members counted and added up by segment.",
             Takes(
                 [
-                    Id("entity"),
-                    ("fields", Texts("The IDs of the fields to read. Left out, every field the mapping reads.")),
-                    ("where", Texts("Values a thing must have, each written field:value. For a relation field the value is the key of the thing it leads to.")),
-                    ("filter", Texts(
-                        "Other conditions a thing must meet, each written field:operator:value, such as amount:GreaterThan:100, " +
-                        "status:Contains:ship, or customer:IsNull. The operators are Equal, NotEqual, LessThan, LessThanOrEqual, " +
-                        "GreaterThan, GreaterThanOrEqual, Contains and StartsWith for text, and IsNull and IsNotNull, which take no value.")),
-                    ("sort", Text(
-                        "The fields to order by, with commas between them and a minus before one whose greatest comes first, " +
-                        "such as -ordered_on,status. Left out, the order of the key.")),
+                    ("query", Free(
+                        "The query: an object with 'root', a node. A node has 'id', 'kind' ('members' for a row for each member, " +
+                        "'aggregate' for a row for each combination of segment values), and 'source', which population it asks, written " +
+                        "{\"universalOf\": \"entity ID\"} for every thing of an entity or {\"population\": \"population ID\"}. A members " +
+                        "node has 'fields', each {\"id\", \"path\"} with the way to a field such as status or customer.country. An " +
+                        "aggregate node has 'segments', each {\"id\", \"segment\"}, and 'attributes', each {\"id\", \"attribute\"}. " +
+                        "Either can say 'filter', a condition on one member written as an expression, such as " +
+                        "and(equals(status, \"open\"), contains(customer.name, \"acme\")), and 'sorts', each {\"output\", \"direction\"} " +
+                        "with ascending or descending. How a query is written in full is said with report_describe.")),
+                    ("node", Text("The ID of the node whose rows to read. Left out, the root.")),
+                    ("total", new JsonObject
+                    {
+                        ["type"] = "boolean",
+                        ["description"] = "True to also count the rows there are in all, whatever the page.",
+                    }),
                     Limit, Offset,
                 ],
-                "id")) with
+                "query")) with
         {
             MaxLimit = MaxRows,
-            Details = "The answer has 'things', each an object of field IDs and values, and 'total', which counts every thing that matches.",
+            Details =
+                "The answer has 'columns', 'rows', each with its 'identity' and its 'values' by output, 'hasMore', and 'total' when it was " +
+                "asked for. A column that holds a thing whose entity names a representation field says so, and each row then has " +
+                "what stands for the thing under 'shown', beside its key under 'values'. To read the things of an entity, ask for a " +
+                "members node over its universal population with the fields wanted.",
         },
 
         Reads(

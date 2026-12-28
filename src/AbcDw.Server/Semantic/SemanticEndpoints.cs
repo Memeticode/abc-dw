@@ -19,15 +19,23 @@ namespace AbcDw.Server;
 /// <item><term>PUT /semantic/populations/{id}</term><description>Registers a population, or gives it another definition.</description></item>
 /// <item><term>PUT /semantic/entities/{id}/mapping</term><description>Gives an entity its mapping.</description></item>
 /// <item><term>PUT /semantic/populations/{id}/mapping</term><description>Gives a population its mapping.</description></item>
-/// <item><term>DELETE on each of those four</term><description>Removes it. <c>?comment=</c> says why.</description></item>
+/// <item><term>DELETE on each of those four</term><description>Removes it. <c>?comment=</c> says why, and for an entity or a population <c>?withMapping=true</c> takes its mapping along.</description></item>
 /// <item><term>GET …/history on each of those four</term><description>Its history, the latest entry first. <c>?expressions=text</c> gives each expression as a line of text.</description></item>
-/// <item><term>GET /semantic/entities/{id}/things</term><description>The things of an entity, from its mapping: <c>fields</c>, <c>where=field:value</c>, <c>filter=field:operator:value</c>, <c>sort=field,-field</c>, <c>limit</c>, <c>offset</c>.</description></item>
 /// <item><term>GET /semantic/populations/{id}/values</term><description>What a population says of its members: <c>attributes</c>, and <c>at=segment:value</c> for each segment to narrow by.</description></item>
 /// <item><term>GET /semantic/populations/{id}/segments/{segment}/values</term><description>The values a segment has: <c>limit</c>, <c>offset</c>.</description></item>
+/// <item><term>POST /semantic/queries/pages</term><description>A page of the answer to a query that is sent with the request: <c>query</c>, and optionally <c>node</c>, <c>ancestors</c>, <c>offset</c>, <c>limit</c>, <c>version</c>, and <c>total</c>.</description></item>
 /// </list>
 /// <para>
 /// A definition or a mapping travels as <see cref="SemanticDocument"/> writes it. A PUT
 /// carries it as <c>definition</c>, beside an optional <c>comment</c> that says why.
+/// </para>
+/// <para>
+/// A PUT of an entity or of a population can carry its mapping too, as <c>mapping</c>, and
+/// then saves the two as one change, so that a definition and a mapping that only hold
+/// together can be saved at once: a field that is added and read from a column, beside one
+/// that is taken away. A <c>mapping</c> of null says it is read from nowhere, which takes a
+/// mapping it has away. Left out, the mapping is left as it is. The two stay two objects,
+/// each with its history.
 /// </para>
 /// <para>
 /// An expression travels as its tree, or as the line of text <see cref="ExpressionText"/>
@@ -68,13 +76,14 @@ internal static class SemanticEndpoints
         {
             semantic.MapPut(path, (string id, JsonElement request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
                 SaveAsync(kind, id, request, http, sql, cancellationToken));
-            semantic.MapDelete(path, (string id, string? comment, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
-                RemoveAsync(kind, id, comment, http, sql, cancellationToken));
+            semantic.MapDelete(path, (string id, string? comment, bool? withMapping, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
+                RemoveAsync(kind, id, comment, withMapping ?? false, http, sql, cancellationToken));
             semantic.MapGet(path + "/history", (string id, string? expressions, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
                 GetHistoryAsync(kind, id, expressions, http, sql, cancellationToken));
         }
 
-        semantic.MapGet("/entities/{id}/things", GetThingsAsync);
+        // Asking changes nothing, and everyone who is signed in asks, though the query travels in the body of a POST.
+        semantic.MapPost("/queries/pages", GetQueryPageAsync).WithMetadata(ApiAccess.Own);
         semantic.MapGet("/populations/{id}/values", GetValuesAsync);
         semantic.MapGet("/populations/{id}/segments/{segment}/values", GetSegmentValuesAsync);
     }
@@ -126,17 +135,44 @@ internal static class SemanticEndpoints
             }
         }
 
+        // A definition can come with its mapping, and the two are then one change. A mapping
+        // that is said to be null is none, and one that is not said is left as it is.
+        var withMapping = request.TryGetProperty("mapping", out var mapping);
+        var mappingText = mapping.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : mapping.GetRawText();
+        if (withMapping && kind is not (SemanticObjectKind.Entity or SemanticObjectKind.Population))
+        {
+            return ApiErrors.BadRequest("Only the definition of an entity or of a population carries a mapping with it.");
+        }
+
         switch (kind)
         {
             case SemanticObjectKind.Entity:
                 var entity = SemanticDocument.ReadEntity(text);
                 Named(entity.Id);
-                await semantic.SaveAsync(entity, context, cancellationToken);
+                if (withMapping)
+                {
+                    await semantic.SaveWithMappingAsync(
+                        entity, mappingText is null ? null : SemanticDocument.ReadEntityMapping(mappingText), context, cancellationToken);
+                }
+                else
+                {
+                    await semantic.SaveAsync(entity, context, cancellationToken);
+                }
+
                 break;
             case SemanticObjectKind.Population:
                 var population = SemanticDocument.ReadPopulation(text);
                 Named(population.Id);
-                await semantic.SaveAsync(population, context, cancellationToken);
+                if (withMapping)
+                {
+                    await semantic.SaveWithMappingAsync(
+                        population, mappingText is null ? null : SemanticDocument.ReadPopulationMapping(mappingText), context, cancellationToken);
+                }
+                else
+                {
+                    await semantic.SaveAsync(population, context, cancellationToken);
+                }
+
                 break;
             case SemanticObjectKind.EntityMapping:
                 var ofEntity = SemanticDocument.ReadEntityMapping(text);
@@ -155,9 +191,18 @@ internal static class SemanticEndpoints
     }
 
     private static async Task<IResult> RemoveAsync(
-        SemanticObjectKind kind, string id, string? comment, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+        SemanticObjectKind kind, string id, string? comment, bool withMapping, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
-        await new SemanticController(sql).RemoveAsync(kind, id, ApiUser.Context(http, comment), cancellationToken);
+        var semantic = new SemanticController(sql);
+        if (withMapping)
+        {
+            await semantic.RemoveWithMappingAsync(kind, id, ApiUser.Context(http, comment), cancellationToken);
+        }
+        else
+        {
+            await semantic.RemoveAsync(kind, id, ApiUser.Context(http, comment), cancellationToken);
+        }
+
         return Results.NoContent();
     }
 
@@ -206,39 +251,78 @@ internal static class SemanticEndpoints
         return pairs;
     }
 
-    private static async Task<IResult> GetThingsAsync(
-        string id, string[]? fields, string[]? where, string[]? filter, string? sort, int? limit, int? offset,
-        HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    /// <summary>
+    /// Reads one page of the answer to a query: the rows of one of its nodes, under the rows
+    /// above that the request names. The query is read as the consumer's role reads, with the
+    /// keys it counts by made sure of, as every query of the semantic layer is.
+    /// </summary>
+    private static async Task<IResult> GetQueryPageAsync(JsonElement request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
-        var context = ApiUser.Context(http);
-        var layer = await new SemanticController(sql).GetAsync(context, cancellationToken);
-        if (layer.Model.FindEntity(id) is null)
+        const string shape =
+            "A page is asked for with 'query', a query as it is written, and optionally 'node', the ID of the node to read, which is " +
+            "the root when it is left out, 'ancestors', the rows the node is read under, 'offset', 'limit', 'version', and 'total', " +
+            "true to count the rows in all. Nothing else is taken.";
+        string[] takes = ["query", "node", "ancestors", "offset", "limit", "version", "total"];
+        if (request.ValueKind is not JsonValueKind.Object
+            || request.EnumerateObject().Any(member => !takes.Contains(member.Name))
+            || !request.TryGetProperty("query", out var asked))
         {
-            return ApiErrors.NotFound($"The semantic layer has no entity '{id}'.");
+            return ApiErrors.BadRequest(shape);
         }
 
-        var mapping = layer.EntityMappings.FirstOrDefault(each => each.Entity == id)
-            ?? throw new ArgumentException($"Entity '{id}' has no mapping, so its things cannot be read.");
-        var query = new EntityFieldValuesQuery
+        JsonElement? Said(string name) =>
+            request.TryGetProperty(name, out var value) && value.ValueKind is not JsonValueKind.Null ? value : null;
+        long Number(string name, long whenLeftOut) => Said(name) is not { } value ? whenLeftOut
+            : value.ValueKind is JsonValueKind.Number && value.TryGetInt64(out var number) ? number
+            : throw new ArgumentException($"'{name}' is a whole number.");
+        string? Text(string name) => Said(name) is not { } value ? null
+            : value.ValueKind is JsonValueKind.String ? value.GetString()
+            : throw new ArgumentException($"'{name}' is a text.");
+        var countsRows = Said("total") is { } total
+            && (total.ValueKind is JsonValueKind.True or JsonValueKind.False ? total.GetBoolean() : throw new ArgumentException("'total' is true or false."));
+
+        if (SemanticQueryDocument.ReadQuery(asked.GetRawText(), out var unread) is not { } query)
         {
-            Entity = id,
-            Fields = fields ?? [],
-            Where = Pairs("value of a field", where),
-            // Written as the filters and the sort of every other page of rows are, with fields where those name columns.
-            Filters = (filter ?? [])
-                .Select(text => RowRequests.ReadFilterParts(text, "field"))
-                .Select(parts => new EntityFieldFilter(parts.Name, parts.Operator, parts.Value))
-                .ToArray(),
-            Sorts = RowRequests.ReadSorts(sort).Select(each => new EntityFieldSort(each.Column.Name, each.Descending)).ToArray(),
-            Limit = limit ?? 100,
-            Offset = offset ?? 0,
-        };
-        var rows = await sql.QueryAsync(query.ToRowsQuery(layer.Model, mapping), context, cancellationToken);
-        return Results.Ok(new JsonObject
+            return Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "The request is not valid",
+                detail: "The query is not written as a query is.",
+                extensions: new Dictionary<string, object?>
+                {
+                    ["errors"] = unread.Select(error => new { code = error.Code, path = error.Path, node = error.Node, message = error.Message }),
+                });
+        }
+
+        // The query says what kind of value each part of a row's identity is, which is how the rows sent back are read.
+        var context = ApiUser.Context(http);
+        var semantic = new SemanticController(sql);
+        var description = query.Describe((await semantic.GetAsync(context, cancellationToken)).Model, context: null);
+        var page = await semantic.ExecuteAsync(
+            query,
+            context: null,
+            new QueryPageRequest
+            {
+                Node = Text("node") ?? query.Root.Id,
+                Ancestors = QueryPageJson.ReadAncestors(Said("ancestors"), description.Root),
+                Offset = Number("offset", 0),
+                Limit = (int)Math.Clamp(Number("limit", 100), int.MinValue, int.MaxValue),
+                Version = Text("version"),
+                IncludeTotal = countsRows,
+            },
+            context,
+            cancellationToken);
+        if (page.Failure is not { } failure)
         {
-            ["things"] = new JsonArray(query.Read(mapping, rows).Select(thing => (JsonNode)Values(thing)).ToArray()),
-            ["total"] = rows.TotalRowCount,
-        });
+            return Results.Ok(QueryPageJson.Write(page));
+        }
+
+        // What is wrong with the request is the client's to put right. Anything else is how things stand between the query and the data.
+        var isRequest = failure.Code is QueryPageFailureCode.NodeNotFound or QueryPageFailureCode.InvalidPath or QueryPageFailureCode.InvalidQuery;
+        return Results.Problem(
+            statusCode: isRequest ? StatusCodes.Status400BadRequest : StatusCodes.Status409Conflict,
+            title: "The page could not be read",
+            detail: failure.Message,
+            extensions: QueryPageJson.Write(failure, withPhysical: ApiUser.RoleOf(http.User) >= UserRole.Engineer));
     }
 
     private static async Task<IResult> GetValuesAsync(

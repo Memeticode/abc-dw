@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { relationText, type RelationName } from '../../api/dataSources'
-import type { RefreshStatus, TransformationGraph, TransformationRead } from '../../api/transformations'
+import type { RefreshStatus, TransformationGraph, TransformationMark, TransformationRead } from '../../api/transformations'
 import type { ValidationSummary } from '../../api/validations'
 import { boxHeight, layOutLayers, type GraphLayout } from '../../components/layeredLayout'
 import { readPath } from './paths'
@@ -26,6 +26,62 @@ const longestLabel = 34
  */
 const twoStandingsWidth = 184
 
+/** How much taller the box of a transformation is for the line of its tags, under its name. */
+const tagLineHeight = 21
+const tagHeight = 16
+const tagGap = 4
+/** The room a tag has around its name, and before it for the dot of its colour when it has one. */
+const tagPadding = 8
+const tagDotRoom = 10
+/** How wide the tags of one box are together at most. What does not fit is counted at the end of the line. */
+const widestTagLine = 300
+/** The writing of a tag in the drawing, which its width is measured in. It is the writing the styles give it. */
+const tagFont = "600 10.5px system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+
+let measuring: CanvasRenderingContext2D | null | undefined
+
+/** How wide some words are in the writing of a tag: measured, or reckoned from their length where nothing can measure. */
+function tagTextWidth(text: string) {
+  measuring ??= typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  if (measuring === null) return text.length * 6.4
+  measuring.font = tagFont
+  return Math.ceil(measuring.measureText(text).width)
+}
+
+/** A tag as it is drawn in a box: where it starts from the left of the line, and how wide it is. */
+interface DrawnTag {
+  tag: TransformationMark
+  left: number
+  width: number
+}
+
+/** The line of tags of one box: the tags that fit, how many do not, and how wide the line is. */
+interface TagLine {
+  tags: DrawnTag[]
+  /** The words that count the tags that did not fit, such as +2, with where they start. Null when all fit. */
+  more: { text: string; left: number } | null
+  width: number
+}
+
+/** Lays the tags of a transformation out side by side, in the order given, for as long as they fit. */
+function layOutTags(marks: TransformationMark[]): TagLine | null {
+  if (marks.length === 0) return null
+  const tags: DrawnTag[] = []
+  let left = 0
+  for (const tag of marks) {
+    const width = tagTextWidth(tag.name) + tagPadding * 2 + (tag.color === null ? 0 : tagDotRoom)
+    // The first is always drawn, however long its name is.
+    if (tags.length > 0 && left + width > widestTagLine) break
+    tags.push({ tag, left, width })
+    left += width + tagGap
+  }
+
+  const hidden = marks.length - tags.length
+  if (hidden === 0) return { tags, more: null, width: left - tagGap }
+  const text = `+${hidden}`
+  return { tags, more: { text, left }, width: left + tagTextWidth(text) }
+}
+
 interface Box {
   key: string
   node: TransformationRead
@@ -34,6 +90,9 @@ interface Box {
   x: number
   y: number
   width: number
+  height: number
+  /** The tags under its name, or null for a box without any. */
+  tagLine: TagLine | null
 }
 
 const kindText = (node: TransformationRead) =>
@@ -49,23 +108,40 @@ const shortened = (label: string) => (label.length > longestLabel ? `${label.sli
  * it reads, so every line runs the same way, and just before the nearest of what reads it.
  * Laid out across, the boxes of a column are as wide as the widest of them.
  */
-function layOut(graph: TransformationGraph, layout: GraphLayout, twoStandings: boolean) {
+function layOut(
+  graph: TransformationGraph,
+  layout: GraphLayout,
+  twoStandings: boolean,
+  tagsOf: ((transformationId: string) => TransformationMark[]) | undefined,
+) {
   const nodes = new Map(graph.nodes.map((node) => [relationText(node.relation), node]))
+  // A transformation that is marked with tags has them under its name, in a box that is taller for them.
+  const tagLines = new Map(
+    [...nodes].map(([key, node]) => [key, tagsOf && node.kind === 'Transformation' ? layOutTags(tagsOf(node.id)) : null]),
+  )
   const edges = graph.edges
     .map((edge) => ({ read: relationText(edge.read), reader: relationText(edge.reader) }))
     .filter((edge) => nodes.has(edge.read) && nodes.has(edge.reader))
 
-  const widthOf = (node: TransformationRead) => {
+  const widthOf = (key: string, node: TransformationRead) => {
     const forItsWords = Math.max(shortened(labelOf(node)).length, 14) * letterWidth + 24
-    return twoStandings && node.kind === 'Transformation' ? Math.max(forItsWords, twoStandingsWidth) : forItsWords
+    const forItsTags = (tagLines.get(key)?.width ?? 0) + 24
+    return Math.max(forItsWords, forItsTags, twoStandings && node.kind === 'Transformation' ? twoStandingsWidth : 0)
   }
   const placed = layOutLayers(
-    [...nodes].map(([key, node]) => ({ key, width: widthOf(node) })),
+    [...nodes].map(([key, node]) => ({
+      key,
+      width: widthOf(key, node),
+      height: boxHeight + (tagLines.get(key) ? tagLineHeight : 0),
+    })),
     edges.map((edge) => ({ before: edge.read, after: edge.reader })),
     { layout, mirrored: !dependenciesOnTheLeft, sameWidthInLayer: true },
   )
   const boxes = new Map<string, Box>(
-    [...placed.boxes].map(([key, box]) => [key, { ...box, node: nodes.get(key)!, label: labelOf(nodes.get(key)!) }]),
+    [...placed.boxes].map(([key, box]) => [
+      key,
+      { ...box, node: nodes.get(key)!, label: labelOf(nodes.get(key)!), tagLine: tagLines.get(key) ?? null },
+    ]),
   )
 
   return {
@@ -84,15 +160,15 @@ function linePath(from: Box, to: Box, layout: GraphLayout) {
   if (layout === 'vertical') {
     const startX = from.x + from.width / 2
     const endX = to.x + to.width / 2
-    const startY = from.y + boxHeight
+    const startY = from.y + from.height
     const bend = (to.y - startY) / 2
     return `M ${startX} ${startY} C ${startX} ${startY + bend}, ${endX} ${to.y - bend}, ${endX} ${to.y}`
   }
 
   const startX = dependenciesOnTheLeft ? from.x + from.width : from.x
   const endX = dependenciesOnTheLeft ? to.x : to.x + to.width
-  const startY = from.y + boxHeight / 2
-  const endY = to.y + boxHeight / 2
+  const startY = from.y + from.height / 2
+  const endY = to.y + to.height / 2
   const bend = (endX - startX) / 2
   return `M ${startX} ${startY} C ${startX + bend} ${startY}, ${endX - bend} ${endY}, ${endX} ${endY}`
 }
@@ -121,6 +197,12 @@ interface DependencyGraphProps {
    * some have yet to be checked. What is pointed at says how many there are and how they went.
    */
   validationsOf?: (transformationId: string) => ValidationSummary | null
+  /**
+   * The tags a transformation is marked with, in the order they are shown in. When given, a
+   * transformation that has any shows them under its name, each as it is shown elsewhere, in a
+   * box that is taller for them. One without tags is drawn as it is without this.
+   */
+  tagsOf?: (transformationId: string) => TransformationMark[]
   /** How the drawing is laid out. Across, unless told otherwise. */
   layout?: GraphLayout
   /** Where a box leads. As it is, another transformation leads to its dependencies, and a dataset or reference to its page. */
@@ -157,12 +239,24 @@ export function DependencyGraph({
   of,
   statusOf,
   validationsOf,
+  tagsOf,
   layout = 'horizontal',
   pathOf = readPath,
 }: DependencyGraphProps) {
   const navigate = useNavigate()
   const twoStandings = validationsOf !== undefined
-  const { boxes, lines, width, height } = useMemo(() => layOut(graph, layout, twoStandings), [graph, layout, twoStandings])
+  // Which tags each transformation has decides how the drawing is laid out, so it is laid out again when they change.
+  const tagged = tagsOf
+    ? graph.nodes
+        .filter((node) => node.kind === 'Transformation')
+        .map((node) => `${node.id}:${tagsOf(node.id).map((tag) => `${tag.id}=${tag.name}/${tag.color ?? ''}`).join(',')}`)
+        .join(' ')
+    : null
+  const { boxes, lines, width, height } = useMemo(
+    () => layOut(graph, layout, twoStandings, tagsOf),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- tagsOf is a new function each time: what it answers is in `tagged`
+    [graph, layout, twoStandings, tagged],
+  )
   const ownKey = of === undefined ? null : relationText(of)
   const isOwn = (box: Box) => box.key === ownKey
   const own = boxes.find(isOwn)
@@ -245,9 +339,10 @@ export function DependencyGraph({
             <>
               <title>
                 {`${kindText(box.node)} ${relationText(box.node.relation)}${status ? `: ${statusText(status.is).toLowerCase()}` : ''}` +
-                  (validations !== null && validations.total > 0 ? `. ${summaryText(validations)}` : '')}
+                  (validations !== null && validations.total > 0 ? `. ${summaryText(validations)}` : '') +
+                  (box.tagLine === null ? '' : `. Tags: ${tagsOf!(box.node.id).map((tag) => tag.name).join(', ')}`)}
               </title>
-              <rect x={box.x} y={box.y} width={box.width} height={boxHeight} rx={6} />
+              <rect x={box.x} y={box.y} width={box.width} height={box.height} rx={6} />
               {status === null ? (
                 <text className="dependency-kind" x={box.x + 12} y={box.y + 16}>
                   {kindText(box.node)}
@@ -271,6 +366,24 @@ export function DependencyGraph({
               <text className="dependency-label" x={box.x + 12} y={box.y + 32}>
                 {shortened(box.label)}
               </text>
+              {/* Its tags, under its name: each a pill with its name, and a dot of its colour when it has one. */}
+              {box.tagLine?.tags.map(({ tag, left, width: wide }) => (
+                <g
+                  key={tag.id}
+                  className={tag.color === null ? 'dependency-tag' : `dependency-tag colored tag-${tag.color.toLowerCase()}`}
+                >
+                  <rect className="dependency-tag-pill" x={box.x + 12 + left} y={box.y + 39} width={wide} height={tagHeight} rx={tagHeight / 2} />
+                  {tag.color !== null && <circle cx={box.x + 12 + left + tagPadding + 3} cy={box.y + 39 + tagHeight / 2} r={3} />}
+                  <text x={box.x + 12 + left + tagPadding + (tag.color === null ? 0 : tagDotRoom)} y={box.y + 39 + 11.5}>
+                    {tag.name}
+                  </text>
+                </g>
+              ))}
+              {box.tagLine?.more && (
+                <text className="dependency-kind" x={box.x + 12 + box.tagLine.more.left} y={box.y + 39 + 11.5}>
+                  {box.tagLine.more.text}
+                </text>
+              )}
             </>
           )
           const emphasized = boxStandsOut(box) ? ' emphasized' : ''

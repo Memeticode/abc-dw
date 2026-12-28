@@ -99,16 +99,14 @@ test('an entity is headed by what all its things are called, and its populations
   await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order$/)
   await expect(page.getByRole('heading', { name: 'Sales Orders', exact: true })).toBeVisible()
   await expect(page.getByText(/entity:\s*sales-order\s*· each one: Sales Order\s*· not mapped yet/)).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Each Sales Order', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'All Sales Orders', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Entity Fields', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Population Fields', exact: true })).toBeVisible()
   await expect(page.getByText('Every order a customer placed.')).toBeVisible()
-  await expect(page.getByRole('table', { name: 'Attribute fields', exact: true }).locator('tbody tr')).toHaveCount(3)
-  await expect(page.getByRole('table', { name: 'Segment fields of all of them' }).locator('tbody tr')).toHaveText([
-    /status\s*none\s*Text\s*status\s*not listed/,
-  ])
-  await expect(page.getByRole('table', { name: 'Attribute fields of all of them' }).locator('tbody tr')).toHaveText([
-    /order-count\s*Number of orders\s*Integer\s*count\(\)/,
-    /total-amount\s*none\s*Number\s*sum\(amount\)/,
+  await expect(page.getByRole('table', { name: 'Entity fields' }).locator('tbody tr')).toHaveCount(4)
+  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveText([
+    /status\s*none\s*Segment\s*Text\s*formula\s*status/,
+    /order-count\s*Number of orders\s*Attribute\s*Integer\s*formula\s*count\(\)/,
+    /total-amount\s*none\s*Attribute\s*Number\s*formula\s*sum\(amount\)/,
   ])
   await expect(page.getByRole('table', { name: 'Populations' })).toContainText('Open Sales Orders')
 
@@ -116,27 +114,43 @@ test('an entity is headed by what all its things are called, and its populations
   // before its own, each such field with where it comes from.
   await list.getByRole('link', { name: 'Open Sales Orders' }).click()
   await expect(page.getByText(/population:\s*open-sales-orders\s*· comprised of\s*Sales Orders/)).toBeVisible()
-  await expect(page.getByRole('table', { name: 'Segment fields' }).locator('tbody tr')).toHaveText([
-    /status\s*from Sales Orders\s*none\s*Text\s*status\s*not listed/,
+  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveText([
+    /status\s*from Sales Orders\s*none\s*Segment\s*Text\s*formula\s*status/,
+    /order-count\s*from Sales Orders\s*Number of orders\s*Attribute\s*Integer\s*formula\s*count\(\)/,
+    /total-amount\s*from Sales Orders\s*none\s*Attribute\s*Number\s*formula\s*sum\(amount\)/,
+    /largest-amount\s*none\s*Attribute\s*Number\s*formula\s*maximum\(amount\)/,
   ])
-  await expect(page.getByRole('table', { name: 'Attribute fields' }).locator('tbody tr')).toHaveText([
-    /order-count\s*from Sales Orders\s*Number of orders\s*Integer\s*count\(\)/,
-    /total-amount\s*from Sales Orders\s*none\s*Number\s*sum\(amount\)/,
-    /largest-amount\s*none\s*Number\s*maximum\(amount\)/,
-  ])
-  await page.getByRole('table', { name: 'Attribute fields' }).getByRole('link', { name: 'Sales Orders' }).first().click()
+  await page.getByRole('table', { name: 'Population fields' }).getByRole('link', { name: 'Sales Orders' }).first().click()
   await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order$/)
 
   // The form of an entity asks what all of them are called. An entity without that name gets one.
   await list.getByRole('link', { name: 'Customer', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'All of them', exact: true })).toBeVisible()
+  await expect(page.getByText('Nothing is said of all of them yet.')).toBeVisible()
   await page.getByRole('button', { name: 'Change', exact: true }).click()
   let form = page.getByRole('dialog', { name: 'Change entity customer' })
   await expect(form.getByLabel(/^Name of all of them/)).toHaveValue('')
   await form.getByLabel(/^Name of all of them/).fill('Customers')
+
+  // A field can be worked out by a formula from the others, in place of being read from a column, and
+  // one field can stand for a customer where it is shown. A formula that does not hold is refused in words.
+  await form.getByRole('button', { name: 'Add attribute field' }).click()
+  await form.getByLabel('ID of attribute field 2').fill('tier')
+  await form.getByLabel('Kind of attribute field 2').selectOption({ label: 'Integer' })
+  await form.getByLabel('Formula of attribute field 2').fill('add(customer-number, "one")')
+  await expect(form.getByText('Worked out by its formula')).toBeVisible()
+  await form.getByLabel(/^Representation field/).selectOption('customer-number')
+  await form.getByRole('button', { name: 'Save changes' }).click()
+  await expect(form.getByRole('alert')).toContainText("The function 'add' takes numbers, and was given Text.")
+  await form.getByLabel('Formula of attribute field 2').fill('add(customer-number, 1000)')
+  await form.getByText('How a formula is written').click()
+  await expect(form.getByText('What two or more numbers come to added up.')).toBeVisible()
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('heading', { name: 'Customers', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'All Customers', exact: true })).toBeVisible()
+  await expect(page.getByText(/entity:\s*customer\s*· each one: Customer/)).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Entity fields' }).locator('tbody tr')).toHaveText([
+    /customer-number\s*representation\s*none\s*Attribute\s*Integer\s*no dataset yet/,
+    /tier\s*none\s*Attribute\s*Integer\s*formula\s*add\(customer-number, 1000\)/,
+  ])
   await expect(list.locator('.tree-link')).toHaveText(['Customers', 'Sales Orders', 'Open Sales Orders'])
 
   // Changing an entity in the form keeps what it says of all of them, also when the name is taken away.
@@ -147,14 +161,16 @@ test('an entity is headed by what all its things are called, and its populations
   await form.getByLabel(/^Name of all of them/).fill('')
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('heading', { name: 'Sales Order', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'All of them', exact: true })).toBeVisible()
-  await expect(page.getByRole('table', { name: 'Attribute fields of all of them' }).locator('tbody tr')).toHaveCount(2)
+  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveCount(3)
 
   const layer = await (await request.get('/api/semantic?expressions=text')).json()
   const named = Object.fromEntries(
     layer.entities.map((each: { id: string; universalPopulation?: unknown }) => [each.id, each.universalPopulation]),
   )
   expect(named.customer).toEqual({ name: 'Customers', segmentFields: [], attributeFields: [] })
+  const customer = layer.entities.find((each: { id: string }) => each.id === 'customer')
+  expect(customer.representationField).toBe('customer-number')
+  expect(customer.attributeFields[1]).toEqual({ id: 'tier', kind: 'integer', forms: [], expression: 'add(customer-number, 1000)' })
   expect(named['sales-order']).toMatchObject({
     description: 'Every order a customer placed.',
     segmentFields: [{ id: 'status', expression: 'status' }],

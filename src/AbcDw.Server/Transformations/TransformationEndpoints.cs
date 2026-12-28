@@ -15,6 +15,7 @@ namespace AbcDw.Server;
 /// <item><term>GET /transformations/{id}</term><description>Reads a transformation: its definition, what it reads, what reads it, how it stands, how its validations stand, and what no longer agrees with the database.</description></item>
 /// <item><term>PUT /transformations/{id}</term><description>Changes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>DELETE /transformations/{id}</term><description>Removes a transformation. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>PUT /transformations/{id}/tags</term><description>Marks it with the tags of the numbers in <c>tagIds</c>, and with no others, and leaves its definition as it is. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why. The tags themselves have endpoints of their own, which <see cref="TransformationTagEndpoints"/> lists.</description></item>
 /// <item><term>POST /transformations/{id}/indexes</term><description>Gives its table an index, ordered by the columns given. AbcDw names it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>DELETE /transformations/{id}/indexes/{index}</term><description>Takes an index away, by the name the transformation reports it under. <c>?preview=true</c> shows what that would do. <c>?comment=</c> says why.</description></item>
 /// <item><term>POST /transformations/{id}/constraints</term><description>Gives its table a constraint: <c>kind</c> <c>Unique</c> with the <c>columns</c> that are to be unique together, or <c>Check</c> with the <c>condition</c> every row is to meet. AbcDw names it. Refused when rows of the table break it. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
@@ -58,6 +59,7 @@ internal static class TransformationEndpoints
         transformations.MapGet("/{id}", GetAsync);
         transformations.MapPut("/{id}", ChangeAsync);
         transformations.MapDelete("/{id}", RemoveAsync);
+        transformations.MapPut("/{id}/tags", SetTagsAsync);
         transformations.MapGet("/{id}/graph", GetGraphAsync);
         transformations.MapGet("/{id}/revisions", ListRevisionsAsync);
         transformations.MapGet("/{id}/changes", ListChangesAsync);
@@ -88,7 +90,12 @@ internal static class TransformationEndpoints
         var context = ApiUser.Context(http);
         var refreshes = new DataRefreshController(sql);
         var list = new List<TransformationSummaryDto>();
-        var transformations = await new DataTransformationController(sql).ListAsync(context, cancellationToken);
+        var controller = new DataTransformationController(sql);
+        var transformations = await controller.ListAsync(context, cancellationToken);
+
+        // The tags, and which transformation is marked with which, are read once as well.
+        var tags = await new DataTransformationTagController(sql).ListAsync(context, cancellationToken);
+        var marked = await controller.GetTagIdsAsync(context, cancellationToken);
 
         // How the validations of all of them stand is read once, and one without any is not among them.
         var validations = await new DataValidationController(sql).GetSummariesAsync(
@@ -104,7 +111,8 @@ internal static class TransformationEndpoints
                 PublicationDto.From(state.Publication),
                 RefreshExecutionDto.From(state.LatestExecution),
                 ValidationSummaryDto.From(validations.GetValueOrDefault(each.Id, DataValidationSummary.None)),
-                TableClearedDto.From(state.Cleared)));
+                TableClearedDto.From(state.Cleared),
+                TransformationMarkDto.Of(tags, marked.GetValueOrDefault(each.Id, []))));
         }
 
         return Results.Ok(list);
@@ -286,6 +294,32 @@ internal static class TransformationEndpoints
         }
 
         await transformations.ChangeAsync(transformation, request.ClearTable == true, context, cancellationToken);
+        return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
+    }
+
+    private static async Task<IResult> SetTagsAsync(
+        string id,
+        SetTransformationTagsRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        CancellationToken cancellationToken)
+    {
+        var transformations = new DataTransformationController(sql);
+        var context = ApiUser.Context(http, request.Comment);
+        if (await transformations.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchTransformation(id);
+        }
+
+        var tagIds = request.TagIds ?? [];
+        if (preview == true)
+        {
+            var plan = await transformations.PlanSetTagsAsync(id, tagIds, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await transformations.SetTagsAsync(id, tagIds, context, cancellationToken);
         return Results.Ok(await DescribeAsync(sql, id, context, cancellationToken));
     }
 
@@ -504,7 +538,9 @@ internal static class TransformationEndpoints
             TableClearedDto.From(state.Cleared),
             transformation.IncrementalFragments.Select(IncrementalFragmentDto.From).ToArray(),
             transformation.IncrementalSql?.Trim(),
-            transformation.FullSql);
+            transformation.FullSql,
+            TransformationMarkDto.Of(
+                await new DataTransformationTagController(sql).ListAsync(context, cancellationToken), transformation.TagIds ?? []));
     }
 
     private static IResult NoSuchTransformation(string id) => ApiErrors.NotFound($"There is no transformation '{id}'.");

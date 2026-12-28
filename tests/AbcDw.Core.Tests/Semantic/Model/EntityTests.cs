@@ -38,6 +38,58 @@ public sealed class EntityTests
     private static string Refusal(Entity entity) => Assert.Throws<ArgumentException>(entity.Check).Message;
 
     [Fact]
+    public void AKeyFieldIsReadAndNeverWorkedOut()
+    {
+        var worked = new EntityAttributeField
+        {
+            Id = "order_number", Kind = ValueKind.Text, Expression = new FieldExpression { Path = ["status"] },
+        };
+
+        Assert.Equal(
+            "Field 'order_number' of entity 'sales_order' cannot be a key field because an expression works it out. A key " +
+            "field is read from the dataset, which is what tells one row from another.",
+            Refusal(SalesOrder(attributeFields: [worked, AttributeField("status")])));
+        // A field that is no key can be worked out, as far as the entity alone can tell.
+        SalesOrder(attributeFields: [AttributeField("order_number"), new() { Id = "status", Kind = ValueKind.Text, Expression = worked.Expression }])
+            .Check();
+    }
+
+    [Fact]
+    public void WhatStandsForOneOfTheEntityIsOnePlainValueOfItsOwn()
+    {
+        Entity Shown(string field) => new()
+        {
+            Id = "customer",
+            AttributeFields =
+            [
+                AttributeField("customer_number", ValueKind.Integer),
+                AttributeField("name"),
+                AttributeField("tags", ValueKind.Text, ValueForm.List),
+                AttributeField("profile", ValueKind.JSON),
+            ],
+            RelationFields = [RelationField("account_manager", "employee")],
+            KeyFields = ["customer_number"],
+            RepresentationField = field,
+        };
+
+        Shown("name").Check();
+        Shown("customer_number").Check();
+        Assert.Equal("Entity 'customer' has no field with the ID 'title' to use as its representation field.", Refusal(Shown("title")));
+        Assert.Equal(
+            "Field 'account_manager' of entity 'customer' cannot be its representation field because it leads to something " +
+            "else. What stands for one of the entity is a value of its own.",
+            Refusal(Shown("account_manager")));
+        Assert.Equal(
+            "Field 'tags' of entity 'customer' cannot be its representation field because it holds a list or a map. What " +
+            "stands for one of the entity is one plain value.",
+            Refusal(Shown("tags")));
+        Assert.Equal(
+            "Field 'profile' of entity 'customer' cannot be its representation field because it holds JSON, which is never " +
+            "looked into. What stands for one of the entity is one plain value.",
+            Refusal(Shown("profile")));
+    }
+
+    [Fact]
     public void AnEntityThatFollowsTheRulesPasses()
     {
         var order = SalesOrder(name: "Sales Order", description: "An order a customer placed.");

@@ -4,8 +4,8 @@ namespace AbcDw.Reporting;
 
 /// <summary>
 /// What checks a report against a model: its queries first, each described once by the
-/// semantic layer, then its elements in the order of the report, each against the query it
-/// names.
+/// semantic layer, then its parameters, each against the queries it is bound to, then its
+/// elements in the order of the report, each against the query it names.
 /// </summary>
 /// <remarks>
 /// Everything that is wrong is gathered, not only the first thing. What cannot be found is
@@ -18,6 +18,7 @@ internal sealed class ReportDescriber(SemanticModel model)
     private readonly Dictionary<string, Asked> _queries = new(StringComparer.Ordinal);
     private readonly HashSet<string> _elementIds = new(StringComparer.Ordinal);
     private readonly HashSet<ReportElement> _elements = new(ReferenceEqualityComparer.Instance);
+    private readonly List<(ReportError Error, IReadOnlySet<string> Queries)> _parameterFaults = [];
 
     /// <summary>A query of the report as its elements find it: its nodes by ID, each with the node above it. None when the query is wrong.</summary>
     private sealed record Asked(string Id, QueryNodeDescription? Root, Dictionary<string, Placed> Nodes);
@@ -30,20 +31,196 @@ internal sealed class ReportDescriber(SemanticModel model)
 
     public ReportDescription Describe(ReportDefinition report)
     {
-        if (report.SchemaVersion != ReportDefinition.CurrentSchemaVersion)
+        if (report.SchemaVersion is < 1 or > ReportDefinition.CurrentSchemaVersion)
         {
             // Only the version is told of, as when such a report is read: what else it says cannot be judged by the rules of this version.
-            Fail(
-                ReportErrorCode.UnsupportedVersion, "$.schemaVersion",
-                $"The report is written in version {report.SchemaVersion} of the format. This code reads version {ReportDefinition.CurrentSchemaVersion}.");
+            Fail(ReportErrorCode.UnsupportedVersion, "$.schemaVersion", ReportDocument.UnsupportedVersion(report.SchemaVersion));
             return new() { Errors = _errors };
         }
 
         CheckId("a report", report.Id, "$.id", element: null, query: null);
         Title(report.Title, "The report", "$", element: null);
         var described = Queries(report.Queries ?? []);
+        Parameters(report);
         Element(report.Root, "$.root");
-        return new() { Errors = _errors, Queries = described };
+        return new() { Errors = _errors, Queries = described, ParameterFaults = _parameterFaults };
+    }
+
+    // Parameters
+
+    private void Parameters(ReportDefinition report)
+    {
+        var parameters = report.Parameters ?? [];
+        if (parameters.Count == 0)
+        {
+            return;
+        }
+
+        static HashSet<string> BoundBy(ReportParameter? parameter) =>
+            parameter is DateRangeParameter range
+                ? new((range.Bindings ?? []).Where(binding => binding?.Query is not null).Select(binding => binding.Query), StringComparer.Ordinal)
+                : [];
+
+        if (report.SchemaVersion < 2)
+        {
+            Fault(
+                ReportErrorCode.ParametersNotInVersion, "$.parameters", query: null, parameters.SelectMany(BoundBy).ToHashSet(StringComparer.Ordinal),
+                $"The report is written in version {report.SchemaVersion} of the format, which has no parameters, and declares " +
+                $"{(parameters.Count == 1 ? "one" : parameters.Count)}. A report that declares a parameter says schemaVersion 2.");
+        }
+
+        for (var at = 0; at < parameters.Count; at++)
+        {
+            var path = $"$.parameters[{at}]";
+            if (parameters[at] is not { } parameter)
+            {
+                Fail(ReportErrorCode.MissingProperty, path, "A parameter of the report is missing.");
+                continue;
+            }
+
+            var bound = BoundBy(parameter);
+            var what = $"Parameter '{parameter.Id}'";
+            if (at == 1)
+            {
+                Fault(
+                    ReportErrorCode.TooManyParameters, path, query: null, parameters.SelectMany(BoundBy).ToHashSet(StringComparer.Ordinal),
+                    $"The report declares {parameters.Count} parameters. For now a report declares one at most.");
+            }
+
+            try
+            {
+                DefinitionRules.CheckId("a parameter of a report", parameter.Id ?? "");
+                if (parameter.Id!.Length > ReportParameter.MaxIdLength)
+                {
+                    Fault(
+                        ReportErrorCode.InvalidId, $"{path}.id", query: null, bound,
+                        $"'{parameter.Id}' cannot be the ID of a parameter of a report. The ID of a parameter is at most " +
+                        $"{ReportParameter.MaxIdLength} characters: what it narrows a query by is named after it.");
+                }
+            }
+            catch (ArgumentException refusal)
+            {
+                Fault(ReportErrorCode.InvalidId, $"{path}.id", query: null, bound, refusal.Message);
+            }
+
+            if (string.IsNullOrWhiteSpace(parameter.Label))
+            {
+                Fault(
+                    ReportErrorCode.MissingLabel, $"{path}.label", query: null, bound,
+                    $"{what} has no label. A label cannot be left out or blank.");
+            }
+            else if (Refusal("label", Lower(what), parameter.Label) is { } refusal)
+            {
+                Fault(ReportErrorCode.InvalidLabel, $"{path}.label", query: null, bound, refusal);
+            }
+
+            if (parameter is DateRangeParameter range)
+            {
+                Bindings(range, what, path);
+            }
+        }
+    }
+
+    private void Bindings(DateRangeParameter parameter, string what, string path)
+    {
+        var bindings = parameter.Bindings ?? [];
+        if (bindings.Count == 0)
+        {
+            Fault(
+                ReportErrorCode.NoBindings, $"{path}.bindings", query: null, new HashSet<string>(),
+                $"{what} is bound to no query, and so narrows nothing. A parameter says at least one query it narrows, and the field it narrows it by.");
+        }
+
+        var queries = new HashSet<string>(StringComparer.Ordinal);
+        for (var at = 0; at < bindings.Count; at++)
+        {
+            var where = $"{path}.bindings[{at}]";
+            if (bindings[at] is not { } binding)
+            {
+                Fail(ReportErrorCode.MissingProperty, where, $"A binding of {Lower(what)} is missing.");
+                continue;
+            }
+
+            var id = binding.Query;
+            HashSet<string> one = id is null ? [] : [id];
+            if (id is not null && !queries.Add(id))
+            {
+                Fault(
+                    ReportErrorCode.DuplicateBinding, $"{where}.query", id, one,
+                    $"{what} is bound to query '{id}' more than once. A parameter narrows a query by one field.");
+                continue;
+            }
+
+            if (id is null || !_queries.TryGetValue(id, out var asked))
+            {
+                Fault(
+                    ReportErrorCode.UnknownQuery, $"{where}.query", id, one,
+                    $"{what} is bound to query '{id}', which the report does not have. " +
+                    (_queries.Count == 0 ? "The report has no queries." : $"It has: {string.Join(", ", _queries.Keys)}."));
+                continue;
+            }
+
+            // A query that is wrong is told of where it stands, and what is bound to it is not judged.
+            if (asked.Root is not { } root)
+            {
+                continue;
+            }
+
+            if (Followed(root) is { } followed)
+            {
+                Fault(
+                    ReportErrorCode.UnsupportedBindingScope, $"{where}.query", id, one,
+                    $"{what} is bound to query '{id}', whose node '{followed.Node.Id}' starts from what a row leads to through field " +
+                    $"'{followed.Through}'. For now a parameter narrows a query whose every node is about the members of the row above it.");
+            }
+
+            Field(binding, what, root, $"{where}.field", one);
+        }
+    }
+
+    /// <summary>The first child anywhere under a node that starts from what a row leads to, and not from the members of the row.</summary>
+    private static QueryChildDescription? Followed(QueryNodeDescription node) => node.Children
+        .Select(child => child.Scope is QueryChildScope.ParentMembers ? Followed(child.Node) : child)
+        .FirstOrDefault(found => found is not null);
+
+    private void Field(ParameterBinding binding, string what, QueryNodeDescription root, string where, HashSet<string> one)
+    {
+        var field = binding.Field ?? "";
+        var of = $"entity '{root.Entity}', which query '{binding.Query}' asks";
+        if (model.FindEntity(root.Entity) is not { } entity)
+        {
+            return;
+        }
+
+        ExpressionResult result;
+        try
+        {
+            result = model.ResultOf(entity, new FieldExpression { Path = [field] });
+        }
+        catch (ArgumentException refusal)
+        {
+            Fault(
+                ReportErrorCode.UnknownBindingField, where, binding.Query, one,
+                field.Contains('.', StringComparison.Ordinal)
+                    ? $"{what} is bound to '{field}', which is a way through several fields. A parameter is bound to a field of {of}, itself."
+                    : $"{what} is bound to field '{field}' of {of}. {refusal.Message}");
+            return;
+        }
+
+        if (result.Kind is not ValueKind.Date || result.Forms.Count > 0)
+        {
+            Fault(
+                ReportErrorCode.IncompatibleBindingField, where, binding.Query, one,
+                $"{what} is bound to field '{field}' of {of}, which is {result.InWords}. A period narrows by a field that holds one date.");
+        }
+    }
+
+    /// <summary>Tells of something wrong with a parameter, and keeps which queries it keeps from being narrowed as the report says.</summary>
+    private void Fault(string code, string path, string? query, IReadOnlySet<string> queries, string message)
+    {
+        var error = new ReportError(code, path, Element: null, query, Node: null, message);
+        _errors.Add(error);
+        _parameterFaults.Add((error, queries));
     }
 
     // Queries

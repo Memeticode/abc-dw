@@ -14,7 +14,7 @@ export type AgentChatMode = 'Manual' | 'Auto'
 /** Whether the deployment's agent can be chatted with right now, who answers, and what a chat can be set to. */
 export interface AgentAvailability {
   isAvailable: boolean
-  /** Who answers a chat that names no model, so that whoever chats knows where what they write goes. Null when the agent is not available. */
+  /** Who answers a chat that names no model. Null when the agent is not available. */
   provider: AgentProviderKind | null
   /** The model that answers a chat that names none. Null when the agent is not available. */
   default: AgentModelChoice | null

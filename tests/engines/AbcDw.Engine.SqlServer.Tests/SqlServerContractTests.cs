@@ -134,6 +134,8 @@ public sealed class SqlServerDataRefreshScheduleTests(SqlServerFixture sqlServer
 
 public sealed class SqlServerDataTransformationTagTests(SqlServerFixture sqlServer) : DataTransformationTagContractTests(sqlServer);
 
+public sealed class SqlServerDataTransformationTaggingTests(SqlServerFixture sqlServer) : DataTransformationTaggingContractTests(sqlServer);
+
 public sealed class SqlServerDataRefreshSchedulerTests(SqlServerFixture sqlServer) : DataRefreshSchedulerContractTests(sqlServer);
 
 public sealed class SqlServerDataValidationTests(SqlServerFixture sqlServer) : DataValidationContractTests(sqlServer);
@@ -186,3 +188,5 @@ public sealed class SqlServerSemanticQueryTests(SqlServerFixture sqlServer) : Se
 public sealed class SqlServerSemanticControllerTests(SqlServerFixture sqlServer) : SemanticControllerContractTests(sqlServer);
 
 public sealed class SqlServerReportControllerTests(SqlServerFixture sqlServer) : ReportControllerContractTests(sqlServer);
+
+public sealed class SqlServerReportDateRangeTests(SqlServerFixture sqlServer) : ReportDateRangeContractTests(sqlServer);

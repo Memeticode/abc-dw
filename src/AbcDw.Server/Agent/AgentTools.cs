@@ -486,7 +486,11 @@ internal sealed record AgentToolAnswer(int Status, string Said, string? ContentT
     /// <summary>Whether the endpoint did what it was asked.</summary>
     public bool IsDone => Status is >= 200 and < 300;
 
-    /// <summary>What an answer that refuses says of why: the words of its problem, when it is one.</summary>
+    /// <summary>
+    /// What an answer that refuses says of why: the words of its problem, when it is one,
+    /// and under them each thing the problem lists as wrong, with where it is, which is what
+    /// says what to put right.
+    /// </summary>
     public string Why
     {
         get
@@ -497,7 +501,14 @@ internal sealed record AgentToolAnswer(int Status, string Said, string? ContentT
                     && (problem["detail"] ?? problem["title"]) is JsonValue why
                     && why.TryGetValue<string>(out var words))
                 {
-                    return words;
+                    static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+                    var listed = new[] { "errors", "diagnostics" }
+                        .SelectMany(name => problem[name] as JsonArray ?? [])
+                        .OfType<JsonObject>()
+                        .Select(each => (Path: Text(each["path"]), Message: Text(each["message"])))
+                        .Where(each => each.Message is not null)
+                        .Select(each => each.Path is null ? $"\n- {each.Message}" : $"\n- {each.Path}: {each.Message}");
+                    return AgentTools.Cut(words + string.Concat(listed));
                 }
             }
             catch (JsonException)

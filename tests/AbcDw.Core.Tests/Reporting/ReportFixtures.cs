@@ -19,8 +19,16 @@ internal static class ReportFixtures
     /// end: a count of all calls, and a table of the calls by country, by state, and one by
     /// one.
     /// </summary>
-    public static string CallPerformance { get; } = File
-        .ReadAllText(Path.Combine(QueryFixtures.RepositoryRoot(), "tests", "AbcDw.Core.Tests", "Reporting", "Fixtures", "call-performance.report.json"))
+    public static string CallPerformance { get; } = Fixture("call-performance.report.json");
+
+    /// <summary>
+    /// The call report in version 2 of the format: the same report, which declares a period
+    /// that narrows both of its queries by the day a call was placed on.
+    /// </summary>
+    public static string DatedCallPerformance { get; } = Fixture("call-performance.v2.report.json");
+
+    private static string Fixture(string name) => File
+        .ReadAllText(Path.Combine(QueryFixtures.RepositoryRoot(), "tests", "AbcDw.Core.Tests", "Reporting", "Fixtures", name))
         .Replace("\r\n", "\n")
         .TrimEnd('\n');
 
@@ -34,6 +42,17 @@ internal static class ReportFixtures
         change(report);
         return report.ToJsonString();
     }
+
+    /// <summary>The dated call report, after something of it was changed.</summary>
+    public static ReportDefinition Dated(Action<JsonObject>? change = null)
+    {
+        var report = JsonNode.Parse(DatedCallPerformance)!.AsObject();
+        change?.Invoke(report);
+        return Parse(report.ToJsonString());
+    }
+
+    /// <summary>The period the dated call report declares, as it writes it.</summary>
+    public static JsonNode Period(JsonObject report) => report["parameters"]![0]!;
 
     /// <summary>Reads a report that is expected to be one.</summary>
     public static ReportDefinition Parse(string json)

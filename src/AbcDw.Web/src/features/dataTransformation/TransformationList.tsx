@@ -22,8 +22,8 @@ import { ValidationStatusBadge } from './ValidationBadges'
 /**
  * What the feature holds, under four headings. Transformations opens and closes the list of
  * them, each with a dot before its ID for how its latest refresh ended and a badge after it
- * for what its validations come to, with a way to find one by its name, to show only those
- * that stand a certain way, and to define a new one. Graph, Refresh, and Metadata show nothing
+ * for what its validations come to, with a way to find one by its name or its tags, to show
+ * only those that stand a certain way or are marked with a tag, and to define a new one. Graph, Refresh, and Metadata show nothing
  * here: each opens its view beside the list.
  */
 export function TransformationList() {
@@ -39,16 +39,26 @@ export function TransformationList() {
   const [search, setSearch] = useState('')
   const [refreshWanted, setRefreshWanted] = useState<RefreshStanding | null>(null)
   const [validationWanted, setValidationWanted] = useState<ValidationStanding | null>(null)
+  // The tag the list is narrowed to, by its number, since its name can change while the list is open.
+  const [tagWanted, setTagWanted] = useState<number | null>(null)
 
   const all = transformations.data ?? []
   const wanted = search.trim().toLowerCase()
-  const filtering = refreshWanted !== null || validationWanted !== null
+  const filtering = refreshWanted !== null || validationWanted !== null || tagWanted !== null
   const shown = all.filter(
     (each) =>
-      [each.id, each.name ?? '', each.description ?? ''].some((text) => text.toLowerCase().includes(wanted)) &&
+      [each.id, each.name ?? '', each.description ?? '', ...each.tags.map((tag) => tag.name)].some((text) =>
+        text.toLowerCase().includes(wanted),
+      ) &&
       (refreshWanted === null || refreshStandingOf(each) === refreshWanted) &&
-      (validationWanted === null || validationStandingOf(each) === validationWanted),
+      (validationWanted === null || validationStandingOf(each) === validationWanted) &&
+      (tagWanted === null || each.tags.some((tag) => tag.id === tagWanted)),
   )
+
+  // A tag is offered when a transformation is marked with it, in order of the tags' names, with how many are.
+  const tagChoices = [...new Map(all.flatMap((each) => each.tags).map((tag) => [tag.id, tag])).values()]
+    .sort((one, other) => one.name.toLowerCase().localeCompare(other.name.toLowerCase()))
+    .map((tag) => ({ tag, count: all.filter((each) => each.tags.some((has) => has.id === tag.id)).length }))
 
   // A way of standing is offered when a transformation stands that way, and when it is the one
   // that is chosen, so that what is chosen can still be seen once nothing stands that way.
@@ -61,6 +71,7 @@ export function TransformationList() {
   const showEveryOne = () => {
     setRefreshWanted(null)
     setValidationWanted(null)
+    setTagWanted(null)
   }
 
   // Refreshing is the schedules, the runs, and each run.
@@ -159,6 +170,25 @@ export function TransformationList() {
                   </option>
                 ))}
               </select>
+              {/* Offered once a transformation is marked with a tag, and while one is chosen that no longer marks any. */}
+              {(tagChoices.length > 0 || tagWanted !== null) && (
+                <select
+                  aria-label="Show only the transformations that are marked with one tag"
+                  className={tagWanted === null ? undefined : 'chosen'}
+                  value={tagWanted ?? ''}
+                  onChange={(event) => setTagWanted(event.target.value === '' ? null : Number(event.target.value))}
+                >
+                  <option value="">Any tag</option>
+                  {tagWanted !== null && !tagChoices.some((choice) => choice.tag.id === tagWanted) && (
+                    <option value={tagWanted}>A tag that marks none (0)</option>
+                  )}
+                  {tagChoices.map((choice) => (
+                    <option key={choice.tag.id} value={choice.tag.id}>
+                      {choice.tag.name} ({choice.count})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           )}
 
@@ -174,10 +204,10 @@ export function TransformationList() {
                 {transformations.data.length === 0
                   ? 'There are no transformations yet.'
                   : !filtering
-                    ? 'No transformation has that in its ID, its name, or its description.'
+                    ? 'No transformation has that in its ID, its name, its description, or its tags.'
                     : wanted === ''
-                      ? 'No transformation stands that way.'
-                      : 'No transformation that stands that way has that in its ID, its name, or its description.'}
+                      ? 'No transformation is like that.'
+                      : 'No transformation that is like that has that in its ID, its name, its description, or its tags.'}
               </p>
               {filtering && (
                 <button type="button" className="button small" onClick={showEveryOne}>
@@ -192,8 +222,12 @@ export function TransformationList() {
                   <NavLink
                     to={`/data-transformation/transformations/${encodeURIComponent(each.id)}`}
                     className={({ isActive }) => (isActive ? 'active transformation-item' : 'transformation-item')}
-                    // What it is called and what it is for, which the search finds it by as well as its ID.
-                    title={[each.name, each.description].filter((text) => text !== null).join('\n\n') || undefined}
+                    // What it is called, what it is for, and what it is marked with, which the search finds it by as well as its ID.
+                    title={
+                      [each.name, each.description, each.tags.length > 0 ? `Tags: ${each.tags.map((tag) => tag.name).join(', ')}` : null]
+                        .filter((text) => text !== null)
+                        .join('\n\n') || undefined
+                    }
                   >
                     <StatusDot tone={refreshTone[refreshStandingOf(each)]} label={refreshDotLabel(each)} />
                     <span className="item-body">

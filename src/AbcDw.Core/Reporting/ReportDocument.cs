@@ -13,6 +13,13 @@ namespace AbcDw.Reporting;
 /// written by <see cref="SemanticQueryDocument"/> and by nothing here.
 /// </para>
 /// <para>
+/// A report says the version of the format it is written in, and is read and written by
+/// the rules of that version. Version 1 has no parameters. Version 2 says its
+/// <c>parameters</c>, after its title, also when it has none. A report is never moved from
+/// one version to another by being read and written: one that was kept in version 1 is
+/// written again exactly as it was.
+/// </para>
+/// <para>
 /// Reading takes only what writing gives, and refuses the rest in place of passing over it,
 /// so that nothing a report said is lost when it is read and written again. Everything that
 /// is wrong with a text is told at once, each as a <see cref="ReportError"/>. Reading tells
@@ -52,6 +59,8 @@ public static class ReportDocument
         private static readonly string[] OfFlow = ["children"];
         private static readonly string[] OfMetric = ["title", "query", "node", "output", "format"];
         private static readonly string[] OfTable = ["title", "query", "levels"];
+        private static readonly string[] OfVersion1 = ["schemaVersion", "id", "title", "queries", "root"];
+        private static readonly string[] OfVersion2 = ["schemaVersion", "id", "title", "parameters", "queries", "root"];
 
         private readonly List<ReportError> _errors = [];
 
@@ -63,19 +72,25 @@ public static class ReportDocument
         public ReportDefinition? Report(JsonElement element)
         {
             // The version is looked at first: what a report of another version says cannot be judged by this one's rules.
-            if (element.ValueKind is JsonValueKind.Object
+            int? written = element.ValueKind is JsonValueKind.Object
                 && element.TryGetProperty("schemaVersion", out var version)
                 && version.ValueKind is JsonValueKind.Number
                 && version.TryGetInt32(out var number)
-                && number != ReportDefinition.CurrentSchemaVersion)
+                    ? number
+                    : null;
+            if (written is < 1 or > ReportDefinition.CurrentSchemaVersion)
             {
-                Fail(
-                    ReportErrorCode.UnsupportedVersion, "$.schemaVersion", null,
-                    $"The report is written in version {number} of the format. This code reads version {ReportDefinition.CurrentSchemaVersion}.");
+                Fail(ReportErrorCode.UnsupportedVersion, "$.schemaVersion", null, UnsupportedVersion(written.Value));
                 return null;
             }
 
-            if (Said(element, "$", null, "A report", ["schemaVersion", "id", "title", "queries", "root"]) is not { } said)
+            // A report whose version cannot be told is read by the rules of the latest, so that its version is what is told of.
+            var said = Said(
+                element, "$", null, "A report", written is 1 ? OfVersion1 : OfVersion2,
+                name => written is 1 && name == "parameters"
+                    ? "A report of version 1 of the format does not say 'parameters'. One that declares parameters says schemaVersion 2."
+                    : null);
+            if (said is null)
             {
                 return null;
             }
@@ -91,6 +106,18 @@ public static class ReportDocument
 
             var id = Text(said, "id", "$", null, "A report");
             var title = Text(said, "title", "$", null, "A report");
+            var parameters = new List<ReportParameter>();
+            if (written is not 1 && (written is 2 || said.ContainsKey("parameters")))
+            {
+                foreach (var (item, at) in Items(said, "parameters", "$", null, "A report of version 2 of the format"))
+                {
+                    if (Parameter(item, at) is { } parameter)
+                    {
+                        parameters.Add(parameter);
+                    }
+                }
+            }
+
             var queries = new List<ReportQuery>();
             foreach (var (item, at) in Items(said, "queries", "$", null, "A report"))
             {
@@ -111,7 +138,55 @@ public static class ReportDocument
             }
 
             // What cannot be read is told above, and the report is given up as a whole.
-            return root is null ? null : new() { Id = id ?? "", Title = title ?? "", Queries = queries, Root = root };
+            return root is null
+                ? null
+                : new() { SchemaVersion = written ?? 1, Id = id ?? "", Title = title ?? "", Parameters = parameters, Queries = queries, Root = root };
+        }
+
+        private ReportParameter? Parameter(JsonElement element, string path)
+        {
+            if (element.ValueKind is not JsonValueKind.Object)
+            {
+                Fail(ReportErrorCode.InvalidValue, path, null, "A parameter is written as an object, with what it says between braces.");
+                return null;
+            }
+
+            var id = element.TryGetProperty("id", out var named) && named.ValueKind is JsonValueKind.String ? named.GetString() : null;
+            var what = id is null ? "A parameter" : $"Parameter '{id}'";
+            var isRange = false;
+            if (!element.TryGetProperty("kind", out var kind))
+            {
+                Fail(ReportErrorCode.MissingKind, $"{path}.kind", null, $"{what} does not say its kind: dateRange.");
+            }
+            else if (kind.ValueKind is JsonValueKind.String && kind.GetString() is "dateRange")
+            {
+                isRange = true;
+            }
+            else
+            {
+                Fail(
+                    ReportErrorCode.UnknownKind, $"{path}.kind", null,
+                    $"{what} says a kind there is not, {kind.GetRawText()}. A parameter is a dateRange.");
+            }
+
+            var said = Said(element, path, null, what, ["id", "kind", "label", "bindings"])!;
+            Text(said, "id", path, null, what);
+            var label = Text(said, "label", path, null, what);
+            var bindings = new List<ParameterBinding>();
+            var ofBinding = $"A binding of {Lower(what)}";
+            foreach (var (item, at) in Items(said, "bindings", path, null, what))
+            {
+                if (Said(item, at, null, ofBinding, ["query", "field"]) is { } binding)
+                {
+                    bindings.Add(new()
+                    {
+                        Query = Text(binding, "query", at, null, ofBinding) ?? "",
+                        Field = Text(binding, "field", at, null, ofBinding) ?? "",
+                    });
+                }
+            }
+
+            return isRange ? new DateRangeParameter { Id = id ?? "", Label = label ?? "", Bindings = bindings } : null;
         }
 
         private ReportQuery? Query(JsonElement element, string path)
@@ -347,6 +422,10 @@ public static class ReportDocument
         private static string Lower(string what) => char.ToLowerInvariant(what[0]) + what[1..];
     }
 
+    /// <summary>What is said of a report that is written in a version of the format this code does not read.</summary>
+    internal static string UnsupportedVersion(int version) =>
+        $"The report is written in version {version} of the format. This code reads versions 1 to {ReportDefinition.CurrentSchemaVersion}.";
+
     /// <summary>Writes a report as it is, whether it holds or not.</summary>
     /// <param name="report">The report.</param>
     public static string Write(ReportDefinition report)
@@ -358,6 +437,37 @@ public static class ReportDocument
             writer.WriteNumber("schemaVersion", report.SchemaVersion);
             writer.WriteString("id", report.Id);
             writer.WriteString("title", report.Title);
+
+            // Version 1 says no parameters. They are written all the same when such a report has some, so that nothing it holds is lost: it is then no report that is read back.
+            if (report.SchemaVersion >= 2 || report.Parameters is { Count: > 0 })
+            {
+                writer.WriteStartArray("parameters");
+                foreach (var parameter in report.Parameters ?? [])
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("id", parameter.Id);
+                    if (parameter is DateRangeParameter range)
+                    {
+                        writer.WriteString("kind", "dateRange");
+                        writer.WriteString("label", range.Label);
+                        writer.WriteStartArray("bindings");
+                        foreach (var binding in range.Bindings ?? [])
+                        {
+                            writer.WriteStartObject();
+                            writer.WriteString("query", binding.Query);
+                            writer.WriteString("field", binding.Field);
+                            writer.WriteEndObject();
+                        }
+
+                        writer.WriteEndArray();
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteStartArray("queries");
             foreach (var query in report.Queries)
             {

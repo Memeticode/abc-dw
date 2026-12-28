@@ -1,5 +1,4 @@
 import { api } from './client'
-import { rowsQuery, type RowsRequest } from './references'
 
 // The semantic layer endpoints of the API, with the shapes they take and return. An expression
 // is asked for and sent as a line of text, such as `sum(amount)`, never as its tree.
@@ -18,10 +17,15 @@ interface Named {
   description?: string
 }
 
-/** A field that holds a value, or values in the forms it names, outermost first. */
+/**
+ * A field that holds a value, or values in the forms it names, outermost first. It has one
+ * source: a formula that works it out from other fields, or a column of the entity's dataset.
+ */
 export interface EntityAttributeField extends Named {
   kind: ValueKind
   forms: ValueForm[]
+  /** The formula that works it out for each one, as a line of text. Left out, it is read from a column. */
+  expression?: string
 }
 
 /** A field that leads to one thing of another entity. */
@@ -45,6 +49,8 @@ export interface Entity extends Named {
   populationFields: EntityPopulationField[]
   /** The IDs of the fields that tell one thing from another. */
   keyFields: string[]
+  /** The ID of the attribute field that stands for one of them where it is shown, such as the name of a customer. */
+  representationField?: string
   /**
    * What the entity says of all its things together. Left out when it says nothing. When an
    * entity is saved, leaving it out keeps what is kept of it, and stating it puts it in its place.
@@ -153,10 +159,39 @@ export interface SemanticRevision {
 /** A value as the data holds it. A whole number and a number with a fraction come as text, so that none of it is lost. */
 export type SemanticValue = string | number | boolean | null
 
-/** A page of the things of an entity, each with the value of its fields, and how many things meet what was asked. */
-export interface Things {
-  things: Record<string, SemanticValue>[]
-  total: number
+/** Which population a query asks: every thing of an entity, or a population that was defined under an ID. */
+export type PopulationRef = { universalOf: string } | { population: string }
+
+/** A column of a page of a query. */
+export interface QueryPageColumn {
+  id: string
+  /** The kind of its values. For a thing, the kind of the value that tells it apart. */
+  kind: ValueKind | null
+  nullable: boolean
+  /**
+   * For a column that holds a thing whose entity names a field to stand for it: the entity,
+   * the field, and why it is not read where it is not. The rows then show the key alone.
+   */
+  representation?: { entity: string; field: string; kind?: ValueKind; notShown?: string }
+}
+
+/** A row of a page: what tells it apart, the value of each output, and what stands for each thing among them. */
+export interface QueryPageRow {
+  identity: Record<string, SemanticValue>
+  values: Record<string, SemanticValue>
+  shown?: Record<string, SemanticValue>
+}
+
+/** A page of the answer to a query: the rows of one of its nodes. */
+export interface QueryPage {
+  node: string
+  columns: QueryPageColumn[]
+  rows: QueryPageRow[]
+  offset: number
+  limit: number
+  hasMore: boolean
+  /** How many rows the node has in all, when that was asked for. Left out for a page past the last row. */
+  total?: number
 }
 
 /** A function an expression can apply. */
@@ -173,7 +208,8 @@ export const semanticKeys = {
   layer: ['semantic'] as const,
   functions: ['semantic', 'functions'] as const,
   history: (of: HistoryOf, id: string) => ['semantic', 'history', of, id] as const,
-  things: (entity: string, request: RowsRequest) => ['semantic', 'things', entity, request] as const,
+  members: (source: PopulationRef, query: unknown, offset: number, limit: number) =>
+    ['semantic', 'members', source, query, offset, limit] as const,
   values: (population: string, at: string[]) => ['semantic', 'values', population, ...at] as const,
   segmentValues: (population: string, segment: string) => ['semantic', 'segment-values', population, segment] as const,
 }
@@ -197,32 +233,29 @@ const populationPath = (id: string) => `/semantic/populations/${encodeURICompone
 const why = (comment: string) => (comment.trim() === '' ? undefined : comment.trim())
 const whyInAddress = (comment: string) => (comment.trim() === '' ? '' : `?comment=${encodeURIComponent(comment.trim())}`)
 
-/** Registers an entity, or gives the one with its ID another definition. */
-export const saveEntity = (definition: Entity, comment: string) =>
-  api.put<unknown>(entityPath(definition.id), { definition, comment: why(comment) })
+/**
+ * Registers an entity, or gives the one with its ID another definition, together with where
+ * it is read from, as one change: its mapping, or null when it is read from no dataset, which
+ * takes a mapping it has away. The two are kept apart, each with its history.
+ */
+export const saveEntity = (definition: Entity, mapping: EntityMapping | null, comment: string) =>
+  api.put<unknown>(entityPath(definition.id), { definition, mapping, comment: why(comment) })
 
-/** Registers a population, or gives the one with its ID another definition. */
-export const savePopulation = (definition: Population, comment: string) =>
-  api.put<unknown>(populationPath(definition.id), { definition, comment: why(comment) })
+/**
+ * Registers a population, or gives the one with its ID another definition, together with
+ * where what it says is read from, as one change: its mapping, or null when it is read from
+ * no dataset.
+ */
+export const savePopulation = (definition: Population, mapping: PopulationMapping | null, comment: string) =>
+  api.put<unknown>(populationPath(definition.id), { definition, mapping, comment: why(comment) })
 
-export const removeEntity = (id: string, comment: string) => api.delete<void>(entityPath(id) + whyInAddress(comment))
+/** Removes an entity, and with it where it is read from. */
+export const removeEntity = (id: string, comment: string) =>
+  api.delete<void>(`${entityPath(id)}?withMapping=true${whyInAddress(comment).replace('?', '&')}`)
 
+/** Removes a population, and with it where what it says is read from. */
 export const removePopulation = (id: string, comment: string) =>
-  api.delete<void>(populationPath(id) + whyInAddress(comment))
-
-/** Gives an entity its mapping, or another one. */
-export const saveEntityMapping = (definition: EntityMapping, comment: string) =>
-  api.put<unknown>(`${entityPath(definition.entity)}/mapping`, { definition, comment: why(comment) })
-
-/** Gives a population its mapping, or another one. */
-export const savePopulationMapping = (definition: PopulationMapping, comment: string) =>
-  api.put<unknown>(`${populationPath(definition.population)}/mapping`, { definition, comment: why(comment) })
-
-export const removeEntityMapping = (entity: string, comment: string) =>
-  api.delete<void>(`${entityPath(entity)}/mapping${whyInAddress(comment)}`)
-
-export const removePopulationMapping = (population: string, comment: string) =>
-  api.delete<void>(`${populationPath(population)}/mapping${whyInAddress(comment)}`)
+  api.delete<void>(`${populationPath(id)}?withMapping=true${whyInAddress(comment).replace('?', '&')}`)
 
 const historyPaths: Record<HistoryOf, (id: string) => string> = {
   entity: (id) => `${entityPath(id)}/history`,
@@ -239,12 +272,11 @@ export const getSemanticHistory = (of: HistoryOf, id: string) =>
   api.get<SemanticRevision[]>(`${historyPaths[of](id)}?expressions=text`)
 
 /**
- * A page of the things of an entity, read through its mapping: those that meet the filters, in
- * the order asked for, or in the order of their key. The request is written as for every other
- * page of rows, with the IDs of fields where those name columns.
+ * A page of the answer to a query, read from the data as whoever asks may see it, with how
+ * many rows there are in all. The query travels with the request.
  */
-export const getThings = (entity: string, request: RowsRequest) =>
-  api.get<Things>(`${entityPath(entity)}/things?${rowsQuery(request)}`)
+export const askQueryPage = (query: unknown, offset: number, limit: number) =>
+  api.post<QueryPage>('/semantic/queries/pages', { query, offset, limit, total: true })
 
 /**
  * What a population says of its members at the segment values given, each written

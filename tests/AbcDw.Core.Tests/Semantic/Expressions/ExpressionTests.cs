@@ -242,6 +242,75 @@ public sealed class ExpressionTests
     // Functions of the set
 
     [Fact]
+    public void ATextIsSearchedAndWhatAMemberHasIsAskedWhetherItIsThere()
+    {
+        var search = Model.ResultOf(SalesOrder, Apply("contains", Field("status"), Value(ValueKind.Text, "ope")));
+        var start = Model.ResultOf(SalesOrder, Apply("starts-with", Field("customer", "country"), Field("status")));
+        var noValue = Model.ResultOf(SalesOrder, Apply("is-empty", Field("ordered-on")));
+        var noThing = Model.ResultOf(SalesOrder, Apply("is-empty", Field("customer")));
+
+        Assert.All([search, start, noValue, noThing], result =>
+            Assert.Equal((ExpressionLevel.Member, ValueKind.Boolean), (result.Level, result.Kind)));
+
+        Assert.Equal(
+            "The function 'contains' takes a text and the text to look for in it, and was given 1.",
+            Refusal(SalesOrder, Apply("contains", Field("status"))));
+        Assert.Equal(
+            "The function 'contains' takes texts, and was given Number.",
+            Refusal(SalesOrder, Apply("contains", Field("amount"), Value(ValueKind.Text, "1"))));
+        Assert.Equal(
+            "The function 'starts-with' takes texts, and was given List of Text.",
+            Refusal(SalesOrder, Apply("starts-with", Field("labels"), Value(ValueKind.Text, "a"))));
+        Assert.Equal(
+            "The function 'is-empty' takes one value or one thing, and was given List of Number.",
+            Refusal(SalesOrder, Apply("is-empty", Field("amounts"))));
+        Assert.Equal(
+            "The function 'is-empty' was given a stated value, which is never nothing.",
+            Refusal(SalesOrder, Apply("is-empty", Value(ValueKind.Text, "x"))));
+        Assert.Equal(
+            "The function 'is-empty' takes one value or one thing, and was given 2.",
+            Refusal(SalesOrder, Apply("is-empty", Field("status"), Field("amount"))));
+    }
+
+    [Fact]
+    public void NumbersAreWorkedOutWithAddSubtractMultiplyAndDivide()
+    {
+        (ExpressionLevel? Level, ValueKind? Kind) Of(Expression expression) =>
+            (Model.ResultOf(SalesOrder, expression).Level, Model.ResultOf(SalesOrder, expression).Kind);
+
+        // Integers give an integer, a number with a fraction among them a number, and a division always a number.
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Integer), Of(Apply("multiply", Field("lines"), Value(ValueKind.Integer, "2"))));
+        Assert.Equal(
+            (ExpressionLevel.Member, ValueKind.Number),
+            Of(Apply("add", Field("amount"), Field("lines"), Value(ValueKind.Number, "1.5"))));
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Integer), Of(Apply("subtract", Field("lines"), Field("lines"))));
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Number), Of(Apply("divide", Field("lines"), Field("lines"))));
+
+        // Of all the members together, and of stated values alone, which are of no level.
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Number), Of(Apply("divide", Apply("sum", Field("amount")), Apply("count"))));
+        Assert.Equal((null, ValueKind.Integer), Of(Apply("subtract", Value(ValueKind.Integer, "5"), Value(ValueKind.Integer, "2"))));
+    }
+
+    [Fact]
+    public void ACalculationTakesPlainNumbersOfOneLevel()
+    {
+        Assert.Equal("The function 'subtract' takes two numbers, and was given 1.", Refusal(SalesOrder, Apply("subtract", Field("amount"))));
+        Assert.Equal("The function 'add' takes two or more numbers, and was given 1.", Refusal(SalesOrder, Apply("add", Field("amount"))));
+        Assert.Equal(
+            "The function 'divide' takes two numbers, and was given 3.",
+            Refusal(SalesOrder, Apply("divide", Field("amount"), Field("lines"), Field("lines"))));
+        Assert.Equal(
+            "The function 'multiply' takes numbers, and was given Text.",
+            Refusal(SalesOrder, Apply("multiply", Field("amount"), Field("status"))));
+        Assert.Equal(
+            "The function 'add' takes numbers, and was given List of Number.",
+            Refusal(SalesOrder, Apply("add", Field("amounts"), Field("amount"))));
+        Assert.Equal(
+            "The function 'add' cannot set something each member has beside something of all the members together.",
+            Refusal(SalesOrder, Apply("add", Field("amount"), Apply("count"))));
+    }
+
+    [Fact]
     public void AFunctionOfManyGivenWhatEachMemberHasMakesOneValueForAllOfThem()
     {
         var total = Model.ResultOf(SalesOrder, Apply("sum", Field("amount")));
@@ -394,7 +463,8 @@ public sealed class ExpressionTests
         Assert.Equal(
             [
                 "equals", "not-equals", "less-than", "less-than-or-equals", "greater-than", "greater-than-or-equals",
-                "and", "or", "not", "count", "sum", "average", "minimum", "maximum",
+                "contains", "starts-with", "is-empty",
+                "and", "or", "not", "add", "subtract", "multiply", "divide", "count", "sum", "average", "minimum", "maximum",
             ],
             ExpressionFunction.All.Select(function => function.Id));
         Assert.Equal(

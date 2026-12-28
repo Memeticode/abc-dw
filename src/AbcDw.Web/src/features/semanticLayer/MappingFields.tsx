@@ -13,6 +13,7 @@ export function DatasetField({
   onRetry,
   value,
   hint,
+  none = 'Choose a table or view…',
   onChoose,
 }: {
   /** What can be read, or nothing while it is being asked for. */
@@ -23,6 +24,8 @@ export function DatasetField({
   /** The dataset that is chosen, as `datasetText` writes it, or empty while none is. */
   value: string
   hint: string
+  /** What the choice says while no dataset is chosen. */
+  none?: string
   onChoose: (key: string) => void
 }) {
   const id = useId()
@@ -31,8 +34,8 @@ export function DatasetField({
   return (
     <div className="field">
       <label htmlFor={id}>Dataset</label>
-      <select id={id} value={value} disabled={readables === undefined} onChange={(event) => onChoose(event.target.value)}>
-        <option value="">{readables === undefined ? 'Reading what there is…' : 'Choose a table or view…'}</option>
+      <select id={id} value={value} disabled={readables === undefined && error == null} onChange={(event) => onChoose(event.target.value)}>
+        <option value="">{readables === undefined && value !== '' ? 'Reading what there is…' : none}</option>
         {value !== '' && !known.some((each) => each.key === value) && <option value={value}>{value}</option>}
         {groups.map((group) => (
           <optgroup key={group} label={group}>

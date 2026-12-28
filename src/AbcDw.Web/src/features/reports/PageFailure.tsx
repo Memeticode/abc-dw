@@ -3,12 +3,15 @@ import { ApiError, errorText } from '../../api/client'
 import { isStalePath, reportKeys, revisionChangeOf } from '../../api/reports'
 import { RevisionChanged } from './RevisionChanged'
 
-/** What stands between a query and the data, as the API lists it when a page cannot be read from the data. */
+/**
+ * What the API lists when a page cannot be read: what stands between a query and the data,
+ * and what is wrong with the report or with what was set of its parameters.
+ */
 function diagnosticsOf(error: unknown): string[] {
-  const diagnostics = error instanceof ApiError ? error.problem?.diagnostics : undefined
-  return Array.isArray(diagnostics)
-    ? diagnostics.flatMap((each) => (typeof each?.message === 'string' ? [each.message as string] : []))
-    : []
+  const problem = error instanceof ApiError ? error.problem : null
+  return [problem?.diagnostics, problem?.errors].flatMap((listed) =>
+    Array.isArray(listed) ? listed.flatMap((each) => (typeof each?.message === 'string' ? [each.message as string] : [])) : [],
+  )
 }
 
 /**

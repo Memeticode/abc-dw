@@ -32,6 +32,8 @@ import { ColumnSizeFields } from '../referenceData/ColumnSizeFields'
 import { ValueCell } from '../referenceData/ValueField'
 import { sizeToSend, type SizeDraft } from '../referenceData/values'
 import { howATagIsWritten, tagOf, tagsIn } from './incrementalTags'
+import { TagPicker } from './TagPicker'
+import { transformationTagKeys } from '../../api/transformationTags'
 
 // The SQL box is fetched when a form that has one opens, so the pages without one do not carry it.
 const SqlEditor = lazy(() => import('../../components/SqlEditor').then((module) => ({ default: module.SqlEditor })))
@@ -108,6 +110,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
   const [id, setId] = useState(existing?.id ?? '')
   const [name, setName] = useState(existing?.name ?? '')
   const [description, setDescription] = useState(existing?.description ?? '')
+  const [tagIds, setTagIds] = useState<number[]>(existing?.tags.map((tag) => tag.id) ?? [])
   const [sql, setSql] = useState(existing?.sql ?? '')
   // The engine decides which keywords and functions the SQL box offers. Until it is known, standard SQL is offered.
   const database = useQuery({ queryKey: administrationKeys.database, queryFn: getDatabase, staleTime: Infinity })
@@ -238,6 +241,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
     mergeKeyColumns: columns.filter((column) => column.isMergeKey).map((column) => column.name),
     identityColumn: hasIdentityKey ? identityName : null,
     incremental,
+    tagIds,
   }
 
   // The server decides what a name can be. This keeps the form from sending what it would refuse.
@@ -322,6 +326,18 @@ function Editor({ existing }: { existing: Transformation | null }) {
           <p className="field-hint" id={`${formId}-description-hint`}>
             What it is for, in a few sentences, with line breaks where you want them. It can be left out, and changed at
             any time.
+          </p>
+        </div>
+
+        <div className="field">
+          <span className="field-label" id={`${formId}-tags`}>
+            <span>Tags</span>
+            <span className="field-kind">Optional</span>
+          </span>
+          <TagPicker labelledBy={`${formId}-tags`} values={tagIds} onChange={setTagIds} />
+          <p className="field-hint">
+            What it is marked with, such as how far along its data is. They can be changed at any time, and are no part
+            of what produces its rows.
           </p>
         </div>
 
@@ -594,6 +610,8 @@ function Editor({ existing }: { existing: Transformation | null }) {
           onClose={() => setConfirming(false)}
           onDone={() => {
             void queryClient.invalidateQueries({ queryKey: transformationKeys.all })
+            // Each tag says how many transformations it marks.
+            void queryClient.invalidateQueries({ queryKey: transformationTagKeys.all })
             navigate(`/data-transformation/transformations/${encodeURIComponent(draft.id)}`)
           }}
         >

@@ -183,6 +183,158 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task AFieldOfAnEntityCanBeWorkedOutByAFormulaAndOneCanStandForTheEntity()
+    {
+        await using var own = await StartApiOverSetUpDatabaseAsync();
+        object Line(string kindOfAmount, string representation = "number") => new
+        {
+            id = "line",
+            attributeFields = new object[]
+            {
+                new { id = "number", kind = "integer" },
+                new { id = "quantity", kind = "integer" },
+                new { id = "unit-price", kind = "number" },
+                new { id = "amount", kind = kindOfAmount, expression = "multiply(quantity, unit-price)" },
+            },
+            keyFields = new[] { "number" },
+            representationField = representation,
+        };
+
+        await ReadAsync(await PutAsync(own, "/entities/line", Line("number")), HttpStatusCode.OK);
+
+        // Kept as its tree, and given as the line it is written as when that is asked for.
+        var asTree = (await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["entities"]![0]!;
+        var asText = (await ReadAsync(await own.Client.GetAsync(Path + "?expressions=text"), HttpStatusCode.OK))["entities"]![0]!;
+        Assert.Equal("multiply", asTree["attributeFields"]![3]!["expression"]!["function"]!.GetValue<string>());
+        Assert.Equal("multiply(quantity, unit-price)", asText["attributeFields"]![3]!["expression"]!.GetValue<string>());
+        Assert.Equal("number", asText["representationField"]!.GetValue<string>());
+        Assert.Null(asText["attributeFields"]![0]!["expression"]);
+
+        // What a formula gives has to be what its field is, and what stands for the entity one of its values.
+        var misfit = await ReadAsync(await PutAsync(own, "/entities/line", Line("integer")), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "Field 'amount' of entity 'line' is Integer for each one, and its expression gives Number for each member.",
+            misfit["detail"]!.GetValue<string>());
+        var noSuchField = await ReadAsync(await PutAsync(own, "/entities/line", Line("number", "title")), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "Entity 'line' has no field with the ID 'title' to use as its representation field.", noSuchField["detail"]!.GetValue<string>());
+
+        // A field has one source: one that is worked out is not read from a dataset too.
+        await own.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = new("warehouse", "lines"),
+            Columns =
+            [
+                new SqlColumn { Name = new("line_number"), DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = new("amount"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2 },
+            ],
+            KeyColumns = [new("line_number")],
+        }));
+        var twice = await ReadAsync(
+            await own.Client.PutAsJsonAsync(Path + "/entities/line", new
+            {
+                definition = Line("number"),
+                mapping = new
+                {
+                    entity = "line",
+                    core = new
+                    {
+                        dataset = new { schema = "warehouse", name = "lines" },
+                        fields = new object[]
+                        {
+                            new { field = "number", column = new { name = "line_number" } },
+                            new { field = "amount", column = new { name = "amount" } },
+                        },
+                    },
+                },
+            }),
+            HttpStatusCode.BadRequest);
+        Assert.Contains("names field 'amount', which an expression works out", twice["detail"]!.GetValue<string>());
+
+        // The functions that work numbers out are among those an expression can apply.
+        var functions = (await ReadAsync(await own.Client.GetAsync(Path + "/functions"), HttpStatusCode.OK)).AsArray();
+        Assert.Contains(functions, function => function!["id"]!.GetValue<string>() == "divide" && !function["isOfMany"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task ADefinitionCanCarryItsMappingAndTheTwoAreThenOneChange()
+    {
+        await using var own = await StartApiOverSetUpDatabaseAsync();
+        await own.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = new("warehouse", "customers"),
+            Columns =
+            [
+                new SqlColumn { Name = new("customer_id"), DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = new("name"), DataKind = SqlDataKind.String, MaxLength = 80 },
+                new SqlColumn { Name = new("country"), DataKind = SqlDataKind.String, MaxLength = 2 },
+            ],
+            KeyColumns = [new("customer_id")],
+        }));
+        object Definition(string more) => new
+        {
+            id = "customer",
+            attributeFields = new object[] { new { id = "customer-number", kind = "integer" }, new { id = more, kind = "text" } },
+            keyFields = new[] { "customer-number" },
+        };
+        object Mapping(string field, string column) => new
+        {
+            entity = "customer",
+            core = new
+            {
+                dataset = new { schema = "warehouse", name = "customers" },
+                fields = new object[]
+                {
+                    new { field = "customer-number", column = new { name = "customer_id" } },
+                    new { field, column = new { name = column } },
+                },
+            },
+        };
+        Task<HttpResponseMessage> PutBothAsync(object definition, object? mapping, string? comment = null) =>
+            own.Client.PutAsJsonAsync(Path + "/entities/customer", new { definition, mapping, comment });
+        async Task<(int Definition, int Mapping)> EntriesAsync() =>
+        (
+            (await ReadAsync(await own.Client.GetAsync(Path + "/entities/customer/history"), HttpStatusCode.OK)).AsArray().Count,
+            (await ReadAsync(await own.Client.GetAsync(Path + "/entities/customer/mapping/history"), HttpStatusCode.OK)).AsArray().Count
+        );
+
+        // Defined and mapped in one request, and then one field and its column swapped for another, which
+        // neither a definition nor a mapping saved first would be let through.
+        await ReadAsync(await PutBothAsync(Definition("name"), Mapping("name", "name"), "The customers as kept."), HttpStatusCode.OK);
+        await ReadAsync(await PutBothAsync(Definition("country"), Mapping("country", "country")), HttpStatusCode.OK);
+        var layer = await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK);
+        Assert.Equal("country", layer["entities"]![0]!["attributeFields"]![1]!["id"]!.GetValue<string>());
+        Assert.Equal("country", layer["entityMappings"]![0]!["core"]!["fields"]![1]!["column"]!["name"]!.GetValue<string>());
+        Assert.Equal((2, 2), await EntriesAsync());
+
+        // What does not agree with the table is refused as a whole, and a mapping of something else too.
+        var noColumn = await ReadAsync(await PutBothAsync(Definition("name"), Mapping("name", "full_name")), HttpStatusCode.BadRequest);
+        Assert.Contains("reads field 'name' from column 'full_name'", noColumn["detail"]!.GetValue<string>());
+        var withAMapping = await ReadAsync(
+            await own.Client.PutAsJsonAsync(Path + "/entities/customer/mapping", new { definition = Mapping("country", "country"), mapping = new { } }),
+            HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "Only the definition of an entity or of a population carries a mapping with it.", withAMapping["detail"]!.GetValue<string>());
+        Assert.Equal((2, 2), await EntriesAsync());
+
+        // A definition without a word of its mapping leaves it as it is, and one that says null takes it away.
+        await ReadAsync(await PutAsync(own, "/entities/customer", Definition("country")), HttpStatusCode.OK);
+        Assert.Single((await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["entityMappings"]!.AsArray());
+        await ReadAsync(await PutBothAsync(Definition("country"), null, "Read from nowhere for now."), HttpStatusCode.OK);
+        Assert.Empty((await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["entityMappings"]!.AsArray());
+        var history = await ReadAsync(await own.Client.GetAsync(Path + "/entities/customer/mapping/history"), HttpStatusCode.OK);
+        Assert.Equal(("Removed", "Read from nowhere for now."), (history[0]!["change"]!.GetValue<string>(), history[0]!["comment"]!.GetValue<string>()));
+
+        // Removed with its mapping in one request, where it is refused alone while it has one.
+        await ReadAsync(await PutBothAsync(Definition("country"), Mapping("country", "country")), HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.BadRequest, (await own.Client.DeleteAsync(Path + "/entities/customer")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await own.Client.DeleteAsync(Path + "/entities/customer?withMapping=true&comment=Gone.")).StatusCode);
+        layer = await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK);
+        Assert.Empty(layer["entities"]!.AsArray());
+        Assert.Empty(layer["entityMappings"]!.AsArray());
+    }
+
+    [Fact]
     public async Task TheDataIsAskedThroughTheMappings()
     {
         await using var own = await StartApiOverSetUpDatabaseAsync();
@@ -222,7 +374,6 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         await ReadAsync(await PutAsync(own, "/entities/sales-order", SalesOrder), HttpStatusCode.OK);
         await ReadAsync(await PutAsync(own, "/populations/sales-orders", SalesOrders), HttpStatusCode.OK);
 
-        var unmapped = await ReadAsync(await own.Client.GetAsync(Path + "/entities/sales-order/things"), HttpStatusCode.BadRequest);
         var ownTable = await ReadAsync(
             await PutAsync(own, "/entities/customer/mapping", new
             {
@@ -261,49 +412,7 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
             }),
             HttpStatusCode.OK);
 
-        Assert.Equal("Entity 'sales-order' has no mapping, so its things cannot be read.", unmapped["detail"]!.GetValue<string>());
         Assert.Contains("which is in a schema AbcDw keeps for itself", ownTable["detail"]!.GetValue<string>());
-
-        var open = await ReadAsync(
-            await own.Client.GetAsync(Path + "/entities/sales-order/things?fields=order-number&fields=amount&where=status:open&where=customer:17"),
-            HttpStatusCode.OK);
-        Assert.Equal(1, open["total"]!.GetValue<long>());
-        Assert.Equal("A-1", open["things"]![0]!["order-number"]!.GetValue<string>());
-        // A number that may have a fraction travels as text with no zeros at its end, as row values do everywhere in the API.
-        Assert.Equal("100", open["things"]![0]!["amount"]!.ToString());
-        var all = await ReadAsync(await own.Client.GetAsync(Path + "/entities/sales-order/things?limit=2"), HttpStatusCode.OK);
-        Assert.Equal((3, 2), (all["total"]!.GetValue<long>(), all["things"]!.AsArray().Count));
-
-        // Narrowed by how a field compares and in an order that is asked for, written as for every other page of rows,
-        // with fields where those name columns. What is counted is what meets the filters.
-        string[] Numbers(JsonNode answer) => answer["things"]!.AsArray().Select(thing => thing!["order-number"]!.GetValue<string>()).ToArray();
-        var largestFirst = await ReadAsync(
-            await own.Client.GetAsync(Path + "/entities/sales-order/things?sort=-amount&limit=2"), HttpStatusCode.OK);
-        Assert.Equal(["B-3", "A-1"], Numbers(largestFirst));
-        Assert.Equal(3, largestFirst["total"]!.GetValue<long>());
-        var byCustomerThenLatest = await ReadAsync(
-            await own.Client.GetAsync(Path + "/entities/sales-order/things?sort=customer,-order-number"), HttpStatusCode.OK);
-        Assert.Equal(["A-2", "A-1", "B-3"], Numbers(byCustomerThenLatest));
-        var filtered = await ReadAsync(
-            await own.Client.GetAsync(
-                Path + "/entities/sales-order/things?filter=amount:GreaterThanOrEqual:100&filter=order-number:StartsWith:A&filter=customer:IsNotNull"),
-            HttpStatusCode.OK);
-        Assert.Equal(["A-1"], Numbers(filtered));
-        Assert.Equal(1, filtered["total"]!.GetValue<long>());
-        var searched = await ReadAsync(
-            await own.Client.GetAsync(Path + "/entities/sales-order/things?filter=status:Contains:hip"), HttpStatusCode.OK);
-        Assert.Equal(["A-2"], Numbers(searched));
-        var misfit = await ReadAsync(
-            await own.Client.GetAsync(Path + "/entities/sales-order/things?filter=amount:Contains:1"), HttpStatusCode.BadRequest);
-        Assert.Equal(
-            "Field 'amount' of entity 'sales-order' cannot be compared with Contains, because it holds Number values.",
-            misfit["detail"]!.GetValue<string>());
-        var noValue = await ReadAsync(
-            await own.Client.GetAsync(Path + "/entities/sales-order/things?filter=amount:LessThan"), HttpStatusCode.BadRequest);
-        Assert.Equal("The filter 'amount:LessThan' needs a value, as field:operator:value.", noValue["detail"]!.GetValue<string>());
-        var noSuchField = await ReadAsync(
-            await own.Client.GetAsync(Path + "/entities/sales-order/things?sort=total"), HttpStatusCode.BadRequest);
-        Assert.Contains("Field 'total' of entity 'sales-order' is not read from", noSuchField["detail"]!.GetValue<string>());
 
         var ofAll = await ReadAsync(await own.Client.GetAsync(Path + "/populations/sales-orders/values"), HttpStatusCode.OK);
         var ofOpen = await ReadAsync(

@@ -38,31 +38,7 @@ internal static class RowRequests
 
     private static SqlFilter ReadFilter(string text, Func<string, SqlColumn> columnOf)
     {
-        var (name, filterOperator, value) = ReadFilterParts(text, "column");
-        var column = columnOf(name);
-
-        // A text search compares with text, whatever the column holds; the model then says
-        // whether the column can be searched that way.
-        return new SqlFilter(
-            column.Name,
-            filterOperator,
-            value is null || filterOperator is SqlFilterOperator.Contains or SqlFilterOperator.StartsWith
-                ? value
-                : SqlValueText.Read(value, column));
-    }
-
-    /// <summary>
-    /// Takes a filter apart as it is written, <c>name:operator:value</c>, or <c>name:operator</c>
-    /// for the two that test for null: what it names, how it compares, and the value as text,
-    /// which is null for those two. What the name stands for and how the value reads is for
-    /// the caller to say.
-    /// </summary>
-    /// <param name="text">The filter as the request gave it.</param>
-    /// <param name="named">What a filter names, for the messages: a column, or a field.</param>
-    /// <exception cref="ArgumentException">The filter is not of that form, names no operator, or lacks the value it needs.</exception>
-    public static (string Name, SqlFilterOperator Operator, string? Value) ReadFilterParts(string text, string named)
-    {
-        var (name, rest) = SplitOnce(text, "filter", $"{named}:operator:value");
+        var (name, rest) = SplitOnce(text, "filter", "column:operator:value");
         var separator = rest.IndexOf(':');
         var operatorName = separator < 0 ? rest : rest[..separator];
         if (!Enum.TryParse<SqlFilterOperator>(operatorName, ignoreCase: true, out var filterOperator)
@@ -74,14 +50,26 @@ internal static class RowRequests
                 $"{string.Join(", ", Enum.GetNames<SqlFilterOperator>())}.");
         }
 
+        var column = columnOf(name);
         if (filterOperator is SqlFilterOperator.IsNull or SqlFilterOperator.IsNotNull)
         {
-            return (name, filterOperator, null);
+            return new SqlFilter(column.Name, filterOperator);
         }
 
-        return separator < 0
-            ? throw new ArgumentException($"The filter '{text}' needs a value, as {named}:operator:value.")
-            : (name, filterOperator, rest[(separator + 1)..]);
+        if (separator < 0)
+        {
+            throw new ArgumentException($"The filter '{text}' needs a value, as column:operator:value.");
+        }
+
+        // A text search compares with text, whatever the column holds; the model then says
+        // whether the column can be searched that way.
+        var value = rest[(separator + 1)..];
+        return new SqlFilter(
+            column.Name,
+            filterOperator,
+            filterOperator is SqlFilterOperator.Contains or SqlFilterOperator.StartsWith
+                ? value
+                : SqlValueText.Read(value, column));
     }
 
     /// <summary>Splits text at its first colon.</summary>

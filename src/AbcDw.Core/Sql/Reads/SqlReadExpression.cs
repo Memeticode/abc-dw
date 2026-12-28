@@ -75,6 +75,26 @@ public sealed record SqlReadComparison(SqlReadComparisonOperator Operator, SqlRe
     public override SqlDataKind Kind => SqlDataKind.Boolean;
 }
 
+/// <summary>
+/// Whether a text holds another, or begins with it. Unlike a comparison, a search takes no
+/// notice of capitals: it finds what a person would, where a comparison tells two texts apart
+/// exactly. It does not hold where the text is nothing.
+/// </summary>
+/// <param name="Text">The text that is searched.</param>
+/// <param name="Sought">What is looked for in it, as it stands: no character of it has a meaning of its own.</param>
+/// <param name="AtStart">Whether it has to stand at the start of the text. Otherwise anywhere in it.</param>
+public sealed record SqlReadTextSearch(SqlReadExpression Text, string Sought, bool AtStart = false) : SqlReadExpression
+{
+    public override SqlDataKind Kind => SqlDataKind.Boolean;
+}
+
+/// <summary>Whether a value is nothing. It always holds or does not.</summary>
+/// <param name="Value">The value.</param>
+public sealed record SqlReadIsNothing(SqlReadExpression Value) : SqlReadExpression
+{
+    public override SqlDataKind Kind => SqlDataKind.Boolean;
+}
+
 /// <summary>How two values are compared. Text is compared character for character, and is larger where it goes on.</summary>
 public enum SqlReadComparisonOperator
 {

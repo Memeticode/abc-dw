@@ -799,6 +799,12 @@ internal static class DataTransformationRegistry
     /// </summary>
     public static IEnumerable<ISqlCommand> Delete(string id)
     {
+        // What is recorded of its tags refers to its changes and to itself, so it goes first.
+        foreach (var command in DataTransformationTagRegistry.DeleteOf(id))
+        {
+            yield return command;
+        }
+
         yield return new DeleteRowsCommand(Clearings) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(ConstraintTargets) { Filters = OfTransformation(id) };
         yield return new DeleteRowsCommand(ConstraintColumns) { Filters = OfTransformation(id) };
@@ -843,6 +849,18 @@ internal static class DataTransformationRegistry
     /// <summary>The order the changes of a transformation are listed in: the latest first.</summary>
     public static SqlSort[] LatestChangeFirst { get; } = [new(Sequence, Descending: true)];
 
+    /// <summary>
+    /// The entry with the highest number among those that commands record, or null when they
+    /// record none: what a change that was planned already, and has not been made, adds to the
+    /// record of a transformation's changes last.
+    /// </summary>
+    public static DataTransformationChange? LastRecorded(IEnumerable<ISqlCommand> commands) => commands
+        .OfType<InsertRowsCommand>()
+        .Where(command => command.Table == Changes)
+        .SelectMany(command => command.Rows.Select(row => ToChange(new RegistryRow(
+            ChangeColumns.Select(column => new SqlColumn { Name = column, DataKind = SqlDataKind.String }).ToArray(), row))))
+        .MaxBy(change => change.Sequence);
+
     /// <summary>The one column of the change table that tells which entries a transformation has, without what they hold.</summary>
     public static SqlColumnName[] SequenceColumns { get; } = [Sequence];
 
@@ -870,16 +888,18 @@ internal static class DataTransformationRegistry
 
     /// <summary>
     /// The definition that a row of the transformation table records, with the SQL of its
-    /// current revision, its columns, the identity key that revision has, when it has one, and
-    /// its incremental SQL, when it has any.
+    /// current revision, its columns, the identity key that revision has, when it has one,
+    /// its incremental SQL, when it has any, and the tags it is marked with.
     /// </summary>
     public static DataTransformation ToTransformation(
         RegistryRow row,
         RegistryRow revision,
         IReadOnlyList<RegistryRow> columns,
         SqlColumnName? identityColumn,
-        IReadOnlyList<RegistryRow> fragments) => new()
+        IReadOnlyList<RegistryRow> fragments,
+        IReadOnlyList<int> tagIds) => new()
     {
+        TagIds = tagIds,
         IdentityColumn = identityColumn,
         IncrementalFragments = ToFragments(fragments),
         Id = row.Text(Id),

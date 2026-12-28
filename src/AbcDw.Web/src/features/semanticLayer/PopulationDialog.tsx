@@ -3,50 +3,28 @@ import { useId, useState, type FormEvent } from 'react'
 import {
   allLabelOf,
   labelOf,
-  listExpressionFunctions,
   savePopulation,
   semanticKeys,
   type Population,
   type SemanticLayer,
 } from '../../api/semantic'
+import { getReadable, transformationKeys } from '../../api/transformations'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
-import { draftOfPopulation, populationOf, type PopulationDraft } from './drafts'
+import { draftOfPopulation, populationMappingOf, populationOf, type InheritedColumn, type PopulationDraft } from './drafts'
 import { AttributeDrafts, RelationDrafts, SegmentDrafts, type Choice } from './FieldDrafts'
-
-/** How an expression is written, with the functions there are, folded away until it is asked for. */
-function ExpressionHelp() {
-  const functions = useQuery({ queryKey: semanticKeys.functions, queryFn: listExpressionFunctions, staleTime: Infinity })
-  return (
-    <details className="expression-help">
-      <summary>How an expression is written</summary>
-      <p>
-        A field is written as its ID, and the way to a field of something it leads to with dots:{' '}
-        <code>status</code>, <code>customer.country</code>. A text stands between double quotes, and other values as
-        they are: <code>&quot;open&quot;</code>, <code>42</code>, <code>1234.5</code>, <code>true</code>,{' '}
-        <code>2026-03-01</code>. A function is written with what it is applied to in brackets:{' '}
-        <code>equals(status, &quot;open&quot;)</code>, <code>sum(amount)</code>, <code>count()</code>. There are no
-        signs between values: an ID may hold a hyphen, so everything is said by a function.
-      </p>
-      {functions.isError && <ErrorNote error={functions.error} onRetry={() => functions.refetch()} />}
-      {functions.data && (
-        <dl className="values">
-          {functions.data.map((each) => (
-            <div key={each.id}>
-              <dt className="mono">{each.id}</dt>
-              <dd>{each.does}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </details>
-  )
-}
+import { FormulaHelp } from './FormulaHelp'
+import { datasetText, likelyColumn, readablesOf } from './mapping'
+import { ColumnChoice, DatasetField, MappingTable } from './MappingFields'
+import { kindHeldWord, kindWord } from './words'
 
 /**
- * The form that defines a population: a new one, or the one given, whose ID then stays. Its
- * expressions are typed as lines of text. Whether what was filled in holds together is for
- * the server to say, in its own words, and the form stays open with them until it does.
+ * The form that defines a population: a new one, or the one given, whose ID then stays. It
+ * holds what the population says and where that is read from as one: beside each field the
+ * formula that works it out, typed as a line of text, or the column of the dataset that holds
+ * it worked out. A population can be defined with no dataset. The two are saved as one
+ * change. Whether what was filled in holds together is for the server to say, in its own
+ * words, and the form stays open with them until it does.
  */
 export function PopulationDialog({
   layer,
@@ -66,12 +44,82 @@ export function PopulationDialog({
 }) {
   const formId = useId()
   const queryClient = useQueryClient()
-  const [draft, setDraft] = useState<PopulationDraft>(() => draftOfPopulation(population, comprisedOf))
+  const mapping = population && layer.populationMappings.find((each) => each.population === population.id)
+  const [draft, setDraft] = useState<PopulationDraft>(() => draftOfPopulation(population, comprisedOf, mapping))
   const [why, setWhy] = useState('')
   const set = (change: Partial<PopulationDraft>) => setDraft((was) => ({ ...was, ...change }))
 
+  // What can be read: the tables of the transformations, the references, and the datasets of the data sources.
+  const readable = useQuery({ queryKey: transformationKeys.readable, queryFn: getReadable })
+  const readables = readable.data === undefined ? undefined : readablesOf(readable.data)
+  const chosen = readables?.find((each) => each.key === draft.dataset)
+  const reading = { hasDataset: draft.dataset !== '', columns: chosen?.columns ?? [] }
+
+  // The fields it has from its entity, which every population of the entity has. They are
+  // defined there, and here only say where this population's dataset holds them.
+  const of = layer.entities.find((each) => each.id === draft.comprisedOf)
+  const inherited = [
+    ...(of?.universalPopulation?.segmentFields ?? []).map((field) => ({
+      id: field.id,
+      type: 'Segment' as const,
+      holds: field.target !== undefined ? `Key of ${labelOf(layer.entities.find((each) => each.id === field.target) ?? { id: field.target })}` : kindWord(field.kind ?? 'text'),
+      cannot: null,
+    })),
+    ...(of?.universalPopulation?.attributeFields ?? []).map((field) => ({
+      id: field.id,
+      type: 'Attribute' as const,
+      holds: kindHeldWord(field.kind, field.forms),
+      // A field has one source: one that is worked out by its formula is not read from a dataset too.
+      cannot: field.expression !== undefined ? 'Worked out by its formula' : field.forms.length > 0 ? 'A list or a map is not read yet' : null,
+    })),
+  ]
+  const setInherited = (id: string, change: Partial<InheritedColumn>) =>
+    setDraft((was) => ({
+      ...was,
+      inherited: { ...was.inherited, [id]: { ...(was.inherited[id] ?? { column: '', all: '' }), ...change } },
+    }))
+
+  // When a dataset is chosen, a column the other dataset has too is kept, and a field without
+  // one is given the column named as it is, when there is one.
+  const choose = (key: string) => {
+    const next = readables?.find((each) => each.key === key)
+    const columnFor = (id: string, was: string) =>
+      next === undefined ? was : next.columns.some((column) => column.name === was) ? was : likelyColumn(id, next.columns)
+    setDraft((was) => ({
+      ...was,
+      dataset: key,
+      segments: was.segments.map((field) => ({ ...field, column: columnFor(field.id.trim(), field.column) })),
+      attributes: was.attributes.map((field) => ({ ...field, column: columnFor(field.id.trim(), field.column) })),
+      inherited: Object.fromEntries(
+        inherited
+          .filter((field) => field.cannot === null)
+          .map((field) => [
+            field.id,
+            { all: was.inherited[field.id]?.all ?? '', column: columnFor(field.id, was.inherited[field.id]?.column ?? '') },
+          ]),
+      ),
+    }))
+  }
+
+  /** The dataset the form names: the one chosen, or the one the population is read from when that is no longer among what can be read. */
+  const named = () => {
+    if (draft.dataset === '') return undefined
+    if (chosen) return chosen.dataset
+    if (mapping && datasetText(mapping.dataset) === draft.dataset) return mapping.dataset
+    const [schema, ...name] = draft.dataset.split('.')
+    return { schema, name: name.join('.') }
+  }
+
   const save = useMutation({
-    mutationFn: () => savePopulation(populationOf(draft), why),
+    mutationFn: () =>
+      savePopulation(
+        populationOf(draft),
+        populationMappingOf(draft, named(), {
+          segments: inherited.filter((field) => field.type === 'Segment').map((field) => field.id),
+          attributes: inherited.filter((field) => field.type === 'Attribute' && field.cannot === null).map((field) => field.id),
+        }),
+        why,
+      ),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: semanticKeys.layer })
       onSaved(draft.id.trim())
@@ -153,7 +201,7 @@ export function PopulationDialog({
                 </option>
               ))}
             </select>
-            <p className="field-hint">The entity whose things the members are. Expressions name its fields.</p>
+            <p className="field-hint">The entity whose things the members are. Formulas name its fields.</p>
           </div>
 
           <div className="field">
@@ -177,11 +225,70 @@ export function PopulationDialog({
             </p>
           </div>
 
-          <ExpressionHelp />
+          <FormulaHelp />
 
-          <SegmentDrafts drafts={draft.segments} onChange={(segments) => set({ segments })} entities={entities} />
-          <AttributeDrafts drafts={draft.attributes} onChange={(attributes) => set({ attributes })} of="population" />
+          <DatasetField
+            readables={readables}
+            error={readable.error}
+            onRetry={() => void readable.refetch()}
+            value={draft.dataset}
+            none="No dataset yet"
+            hint="A table or view that holds what is said of the members already worked out: one row for all of them, and one for each combination of segment values it answers for. A row is looked up, and nothing is added up. A population can be defined without one."
+            onChoose={choose}
+          />
+
+          <SegmentDrafts drafts={draft.segments} onChange={(segments) => set({ segments })} entities={entities} reading={reading} />
+          <AttributeDrafts drafts={draft.attributes} onChange={(attributes) => set({ attributes })} of="population" reading={reading} />
           <RelationDrafts drafts={draft.relations} onChange={(relations) => set({ relations })} of="population" entities={entities} />
+
+          {inherited.length > 0 && (
+            <MappingTable
+              legend={`Fields from ${of ? allLabelOf(of) : draft.comprisedOf}`}
+              hint="What every population of the entity has. They are defined with the entity, and here only say where this population's dataset holds them."
+              headings={[
+                { text: 'Type', className: 'for-kind' },
+                { text: 'Holds', className: 'for-kind' },
+                { text: 'Column', className: 'for-column' },
+                { text: 'All members marked by', className: 'for-target' },
+              ]}
+            >
+              {inherited.map((field) => (
+                <tr key={field.id}>
+                  <td className="mono">{field.id}</td>
+                  <td>{field.type}</td>
+                  <td>{field.holds}</td>
+                  <td>
+                    {field.cannot === null ? (
+                      <ColumnChoice
+                        label={`Column of inherited ${field.type.toLowerCase()} ${field.id}`}
+                        columns={reading.columns}
+                        value={draft.inherited[field.id]?.column ?? ''}
+                        none={reading.hasDataset ? 'Not read' : 'No dataset'}
+                        disabled={!reading.hasDataset}
+                        onChoose={(column) => setInherited(field.id, { column })}
+                      />
+                    ) : (
+                      <span className="muted">{field.cannot}</span>
+                    )}
+                  </td>
+                  <td>
+                    {field.type === 'Segment' && (
+                      <input
+                        type="text"
+                        aria-label={`What marks all members in inherited segment ${field.id}`}
+                        placeholder="An empty column"
+                        value={draft.inherited[field.id]?.all ?? ''}
+                        disabled={(draft.inherited[field.id]?.column ?? '') === ''}
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(event) => setInherited(field.id, { all: event.target.value })}
+                      />
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </MappingTable>
+          )}
 
           <div className="field comment-field">
             <label htmlFor={`${formId}-why`}>

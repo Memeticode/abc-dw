@@ -6,7 +6,8 @@ namespace AbcDw.Server;
 /// <summary>
 /// The agent's tools for transformations and for refreshing them: every endpoint under
 /// <c>/transformations</c> that is not about a validation, <c>/transformation-graph</c> and
-/// what is under it, and those under <c>/refreshes</c>, each under a name, with what it does and what it takes.
+/// what is under it, those under <c>/refreshes</c>, and those for the tags transformations are
+/// marked with, each under a name, with what it does and what it takes.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -41,7 +42,14 @@ internal static class TransformationAgentTools
         $"and the tables of other transformations, and nothing else. In SQL, its table is its ID in the schema {Table}, " +
         $"such as {Table}.customer_orders. A refresh is incremental or a reload, and a transformation takes an " +
         "incremental one once it has incremental SQL: transformation_change gives it that, transformation_try_sql runs " +
-        "its incremental query, and refresh_start and the schedules say the type.");
+        "its incremental query, and refresh_start and the schedules say the type. Transformations can be marked with " +
+        "tags that people make up, such as bronze, silver, and gold: the tools whose names begin with " +
+        "transformation_tag keep the tags, and transformation_set_tags marks a transformation.");
+
+    private const string TagsNote =
+        "A tag here is a word people mark transformations with, such as gold or PII, and has nothing to do with the " +
+        "tags of incremental SQL. It is named by its 'id', a number, as transformation_tag_list gives it, since its " +
+        "name can change.";
 
     private const string RowSetNote =
         "The answer has 'columns' (each with its name and data kind), 'rows' (each a list of values in the order of " +
@@ -103,6 +111,20 @@ internal static class TransformationAgentTools
         ("mergeKeyColumns", Texts("The columns that together tell one row from another, by which a refresh matches the rows the SQL returns with the rows of the table. At least one.")),
         ("identityColumn", Text("The name of an identity key to give the table: a column the database numbers, which is the table's primary key and which the SQL does not return. Left out, the table has none.")),
         Incremental,
+        TagIds("The tags to mark it with, by their numbers as transformation_tag_list gives them. Left out, a new transformation has none and one that is changed keeps the ones it has. An empty list takes them all away."),
+    ];
+
+    private static (string, JsonObject) TagIds(string description) =>
+        ("tagIds", ListOf(new JsonObject { ["type"] = "integer" }, description));
+
+    private static (string, JsonObject) TagId => ("id", Whole("The number of the tag, as transformation_tag_list gives it."));
+
+    /// <summary>What a tag is made of, which creating one and changing one both take whole.</summary>
+    private static (string, JsonObject)[] Tag =>
+    [
+        ("name", Text($"What the tag is called: one line of at most {DataTransformationTag.MaxNameLength} characters. No two tags have names that differ only in their capitals.")),
+        ("description", Text("What the tag means, and when a transformation gets it, in plain text.")),
+        ("color", OneOf("The colour the tag is shown in. Left out, it has none.", Enum.GetNames<DataTransformationTagColor>())),
     ];
 
     private static (string, JsonObject) Incremental => (
@@ -170,7 +192,10 @@ internal static class TransformationAgentTools
             "Lists the transformations there are, each with its description, what its table holds since when, how its latest execution went, and how its validations stand.",
             Takes([])) with
         {
-            Details = "'publication' is null for a table that was never loaded, and 'cleared' says that a change emptied the table and it has not been refreshed since.",
+            Details =
+                "'publication' is null for a table that was never loaded, and 'cleared' says that a change emptied the table " +
+                "and it has not been refreshed since. 'tags' are the tags each is marked with: to find the transformations " +
+                "of a tag, look for it there.",
         },
 
         Reads(
@@ -182,7 +207,8 @@ internal static class TransformationAgentTools
             Details =
                 "'table' is the table its rows are in, 'reads' what its SQL reads, and 'readBy' the transformations built on " +
                 "it. 'incremental' is its incremental SQL, a piece for each tag of its SQL, 'incrementalSql' the query " +
-                "that comes of the SQL with each tag replaced by its piece, and 'fullSql' the SQL without its tags.",
+                "that comes of the SQL with each tag replaced by its piece, and 'fullSql' the SQL without its tags. " +
+                "'tags' are the tags it is marked with, which are words people gave it and no part of its SQL.",
         },
 
         Reads(
@@ -256,8 +282,11 @@ internal static class TransformationAgentTools
         Reads(
             "transformation_changes",
             "/transformations/{id}/changes",
-            "Lists what was done to a transformation, the latest first: that it was registered, each change to it, and each index and constraint added or dropped, with who, when, and why.",
-            Takes([Id], "id")),
+            "Lists what was done to a transformation, the latest first: that it was registered, each change to it, each index and constraint added or dropped, and the tags it was given and lost, with who, when, and why.",
+            Takes([Id], "id")) with
+        {
+            Details = "'tagsAdded' and 'tagsRemoved' of an entry name the tags by the names they had then, which a tag may no longer have.",
+        },
 
         Reads(
             "transformation_rows",
@@ -363,7 +392,7 @@ internal static class TransformationAgentTools
             WarningsAcceptedAs = "clearTable",
             Details =
                 "Read the transformation with transformation_get first and give everything it has that is to stay: name, " +
-                "description, SQL, columns, merge key, identity key, and incremental SQL. A change its table cannot take with its rows in " +
+                "description, SQL, columns, merge key, identity key, and incremental SQL. Its tags stay unless 'tagIds' is given. A change its table cannot take with its rows in " +
                 "it, such as another merge key or a column of another kind, clears the table, and the tables whose rows " +
                 "refer to its rows, until they are refreshed. The answer then has 'warnings' that say which: tell the " +
                 "person. Whether to clear is theirs to accept when they confirm. " + IncrementalNote + " " + SqlLayoutNote,
@@ -558,6 +587,65 @@ internal static class TransformationAgentTools
             Takes([ScheduleId], "id")) with
         {
             CommentIn = AgentToolComment.None,
+        },
+
+        // The tags transformations are marked with
+
+        Reads(
+            "transformation_tag_list",
+            "/transformation-tags",
+            "Lists the tags transformations can be marked with, in order of their names: each with its number, its name, what it means, its colour, and how many transformations are marked with it.",
+            Takes([])) with
+        {
+            Details = TagsNote + " Which transformations a tag marks is told by 'tags' in the answer of transformation_list.",
+        },
+
+        Changes(
+            "transformation_tag_create",
+            "POST",
+            "/transformation-tags",
+            "Creates a tag that transformations can be marked with, and answers with it under the number it was given.",
+            Takes(Tag, "name")) with
+        {
+            CommentIn = AgentToolComment.None,
+            Details = TagsNote + " Look at transformation_tag_list first: a tag of that name may be there already. Creating a tag marks nothing: transformation_set_tags does that.",
+        },
+
+        Changes(
+            "transformation_tag_change",
+            "PUT",
+            "/transformation-tags/{id:int}",
+            "Changes a tag: it becomes what is given, whole, and stays on the transformations it marks, also under another name.",
+            Takes([TagId, .. Tag], "id", "name")) with
+        {
+            CommentIn = AgentToolComment.None,
+            Details = TagsNote + " Give everything the tag has that is to stay: a description or a colour that is left out is taken away.",
+        },
+
+        Changes(
+            "transformation_tag_delete",
+            "DELETE",
+            "/transformation-tags/{id:int}",
+            "Deletes a tag, and takes it from every transformation that is marked with it.",
+            Takes([TagId], "id")) with
+        {
+            CommentIn = AgentToolComment.None,
+            Details =
+                TagsNote + " The answer has 'warnings' that say which transformations lose the tag: tell the person. Each " +
+                "of them gets an entry in the record of its changes that says so.",
+        },
+
+        Changes(
+            "transformation_set_tags",
+            "PUT",
+            "/transformations/{id}/tags",
+            "Marks a transformation with the tags given, and with no others: a tag it has and that is not among them is taken from it. Its definition stays as it is.",
+            Takes([Id, TagIds("The tags it is to be marked with, by their numbers. An empty list for none.")], "id", "tagIds")) with
+        {
+            Details =
+                TagsNote + " Read the transformation with transformation_get first and give every tag that is to stay " +
+                "along with the new ones. It makes no revision, and is added to the record of the transformation's " +
+                "changes. A tag that does not exist yet is created with transformation_tag_create first.",
         },
     ];
 }

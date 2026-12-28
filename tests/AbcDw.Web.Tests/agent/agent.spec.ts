@@ -68,7 +68,17 @@ test('the agent is in the navigation only while it is available, and its panel d
   await expect(panel(page)).toBeVisible()
   await expect(agentButton(page)).toHaveAttribute('aria-pressed', 'true')
   await expect(panel(page)).toContainText('It can look at the reference data, data sources, transformations, and validations of this deployment')
-  await expect(panel(page)).toContainText('What you write, and which page you have open, is sent to Anthropic')
+  await expect(panel(page)).not.toContainText('is sent to')
+
+  // The button that sends what is written stands beside the box to write in, at the middle of its height, and shows
+  // an icon and no words: what it does is its name.
+  const box = (await draft(page).boundingBox())!
+  const send = panel(page).getByRole('button', { name: 'Send' })
+  await expect(send).toHaveText('')
+  await expect(send.locator('svg')).toBeVisible()
+  const sending = (await send.boundingBox())!
+  expect(sending.x).toBeGreaterThanOrEqual(box.x + box.width)
+  expect(Math.abs(sending.y + sending.height / 2 - (box.y + box.height / 2))).toBeLessThanOrEqual(1)
   let beside = (await panel(page).boundingBox())!
   let page_ = (await main.boundingBox())!
   expect(beside.width).toBe(400)
@@ -286,7 +296,6 @@ test.describe('the page that is open beside the chat', () => {
     // The agent is told which page is open, as the browser's tab calls it without the deployment's name, and at which address.
     await page.goto('/reference-data/countries?tab=rows')
     await agentButton(page).click()
-    await expect(panel(page)).toContainText('What you write, and which page you have open, is sent to Anthropic, which answers for the agent.')
     expect(await sent('What does this hold?')).toEqual({
       text: 'What does this hold?',
       page: { address: '/reference-data/countries?tab=rows', title: 'countries · Rows · Reference Data' },

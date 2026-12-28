@@ -394,6 +394,47 @@ public sealed class SemanticDocumentTests
     // References to populations
 
     [Fact]
+    public void AFormulaOfAFieldAndWhatStandsForAnEntityAreWrittenOnlyWhenTheyAreSaid()
+    {
+        var line = new Entity
+        {
+            Id = "line",
+            AttributeFields =
+            [
+                new() { Id = "number", Kind = ValueKind.Integer },
+                new() { Id = "quantity", Kind = ValueKind.Integer },
+                new() { Id = "unit-price", Kind = ValueKind.Number },
+                new()
+                {
+                    Id = "amount",
+                    Kind = ValueKind.Number,
+                    Expression = new FunctionExpression
+                    {
+                        Function = "multiply",
+                        Arguments = [new FieldExpression { Path = ["quantity"] }, new FieldExpression { Path = ["unit-price"] }],
+                    },
+                },
+            ],
+            KeyFields = ["number"],
+            RepresentationField = "number",
+        };
+
+        // Saved as its tree, and for a person as the line it is written as, which is read back the same.
+        var saved = SemanticDocument.Write(line);
+        var forReading = SemanticDocument.WriteForReading(line);
+        Assert.Contains("\"function\": \"multiply\"", saved);
+        Assert.Contains("\"representationField\": \"number\"", saved);
+        Assert.Contains("\"expression\": \"multiply(quantity, unit-price)\"", forReading);
+        Assert.Equal(saved, SemanticDocument.Write(SemanticDocument.ReadEntity(saved)));
+        Assert.Equal(saved, SemanticDocument.Write(SemanticDocument.ReadEntity(forReading)));
+
+        // An entity that says neither is written as it always was.
+        var plain = SemanticDocument.Write(SalesOrder);
+        Assert.DoesNotContain("expression", plain);
+        Assert.DoesNotContain("representationField", plain);
+    }
+
+    [Fact]
     public void AReferenceToAPopulationIsWrittenAsTheOneWayItNamesIt()
     {
         Assert.Equal("{\n  \"universalOf\": \"call\"\n}", SemanticDocument.Write(PopulationRef.Universal("call")));

@@ -116,9 +116,30 @@ public sealed class DataTransformationTagController(ISqlDbController sql, TimePr
         return new BatchCommand([DataTransformationTagRegistry.Change(tag, Now, context?.User)]);
     }
 
-    /// <summary>Deletes a tag.</summary>
+    /// <summary>
+    /// How many transformations are marked with each tag, by the tag's number. A tag that
+    /// marks none is not among them.
+    /// </summary>
+    /// <exception cref="DatabaseNotSetUpException">A table that keeps the tags is missing.</exception>
+    public async Task<IReadOnlyDictionary<int, int>> CountTransformationsAsync(
+        SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await DataTransformationTagRegistry.RequireAsync(sql, context, cancellationToken);
+        var rows = await RegistryRow.ReadAllAsync(
+            sql, DataTransformationTagRegistry.Assignments, [], [], context, cancellationToken);
+        return rows
+            .GroupBy(row => DataTransformationTagRegistry.ToAssignment(row).TagId)
+            .ToDictionary(group => group.Key, group => group.Count());
+    }
+
+    /// <summary>
+    /// Deletes a tag, and takes it from every transformation that is marked with it first:
+    /// each of them gets an entry in the record of its changes that says the tag was taken
+    /// from it, by the name the tag had.
+    /// </summary>
     /// <exception cref="InvalidOperationException">There is no tag of that number.</exception>
-    /// <exception cref="DatabaseNotSetUpException">The table that keeps the tags is missing.</exception>
+    /// <exception cref="DatabaseNotSetUpException">A table that keeps the tags or the transformations is missing.</exception>
+    /// <exception cref="SqlBatchException">A transformation that is marked with it was changed since it was read.</exception>
     public async Task DeleteAsync(int id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
         await sql.ExecuteAsync(await PlanDeleteAsync(id, context, cancellationToken), context, cancellationToken);
 
@@ -126,12 +147,12 @@ public sealed class DataTransformationTagController(ISqlDbController sql, TimePr
     public async Task<BatchCommand> PlanDeleteAsync(
         int id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        if (await FindAsync(id, context, cancellationToken) is null)
-        {
-            throw NoSuchTag(id);
-        }
-
-        return new BatchCommand([DataTransformationTagRegistry.Delete(id)]);
+        var tag = await FindAsync(id, context, cancellationToken) ?? throw NoSuchTag(id);
+        return new BatchCommand(
+        [
+            .. await new DataTransformationController(sql).PlanUntagAsync(tag, Now, context, cancellationToken),
+            DataTransformationTagRegistry.Delete(id),
+        ]);
     }
 
     /// <summary>Checks that no other tag has a name that counts as the name of this one.</summary>

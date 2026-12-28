@@ -236,3 +236,17 @@ export const FolderIcon = () => (
     <path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.5 1.75H13a1 1 0 0 1 1 1v6.25a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
   </Icon>
 )
+
+/** A paper plane, for sending what was written. */
+export const SendIcon = () => (
+  <Icon>
+    <path d="M14 2 7.25 8.75M14 2 9.75 14l-2.5-5.25L2 6.25 14 2Z" />
+  </Icon>
+)
+
+/** A filled square, for stopping what is going on. */
+export const StopIcon = () => (
+  <Icon>
+    <rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" />
+  </Icon>
+)

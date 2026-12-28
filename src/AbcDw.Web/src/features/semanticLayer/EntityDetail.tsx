@@ -13,29 +13,28 @@ import {
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
-import { EntityData } from './DataTabs'
 import { EntityDialog } from './EntityDialog'
-import { EntityMappingTab } from './EntityMappingTab'
 import { FieldTable } from './FieldTable'
-import { allOfThem } from './inherited'
-import { AttributeTable, SegmentTable } from './PopulationFieldTables'
+import { datasetText } from './mapping'
+import { MembersTab } from './MembersTab'
+import { PopulationFieldsTable } from './PopulationFieldTables'
 import { PopulationDialog } from './PopulationDialog'
 import { RemoveDialog } from './RemoveDialog'
 import { SemanticHistory } from './SemanticHistory'
 import { entityPath, kindHeldWord, populationPath, semanticPath } from './words'
 
-// The entities themselves come first, then what is said of them, where they are read, and what was done.
+// The entities themselves come first, then what is said of them and where it comes from, and what was done.
 const tabs = [
   { id: 'entities', label: 'Entities' },
   { id: 'definition', label: 'Definition' },
-  { id: 'mapping', label: 'Mapping' },
   { id: 'history', label: 'History' },
 ] as const
 
 /**
  * The entity the address names. It is headed by what all its things are called together, and
- * opens on the entities themselves, read through its mapping. Its definition says three
- * things: what is known of each one, what is said of all of them together, which every
+ * opens on the entities themselves, read from its dataset. Its definition says what it is and
+ * where it comes from in one place: the dataset, the entity fields with the column each is
+ * read from and the dataset each relation is linked to, the population fields, which every
  * population of them has too, and the populations there are of them.
  */
 export function EntityDetail() {
@@ -67,7 +66,9 @@ export function EntityDetail() {
 function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const isMapped = layer.entityMappings.some((each) => each.entity === entity.id)
+  const mapping = layer.entityMappings.find((each) => each.entity === entity.id)
+  const isMapped = mapping !== undefined
+  const columnOf = new Map((mapping?.core.fields ?? []).map((each) => [each.field, each.column.name]))
   // The view opens on the entities themselves. One that is not mapped has none to show yet,
   // and opens on its definition.
   const opensOn = isMapped ? 'entities' : 'definition'
@@ -84,6 +85,25 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
   const entityLink = (id: string) => {
     const target = layer.entities.find((each) => each.id === id)
     return <Link to={entityPath(id)}>{target ? labelOf(target) : id}</Link>
+  }
+  // Where a field comes from: a column of the dataset, or that it is not read from one.
+  const column = (name: string) => (
+    <>
+      column <span className="mono">{name}</span>
+    </>
+  )
+  const notRead = (why: string) => <span className="null">{isMapped ? why : 'no dataset yet'}</span>
+  // What a relation and a population field are linked to: the dataset of the entity at the other end.
+  const linked = (id: string) => {
+    const other = layer.entityMappings.find((each) => each.entity === id)
+    const called = layer.entities.find((each) => each.id === id)
+    return other ? (
+      <>
+        <span className="mono">{datasetText(other.core.dataset)}</span>, the dataset of {called ? allLabelOf(called) : id}
+      </>
+    ) : (
+      <>the dataset of {called ? allLabelOf(called) : id}, which is not named yet</>
+    )
   }
   const populationLink = (id: string) => {
     const target = layer.populations.find((each) => each.id === id)
@@ -135,86 +155,102 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
             )}
           </div>
 
-          <section className="definition-group" aria-label={`Each ${labelOf(entity)}`}>
-            <header>
-              <h3>Each {labelOf(entity)}</h3>
-              <p className="muted">What is known of one of them.</p>
-            </header>
-
-            <Section sub title="Attribute fields">
-              {entity.attributeFields.length === 0 ? (
-                <p className="muted">No field holds a value.</p>
+          <Section title="Dataset">
+            <div className="panel pad">
+              {mapping === undefined ? (
+                <p className="muted">
+                  It is not read from a dataset yet, so its fields have no columns and there are no entities to show.
+                  Change names the table or view that holds one row for each {labelOf(entity)}.
+                </p>
               ) : (
-                <FieldTable
-                  label="Attribute fields"
-                  headings={['Holds']}
-                  rows={entity.attributeFields.map((field) => ({
+                <dl className="values members">
+                  <div>
+                    <dt>Read from</dt>
+                    <dd className="mono">{datasetText(mapping.core.dataset)}</dd>
+                  </div>
+                  <div>
+                    <dt>Holds</dt>
+                    <dd>One row for each {labelOf(entity)}.</dd>
+                  </div>
+                </dl>
+              )}
+            </div>
+          </Section>
+
+          <Section title="Entity Fields">
+            <p className="muted">What is known of each {labelOf(entity)}, and where it comes from.</p>
+            <FieldTable
+              label="Entity fields"
+              headings={['Type', 'Holds', 'From']}
+              rows={[
+                ...entity.attributeFields.map((field) => ({
+                  ...field,
+                  isKey: keys.has(field.id),
+                  origin: entity.representationField === field.id ? 'representation' : undefined,
+                  cells: [
+                    'Attribute',
+                    kindHeldWord(field.kind, field.forms),
+                    field.expression ? (
+                      <>
+                        formula <span className="mono">{field.expression}</span>
+                      </>
+                    ) : columnOf.has(field.id) ? (
+                      column(columnOf.get(field.id)!)
+                    ) : (
+                      notRead(field.forms.length > 0 ? 'a list or a map is not read yet' : 'not read')
+                    ),
+                  ],
+                })),
+                ...entity.relationFields.map((field) => ({
+                  ...field,
+                  isKey: keys.has(field.id),
+                  cells: [
+                    'Relation',
+                    entityLink(field.target),
+                    <>
+                      {columnOf.has(field.id) ? column(columnOf.get(field.id)!) : notRead('not read')}
+                      <p className="column-comment">linked to {linked(field.target)}</p>
+                    </>,
+                  ],
+                })),
+                ...entity.populationFields.map((field) => {
+                  const of = layer.populations.find((each) => each.id === field.target)?.comprisedOf
+                  return {
                     ...field,
-                    isKey: keys.has(field.id),
-                    cells: [kindHeldWord(field.kind, field.forms)],
-                  }))}
-                />
-              )}
-            </Section>
+                    cells: [
+                      'Population',
+                      populationLink(field.target),
+                      <>
+                        linked to {of === undefined ? <span className="null">a population that is not there</span> : linked(of)}
+                        <p className="column-comment">
+                          each led back by its <span className="mono">{field.relation}</span>
+                        </p>
+                      </>,
+                    ],
+                  }
+                }),
+              ]}
+            />
+          </Section>
 
-            <Section sub title="Relation fields">
-              {entity.relationFields.length === 0 ? (
-                <p className="muted">No field leads to another entity.</p>
-              ) : (
-                <FieldTable
-                  label="Relation fields"
-                  headings={['Leads to']}
-                  rows={entity.relationFields.map((field) => ({
-                    ...field,
-                    isKey: keys.has(field.id),
-                    cells: [<>One of {entityLink(field.target)}</>],
-                  }))}
-                />
-              )}
-            </Section>
-
-            <Section sub title="Population fields">
-              {entity.populationFields.length === 0 ? (
-                <p className="muted">No field leads to a population.</p>
-              ) : (
-                <FieldTable
-                  label="Population fields"
-                  headings={['Leads to', 'Led back by']}
-                  rows={entity.populationFields.map((field) => ({
-                    ...field,
-                    cells: [<>Many: {populationLink(field.target)}</>, <span key="back" className="mono">{field.relation}</span>],
-                  }))}
-                />
-              )}
-            </Section>
-          </section>
-
-          <section className="definition-group" aria-label={allOfThem(entity)}>
-            <header>
-              <h3>{allOfThem(entity)}</h3>
-              <p className="muted">
-                What is said of them together: its universal population. Every population of them has these fields too,
-                worked out over its own members.
-              </p>
-              {all?.description && <p className="described-text">{all.description}</p>}
-            </header>
-
-            <Section sub title="Segment fields">
-              {allSegments.length === 0 ? (
-                <p className="muted">They are not told apart by anything yet.</p>
-              ) : (
-                <SegmentTable label="Segment fields of all of them" fields={allSegments} layer={layer} />
-              )}
-            </Section>
-
-            <Section sub title="Attribute fields">
-              {allAttributes.length === 0 ? (
-                <p className="muted">Nothing is said of them together yet.</p>
-              ) : (
-                <AttributeTable label="Attribute fields of all of them" fields={allAttributes} />
-              )}
-            </Section>
-          </section>
+          <Section title="Population Fields">
+            <p className="muted">
+              What is said of all of them together: its universal population. Every population of them has these fields
+              too, worked out over its own members.
+            </p>
+            {all?.description && <p className="described-text">{all.description}</p>}
+            {allSegments.length + allAttributes.length === 0 ? (
+              <p className="muted">Nothing is said of all of them yet.</p>
+            ) : (
+              <PopulationFieldsTable
+                label="Population fields"
+                segments={allSegments}
+                attributes={allAttributes}
+                layer={layer}
+                reads="never"
+              />
+            )}
+          </Section>
 
           <Section
             title="Populations"
@@ -257,12 +293,23 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
           </Section>
         </div>
       )}
-      {tab === 'mapping' && <EntityMappingTab entity={entity} layer={layer} />}
-      {tab === 'entities' && <EntityData entity={entity} layer={layer} />}
+      {tab === 'entities' && (
+        <MembersTab entity={entity} layer={layer} source={{ universalOf: entity.id }} called={entity.universalPopulation?.name} />
+      )}
       {tab === 'history' && <SemanticHistory of="entity" id={entity.id} />}
 
       {doing === 'change' && (
-        <EntityDialog layer={layer} entity={entity} onClose={() => setDoing(null)} onSaved={() => setDoing(null)} />
+        <EntityDialog
+          layer={layer}
+          entity={entity}
+          onClose={() => setDoing(null)}
+          onSaved={() => {
+            setDoing(null)
+            // What the view opens on follows whether the entity names a dataset, which the form
+            // can change. The view that was open stays open.
+            void navigate({ search: `?tab=${tab}` }, { replace: true })
+          }}
+        />
       )}
       {doing === 'population' && (
         <PopulationDialog
@@ -284,8 +331,8 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
           onRemoved={() => void navigate(semanticPath)}
         >
           <p>
-            This takes the entity out of the semantic layer. Its history stays. It cannot be removed while a population
-            is comprised of it, another definition leads to it, or it has a mapping.
+            This takes the entity out of the semantic layer, with where it is read from. The history of both stays. It
+            cannot be removed while a population is comprised of it or another definition leads to it.
           </p>
         </RemoveDialog>
       )}

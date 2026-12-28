@@ -50,11 +50,38 @@ export interface TableElement {
 
 export type ReportElement = FlowElement | MetricElement | TableElement
 
+/**
+ * A period whoever reads the report may set: it narrows each query it is bound to, to the
+ * members whose field is a day in the period. The report says that there is one and what it
+ * narrows, and never the days, which are sent with each page that is read.
+ */
+export interface DateRangeParameter {
+  id: string
+  kind: 'dateRange'
+  label: string
+  bindings: { query: string; field: string }[]
+}
+
+/** What a reader may set of a report. There is one kind for now. */
+export type ReportParameter = DateRangeParameter
+
+/** A period that is set: a first and a last day, both taken, each written as `2026-03-02`. */
+export interface DateRange {
+  from: string
+  through: string
+}
+
+/** What is set of the parameters of a report, by the ID of each that is set. */
+export type ReportValues = Record<string, DateRange>
+
 /** A report as it is kept and sent. */
 export interface ReportDefinition {
+  /** 1, or 2 for a report that says its parameters. */
   schemaVersion: number
   id: string
   title: string
+  /** What a reader may set. Said by a report of version 2 only. */
+  parameters?: ReportParameter[]
   /** The questions it asks, each a query of the semantic layer under an ID of its own. */
   queries: { id: string; query: unknown }[]
   root: ReportElement
@@ -146,6 +173,8 @@ export interface PageRequest {
   offset: number
   limit: number
   version?: string
+  /** What is set of the parameters that narrow the query. Left out when nothing is. */
+  values?: ReportValues
 }
 
 export const reportKeys = {
@@ -156,7 +185,18 @@ export const reportKeys = {
   /** Every page of one source, which are read again together when the rows above one are no longer there. */
   pages: (source: string) => ['reports', 'pages', source] as const,
   page: (source: string, request: PageRequest) =>
-    ['reports', 'pages', source, request.query, request.node, JSON.stringify(request.ancestors), request.offset, request.limit] as const,
+    [
+      'reports',
+      'pages',
+      source,
+      request.query,
+      request.node,
+      JSON.stringify(request.ancestors),
+      request.offset,
+      request.limit,
+      // Rows read with one period set are never shown for another: each is read and kept under what was set.
+      JSON.stringify(request.values ?? null),
+    ] as const,
 }
 
 const reportPath = (id: string) => `/reports/${encodeURIComponent(id)}`

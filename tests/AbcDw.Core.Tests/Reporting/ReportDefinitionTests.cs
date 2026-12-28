@@ -630,10 +630,10 @@ public sealed class ReportDefinitionTests
         Holds(With(new FlowElement { Id = "body", Children = [count] }));
 
         // A report of another version is told of its version alone, as when one is read: nothing else it says is judged, and no query is described.
-        Assert.Equal([(ReportErrorCode.UnsupportedVersion, "$.schemaVersion", null)], Faults(With(count, version: 2)));
+        Assert.Equal([(ReportErrorCode.UnsupportedVersion, "$.schemaVersion", null)], Faults(With(count, version: 3)));
         var later = new ReportDefinition
         {
-            SchemaVersion = 2,
+            SchemaVersion = 3,
             Id = "Not An ID",
             Title = "",
             Queries = [.. queries, queries[0], null!],
@@ -645,7 +645,7 @@ public sealed class ReportDefinitionTests
         };
         var described = later.Describe(Calls);
         Assert.Equal(
-            [(ReportErrorCode.UnsupportedVersion, "$.schemaVersion", "The report is written in version 2 of the format. This code reads version 1.")],
+            [(ReportErrorCode.UnsupportedVersion, "$.schemaVersion", "The report is written in version 3 of the format. This code reads versions 1 to 2.")],
             described.Errors.Select(error => (error.Code, error.Path, error.Message)));
         Assert.Empty(described.Queries);
         Assert.False(described.IsValid);

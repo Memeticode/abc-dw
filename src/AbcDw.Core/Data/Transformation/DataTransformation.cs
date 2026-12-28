@@ -55,6 +55,18 @@ public sealed class DataTransformation
     public string Label => Name ?? Id;
 
     /// <summary>
+    /// The tags the transformation is marked with, each a <see cref="DataTransformationTag"/>
+    /// by its number, or null when that is not said. A transformation that is read says them,
+    /// in order of their numbers. One that is registered without saying has none, and one that
+    /// is changed without saying keeps the ones it has.
+    /// </summary>
+    /// <remarks>
+    /// Its tags are no part of what produces its rows: giving it one or taking one away makes
+    /// no revision, as a change to its name or its description makes none.
+    /// </remarks>
+    public IReadOnlyList<int>? TagIds { get; init; }
+
+    /// <summary>
     /// One SELECT statement that returns the rows the transformation's table is to hold. It
     /// may read the datasets of data sources, references, and the tables of other
     /// transformations, and nothing else.
@@ -179,9 +191,21 @@ public sealed class DataTransformation
         }
     }
 
+    /// <summary>Checks that the tags a transformation is to be marked with are each named once.</summary>
+    /// <exception cref="ArgumentException">A tag is listed twice.</exception>
+    public static void CheckTagIds(string id, IReadOnlyList<int> tagIds)
+    {
+        ArgumentNullException.ThrowIfNull(tagIds);
+        if (tagIds.GroupBy(tag => tag).FirstOrDefault(group => group.Count() > 1) is { } twice)
+        {
+            throw new ArgumentException($"Transformation '{id}' lists the tag with the number {twice.Key} more than once.");
+        }
+    }
+
     /// <summary>Checks that the definition can be registered, as far as it can be told without the database.</summary>
     /// <exception cref="ArgumentException">
-    /// The ID is not valid, the name or the description is too long, there is no SQL, the tags
+    /// The ID is not valid, the name or the description is too long, a tag is listed twice,
+    /// there is no SQL, the tags
     /// of the SQL and the incremental SQL do not go together, as
     /// <see cref="DataTransformationIncrementalFragment.Check"/> tells, there
     /// are no columns, a column has a name the model cannot use, is listed twice, or is an
@@ -208,6 +232,7 @@ public sealed class DataTransformation
                 $"The most allowed is {MaxDescriptionLength}.");
         }
 
+        CheckTagIds(Id, TagIds ?? []);
         if (string.IsNullOrWhiteSpace(InputSql))
         {
             throw new ArgumentException($"{label} has no input SQL.");

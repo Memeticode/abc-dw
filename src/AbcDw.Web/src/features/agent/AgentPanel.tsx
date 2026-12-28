@@ -36,6 +36,8 @@ import {
   MagicIcon,
   PencilIcon,
   PlusIcon,
+  SendIcon,
+  StopIcon,
   TrashIcon,
 } from '../../components/icons'
 import { Markdown } from '../../components/Markdown'
@@ -47,9 +49,6 @@ import { openPageOf } from './openPage'
 import { setAgentPanel, useAgentPanel, usualStart, type AgentDockSide } from './panelState'
 import { proposalsOf, type AgentProposalShown } from './proposals'
 import { sqlOf } from './toolInput'
-
-/** Whose a provider is, for the sentence that says where what is written goes. */
-const providerCompanies: Record<AgentProviderKind, string> = { Claude: 'Anthropic', OpenAI: 'OpenAI' }
 
 /** What a provider is called beside its models, where a chat can be given models of more than one. */
 const providerNames: Record<AgentProviderKind, string> = { Claude: 'Claude', OpenAI: 'OpenAI' }
@@ -555,10 +554,6 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
     }
   }
 
-  // What is written goes to whoever has the model that answers the chat.
-  const provider = (model ?? availability.default)?.provider ?? availability.provider
-  const company = provider === null ? 'its provider' : (providerCompanies[provider] ?? provider)
-
   // A model is called by its name, and by its provider too where the models are not all of one.
   const named = model === null ? models : [...models, model]
   const severalProviders = new Set([...named, ...(availability.default === null ? [] : [availability.default])].map((each) => each.provider)).size > 1
@@ -639,7 +634,7 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
           <div className="note warning" role="note">
             <p>
               This chat is answered by the model {nameOf(model)}, which is no longer offered here. Choose another model
-              for it, under the box you write in, before you write on.
+              for it, over the box you write in, before you write on.
             </p>
           </div>
         )}
@@ -659,19 +654,6 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
         {send.isError && <ErrorNote error={send.error} />}
         {setMode.isError && <ErrorNote error={setMode.error} />}
         {setModel.isError && <ErrorNote error={setModel.error} />}
-        <label className="visually-hidden" htmlFor={`${formId}-draft`}>
-          Write to the agent
-        </label>
-        <textarea
-          id={`${formId}-draft`}
-          rows={3}
-          value={draft}
-          maxLength={maxAgentMessageLength}
-          placeholder="Write to the agent. Enter sends, Shift+Enter begins a new line."
-          aria-describedby={`${formId}-goes`}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={sendOnEnter}
-        />
         {(allowsAuto || choosesModel) && (
           <div className="agent-choices">
             {allowsAuto && (
@@ -731,17 +713,39 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
             )}
           </div>
         )}
-        <div className="agent-write-foot">
-          <span className="muted" id={`${formId}-goes`}>
-            What you write, and which page you have open, is sent to {company}, which answers for the agent.
-          </span>
+        <label className="visually-hidden" htmlFor={`${formId}-draft`}>
+          Write to the agent
+        </label>
+        <div className="agent-write-row">
+          <textarea
+            id={`${formId}-draft`}
+            rows={3}
+            value={draft}
+            maxLength={maxAgentMessageLength}
+            placeholder="Write to the agent. Enter sends, Shift+Enter begins a new line."
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={sendOnEnter}
+          />
           {isAnswering ? (
-            <button type="button" className="button small" disabled={stop.isPending} onClick={() => stop.mutate()}>
-              Stop
+            <button
+              type="button"
+              className="button agent-send"
+              aria-label="Stop"
+              title="Stop the answer"
+              disabled={stop.isPending}
+              onClick={() => stop.mutate()}
+            >
+              <StopIcon />
             </button>
           ) : (
-            <button type="submit" className="button small primary" disabled={!canSend}>
-              {send.isPending ? 'Sending…' : 'Send'}
+            <button
+              type="submit"
+              className="button primary agent-send"
+              aria-label={send.isPending ? 'Sending…' : 'Send'}
+              title="Send"
+              disabled={!canSend}
+            >
+              <SendIcon />
             </button>
           )}
         </div>

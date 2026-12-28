@@ -42,6 +42,16 @@ namespace AbcDw.Server;
 /// <c>requested</c>, and the one the report is at as <c>latest</c>.
 /// </para>
 /// <para>
+/// A report can declare a parameter that whoever reads it sets, such as a period. What is
+/// set travels with each page request as <c>values</c>, by the ID of the parameter, and is
+/// never kept. <see cref="ReportDefinition.ContextOf"/> makes of it what the query is asked
+/// under, on top of what the host narrows the page by, for a kept report and for one that is
+/// not saved alike. Values that are not written as values, or are not of the report, are
+/// answered 400 with <c>errors</c>, before anything is read. A query narrowed by a parameter
+/// whose binding no longer holds is answered 409 with the code <c>ParameterNotBound</c> and
+/// the <c>errors</c>, whether or not anything is set.
+/// </para>
+/// <para>
 /// Everyone who is signed in reads the reports, checks a definition, reads pages, and saves
 /// a report. Engineers remove one.
 /// </para>
@@ -50,6 +60,9 @@ internal static class ReportEndpoints
 {
     /// <summary>The code of a page that was asked of a revision the report is no longer at.</summary>
     private const string RevisionChanged = "ReportRevisionChanged";
+
+    /// <summary>The code of a page of a query that a parameter of the report narrows, when what the parameter is bound to no longer holds.</summary>
+    private const string ParameterNotBound = "ParameterNotBound";
 
     public static void MapReportEndpoints(this IEndpointRouteBuilder api)
     {
@@ -246,14 +259,27 @@ internal static class ReportEndpoints
     {
         const string shape =
             "A page is asked for with 'report', the ID of a kept report, and 'revision', the revision it was read at, or with 'definition', " +
-            "a report that is not saved, and with 'query', 'node', and optionally 'ancestors', 'offset', 'limit', and 'version'. Nothing " +
-            "else is taken: what narrows a page beyond the rows it is under is not for a request to say.";
-        if (Said(request, "report", "revision", "definition", "query", "node", "ancestors", "offset", "limit", "version") is not { } said
+            "a report that is not saved, and with 'query', 'node', and optionally 'ancestors', 'offset', 'limit', 'version', and 'values', " +
+            "what is set of the parameters the report declares. Nothing else is taken: what narrows a page beyond the rows it is under " +
+            "and the parameters of its report is not for a request to say.";
+        if (Said(request, "report", "revision", "definition", "query", "node", "ancestors", "offset", "limit", "version", "values") is not { } said
             || said.ContainsKey("report") == said.ContainsKey("definition")
             || Text(said, "query") is not { } queryId
             || Text(said, "node") is not { } node)
         {
             return ApiErrors.BadRequest(shape);
+        }
+
+        // What is set is read as it is written before anything else is, so that a request that is wrong reads nothing.
+        var values = ReportValues.None;
+        if (said.TryGetValue("values", out var set))
+        {
+            if (ReportValues.Read(set, out var unreadValues) is not { } readValues)
+            {
+                return NotValid("The values are not written as values are.", unreadValues);
+            }
+
+            values = readValues;
         }
 
         ReportDefinition report;
@@ -314,11 +340,31 @@ internal static class ReportEndpoints
             return ApiErrors.NotFound($"Report '{report.Id}' has no query '{queryId}'.");
         }
 
+        // What the host narrows the page by comes first and stays whole. What is set of the report's parameters is added to it
+        // by the report, which is the same for a kept report, one that is not saved, and whoever asks.
+        var model = await ModelAsync(http, sql, cancellationToken);
+        var asked = report.ContextOf(queryId, values, Context(http), model);
+        if (asked.ValueErrors.Count > 0)
+        {
+            return NotValid($"The values cannot be used with report '{report.Id}'.", asked.ValueErrors);
+        }
+
+        if (asked.BindingErrors.Count > 0)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: "The page could not be read",
+                detail:
+                    $"Query '{queryId}' of report '{report.Id}' is narrowed by a parameter of the report, and that does not hold against the " +
+                    "semantic layer as it is now. The query is not read as if nothing narrowed it. To put it right, change the report.",
+                extensions: new Dictionary<string, object?> { ["code"] = ParameterNotBound, ["errors"] = Errors(asked.BindingErrors) });
+        }
+
         // The query says what kind of value each part of a row's identity is, which is how the rows sent back are read.
-        var description = query.Query.Describe(await ModelAsync(http, sql, cancellationToken));
+        var description = query.Query.Describe(model, asked.Context);
         var page = await new SemanticController(sql).ExecuteAsync(
             query.Query,
-            Context(http),
+            asked.Context,
             new QueryPageRequest
             {
                 Node = node,
@@ -346,8 +392,9 @@ internal static class ReportEndpoints
     }
 
     /// <summary>
-    /// What narrows the pages of whoever asks, beyond what the report says. It is the host's
-    /// to say and never the request's. Nothing restricts anyone yet, so it says nothing.
+    /// What narrows the pages of whoever asks, whatever the report says and whatever they
+    /// set of its parameters. It is the host's to say and never the request's. Nothing
+    /// restricts anyone yet, so it says nothing.
     /// </summary>
     private static QueryContext? Context(HttpContext http)
     {

@@ -73,12 +73,32 @@ public sealed class ReportAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
         Assert.Contains("is said with report_describe", listed.Single(tool => tool!["name"]!.GetValue<string>() == "report_save")!.ToJsonString(), StringComparison.Ordinal);
 
         // It comes with an example, which is a report that holds: over the calls it is written for, it is checked and read.
-        var example = JsonNode.Parse(describe[describe.IndexOf("{\"schemaVersion\"", StringComparison.Ordinal)..])!;
+        const string followedBy = " The same report with a period";
+        const string inPlaceOf = "says in place of its schemaVersion: ";
+        var example = JsonNode.Parse(describe[describe.IndexOf("{\"schemaVersion\"", StringComparison.Ordinal)..describe.IndexOf(followedBy, StringComparison.Ordinal)])!;
         var exampleChecked = await ReadAsync(await own.Client.PostAsJsonAsync($"{Reports}/describe", new { definition = example }), HttpStatusCode.OK);
         Assert.True(exampleChecked["holds"]!.GetValue<bool>(), exampleChecked.ToJsonString());
         var exampleRows = await ReadAsync(
             await own.Client.PostAsJsonAsync($"{Reports}/pages", new { definition = example, query = "by-country", node = "countries" }), HttpStatusCode.OK);
         Assert.Equal(["0.2", "0.6"], Of(exampleRows, "hot-rate"));
+
+        // So is what the listing says turns it into a report with a period: it holds, and its pages are narrowed by what is set.
+        Assert.Contains("A report can declare one parameter that whoever reads it sets: a period.", describe, StringComparison.Ordinal);
+        var dated = example.DeepClone().AsObject();
+        foreach (var (name, value) in JsonNode.Parse($"{{{describe[(describe.IndexOf(inPlaceOf, StringComparison.Ordinal) + inPlaceOf.Length)..]}}}")!.AsObject())
+        {
+            dated[name] = value!.DeepClone();
+        }
+
+        var datedChecked = await ReadAsync(await own.Client.PostAsJsonAsync($"{Reports}/describe", new { definition = dated }), HttpStatusCode.OK);
+        Assert.True(datedChecked["holds"]!.GetValue<bool>(), datedChecked.ToJsonString());
+        var march = new { period = new { from = "2026-03-02", through = "2026-03-06" } };
+        var datedRows = await ReadAsync(
+            await own.Client.PostAsJsonAsync($"{Reports}/pages", new { definition = dated, query = "by-country", node = "countries", values = march }), HttpStatusCode.OK);
+        Assert.Equal(["1", "0.5"], Of(datedRows, "hot-rate"));
+        var datedTotal = await ReadAsync(
+            await own.Client.PostAsJsonAsync($"{Reports}/pages", new { definition = dated, query = "total", node = "all", values = march }), HttpStatusCode.OK);
+        Assert.Equal(["5"], Of(datedTotal, "calls"));
 
         // Checking and reading a page save nothing, so they are run and not proposed.
         var asked = Results(script.Requests[2]);
@@ -251,5 +271,81 @@ public sealed class ReportAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
             Assert.Equal((1, title), (kept["revision"]!.GetValue<int>(), kept["definition"]!["title"]!.GetValue<string>()));
             Assert.Single((await ReadAsync(await own.Client.GetAsync($"{Reports}/{report}/history"), HttpStatusCode.OK)).AsArray());
         }
+    }
+
+    [Fact]
+    public async Task TheAgentDraftsAReportWithAPeriodLooksAtItNarrowedAndProposesTheReportWithoutWhatWasSet()
+    {
+        var script = Script();
+        await using var own = await StartWithCallsAsync(script);
+        var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
+        var definition = CallReport.Dated().ToJsonString();
+        const string march = """{"period":{"from":"2026-03-02","through":"2026-03-06"}}""";
+        const string reversed = """{"period":{"from":"2026-03-06","through":"2026-03-02"}}""";
+        const string undeclared = """{"region":{"from":"2026-03-02","through":"2026-03-06"}}""";
+        const string nothing = "{}";
+
+        // A draft with a period is checked, looked at with the period set, and proposed. Checking and looking save nothing, so they are run.
+        script
+            .Says(
+                null,
+                Use("d1", "report_describe", $$"""{"definition":{{definition}}}"""),
+                Use("p1", "report_page", $$"""{"definition":{{definition}},"query":"overview","node":"summary","values":{{march}}}"""),
+                Use("p2", "report_page", $$"""{"definition":{{definition}},"query":"geography","node":"countries","values":{{march}}}"""),
+                Use("p3", "report_page", $$"""{"definition":{{definition}},"query":"geography","node":"countries"}"""),
+                Use("p4", "report_page", $$"""{"definition":{{definition}},"query":"overview","node":"summary","values":{{reversed}}}"""),
+                Use("p5", "report_page", $$"""{"definition":{{definition}},"query":"overview","node":"summary","values":{{undeclared}}}"""),
+                Use("s1", "report_save", $$"""{"id":"call-performance","definition":{{definition}}}"""))
+            .Says("I have proposed the report. With the 2nd to the 6th of March set it shows five calls.")
+            .Says("It is saved.");
+        var chat = await AskAsync(consumer, "Please make the call report, with a way to pick the days.");
+        var id = chat["id"]!.GetValue<Guid>();
+
+        var results = Results(script.Requests[1]);
+        Assert.All(results.Take(4), result => Assert.False(result.IsError || result.IsProposal, result.Content));
+        Assert.True(JsonNode.Parse(results[0].Content)!["holds"]!.GetValue<bool>());
+        Assert.Equal(["5"], Of(JsonNode.Parse(results[1].Content)!, "calls"));
+        Assert.Equal(["1", "0.5"], Of(JsonNode.Parse(results[2].Content)!, "hot-rate"));
+        Assert.Equal(["0.2", "0.6"], Of(JsonNode.Parse(results[3].Content)!, "hot-rate"));
+
+        // What is wrong with what was set is told to the agent as it is told to anyone: where it is, and what to put right.
+        Assert.True(results[4].IsError);
+        Assert.Contains("$.values.period", results[4].Content, StringComparison.Ordinal);
+        Assert.Contains("ends on 2026-03-02, before it starts on 2026-03-06", results[4].Content, StringComparison.Ordinal);
+        Assert.True(results[5].IsError);
+        Assert.Contains("declares no such parameter. It declares: period.", results[5].Content, StringComparison.Ordinal);
+
+        // What is proposed, and saved once the person confirms, is the report with its period declared, and no day anyone set.
+        Assert.True(results[6].IsProposal);
+        Assert.Empty((await ReadAsync(await consumer.GetAsync(Reports), HttpStatusCode.OK)).AsArray());
+        var decided = await ReadAsync(await consumer.PostAsJsonAsync($"{Chats}/{id}/proposals/s1", new { }), HttpStatusCode.Accepted);
+        Assert.False(decided["decisions"]![0]!["isError"]!.GetValue<bool>(), decided["decisions"]![0]!["content"]!.ToString());
+        await ReadOnceAnsweredAsync(consumer, id);
+        var kept = await ReadAsync(await consumer.GetAsync($"{Reports}/call-performance"), HttpStatusCode.OK);
+        Assert.True(JsonNode.DeepEquals(CallReport.Dated(), kept["definition"]));
+        var history = await ReadAsync(await consumer.GetAsync($"{Reports}/call-performance/history"), HttpStatusCode.OK);
+        Assert.Equal("carla", history[0]!["changedBy"]!.GetValue<string>());
+        Assert.DoesNotContain("2026-03", kept.ToJsonString() + history.ToJsonString(), StringComparison.Ordinal);
+
+        // The kept report is read by the agent with the same values, and gives what the API gives the same person with them.
+        var before = script.Requests.Count;
+        script
+            .Says(
+                null,
+                Use("k1", "report_page", $$"""{"report":"call-performance","revision":1,"query":"geography","node":"countries","values":{{march}}}"""),
+                Use("k2", "report_page", $$"""{"report":"call-performance","revision":1,"query":"overview","node":"summary","values":{{nothing}}}"""))
+            .Says("In those days the United States had four calls, two of them hot.");
+        await ReadAsync(await consumer.PostAsJsonAsync($"{Chats}/{id}/messages", new { text = "And from the 2nd to the 6th of March?" }), HttpStatusCode.Accepted);
+        await ReadOnceAnsweredAsync(consumer, id);
+        var read = Results(script.Requests[before + 1]);
+        Assert.All(read, result => Assert.False(result.IsError, result.Content));
+        var same = await ReadAsync(
+            await consumer.PostAsJsonAsync(
+                $"{Reports}/pages",
+                new { report = "call-performance", revision = 1, query = "geography", node = "countries", values = new { period = new { from = "2026-03-02", through = "2026-03-06" } } }),
+            HttpStatusCode.OK);
+        Assert.Equal(same.ToJsonString(), JsonNode.Parse(read[0].Content)!.ToJsonString());
+        Assert.Equal(["1", "0.5"], Of(same, "hot-rate"));
+        Assert.Equal(["10"], Of(JsonNode.Parse(read[1].Content)!, "calls"));
     }
 }

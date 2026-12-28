@@ -148,12 +148,12 @@ public sealed class ReportDocumentTests
         // Only the version is told of: what else such a report says cannot be judged by the rules of this version.
         var later = Changed(report =>
         {
-            report["schemaVersion"] = 2;
+            report["schemaVersion"] = 3;
             report["inputs"] = new JsonArray();
             Count(report)["kind"] = "gauge";
         });
         Assert.Equal([(ReportErrorCode.UnsupportedVersion, "$.schemaVersion")], Faults(later));
-        Assert.Equal("The report is written in version 2 of the format. This code reads version 1.", Fault(later).Message);
+        Assert.Equal("The report is written in version 3 of the format. This code reads versions 1 to 2.", Fault(later).Message);
         Assert.Equal([(ReportErrorCode.UnsupportedVersion, "$.schemaVersion")], Faults(Changed(report => report["schemaVersion"] = 0)));
 
         Assert.Equal([(ReportErrorCode.MissingProperty, "$.schemaVersion")], Faults(Changed(report => report.Remove("schemaVersion"))));

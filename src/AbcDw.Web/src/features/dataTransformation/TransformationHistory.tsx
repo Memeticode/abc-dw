@@ -19,6 +19,7 @@ import { Section } from '../../components/Section'
 import { diffText } from '../../components/textDiff'
 import { listed } from './changeText'
 import { tagOf } from './incrementalTags'
+import { TagChip } from './TagChip'
 import { when } from './runText'
 import { orderedBy } from './indexText'
 import { ValidationHistory } from './ValidationHistory'
@@ -64,6 +65,9 @@ interface Entry {
   clearedTables: string[]
   /** Whether an index or a constraint was dropped by a change that cleared the table, which had no room for it. */
   wentWithClearing: boolean
+  /** The tags it was given and the tags that were taken from it, by the names they had then. Empty for an entry that did neither. */
+  tagsAdded: string[]
+  tagsRemoved: string[]
 }
 
 /**
@@ -96,6 +100,8 @@ function entriesOf(changes: TransformationChange[], revisions: TransformationRev
       constraint: null,
       clearedTables: [],
       wentWithClearing: false,
+      tagsAdded: [],
+      tagsRemoved: [],
     }))
 
   for (const change of recorded) {
@@ -117,6 +123,8 @@ function entriesOf(changes: TransformationChange[], revisions: TransformationRev
       wentWithClearing:
         (change.kind === 'IndexDropped' || change.kind === 'ConstraintDropped') &&
         changes.some((other) => other.clearedTables.length > 0 && other.changedAt === change.changedAt),
+      tagsAdded: change.tagsAdded,
+      tagsRemoved: change.tagsRemoved,
     })
   }
 
@@ -161,8 +169,8 @@ function DefinitionHistory({ transformation }: { transformation: Transformation 
       <p className="field-hint">
         Each time the transformation is registered or changed is kept, with who did it and why when that was said. A
         change to the SQL or the columns, and being given an identity key, makes a revision, and every revision is
-        kept. A change to the name or the description is kept as well and makes none, and so is an index or a
-        constraint that is added to its table or dropped from it.
+        kept. A change to the name, the description, or the tags is kept as well and makes none, and so is an index
+        or a constraint that is added to its table or dropped from it.
       </p>
       {entries.map((entry, index) => {
         // The list is the latest first, so the entry before one comes after it.
@@ -183,6 +191,17 @@ function DefinitionHistory({ transformation }: { transformation: Transformation 
   )
 }
 
+/** Tags by the names they had when something was done, without the colours they have now. */
+function TagNames({ names }: { names: string[] }) {
+  return (
+    <span className="tag-list">
+      {names.map((name) => (
+        <TagChip key={name} name={name} color={null} />
+      ))}
+    </span>
+  )
+}
+
 const kindLabels: Record<TransformationChangeKind, string> = {
   Existing: 'Already there',
   Registered: 'Registered',
@@ -191,6 +210,7 @@ const kindLabels: Record<TransformationChangeKind, string> = {
   IndexDropped: 'Index dropped',
   ConstraintAdded: 'Constraint added',
   ConstraintDropped: 'Constraint dropped',
+  TagsChanged: 'Tags changed',
 }
 
 const kindClasses: Record<TransformationChangeKind, string> = {
@@ -201,6 +221,7 @@ const kindClasses: Record<TransformationChangeKind, string> = {
   IndexDropped: 'event-deleted',
   ConstraintAdded: 'event-created',
   ConstraintDropped: 'event-deleted',
+  TagsChanged: 'event-updated',
 }
 
 /** Whether two sets of columns are the same columns, in the same order and of the same kinds. */
@@ -274,6 +295,7 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
     piecesChanged ? 'the incremental SQL' : '',
     columnsChanged ? 'the columns' : '',
     keyed ? 'the identity key' : '',
+    entry.tagsAdded.length + entry.tagsRemoved.length > 0 ? 'the tags' : '',
   ].filter((each) => each !== '')
 
   return (
@@ -362,9 +384,33 @@ function ChangeEntry({ entry, before, revisionBefore, isCurrent, isPublished, st
           )
         )}
 
-        {entry.kind === 'Changed' && calledBefore !== null && revision === null && renamed.length === 0 && (
-          <p className="muted">Nothing of it was changed.</p>
+        {/* The tags are named as they were called then: a tag may have another name since, or be deleted. */}
+        {entry.tagsAdded.length + entry.tagsRemoved.length > 0 && (
+          <dl className="values tag-changes">
+            {entry.tagsAdded.length > 0 && (
+              <div>
+                <dt>Tags given</dt>
+                <dd>
+                  <TagNames names={entry.tagsAdded} />
+                </dd>
+              </div>
+            )}
+            {entry.tagsRemoved.length > 0 && (
+              <div>
+                <dt>Tags taken</dt>
+                <dd>
+                  <TagNames names={entry.tagsRemoved} />
+                </dd>
+              </div>
+            )}
+          </dl>
         )}
+
+        {entry.kind === 'Changed' &&
+          calledBefore !== null &&
+          revision === null &&
+          renamed.length === 0 &&
+          entry.tagsAdded.length + entry.tagsRemoved.length === 0 && <p className="muted">Nothing of it was changed.</p>}
 
         {revision !== null && (
           <>

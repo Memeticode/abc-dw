@@ -102,6 +102,13 @@ public sealed class EntityMapping
 
         if (entity.AttributeFields.FirstOrDefault(each => each.Id == field) is { } attribute)
         {
+            if (attribute.Expression is not null)
+            {
+                throw new ArgumentException(
+                    $"{label} names field '{field}', which an expression works out. A field has one source: it is worked out, " +
+                    "or it is read from a dataset.");
+            }
+
             return attribute.IsSingle
                 ? attribute.Kind
                 : throw new ArgumentException(

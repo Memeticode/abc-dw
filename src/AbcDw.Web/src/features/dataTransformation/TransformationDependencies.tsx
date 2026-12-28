@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { relationText } from '../../api/dataSources'
 import {
   getTransformationGraph,
+  listTransformations,
   transformationKeys,
   type Transformation,
   type TransformationRead,
@@ -22,6 +23,9 @@ export function TransformationDependencies({ transformation }: { transformation:
   const { id } = transformation
   const graph = useQuery({ queryKey: transformationKeys.graph(id), queryFn: () => getTransformationGraph(id) })
   const [layout, chooseLayout] = useGraphLayout('transformation-graph')
+  // The tags of every transformation, which the list beside this reads too: each box of the graph has its own under its name.
+  const transformations = useQuery({ queryKey: transformationKeys.all, queryFn: listTransformations })
+  const tags = new Map((transformations.data ?? []).map((each) => [each.id, each.tags]))
 
   // What its foreign keys refer to, it depends on as on what it reads.
   const referredTo: TransformationRead[] = transformation.constraints
@@ -52,7 +56,7 @@ export function TransformationDependencies({ transformation }: { transformation:
             <div className="graph-bar">
               <p className="field-hint">
                 An arrow points from what is read, or referred to by a foreign key, to what reads it or refers to it. A
-                box leads to what it stands for.
+                box leads to what it stands for, and a transformation has its tags under its name.
               </p>
               <GraphLayoutChoice layout={layout} onChoose={chooseLayout} />
             </div>
@@ -61,6 +65,7 @@ export function TransformationDependencies({ transformation }: { transformation:
               of={transformation.table}
               layout={layout}
               label={`What ${id} is built on and what is built on it`}
+              tagsOf={(transformationId) => tags.get(transformationId) ?? []}
             />
           </>
         )}

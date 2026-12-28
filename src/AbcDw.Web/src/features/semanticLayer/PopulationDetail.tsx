@@ -14,27 +14,28 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PencilIcon, TrashIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
 import { PopulationData } from './DataTabs'
-import { FieldTable } from './FieldTable'
 import { fieldsOf } from './inherited'
-import { AttributeTable, SegmentTable } from './PopulationFieldTables'
+import { datasetText } from './mapping'
+import { MembersTab } from './MembersTab'
+import { PopulationFieldsTable } from './PopulationFieldTables'
 import { PopulationDialog } from './PopulationDialog'
-import { PopulationMappingTab } from './PopulationMappingTab'
 import { RemoveDialog } from './RemoveDialog'
 import { SemanticHistory } from './SemanticHistory'
-import { entityPath, formsWord } from './words'
+import { entityPath } from './words'
 
-// The definition comes first and is what the view opens on: it says what the rest is about.
+// The members themselves come first, then what the population is and says, what it says of them in numbers, and what was done.
 const tabs = [
+  { id: 'entities', label: 'Entities' },
   { id: 'definition', label: 'Definition' },
-  { id: 'mapping', label: 'Mapping' },
   { id: 'data', label: 'Data' },
   { id: 'history', label: 'History' },
 ] as const
 
 /**
- * The population the address names. It shows every field the population has: the segments and
- * attributes its entity says of all its things, which say where they come from and are changed
- * there, and then its own.
+ * The population the address names. Its definition says what it is and where it comes from in
+ * one place: its members, its dataset, and every field it has with the formula that works it
+ * out or the column that holds it. The fields its entity says of all its things come first,
+ * say that they come from there, and are changed there.
  */
 export function PopulationDetail() {
   const { id = '' } = useParams()
@@ -65,15 +66,17 @@ export function PopulationDetail() {
 function Loaded({ population, layer }: { population: Population; layer: SemanticLayer }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? 'definition'
+  // The view opens on the members. Where their entity names no dataset there are none to show, and it opens on the definition.
+  const opensOn = layer.entityMappings.some((each) => each.entity === population.comprisedOf) ? 'entities' : 'definition'
+  const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? opensOn
   const [doing, setDoing] = useState<'change' | 'remove' | null>(null)
 
-  const isMapped = layer.populationMappings.some((each) => each.population === population.id)
+  const mapping = layer.populationMappings.find((each) => each.population === population.id)
+  const isMapped = mapping !== undefined
   // Its entity is named in two ways: by what all its things are called together where the
   // population is said to be made of them, and by what one is called where one is meant.
   const { entity, segments, attributes } = fieldsOf(population, layer)
   const entityLabel = (id: string) => labelOf(layer.entities.find((each) => each.id === id) ?? { id })
-  const entityLink = (id: string) => <Link to={entityPath(id)}>{entityLabel(id)}</Link>
   const allLabel = entity ? allLabelOf(entity) : population.comprisedOf
   const allLink = <Link to={entityPath(population.comprisedOf)}>{allLabel}</Link>
   const inheritedFrom = <>from {allLink}</>
@@ -104,7 +107,7 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
         {tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={{ search: candidate.id === 'definition' ? '' : `?tab=${candidate.id}` }}
+            to={{ search: candidate.id === opensOn ? '' : `?tab=${candidate.id}` }}
             className={candidate.id === tab ? 'active' : undefined}
             aria-current={candidate.id === tab ? 'page' : undefined}
           >
@@ -140,47 +143,53 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
                     )}
                   </dd>
                 </div>
+                <div>
+                  <dt>Dataset</dt>
+                  <dd>
+                    {mapping === undefined ? (
+                      <span className="muted">
+                        None yet. Change names a table or view that holds what it says already worked out.
+                      </span>
+                    ) : (
+                      <>
+                        <span className="mono">{datasetText(mapping.dataset)}</span>
+                        <span className="muted">
+                          {mapping.segments.length === 0
+                            ? ', which holds one row, for all the members'
+                            : ', which holds one row for each combination of segment values it answers for'}
+                        </span>
+                      </>
+                    )}
+                  </dd>
+                </div>
               </dl>
             </div>
           </Section>
 
-          <Section title="Segment fields">
-            {segments.length === 0 ? (
-              <p className="muted">The members are not told apart by anything.</p>
+          <Section title="Population Fields">
+            <p className="muted">What it says of its members, and where each comes from.</p>
+            {segments.length + attributes.length + population.relationFields.length === 0 ? (
+              <p className="muted">Nothing is said of the members yet.</p>
             ) : (
-              <SegmentTable label="Segment fields" fields={segments} layer={layer} inheritedFrom={inheritedFrom} />
-            )}
-          </Section>
-
-          <Section title="Attribute fields">
-            {attributes.length === 0 ? (
-              <p className="muted">Nothing is said of all the members.</p>
-            ) : (
-              <AttributeTable label="Attribute fields" fields={attributes} inheritedFrom={inheritedFrom} />
-            )}
-          </Section>
-
-          <Section title="Relation fields">
-            {population.relationFields.length === 0 ? (
-              <p className="muted">No things are said of all the members.</p>
-            ) : (
-              <FieldTable
-                label="Relation fields"
-                headings={['Holds']}
-                rows={population.relationFields.map((field) => ({
-                  ...field,
-                  cells: [
-                    <>
-                      {field.forms.length === 0 ? 'One' : formsWord(field.forms)} of {entityLink(field.target)}
-                    </>,
-                  ],
-                }))}
+              <PopulationFieldsTable
+                label="Population fields"
+                segments={segments}
+                attributes={attributes}
+                relations={population.relationFields}
+                layer={layer}
+                reads={mapping ?? 'none'}
+                inheritedFrom={inheritedFrom}
               />
             )}
           </Section>
         </div>
       )}
-      {tab === 'mapping' && <PopulationMappingTab population={population} layer={layer} />}
+      {tab === 'entities' &&
+        (entity === undefined ? (
+          <EmptyState title="Its entity is not there">Nothing is called {population.comprisedOf}.</EmptyState>
+        ) : (
+          <MembersTab entity={entity} layer={layer} source={{ population: population.id }} called={labelOf(population)} />
+        ))}
       {tab === 'data' && <PopulationData population={population} layer={layer} />}
       {tab === 'history' && <SemanticHistory of="population" id={population.id} />}
 
@@ -196,8 +205,8 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
           onRemoved={() => void navigate(entityPath(population.comprisedOf))}
         >
           <p>
-            This takes the population out of the semantic layer. Its history stays. It cannot be removed while a field
-            of an entity leads to it, or it has a mapping.
+            This takes the population out of the semantic layer, with where what it says is read from. The history of
+            both stays. It cannot be removed while a field of an entity leads to it.
           </p>
         </RemoveDialog>
       )}

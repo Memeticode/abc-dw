@@ -18,7 +18,7 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
     [
         "semantic_get", "semantic_functions", "semantic_entity_history", "semantic_population_history",
         "semantic_entity_mapping_history", "semantic_population_mapping_history",
-        "semantic_entity_things", "semantic_population_values", "semantic_segment_values",
+        "semantic_query_page", "semantic_population_values", "semantic_segment_values",
     ];
 
     private static readonly string[] SemanticChangingTools =
@@ -72,7 +72,7 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
                 Use("r1", "semantic_get"),
                 Use("r2", "semantic_functions"),
                 Use("r3", "semantic_entity_history", """{"id":"customer"}"""),
-                Use("r4", "semantic_entity_things", """{"id":"customer","limit":5}"""))
+                Use("r4", "semantic_query_page", """{"query":{"root":{"id":"customers","kind":"members","source":{"universalOf":"customer"},"fields":[{"id":"number","path":"customer-number"}]}},"limit":5}"""))
             .Says("There is one entity, which is not mapped yet.");
         await ReadAsync(await own.Client.PostAsJsonAsync($"{Chats}/{id}/messages", new { text = "What is there?" }), HttpStatusCode.Accepted);
         await ReadOnceAnsweredAsync(own.Client, id);
@@ -89,7 +89,7 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
 
         // What the API refuses its user is told to the agent as it is told to them.
         Assert.True(read[3].IsError);
-        Assert.Contains("Entity 'customer' has no mapping, so its things cannot be read.", read[3].Content);
+        Assert.Contains("Entity 'customer' has no mapping, so its things cannot be read. Map the entity to a dataset.", read[3].Content);
     }
 
     [Fact]

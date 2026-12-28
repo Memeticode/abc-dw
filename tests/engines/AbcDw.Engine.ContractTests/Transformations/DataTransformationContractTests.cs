@@ -1211,6 +1211,8 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
                 $"Drop procedure transform.up_delete_{sales.Id} if it exists",
                 $"Drop view transform.v_input_{sales.Id} if it exists",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_publication",
+                "Delete the rows filtered on transformation_id of table transformation_registry.transformation_change_tag",
+                "Delete the rows filtered on transformation_id of table transformation_registry.transformation_tag_assignment",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_change_clearing",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_constraint_target",
                 "Delete the rows filtered on transformation_id of table transformation_registry.transformation_constraint_column",

@@ -12,11 +12,20 @@ namespace AbcDw.Server;
 /// </param>
 /// <param name="ChangedAt">When it was last saved: created, or changed.</param>
 /// <param name="ChangedBy">Who saved it last, when that is known.</param>
+/// <param name="TransformationCount">How many transformations are marked with it.</param>
 public sealed record TransformationTagDto(
-    int Id, string Name, string? Description, DataTransformationTagColor? Color, DateTimeOffset? ChangedAt, string? ChangedBy)
+    int Id,
+    string Name,
+    string? Description,
+    DataTransformationTagColor? Color,
+    DateTimeOffset? ChangedAt,
+    string? ChangedBy,
+    int TransformationCount)
 {
-    public static TransformationTagDto From(DataTransformationTag tag) =>
-        new(tag.Id, tag.Name, tag.Description, tag.Color, tag.ChangedAt, tag.ChangedBy);
+    /// <param name="tag">The tag.</param>
+    /// <param name="counts">How many transformations each tag marks, by its number, without the tags that mark none.</param>
+    public static TransformationTagDto From(DataTransformationTag tag, IReadOnlyDictionary<int, int> counts) =>
+        new(tag.Id, tag.Name, tag.Description, tag.Color, tag.ChangedAt, tag.ChangedBy, counts.GetValueOrDefault(tag.Id));
 }
 
 /// <summary>

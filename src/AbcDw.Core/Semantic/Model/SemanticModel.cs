@@ -131,8 +131,17 @@ public sealed class SemanticModel
     /// </summary>
     private sealed record PopulationRead(string Population, PopulationRef DeclaredBy, string Field);
 
-    /// <summary>Works out what an expression gives, and notes what it reads of populations.</summary>
-    private ExpressionResult Read(Entity about, Expression expression, List<PopulationRead>? reads)
+    /// <summary>
+    /// What an expression reads that is itself worked out: what populations say, and the
+    /// fields of entities that an expression works out, each by the words a message names it with.
+    /// </summary>
+    private sealed record Noted(List<PopulationRead> OfPopulations, List<string> WorkedOutFields);
+
+    /// <summary>A field of an entity, as a message names it.</summary>
+    private static string FieldOfEntity(Entity entity, string field) => $"field '{field}' of entity '{entity.Id}'";
+
+    /// <summary>Works out what an expression gives, and notes what it reads that is worked out too.</summary>
+    private ExpressionResult Read(Entity about, Expression expression, Noted? reads)
     {
         ArgumentNullException.ThrowIfNull(about);
         ArgumentNullException.ThrowIfNull(expression);
@@ -167,7 +176,7 @@ public sealed class SemanticModel
     /// members, which is one value for the thing the path started from. What a population
     /// says is what it declares and what it has from the universal population of its entity.
     /// </summary>
-    private ExpressionResult Follow(Entity from, IReadOnlyList<string> path, List<PopulationRead>? reads)
+    private ExpressionResult Follow(Entity from, IReadOnlyList<string> path, Noted? reads)
     {
         if (path.Count == 0)
         {
@@ -183,10 +192,19 @@ public sealed class SemanticModel
 
             if (entity.AttributeFields.FirstOrDefault(field => field.Id == id) is { } attribute)
             {
-                return isLast
-                    ? new() { Level = ExpressionLevel.Member, Kind = attribute.Kind, Forms = attribute.Forms }
-                    : throw new ArgumentException(
+                if (!isLast)
+                {
+                    throw new ArgumentException(
                         $"{whole} goes on after field '{id}' of entity '{entity.Id}', which is a value and leads nowhere.");
+                }
+
+                // A field that is worked out is what it is declared to be, whatever works it out.
+                if (attribute.Expression is not null)
+                {
+                    reads?.WorkedOutFields.Add(FieldOfEntity(entity, id));
+                }
+
+                return new() { Level = ExpressionLevel.Member, Kind = attribute.Kind, Forms = attribute.Forms };
             }
 
             if (entity.RelationFields.FirstOrDefault(field => field.Id == id) is { } relation)
@@ -232,13 +250,13 @@ public sealed class SemanticModel
                 var resolved = new ResolvedPopulation(members, population);
                 if (resolved.FindAttribute(said) is { } total)
                 {
-                    reads?.Add(new(population.Id, total.DeclaredBy, said));
+                    reads?.OfPopulations.Add(new(population.Id, total.DeclaredBy, said));
                     return new() { Level = ExpressionLevel.Member, Kind = total.Field.Kind, Forms = total.Field.Forms };
                 }
 
                 if (resolved.FindRelation(said) is { } thing)
                 {
-                    reads?.Add(new(population.Id, thing.DeclaredBy, said));
+                    reads?.OfPopulations.Add(new(population.Id, thing.DeclaredBy, said));
                     return new() { Level = ExpressionLevel.Member, Entity = thing.Field.Target, Forms = thing.Field.Forms };
                 }
 
@@ -256,9 +274,9 @@ public sealed class SemanticModel
     }
 
     /// <summary>
-    /// Reads every expression the definitions carry, those of the universal population of
-    /// each entity and those of each named population: that each can be read, that it gives
-    /// what it stands for, and that nothing is worked out from itself.
+    /// Reads every expression the definitions carry, those of the fields of each entity,
+    /// those of its universal population, and those of each named population: that each can
+    /// be read, that it gives what it stands for, and that nothing is worked out from itself.
     /// </summary>
     private void CheckExpressions()
     {
@@ -269,10 +287,10 @@ public sealed class SemanticModel
         static string ConditionOf(string population) => $"the condition of population '{population}'";
         static string FieldOf(PopulationRef population, string field) => $"field '{field}' of {population.InWords}";
 
-        // Reads one expression about the things of an entity, and tells what it reads of populations.
+        // Reads one expression about the things of an entity, and tells what it reads that is worked out too.
         List<string> ReadsOf(Entity about, string what, Expression? expression, Action<ExpressionResult> check)
         {
-            var reads = new List<PopulationRead>();
+            var reads = new Noted([], []);
             if (expression is not null)
             {
                 ExpressionResult result;
@@ -289,8 +307,8 @@ public sealed class SemanticModel
             }
 
             // What a population says of its members is of the ones its condition lets in.
-            var read = new List<string>();
-            foreach (var each in reads)
+            var read = new List<string>(reads.WorkedOutFields);
+            foreach (var each in reads.OfPopulations)
             {
                 var asked = FieldOf(PopulationRef.Named(each.Population), each.Field);
                 var condition = ConditionOf(each.Population);
@@ -352,6 +370,28 @@ public sealed class SemanticModel
                 }
 
                 readBy[what] = reads;
+                stated.Add(what);
+            }
+        }
+
+        // The fields of an entity that are worked out for each one of it. One that states a
+        // value is the same for every one, which a field can be. One that is of all of them
+        // together is no field of one.
+        foreach (var entity in Entities)
+        {
+            foreach (var field in entity.AttributeFields.Where(field => field.Expression is not null))
+            {
+                var what = FieldOfEntity(entity, field.Id);
+                readBy[what] = ReadsOf(entity, what, field.Expression, result =>
+                {
+                    if (result.Level is ExpressionLevel.Set || !Fits(field.Kind, field.Forms, result))
+                    {
+                        var holds = new ExpressionResult { Kind = field.Kind, Forms = field.Forms }.InWords;
+                        throw new ArgumentException(
+                            $"Field '{field.Id}' of entity '{entity.Id}' is {holds} for each one, and its expression gives " +
+                            $"{InWords(result)}.");
+                    }
+                });
                 stated.Add(what);
             }
         }

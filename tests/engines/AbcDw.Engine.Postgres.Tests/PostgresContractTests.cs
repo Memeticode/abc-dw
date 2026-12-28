@@ -133,6 +133,8 @@ public sealed class PostgresDataRefreshScheduleTests(PostgresFixture postgres) :
 
 public sealed class PostgresDataTransformationTagTests(PostgresFixture postgres) : DataTransformationTagContractTests(postgres);
 
+public sealed class PostgresDataTransformationTaggingTests(PostgresFixture postgres) : DataTransformationTaggingContractTests(postgres);
+
 public sealed class PostgresDataRefreshSchedulerTests(PostgresFixture postgres) : DataRefreshSchedulerContractTests(postgres);
 
 public sealed class PostgresDataValidationTests(PostgresFixture postgres) : DataValidationContractTests(postgres);
@@ -156,3 +158,5 @@ public sealed class PostgresSemanticQueryTests(PostgresFixture postgres) : Seman
 public sealed class PostgresSemanticControllerTests(PostgresFixture postgres) : SemanticControllerContractTests(postgres);
 
 public sealed class PostgresReportControllerTests(PostgresFixture postgres) : ReportControllerContractTests(postgres);
+
+public sealed class PostgresReportDateRangeTests(PostgresFixture postgres) : ReportDateRangeContractTests(postgres);

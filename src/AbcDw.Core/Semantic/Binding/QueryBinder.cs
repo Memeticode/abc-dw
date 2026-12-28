@@ -78,8 +78,20 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
     }
 
+    /// <summary>
+    /// What is in the way of something that is tried and can be done without: while this is
+    /// set, what is told goes here, and is in the way of nothing else.
+    /// </summary>
+    private List<BindingDiagnostic>? _tried;
+
     private void Tell(string code, string path, string? node, string reference, string message, string? physical = null)
     {
+        if (_tried is { } tried)
+        {
+            tried.Add(new(code, path, node, reference, message, physical));
+            return;
+        }
+
         if (_told.Add($"{code}\n{path}\n{reference}\n{message}"))
         {
             _diagnostics.Add(new(code, path, node, reference, message, physical));
@@ -260,6 +272,16 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
         public List<PlannedKeyCheck> KeyChecks { get; } = [];
 
+        /// <summary>Where the source stands now: what is joined to it, and the keys it makes sure of.</summary>
+        public (int Joins, int KeyChecks) Mark() => (_joins.Count, KeyChecks.Count);
+
+        /// <summary>Takes back what was joined and made sure of since a mark, for something that was tried and could not be read.</summary>
+        public void Rewind((int Joins, int KeyChecks) mark)
+        {
+            _joins.RemoveRange(mark.Joins, _joins.Count - mark.Joins);
+            KeyChecks.RemoveRange(mark.KeyChecks, KeyChecks.Count - mark.KeyChecks);
+        }
+
         public IReadOnlyList<SqlColumnName> Columns => _columns.Select(name => new SqlColumnName(name)).ToArray();
 
         public IReadOnlyList<PlannedJoin> Joins => _joins
@@ -297,6 +319,15 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                         binder.Tell(
                             BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{id}' of {of}",
                             $"Field '{id}' of {of} holds a list or a map, which a query cannot read from the data yet.");
+                        return null;
+                    }
+
+                    if (attribute.Expression is not null)
+                    {
+                        binder.Tell(
+                            BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{id}' of {of}",
+                            $"Field '{id}' of {of} is worked out by an expression, and has no column to read. A query cannot " +
+                            "work the fields of an entity out from the data yet.");
                         return null;
                     }
 
@@ -417,6 +448,24 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                         return null;
                     }
 
+                    if (applied.Function is "add" or "subtract" or "multiply" or "divide")
+                    {
+                        binder.Tell(
+                            BindingDiagnosticCode.UnsupportedExpression, where, node, what,
+                            $"{char.ToUpperInvariant(what[0])}{what[1..]} works a number out with '{applied.Function}'. A query " +
+                            "cannot work that out from the data yet.");
+                        return null;
+                    }
+
+                    if (applied.Function is "contains" or "starts-with" && applied.Arguments is not [_, ValueExpression])
+                    {
+                        binder.Tell(
+                            BindingDiagnosticCode.UnsupportedExpression, where, node, what,
+                            $"{char.ToUpperInvariant(what[0])}{what[1..]} searches a text for another that is not stated. A query " +
+                            "searches only for a text that is written out yet.");
+                        return null;
+                    }
+
                     var arguments = applied.Arguments.Select(argument => Bind(argument, where, what)).ToArray();
                     return arguments.Any(argument => argument is null)
                         ? null
@@ -426,6 +475,62 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     throw new InvalidOperationException("An expression is a field, a value, or a function.");
             }
         }
+    }
+
+    // What stands for a thing
+
+    /// <summary>
+    /// An output that holds a thing, with what stands for the thing where it is shown: the
+    /// field its entity names for that, read from the thing by going one step on from the way
+    /// to it. The output stays its key, which is what tells it apart.
+    /// </summary>
+    /// <remarks>
+    /// What stands for a thing is how it is shown, and no part of what the query asks: where
+    /// it cannot be read, since the entity is not mapped, the reader may not read it, or
+    /// nothing holds it to one row for each thing, the output shows its key and says why, and
+    /// nothing else of the node is kept from being read. Nothing is added where the entity
+    /// names no such field, or names the one that tells it apart already.
+    /// </remarks>
+    /// <param name="output">The output, bound to its key.</param>
+    /// <param name="way">The fields from the node's entity to the thing, when the output is a way of fields. Null when it is worked out otherwise.</param>
+    private PlannedOutput Represented(PlannedOutput output, IReadOnlyList<string>? way, Scope scope, string where)
+    {
+        if (output.Entity is not { } id
+            || way is null
+            || _model.FindEntity(id) is not { RepresentationField: { } field } entity
+            || entity.KeyFields is [var key] && key == field)
+        {
+            return output;
+        }
+
+        var mark = scope.Mark();
+        _tried = [];
+        try
+        {
+            if (scope.Path([.. way, field], where) is { } shown)
+            {
+                return With(output, field, shown, notShown: null);
+            }
+
+            scope.Rewind(mark);
+            return With(output, field, shown: null, _tried.FirstOrDefault()?.Message ?? $"Field '{field}' of entity '{id}' cannot be read.");
+        }
+        finally
+        {
+            _tried = null;
+        }
+
+        static PlannedOutput With(PlannedOutput output, string field, PlannedExpression? shown, string? notShown) => new()
+        {
+            Id = output.Id,
+            Kind = output.Kind,
+            Entity = output.Entity,
+            IsNullable = output.IsNullable,
+            Value = output.Value,
+            Shown = shown,
+            ShownField = field,
+            NotShown = notShown,
+        };
     }
 
     // A node
@@ -517,9 +622,14 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             for (var at = 0; at < described.Columns.Count; at++)
             {
                 var column = described.Columns[at];
-                if (scope.Path(column.Path!.Split('.'), $"{path}.fields[{at}].path") is { } value)
+                var way = column.Path!.Split('.');
+                if (scope.Path(way, $"{path}.fields[{at}].path") is { } value)
                 {
-                    outputs.Add(new() { Id = column.Id, Kind = value.Kind, Entity = value.Entity, IsNullable = column.Nullable, Value = value });
+                    outputs.Add(Represented(
+                        new() { Id = column.Id, Kind = value.Kind, Entity = value.Entity, IsNullable = column.Nullable, Value = value },
+                        way,
+                        scope,
+                        $"{path}.fields[{at}].path"));
                 }
                 else
                 {
@@ -538,8 +648,13 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 if (column.Segment is { } segment)
                 {
                     var where = $"{path}.segments[{at}].segment";
+                    // A segment that is a thing is one its expression reaches by a way of fields.
                     output = BindSegment(asked, segment.Segment, scope, where, id) is { } value
-                        ? new() { Id = column.Id, Kind = value.Kind, Entity = value.Entity, IsNullable = column.Nullable, Value = value }
+                        ? Represented(
+                            new() { Id = column.Id, Kind = value.Kind, Entity = value.Entity, IsNullable = column.Nullable, Value = value },
+                            (asked.FindSegment(segment.Segment)!.Field.Expression as FieldExpression)?.Path,
+                            scope,
+                            where)
                         : null;
                     if (output is not null)
                     {

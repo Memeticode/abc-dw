@@ -286,6 +286,12 @@ public sealed record IncrementalFragmentDto(string? Name, string? Sql)
 /// The transformations whose tables a change cleared, its own first, for a change its table
 /// could not take with its rows in it. Empty otherwise.
 /// </param>
+/// <param name="TagsAdded">
+/// The tags the transformation was given by what the entry says was done, by the names they
+/// had then. An entry of the kind TagsChanged did nothing but give and take tags, and one that
+/// says the transformation was registered or changed can have done so as well. Empty otherwise.
+/// </param>
+/// <param name="TagsRemoved">The tags that were taken from it, by the names they had then. Empty otherwise.</param>
 public sealed record TransformationChangeDto(
     int Sequence,
     DataTransformationChangeKind Kind,
@@ -297,7 +303,9 @@ public sealed record TransformationChangeDto(
     string? Comment,
     TransformationIndexDto? Index,
     TransformationConstraintDto? Constraint,
-    IReadOnlyList<string> ClearedTables)
+    IReadOnlyList<string> ClearedTables,
+    IReadOnlyList<string> TagsAdded,
+    IReadOnlyList<string> TagsRemoved)
 {
     /// <param name="change">The entry.</param>
     /// <param name="columns">The columns of the transformation's table, which say how the values of a check are written.</param>
@@ -312,7 +320,9 @@ public sealed record TransformationChangeDto(
         change.Comment,
         change.Index is { } index ? TransformationIndexDto.From(index) : null,
         change.Constraint is { } constraint ? TransformationConstraintDto.From(constraint, columns) : null,
-        change.ClearedTables);
+        change.ClearedTables,
+        change.TagsAdded,
+        change.TagsRemoved);
 }
 
 /// <summary>A constraint of a transformation's table: a rule its rows keep, which a refresh that would break it fails on.</summary>
@@ -450,6 +460,11 @@ public sealed record TransformationReadableDto(
 /// the transformation is refreshed incrementally. Null or empty for a transformation that is
 /// not, whose SQL then has no tags. A change that leaves it out takes the incremental SQL away.
 /// </param>
+/// <param name="TagIds">
+/// The tags it is marked with, by their numbers, which are no tags of incremental SQL. Empty
+/// for none. Left out, a transformation that is registered has none, and one that is changed
+/// keeps the ones it has.
+/// </param>
 public sealed record TransformationRequest(
     string? Id,
     string? Name,
@@ -460,10 +475,12 @@ public sealed record TransformationRequest(
     string? Comment,
     string? IdentityColumn = null,
     bool? ClearTable = null,
-    IReadOnlyList<IncrementalFragmentDto>? Incremental = null)
+    IReadOnlyList<IncrementalFragmentDto>? Incremental = null,
+    IReadOnlyList<int>? TagIds = null)
 {
     public DataTransformation ToTransformation(string? id = null) => new()
     {
+        TagIds = TagIds,
         Id = id ?? Id ?? "",
         Name = Name,
         Description = Description,
@@ -478,7 +495,8 @@ public sealed record TransformationRequest(
 /// <summary>One entry in the list of transformations, with how it stands and how its validations do.</summary>
 /// <remarks>
 /// <c>Cleared</c> says that a change cleared its table and that it has not been refreshed since,
-/// whatever <c>LatestExecution</c> says. Null otherwise.
+/// whatever <c>LatestExecution</c> says. Null otherwise. <c>Tags</c> are the tags it is marked
+/// with, in order of their names.
 /// </remarks>
 public sealed record TransformationSummaryDto(
     string Id,
@@ -488,7 +506,29 @@ public sealed record TransformationSummaryDto(
     PublicationDto? Publication,
     RefreshExecutionDto? LatestExecution,
     ValidationSummaryDto Validations,
-    TableClearedDto? Cleared);
+    TableClearedDto? Cleared,
+    IReadOnlyList<TransformationMarkDto> Tags);
+
+/// <summary>A tag a transformation is marked with, as it is said with the transformation.</summary>
+/// <param name="Id">The number that stands for the tag.</param>
+/// <param name="Name">What the tag is called now.</param>
+/// <param name="Description">What it means, or null when that was not said.</param>
+/// <param name="Color">The colour it is shown in, by its name, or null when it has none.</param>
+public sealed record TransformationMarkDto(int Id, string Name, string? Description, DataTransformationTagColor? Color)
+{
+    /// <summary>The tags of the numbers given, in the order the tags are listed in: by name.</summary>
+    /// <param name="tags">The tags there are, in order of their names.</param>
+    /// <param name="ids">The numbers of the tags a transformation is marked with.</param>
+    public static IReadOnlyList<TransformationMarkDto> Of(IReadOnlyList<DataTransformationTag> tags, IReadOnlyList<int> ids) => tags
+        .Where(tag => ids.Contains(tag.Id))
+        .Select(tag => new TransformationMarkDto(tag.Id, tag.Name, tag.Description, tag.Color))
+        .ToArray();
+}
+
+/// <summary>The request to mark a transformation with tags, and with no others.</summary>
+/// <param name="TagIds">The tags it is to be marked with, by their numbers. Empty, or left out, for none.</param>
+/// <param name="Comment">Why, which is kept with the entry of the transformation's changes.</param>
+public sealed record SetTransformationTagsRequest(IReadOnlyList<int>? TagIds, string? Comment = null);
 
 /// <summary>That a change cleared the table of a transformation, which has not been refreshed since.</summary>
 /// <param name="ByTransformationId">The transformation that was changed: this one, or one whose rows its rows referred to.</param>
@@ -511,7 +551,8 @@ public sealed record TableClearedDto(string ByTransformationId, DateTimeOffset A
 /// the tags first stand there, and empty for a transformation that is not refreshed
 /// incrementally. <c>IncrementalSql</c> is its incremental query, which is <c>Sql</c> with each
 /// tag replaced by its piece, or null when it has none. <c>FullSql</c> is its full query,
-/// which is <c>Sql</c> with every tag left out.
+/// which is <c>Sql</c> with every tag left out. <c>Tags</c> are the tags it is marked with, in
+/// order of their names, which are no tags of incremental SQL.
 /// </summary>
 public sealed record TransformationDto(
     string Id,
@@ -534,7 +575,8 @@ public sealed record TransformationDto(
     TableClearedDto? Cleared,
     IReadOnlyList<IncrementalFragmentDto> Incremental,
     string? IncrementalSql,
-    string FullSql);
+    string FullSql,
+    IReadOnlyList<TransformationMarkDto> Tags);
 
 /// <summary>What the table of a transformation holds: the outcome of the last refresh of it that succeeded.</summary>
 public sealed record PublicationDto(int Revision, Guid ExecutionId, DateTimeOffset PublishedAt, long RowCount)

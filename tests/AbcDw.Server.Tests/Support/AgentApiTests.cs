@@ -71,6 +71,7 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
         "transformation_revisions", "transformation_changes", "transformation_rows", "transformation_executions",
         "refresh_list", "refresh_get", "refresh_schedule_list", "refresh_schedule_get", "refresh_schedule_times",
         "transformation_graph_of_dataset", "transformation_graph_of_source", "transformation_graph_of_reference",
+        "transformation_tag_list",
     ];
 
     /// <summary>The tools that carry SQL to look at or to try, which change nothing and take an engineer.</summary>
@@ -82,6 +83,7 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
         "transformation_register", "transformation_change", "transformation_remove", "transformation_add_index",
         "transformation_drop_index", "transformation_add_constraint", "transformation_drop_constraint", "refresh_start",
         "refresh_cancel", "refresh_schedule_create", "refresh_schedule_change", "refresh_schedule_remove",
+        "transformation_tag_create", "transformation_tag_change", "transformation_tag_delete", "transformation_set_tags",
     ];
 
     /// <summary>The tools for validations that read, which every role has.</summary>

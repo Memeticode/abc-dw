@@ -6,6 +6,7 @@ import {
   type PageRequest,
   type ReportPage,
   type ReportSource,
+  type ReportValues,
   type RowKey,
   type TableElement,
 } from '../../api/reports'
@@ -33,6 +34,7 @@ function Level({
   version,
   source,
   sourceKey,
+  values,
 }: {
   table: TableElement
   /** Which level of the table, counted from 0. */
@@ -43,11 +45,13 @@ function Level({
   version?: string
   source: ReportSource
   sourceKey: string
+  /** What is set of the parameters that narrow the query: the same at every level. */
+  values?: ReportValues
 }) {
   const level = table.levels[at]
   const opens = at + 1 < table.levels.length
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
-  const request: PageRequest = { query: table.query, node: level.node, ancestors, offset: 0, limit: pageSize }
+  const request: PageRequest = { query: table.query, node: level.node, ancestors, offset: 0, limit: pageSize, values }
   const pages = useInfiniteQuery({
     queryKey: reportKeys.page(sourceKey, request),
     queryFn: ({ pageParam }) => getReportPage(source, { ...request, offset: pageParam, version }),
@@ -137,6 +141,7 @@ function Level({
                       version={readAt}
                       source={source}
                       sourceKey={sourceKey}
+                      values={values}
                     />
                   </td>
                 </tr>
@@ -172,12 +177,23 @@ function Level({
  * of the next level under it, as far as the table has levels. Nothing is worked out here:
  * every value, shares of a row above among them, is as the query gave it.
  */
-export function ReportTable({ element, source, sourceKey }: { element: TableElement; source: ReportSource; sourceKey: string }) {
+export function ReportTable({
+  element,
+  source,
+  sourceKey,
+  values,
+}: {
+  element: TableElement
+  source: ReportSource
+  sourceKey: string
+  /** What is set of the parameters that narrow its query. */
+  values?: ReportValues
+}) {
   return (
     <section className="panel report-table" aria-label={element.title}>
       <h3>{element.title}</h3>
       <div className="report-table-rows">
-        <Level table={element} at={0} ancestors={[]} source={source} sourceKey={sourceKey} />
+        <Level table={element} at={0} ancestors={[]} source={source} sourceKey={sourceKey} values={values} />
       </div>
     </section>
   )

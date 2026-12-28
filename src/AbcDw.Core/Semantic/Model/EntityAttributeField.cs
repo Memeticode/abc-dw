@@ -5,8 +5,15 @@ namespace AbcDw.Semantic;
 /// was placed, the name of a customer, the tags of a product.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The field says what the value is, with its <see cref="Kind"/> and its <see cref="Forms"/>.
 /// Which column the value is read from is no part of it: that is for a mapping to say.
+/// </para>
+/// <para>
+/// A field has one source. One that has an <see cref="Expression"/> is worked out from other
+/// fields, and is not read from a dataset too. One without is read from a column, once the
+/// entity is mapped.
+/// </para>
 /// </remarks>
 public sealed class EntityAttributeField
 {
@@ -36,6 +43,14 @@ public sealed class EntityAttributeField
 
     /// <summary>Whether the field holds one value: no list and no map.</summary>
     public bool IsSingle => Forms.Count == 0;
+
+    /// <summary>
+    /// How the value is worked out for each one of the entity, from its other fields and
+    /// from what they lead to: the amount of a line as its quantity times its unit price. Null
+    /// when it is not worked out, and is read from a dataset. Whether the expression can be
+    /// read and gives what the field is, is told against the model, by <see cref="SemanticModel.Check"/>.
+    /// </summary>
+    public Expression? Expression { get; init; }
 
     /// <summary>Checks the field, as far as the field alone can tell.</summary>
     /// <param name="entityId">The ID of the entity the field is part of, which messages name.</param>

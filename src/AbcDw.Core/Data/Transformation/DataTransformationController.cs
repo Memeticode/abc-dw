@@ -108,12 +108,19 @@ public sealed class DataTransformationController(ISqlDbController sql)
             [],
             context,
             cancellationToken);
+        var tags = await ReadAllAsync(
+            DataTransformationTagRegistry.Assignments,
+            DataTransformationTagRegistry.OfTransformation(id),
+            [],
+            context,
+            cancellationToken);
         return DataTransformationRegistry.ToTransformation(
             rows[0],
             revisions[0],
             columns,
             identity.Count == 0 ? null : DataTransformationRegistry.IdentityColumnOf(identity[0]),
-            fragments);
+            fragments,
+            tags.Select(row => DataTransformationTagRegistry.ToAssignment(row).TagId).Order().ToArray());
     }
 
     /// <summary>
@@ -1003,7 +1010,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         // Nothing is registered while a refresh runs. The procedure that creates the table
         // also creates the view of the validation, which reads the table.
         var made = ObjectsOf(transformation, [], [], [hasRows]);
-        return new BatchCommand(
+        ISqlCommand[] commands =
         [
             DataRefreshRegistry.ShareLock(),
             new CreateOrReplaceViewCommand(objects.InputView),
@@ -1014,6 +1021,13 @@ public sealed class DataTransformationController(ISqlDbController sql)
             new ExecuteProcedureCommand(made.CreateProcedure.Name),
             .. MakeIncremental(objects),
             .. DataValidationRegistry.Insert(hasRows, DateTimeOffset.UtcNow, context),
+        ];
+
+        // The tags it is registered with are part of the entry that says it was registered.
+        return new BatchCommand(
+        [
+            .. commands,
+            .. await PlanTagsAsync(registered, transformation.TagIds ?? [], commands, DateTimeOffset.UtcNow, context, cancellationToken),
         ]);
     }
 
@@ -1085,6 +1099,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 .ToDictionary(constraint => constraint.DroppedSequence!.Value, constraint => constraint.Constraint);
             var clearings = DataTransformationRegistry.ToClearings(await ReadAllAsync(
                 DataTransformationRegistry.Clearings, DataTransformationRegistry.OfTransformation(id), [], context, cancellationToken));
+            var tags = DataTransformationTagRegistry.ToChanges(await ReadAllAsync(
+                DataTransformationTagRegistry.ChangeTags, DataTransformationTagRegistry.OfTransformation(id), [], context, cancellationToken));
             return rows
                 .Select(DataTransformationRegistry.ToChange)
                 .Select(change => change.Kind switch
@@ -1100,6 +1116,11 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
                 // A change that could not be made to the table with its rows in it says which tables it cleared.
                 .Select(change => clearings.TryGetValue(change.Sequence, out var cleared) ? change with { ClearedTables = cleared } : change)
+
+                // An entry that gave the transformation tags, or took some, says which, by the names they had then.
+                .Select(change => tags.TryGetValue(change.Sequence, out var tagged)
+                    ? change with { TagsAdded = tagged.Added, TagsRemoved = tagged.Removed }
+                    : change)
                 .ToArray();
         }
 
@@ -1207,6 +1228,172 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         commands.Add(DataTransformationRegistry.Record(DataTransformationChange.Of(transformation, last + 1, kind, at, context)));
         return (commands, last + 1);
+    }
+
+    // Tags
+
+    /// <summary>
+    /// Which transformation is marked with which tags: for each transformation that has any,
+    /// the numbers of its tags, in order. One that has none is not among them.
+    /// </summary>
+    /// <exception cref="DatabaseNotSetUpException">The tables that record the transformations and their tags do not exist.</exception>
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<int>>> GetTagIdsAsync(
+        SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        await RequireRegistryAsync(context, cancellationToken);
+        var rows = await ReadAllAsync(DataTransformationTagRegistry.Assignments, [], [], context, cancellationToken);
+        return rows
+            .Select(DataTransformationTagRegistry.ToAssignment)
+            .GroupBy(marked => marked.TransformationId, StringComparer.Ordinal)
+            .ToDictionary(
+                group => group.Key,
+                group => (IReadOnlyList<int>)group.Select(marked => marked.TagId).Order().ToArray(),
+                StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Marks a transformation with the tags given, and with no others: a tag it has and that
+    /// is not among them is taken from it. Its definition stays as it is, at the revision it
+    /// is at, and what was done is added to the record of its changes, with the names of the
+    /// tags as they are now. Given the tags it has already, nothing is changed or recorded.
+    /// </summary>
+    /// <param name="id">The transformation's ID.</param>
+    /// <param name="tagIds">The tags it is to be marked with, by their numbers, each once. Empty for none.</param>
+    /// <param name="context">Who is doing it and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="ArgumentException">A tag is listed twice.</exception>
+    /// <exception cref="InvalidOperationException">The transformation is not registered, or there is no tag of one of the numbers.</exception>
+    /// <exception cref="SqlBatchException">Another change to the transformation was recorded since it was read.</exception>
+    /// <remarks>
+    /// Unlike a change to its definition, this can be done while a refresh runs: a refresh
+    /// does not look at tags.
+    /// </remarks>
+    public async Task SetTagsAsync(
+        string id, IReadOnlyList<int> tagIds, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanSetTagsAsync(id, tagIds, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that mark the transformation with the tags given, or none when it has exactly those.</summary>
+    public async Task<BatchCommand> PlanSetTagsAsync(
+        string id, IReadOnlyList<int> tagIds, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(tagIds);
+        var current = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
+        return new BatchCommand(
+            [.. await PlanTagsAsync(current, tagIds, [], DateTimeOffset.UtcNow, context, cancellationToken)]);
+    }
+
+    /// <summary>
+    /// The commands that take a tag from every transformation that is marked with it, each
+    /// with an entry in the record of the transformation's changes that says so: what
+    /// deleting the tag does to them. None when no transformation is marked with it.
+    /// </summary>
+    internal async Task<IReadOnlyList<ISqlCommand>> PlanUntagAsync(
+        DataTransformationTag tag, DateTimeOffset at, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var commands = new List<ISqlCommand>();
+        var marked = (await GetTagIdsAsync(context, cancellationToken))
+            .Where(each => each.Value.Contains(tag.Id))
+            .Select(each => each.Key)
+            .Order(StringComparer.Ordinal);
+        foreach (var id in marked)
+        {
+            if (await GetAsync(id, context, cancellationToken) is { TagIds: { } has } current)
+            {
+                commands.AddRange(await PlanTagsAsync(
+                    current, has.Where(each => each != tag.Id).ToArray(), [], at, context, cancellationToken));
+            }
+        }
+
+        return commands;
+    }
+
+    /// <summary>
+    /// The commands that give a transformation the tags it is to have and take the others
+    /// from it, and record which were given and taken. None when it has exactly those.
+    /// </summary>
+    /// <param name="transformation">
+    /// The transformation as it is registered, with the tags it has, or as it is being
+    /// registered, with none yet.
+    /// </param>
+    /// <param name="tagIds">The tags it is to be marked with, each once.</param>
+    /// <param name="earlier">
+    /// The commands of the same change that come before these, which may add to the record of
+    /// the transformation's changes themselves.
+    /// </param>
+    /// <param name="at">When it is done.</param>
+    /// <param name="context">Who does it and why.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <remarks>
+    /// What was given and taken is recorded with an entry of the transformation's changes.
+    /// When the commands before these end on the entry that says the transformation was
+    /// registered or changed, it is that entry: the tags were said with the definition, in one
+    /// act. Otherwise it is an entry of its own, the next, which says only that.
+    /// </remarks>
+    private async Task<IReadOnlyList<ISqlCommand>> PlanTagsAsync(
+        DataTransformation transformation,
+        IReadOnlyList<int> tagIds,
+        IReadOnlyList<ISqlCommand> earlier,
+        DateTimeOffset at,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var id = transformation.Id;
+        DataTransformation.CheckTagIds(id, tagIds);
+        var has = transformation.TagIds ?? [];
+        var added = tagIds.Except(has).ToArray();
+        var removed = has.Except(tagIds).ToArray();
+        if (added.Length == 0 && removed.Length == 0)
+        {
+            return [];
+        }
+
+        var tags = (await new DataTransformationTagController(sql).ListAsync(context, cancellationToken))
+            .ToDictionary(tag => tag.Id, tag => tag.Name);
+        if (added.Where(tag => !tags.ContainsKey(tag)).Select(tag => (int?)tag).FirstOrDefault() is { } missing)
+        {
+            throw new InvalidOperationException($"There is no tag with the number {missing}.");
+        }
+
+        // By the names they have now, in order of those names, capitals aside.
+        string[] Named(IEnumerable<int> these) => these
+            .Select(tag => tags.GetValueOrDefault(tag, $"tag {tag}"))
+            .OrderBy(DataTransformationTag.KeyOf, StringComparer.Ordinal)
+            .ToArray();
+
+        var commands = new List<ISqlCommand>();
+        int sequence;
+        switch (DataTransformationRegistry.LastRecorded(earlier))
+        {
+            case { Kind: DataTransformationChangeKind.Registered or DataTransformationChangeKind.Changed } said:
+                sequence = said.Sequence;
+                break;
+            case { } last:
+                sequence = last.Sequence + 1;
+                commands.Add(DataTransformationRegistry.Record(last with
+                {
+                    Sequence = sequence,
+                    Kind = DataTransformationChangeKind.TagsChanged,
+                    ChangedAt = at,
+                    ChangedBy = context?.User,
+                    Comment = context?.Comment,
+                }));
+                break;
+            default:
+                (var entry, sequence) = await RecordEntryAsync(
+                    transformation, DataTransformationChangeKind.TagsChanged, at, context, cancellationToken);
+                commands.AddRange(entry);
+                break;
+        }
+
+        commands.AddRange(removed.Select(tag => DataTransformationTagRegistry.Unassign(id, tag)));
+        if (added.Length > 0)
+        {
+            commands.Add(DataTransformationTagRegistry.Assign(id, added));
+        }
+
+        commands.Add(DataTransformationTagRegistry.RecordChange(id, sequence, Named(added), Named(removed)));
+        return commands;
     }
 
     // Constraints
@@ -2025,9 +2212,38 @@ public sealed class DataTransformationController(ISqlDbController sql)
     {
         ArgumentNullException.ThrowIfNull(transformation);
         transformation.Check();
+        var current = await GetAsync(transformation.Id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Transformation '{transformation.Id}' is not registered.");
+        var (plan, clearing) = await PlanDefinitionChangeAsync(transformation, current, clearTable, context, cancellationToken);
+
+        // A definition that does not say its tags leaves them as they are. One that does has
+        // them changed in the same act, after everything else, and recorded with it.
+        if (transformation.TagIds is not { } tagIds)
+        {
+            return (plan, clearing);
+        }
+
+        var tags = await PlanTagsAsync(current, tagIds, plan.Commands, DateTimeOffset.UtcNow, context, cancellationToken);
+        return tags.Count == 0 ? (plan, clearing) : (new BatchCommand([.. plan.Commands, .. tags]), clearing);
+    }
+
+    /// <summary>
+    /// The commands that change everything of a transformation but its tags, and what the
+    /// change clears, as <see cref="PlanChangeWithClearingAsync"/> describes.
+    /// </summary>
+    /// <param name="transformation">The definition as it is to be, which was checked.</param>
+    /// <param name="current">The transformation as it is registered now.</param>
+    /// <param name="clearTable">Whether the table may be cleared.</param>
+    /// <param name="context">Who is making the change and why.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    private async Task<(BatchCommand Plan, DataTransformationClearing? Clearing)> PlanDefinitionChangeAsync(
+        DataTransformation transformation,
+        DataTransformation current,
+        bool clearTable,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
         var id = transformation.Id;
-        var current = await GetAsync(id, context, cancellationToken)
-            ?? throw new InvalidOperationException($"Transformation '{id}' is not registered.");
         var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
         var columns = objects.Columns;
         var table = objects.OutputTable.Name;
@@ -3339,6 +3555,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
     private async Task RequireRegistryAsync(SqlContext? context, CancellationToken cancellationToken)
     {
         await DataTransformationRegistry.RequireAsync(sql, context, cancellationToken);
+        await DataTransformationTagRegistry.RequireAsync(sql, context, cancellationToken);
         await DataRefreshRegistry.RequireAsync(sql, context, cancellationToken);
         await DataValidationRegistry.RequireAsync(sql, context, cancellationToken);
         await AbcDwDatabase.RequireTablesAsync(sql, [DataSourceRegistry.Datasets], context, cancellationToken);

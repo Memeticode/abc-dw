@@ -27,6 +27,8 @@ export interface TransformationTag {
   changedAt: string | null
   /** Who saved it last, when that is known. */
   changedBy: string | null
+  /** How many transformations are marked with it. */
+  transformationCount: number
 }
 
 /** A tag as the form holds it, which creating one and changing one both send whole. */
@@ -55,5 +57,5 @@ export const changeTransformationTag = (id: number, draft: TransformationTagDraf
 
 export const previewDeleteTransformationTag = (id: number) => api.delete<Preview>(`${path(id)}?preview=true`)
 
-/** Deletes a tag. */
+/** Deletes a tag, and takes it from the transformations that are marked with it. */
 export const deleteTransformationTag = (id: number) => api.delete<void>(path(id))

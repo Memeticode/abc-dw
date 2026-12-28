@@ -66,13 +66,19 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
                 Use("s3", "refresh_schedule_times", """{"cron":"0 0 1 1 *","timeZone":"Europe/Oslo"}"""),
                 Use("d1", "transformation_graph_of_dataset", """{"sourceId":"erp","datasetId":"orders"}"""),
                 Use("d2", "transformation_graph_of_source", """{"sourceId":"erp"}"""),
-                Use("d3", "transformation_graph_of_reference", """{"id":"countries"}"""))
+                Use("d3", "transformation_graph_of_reference", """{"id":"countries"}"""),
+                Use("g1", "transformation_tag_list"))
             .Says("There is one transformation, and it was refreshed.");
 
         // A schedule that is next due at the turn of the year, so that it says the same whenever it is asked.
         await new DataRefreshScheduleController(own.Sql).CreateAsync(
             new DataRefreshSchedule { Id = "new_year", Cron = "0 0 1 1 *", TimeZone = "Europe/Oslo", All = true },
             new SqlContext { User = ApiFixture.UserName });
+
+        // A tag that the one transformation is marked with, to read with the tags.
+        var gold = await new DataTransformationTagController(own.Sql).CreateAsync(
+            new DataTransformationTag { Name = "gold" }, new SqlContext { User = ApiFixture.UserName });
+        await new DataTransformationController(own.Sql).SetTagsAsync("sales", [gold.Id]);
 
         // A reference that nothing reads, to ask what is built on it.
         await ReadAsync(await own.Client.PostAsJsonAsync("/api/references", Countries("countries")), HttpStatusCode.Created);
@@ -97,7 +103,7 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
         // A change takes neither why it is made nor that tables may be cleared: both are for whoever confirms it to say.
         var changes = inFull.Single(tool => tool!["name"]!.GetValue<string>() == "transformation_change")!["input"]!["properties"]!.AsObject();
         Assert.Equal(
-            ["id", "name", "description", "sql", "columns", "mergeKeyColumns", "identityColumn", "incremental"],
+            ["id", "name", "description", "sql", "columns", "mergeKeyColumns", "identityColumn", "incremental", "tagIds"],
             changes.Select(property => property.Key));
 
         // SQL that is kept is to be written over lines, which the tools that keep it say.
@@ -173,6 +179,14 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
         Assert.Equal(
             ["Reference countries"],
             JsonNode.Parse(read[18].Content)!["nodes"]!.AsArray().Select(node => $"{node!["kind"]} {node["id"]}"));
+
+        // The tags are read as the API answers them, each with how many transformations it marks, and the list says which.
+        Assert.False(read[19].IsError, read[19].Content);
+        Assert.Equal(await own.Client.GetStringAsync("/api/transformation-tags"), read[19].Content);
+        Assert.Equal(("gold", 1), (
+            JsonNode.Parse(read[19].Content)![0]!["name"]!.GetValue<string>(),
+            JsonNode.Parse(read[19].Content)![0]!["transformationCount"]!.GetValue<int>()));
+        Assert.Equal(["gold"], JsonNode.Parse(read[0].Content)![0]!["tags"]!.AsArray().Select(tag => tag!["name"]!.GetValue<string>()));
 
         Assert.EndsWith("(Europe/Oslo)", JsonNode.Parse(read[15].Content)!["says"]!.GetValue<string>());
         Assert.Equal(5, JsonNode.Parse(read[15].Content)!["nextDueAt"]!.AsArray().Count);
@@ -345,6 +359,31 @@ public sealed class TransformationAgentToolApiTests(ApiFixture api) : AgentApiTe
         var unscheduled = await MakeAsync("refresh_schedule_remove", """{"id":"sales_mornings"}""");
         Assert.Equal(("Plan", false), (unscheduled["preview"]!.GetValue<string>(), unscheduled["keepsWhy"]!.GetValue<bool>()));
         await ReadAsync(await own.Client.GetAsync("/api/refresh-schedules/sales_mornings"), HttpStatusCode.NotFound);
+
+        // A tag is created, which keeps no reason, and the transformation is marked with it, which does.
+        var tagging = await MakeAsync("transformation_tag_create", """{"name":"gold","description":"Ready for reports.","color":"Yellow"}""");
+        Assert.Equal(("Plan", false), (tagging["preview"]!.GetValue<string>(), tagging["keepsWhy"]!.GetValue<bool>()));
+        var tag = (await ReadOkAsync("/api/transformation-tags"))[0]!;
+        var tagId = tag["id"]!.GetValue<int>();
+        Assert.Equal(("gold", "Yellow", 0), (
+            tag["name"]!.GetValue<string>(), tag["color"]!.GetValue<string>(), tag["transformationCount"]!.GetValue<int>()));
+        var marking = await MakeAsync("transformation_set_tags", $$"""{"id":"sales","tagIds":[{{tagId}}]}""");
+        Assert.Equal(("Plan", true), (marking["preview"]!.GetValue<string>(), marking["keepsWhy"]!.GetValue<bool>()));
+        Assert.Equal(["gold"], (await ReadSalesAsync())["tags"]!.AsArray().Select(each => each!["name"]!.GetValue<string>()));
+        var marked = (await ReadOkAsync("/api/transformations/sales/changes"))[0]!;
+        Assert.Equal("TagsChanged", marked["kind"]!.GetValue<string>());
+        Assert.Equal(["gold"], marked["tagsAdded"]!.AsArray().Select(each => each!.GetValue<string>()));
+        Assert.StartsWith("Step ", marked["comment"]!.GetValue<string>());
+
+        // The tag is given another name and stays on the transformation. Deleted, it is taken from it, which the proposal warns of.
+        await MakeAsync("transformation_tag_change", $$"""{"id":{{tagId}},"name":"Gold layer"}""");
+        Assert.Equal(["Gold layer"], (await ReadSalesAsync())["tags"]!.AsArray().Select(each => each!["name"]!.GetValue<string>()));
+        Assert.Null((await ReadOkAsync($"/api/transformation-tags/{tagId}"))["color"]);
+        var (deleting, _, wouldDelete) = await ProposeAsync("transformation_tag_delete", $$"""{"id":{{tagId}}}""");
+        Assert.Contains("1 transformation is marked with it, and loses it: sales.", wouldDelete.ToJsonString());
+        Assert.False((await DecideAsync(deleting))["isError"]!.GetValue<bool>());
+        Assert.Empty((await ReadSalesAsync())["tags"]!.AsArray());
+        Assert.Empty((await ReadOkAsync("/api/transformation-tags")).AsArray());
 
         // The transformation is removed, which keeps no reason.
         var removed = await MakeAsync("transformation_remove", """{"id":"sales"}""");

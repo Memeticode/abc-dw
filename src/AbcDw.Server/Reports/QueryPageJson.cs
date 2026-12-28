@@ -19,8 +19,49 @@ internal static class QueryPageJson
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-    /// <summary>A page that was read.</summary>
-    public static JsonObject Write(QueryPage page) => new()
+    /// <summary>
+    /// A page that was read. It says how many rows there are in all only when that was
+    /// counted. A column that holds a thing whose entity names a field to stand for it says
+    /// so as <c>representation</c>, with why it is not read where it is not, and a row then
+    /// has what stands for each such thing under <c>shown</c>, beside its key under <c>values</c>.
+    /// </summary>
+    public static JsonObject Write(QueryPage page)
+    {
+        var written = WriteRows(page);
+        foreach (var stands in page.Representations)
+        {
+            var column = written["columns"]!.AsArray().First(each => each!["id"]!.GetValue<string>() == stands.Output)!;
+            var said = new JsonObject { ["entity"] = stands.Entity, ["field"] = stands.Field };
+            if (stands.Kind is { } kind)
+            {
+                said["kind"] = Word(kind);
+            }
+
+            if (stands.NotShown is { } why)
+            {
+                said["notShown"] = why;
+            }
+
+            column["representation"] = said;
+        }
+
+        if (page.Representations.Any(stands => stands.NotShown is null))
+        {
+            foreach (var (row, at) in page.Rows.Select((row, at) => (row, at)))
+            {
+                written["rows"]![at]!["shown"] = Values(row.Shown);
+            }
+        }
+
+        if (page.Total is { } total)
+        {
+            written["total"] = total;
+        }
+
+        return written;
+    }
+
+    private static JsonObject WriteRows(QueryPage page) => new()
     {
         ["node"] = page.Node,
         ["columns"] = new JsonArray(page.Columns

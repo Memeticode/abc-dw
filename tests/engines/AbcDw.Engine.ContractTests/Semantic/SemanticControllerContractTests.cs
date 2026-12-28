@@ -190,6 +190,153 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
         Assert.Empty((await semantic.GetAsync()).Model.Entities);
     });
 
+    [Fact]
+    public Task ADefinitionAndItsMappingAreSavedAndRemovedAsOneChange() => WithDatabaseAsync(async (database, semantic) =>
+    {
+        var table = new SqlObjectName("warehouse", SqlEngineFixture.Unique("orders"));
+        await database.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = table,
+            Columns =
+            [
+                new SqlColumn { Name = new("order_id"), DataKind = SqlDataKind.String, MaxLength = 20, IsNullable = false },
+                new SqlColumn { Name = new("status"), DataKind = SqlDataKind.String, MaxLength = 20 },
+                new SqlColumn { Name = new("ordered_on"), DataKind = SqlDataKind.Date },
+            ],
+            KeyColumns = [new("order_id")],
+        }));
+        Entity Order(params EntityAttributeField[] more) => new()
+        {
+            Id = "order", AttributeFields = [new() { Id = "order-number", Kind = ValueKind.Text }, .. more], KeyFields = ["order-number"],
+        };
+        static FieldColumn At(string field, string column) => new(field, new(column));
+        EntityMapping Reading(params FieldColumn[] more) => new()
+        {
+            Entity = "order", Core = new() { Dataset = table, Fields = [At("order-number", "order_id"), .. more] },
+        };
+        var status = new EntityAttributeField { Id = "status", Kind = ValueKind.Text };
+        var orderedOn = new EntityAttributeField { Id = "ordered-on", Kind = ValueKind.Date };
+        async Task<int[]> EntriesAsync() =>
+        [
+            (await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "order")).Count,
+            (await semantic.GetRevisionsAsync(SemanticObjectKind.EntityMapping, "order")).Count,
+        ];
+
+        // Defined and mapped at once, each with its own first entry, by the same person for the same reason.
+        await semantic.SaveWithMappingAsync(Order(status), Reading(At("status", "status")), ByAda);
+        Assert.Equal(new[] { 1, 1 }, await EntriesAsync());
+        Assert.Equal("ada", (await semantic.GetRevisionsAsync(SemanticObjectKind.EntityMapping, "order"))[0].ChangedBy);
+
+        // One field goes and another comes, each with its column: neither the definition nor the mapping could be saved first.
+        var definitionFirst = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(Order(orderedOn)));
+        var mappingFirst = await Assert.ThrowsAsync<ArgumentException>(
+            () => semantic.SaveAsync(Reading(At("ordered-on", "ordered_on"))));
+        await semantic.SaveWithMappingAsync(Order(orderedOn), Reading(At("ordered-on", "ordered_on")));
+        Assert.Contains("names field 'status', which the entity does not have", definitionFirst.Message);
+        Assert.Contains("names field 'ordered-on', which the entity does not have", mappingFirst.Message);
+        Assert.Equal(new[] { 2, 2 }, await EntriesAsync());
+        var layer = await semantic.GetAsync();
+        Assert.Equal(["order-number", "ordered-on"], layer.Model.FindEntity("order")!.AttributeFields.Select(field => field.Id));
+        Assert.Equal(["order-number", "ordered-on"], Assert.Single(layer.EntityMappings).Core.Fields.Select(field => field.Field));
+
+        // What does not agree with the table is refused as a whole: the definition is not saved without its mapping.
+        var wrongColumn = await Assert.ThrowsAsync<ArgumentException>(
+            () => semantic.SaveWithMappingAsync(Order(orderedOn, status), Reading(At("ordered-on", "ordered_on"), At("status", "state"))));
+        var ofAnother = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveWithMappingAsync(CustomerAlone, Reading()));
+        Assert.Contains("reads field 'status' from column 'state', which dataset", wrongColumn.Message);
+        Assert.Equal("The mapping is of entity 'order', and the definition is of entity 'customer'.", ofAnother.Message);
+        Assert.Equal(new[] { 2, 2 }, await EntriesAsync());
+        Assert.Equal(2, (await semantic.GetAsync()).Model.FindEntity("order")!.AttributeFields.Count);
+
+        // Saying the same again is no entry for either, and a change to one alone is an entry for that one.
+        await semantic.SaveWithMappingAsync(Order(orderedOn), Reading(At("ordered-on", "ordered_on")));
+        Assert.Equal(new[] { 2, 2 }, await EntriesAsync());
+        await semantic.SaveWithMappingAsync(Order(orderedOn, status), Reading(At("ordered-on", "ordered_on")));
+        Assert.Equal(new[] { 3, 2 }, await EntriesAsync());
+
+        // Read from nowhere: the mapping goes with an entry that says so, and the definition stays.
+        await semantic.SaveWithMappingAsync(Order(orderedOn, status), null);
+        Assert.Empty((await semantic.GetAsync()).EntityMappings);
+        Assert.Equal(SemanticChange.Removed, (await semantic.GetRevisionsAsync(SemanticObjectKind.EntityMapping, "order"))[0].Change);
+        Assert.Equal(new[] { 3, 3 }, await EntriesAsync());
+        await semantic.SaveWithMappingAsync(Order(orderedOn, status), null);
+        Assert.Equal(new[] { 3, 3 }, await EntriesAsync());
+
+        // Removed with its mapping at once, where removing it alone is refused while it has one.
+        await semantic.SaveWithMappingAsync(Order(orderedOn, status), Reading());
+        await Assert.ThrowsAsync<ArgumentException>(() => semantic.RemoveAsync(SemanticObjectKind.Entity, "order"));
+        var notSuch = await Assert.ThrowsAsync<ArgumentException>(() => semantic.RemoveWithMappingAsync(SemanticObjectKind.Entity, "product"));
+        var aMapping = await Assert.ThrowsAsync<ArgumentException>(
+            () => semantic.RemoveWithMappingAsync(SemanticObjectKind.EntityMapping, "order"));
+        await semantic.RemoveWithMappingAsync(SemanticObjectKind.Entity, "order", ByAda);
+        Assert.Equal("The semantic layer has no entity 'product'.", notSuch.Message);
+        Assert.Equal("Only an entity or a population is removed together with its mapping.", aMapping.Message);
+        layer = await semantic.GetAsync();
+        Assert.Empty(layer.Model.Entities);
+        Assert.Empty(layer.EntityMappings);
+        Assert.Equal(SemanticChange.Removed, (await semantic.GetRevisionsAsync(SemanticObjectKind.Entity, "order"))[0].Change);
+        Assert.Equal(SemanticChange.Removed, (await semantic.GetRevisionsAsync(SemanticObjectKind.EntityMapping, "order"))[0].Change);
+
+        // An entity that something else names is not removed, and neither is its mapping.
+        await semantic.SaveWithMappingAsync(Order(), Reading());
+        await semantic.SaveAsync(new Population { Id = "orders", ComprisedOf = "order" });
+        var named = await Assert.ThrowsAsync<ArgumentException>(() => semantic.RemoveWithMappingAsync(SemanticObjectKind.Entity, "order"));
+        Assert.StartsWith("Entity 'order' cannot be removed while something names it.", named.Message);
+        Assert.Single((await semantic.GetAsync()).EntityMappings);
+    });
+
+    [Fact]
+    public Task APopulationAndItsMappingAreSavedAsOneChange() => WithDatabaseAsync(async (database, semantic) =>
+    {
+        var cube = new SqlObjectName("warehouse", SqlEngineFixture.Unique("orders_cube"));
+        await database.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = cube,
+            Columns =
+            [
+                new SqlColumn { Name = new("cell_id"), DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = new("status"), DataKind = SqlDataKind.String, MaxLength = 20 },
+                new SqlColumn { Name = new("order_count"), DataKind = SqlDataKind.Int64 },
+                new SqlColumn { Name = new("total"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2 },
+            ],
+            KeyColumns = [new("cell_id")],
+        }));
+        await semantic.SaveAsync(CustomerAlone);
+        await semantic.SaveAsync(SalesOrder);
+        Population Orders(string attribute, ValueKind kind) => new()
+        {
+            Id = "sales-orders",
+            ComprisedOf = "sales-order",
+            SegmentFields = SalesOrders.SegmentFields,
+            AttributeFields = [new() { Id = attribute, Kind = kind }],
+        };
+        PopulationAggregateDatasetMapping Reading(string attribute, string column) => new()
+        {
+            Population = "sales-orders",
+            Dataset = cube,
+            Segments = [new("status", new("status"))],
+            Attributes = [new(attribute, new(column))],
+        };
+
+        await semantic.SaveWithMappingAsync(Orders("count", ValueKind.Integer), Reading("count", "order_count"), ByAda);
+        // The attribute is replaced by another, read from another column, in one change.
+        await semantic.SaveWithMappingAsync(Orders("total-amount", ValueKind.Number), Reading("total-amount", "total"));
+        var refused = await Assert.ThrowsAsync<ArgumentException>(
+            () => semantic.SaveWithMappingAsync(Orders("count", ValueKind.Integer), Reading("count", "orders")));
+
+        var layer = await semantic.GetAsync();
+        Assert.Equal("total-amount", Assert.Single(layer.Model.FindPopulation("sales-orders")!.AttributeFields).Id);
+        Assert.Equal("total", Assert.Single(Assert.Single(layer.PopulationMappings).Attributes).Column.Name);
+        Assert.Contains("'orders'", refused.Message);
+        Assert.Equal(2, (await semantic.GetRevisionsAsync(SemanticObjectKind.Population, "sales-orders")).Count);
+        Assert.Equal(2, (await semantic.GetRevisionsAsync(SemanticObjectKind.PopulationMapping, "sales-orders")).Count);
+
+        await semantic.RemoveWithMappingAsync(SemanticObjectKind.Population, "sales-orders");
+        layer = await semantic.GetAsync();
+        Assert.Empty(layer.Model.Populations);
+        Assert.Empty(layer.PopulationMappings);
+    });
+
     // The universal population of an entity, and what its named populations have from it
 
     private static FunctionExpression Apply(string function, params Expression[] arguments) =>

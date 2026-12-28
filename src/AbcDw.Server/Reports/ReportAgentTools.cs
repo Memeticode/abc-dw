@@ -76,6 +76,24 @@ internal static class ReportAgentTools
         {"schemaVersion":1,"id":"calls-by-country","title":"Calls by country","queries":[{"id":"total","query":{"root":{"id":"all","kind":"aggregate","source":{"universalOf":"call"},"attributes":[{"id":"calls","attribute":"total-calls"}]}}},{"id":"by-country","query":{"root":{"id":"countries","kind":"aggregate","source":{"universalOf":"call"},"segments":[{"id":"country","segment":"country"}],"attributes":[{"id":"calls","attribute":"total-calls"}],"calculations":[{"id":"hot-rate","divide":[{"attribute":"total-calls","scope":"current","population":"hot-leads"},{"attribute":"total-calls","scope":"current"}]}],"children":[{"scope":"parentMembers","node":{"id":"calls","kind":"members","source":{"universalOf":"call"},"fields":[{"id":"status","path":"status"}]}}]}}}],"root":{"id":"body","kind":"flow","children":[{"id":"count","kind":"metric","title":"Calls","query":"total","node":"all","output":"calls","format":"integer"},{"id":"rows","kind":"table","title":"Calls by country","query":"by-country","levels":[{"node":"countries","columns":[{"output":"country","label":"Country"},{"output":"calls","label":"Calls","format":"integer"},{"output":"hot-rate","label":"Hot rate","format":"percent"}]},{"node":"calls","columns":[{"output":"status","label":"Status"}]}]}]}}
         """;
 
+    private const string ParameterNote =
+        "A report can declare one parameter that whoever reads it sets: a period. It then says \"schemaVersion\": 2 and 'parameters', a list of " +
+        "{\"id\", \"kind\": \"dateRange\", \"label\": \"what the period is called\", \"bindings\": [{\"query\": \"query ID\", \"field\": \"field ID\"}, …]}. " +
+        "The period narrows each query it is bound to, to the members whose field is a day in the period, both its days taken, and every " +
+        "measure, of the row, of the row above, and of everything, is then worked out over those members. The field is a field of the " +
+        "entity the root of that query asks, itself and not one reached through another, that holds a date, and every node of that query " +
+        "hangs under its row by parentMembers. A query the period is not bound to is not narrowed. The report never holds the days: they " +
+        "are given with each page, as 'values' of report_page. A report nobody narrows says \"schemaVersion\": 1 and no 'parameters'.";
+
+    /// <summary>
+    /// What turns the <see cref="Example"/> into a report of version 2 that declares a period, over a model whose call has a field
+    /// placed-on that holds a date. It is checked with the example by a test.
+    /// </summary>
+    public const string ParameterExample =
+        """
+        "schemaVersion":2,"parameters":[{"id":"period","kind":"dateRange","label":"Call date","bindings":[{"query":"total","field":"placed-on"},{"query":"by-country","field":"placed-on"}]}]
+        """;
+
     /// <summary>What the tools that take or give a definition say of how one is written: it is said once, with the tool that checks one.</summary>
     private const string Written = "How a query and an element are written is said with report_describe, with an example.";
 
@@ -89,9 +107,32 @@ internal static class ReportAgentTools
     private static JsonObject Definition => Thing(
         "The report, all of it: what is left out is taken away.",
         [
-            ("schemaVersion", Whole("The version of the format: 1.", 1, 1)),
+            ("schemaVersion", Whole("The version of the format: 1, or 2 for a report that says 'parameters'.", 1, 2)),
             ("id", Text($"A stable ID: {IdNote}. It cannot be changed later.")),
             ("title", Text("What the report is called where it is shown.")),
+            ("parameters", ListOf(
+                Thing(
+                    null,
+                    [
+                        ("id", Text("The ID a value is given by, written as every ID is, at most 90 characters.")),
+                        ("kind", Text("dateRange.")),
+                        ("label", Text("What the period is called where it is set.")),
+                        ("bindings", ListOf(
+                            Thing(
+                                null,
+                                [
+                                    ("query", Text("The ID of a query of the report.")),
+                                    ("field", Text("The ID of a field of the entity the root of that query asks, which holds a date.")),
+                                ],
+                                "query",
+                                "field"),
+                            "The queries the period narrows, each once, with the field it narrows it by.")),
+                    ],
+                    "id",
+                    "kind",
+                    "label",
+                    "bindings"),
+                "What whoever reads the report may set: one period at most. Said with schemaVersion 2 only, and left out with 1.")),
             ("queries", ListOf(
                 Thing(
                     null,
@@ -145,10 +186,11 @@ internal static class ReportAgentTools
                 "'code', the 'path' into the definition where it is, the 'element', 'query', and 'node' it is about, and a 'message' that " +
                 "says what to put right, and 'queries', each with the 'description' of its nodes: the rows of each, what tells one row " +
                 "from another, and the outputs with their kinds, which are what an element can show. " + QueryNote + " " + ElementNote +
-                " To write a report, read what the semantic layer holds with semantic_get first, write the queries from the IDs it " +
+                " " + ParameterNote + " To write a report, read what the semantic layer holds with semantic_get first, write the queries from the IDs it " +
                 "gives, check the report here, and put right what the errors say until it holds. An example, for a semantic layer " +
                 "with an entity call, of whose things all together the attribute total-calls and the segment country are said, and " +
-                "a population hot-leads: " + Example,
+                "a population hot-leads: " + Example.Trim() + " The same report with a period over the day a call was placed on, a field " +
+                "placed-on of the call, says in place of its schemaVersion: " + ParameterExample.Trim(),
         },
 
         Asks(
@@ -175,6 +217,9 @@ internal static class ReportAgentTools
                     ("limit", Whole("How many rows to read at most. 100 when left out.", 1, MaxRows)),
                     Offset,
                     ("version", Text("The 'version' of the page the rows above were taken from. It is refused when something changed since.")),
+                    ("values", Free(
+                        "What is set of the parameters the report declares, by the ID of each that is set: {\"period\": {\"from\": " +
+                        "\"2026-03-02\", \"through\": \"2026-03-06\"}}, two days written as year, month, and day, both taken. Left out for nothing set.")),
                 ],
                 "query",
                 "node")) with
@@ -183,11 +228,13 @@ internal static class ReportAgentTools
             Details =
                 "The answer has 'columns' with the kind of each, 'rows', each with its 'identity' and its 'values' by output ID, 'children', " +
                 "the nodes a row opens into, and 'hasMore'. To read the rows under a row, ask for a child node with 'ancestors'. A whole " +
-                "number and a decimal are written as text. A page that cannot be read says why with a 'code': NotBound when an entity " +
-                "is not mapped to data, with 'diagnostics' that say what is missing, PathNotFound when a row above is not there now, " +
-                "StaleRequest when the definitions changed since the rows above were read, ReportRevisionChanged when the kept report " +
-                "was saved again since the revision said, with the one it is at as 'latest': read it again with report_get then, and " +
-                "ask for its pages from the top. Nothing in a request narrows what a person " +
+                "number and a decimal are written as text. A page that cannot be read says why in words, and lists what is wrong, each " +
+                "with where it is: that an entity is not mapped to data, with what is missing; that a row above is not there now; that " +
+                "the definitions changed since the rows above were read; that the kept report was saved again since the revision said, " +
+                "with the one it is at: read it again with report_get then, and ask for its pages from the top; that a parameter of the " +
+                "report narrows the query by a field the entity no longer has, with what to change in the report. Values that are wrong " +
+                "are refused with each thing that is wrong, at a path under $.values. With 'values', every page of the same reading " +
+                "says the same ones: the rows under a row are refused when the row was read under others. Beyond the values, nothing in a request narrows what a person " +
                 "may see: that is not yours to say. " + Written,
         },
 

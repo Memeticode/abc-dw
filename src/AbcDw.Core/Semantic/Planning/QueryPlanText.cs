@@ -87,6 +87,14 @@ internal static class QueryPlanText
             if (output.Value is { } value)
             {
                 Line(2, $"{output.Id}: {kind} = {Said(value)}");
+                if (output.Shown is { } shown)
+                {
+                    Line(3, $"shown as its {output.ShownField} = {Said(shown)}");
+                }
+                else if (output.NotShown is { } why)
+                {
+                    Line(3, $"shown as its key, since its {output.ShownField} is not read: {why}");
+                }
             }
             else if (output.Measure is { } measure)
             {

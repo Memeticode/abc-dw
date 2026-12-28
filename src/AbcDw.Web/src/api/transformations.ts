@@ -2,6 +2,7 @@ import { api } from './client'
 import type { DataKind } from './dataKinds'
 import type { RelationName, RowsPageRequest } from './dataSources'
 import type { Preview } from './preview'
+import type { TagColor } from './transformationTags'
 import { rowsQuery, type CheckCondition, type IndexColumn, type RowSet } from './references'
 import type { ValidationStatus, ValidationSummary } from './validations'
 
@@ -87,6 +88,7 @@ export type TransformationChangeKind =
   | 'IndexDropped'
   | 'ConstraintAdded'
   | 'ConstraintDropped'
+  | 'TagsChanged'
 
 /**
  * One entry in the record of what was done to a transformation, with what it was called and
@@ -115,6 +117,23 @@ export interface TransformationChange {
    * could not take with its rows in it. Empty otherwise.
    */
   clearedTables: string[]
+  /**
+   * The tags it was given by what the entry says was done, by the names they had then. An entry
+   * of the kind TagsChanged did nothing else, and one that says it was registered or changed
+   * can have given and taken tags as well. Empty otherwise.
+   */
+  tagsAdded: string[]
+  /** The tags that were taken from it, by the names they had then. Empty otherwise. */
+  tagsRemoved: string[]
+}
+
+/** A tag a transformation is marked with, as it is said with the transformation. */
+export interface TransformationMark {
+  /** The number that stands for the tag. */
+  id: number
+  name: string
+  description: string | null
+  color: TagColor | null
 }
 
 /**
@@ -304,6 +323,8 @@ export interface TransformationSummary {
    * execution says. Null otherwise.
    */
   cleared: TableCleared | null
+  /** The tags it is marked with, in order of their names. They are no tags of incremental SQL. */
+  tags: TransformationMark[]
 }
 
 /** That a change cleared the table of a transformation, which has not been refreshed since. */
@@ -354,6 +375,8 @@ export interface TransformationDraft {
   identityColumn: string | null
   /** Its incremental SQL, a piece for each tag of its SQL. Empty for none, which takes away what it has. */
   incremental: IncrementalPiece[]
+  /** The tags it is to be marked with, by their numbers. Empty for none. */
+  tagIds: number[]
 }
 
 export interface Page<T> {
@@ -444,6 +467,13 @@ export const changeTransformation = (draft: TransformationDraft, reason = '', cl
   api.put<Transformation>(path(draft.id), { ...draft, comment: why(reason), clearTable })
 export const previewChangeTransformation = (draft: TransformationDraft) =>
   api.put<Preview>(`${path(draft.id)}?preview=true`, draft)
+
+export const previewSetTransformationTags = (id: string, tagIds: number[]) =>
+  api.put<Preview>(`${path(id)}/tags?preview=true`, { tagIds })
+/** Marks a transformation with the tags given, and with no others, and answers with it as it is afterwards. Its definition stays as it is. */
+export const setTransformationTags = (id: string, tagIds: number[], reason = '') =>
+  api.put<Transformation>(`${path(id)}/tags`, { tagIds, comment: why(reason) })
+
 const indexPath = (id: string, index: TransformationIndex) => `${path(id)}/indexes/${encodeURIComponent(index.name)}`
 
 export const previewAddTransformationIndex = (id: string, columns: IndexColumn[]) =>

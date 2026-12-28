@@ -40,9 +40,10 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
     /// <summary>
     /// What whoever is signed in sends something other than a GET to, whatever their role: what is a user's
     /// own, which is their chats with the agent, and what changes nothing but carries too much for a GET,
-    /// which is checking a report and reading a page of one.
+    /// which is checking a report, reading a page of one, and reading a page of a query.
     /// </summary>
-    private static readonly string[] ForEveryoneToChange = ["/api/agent", "/api/reports/describe", "/api/reports/pages"];
+    private static readonly string[] ForEveryoneToChange =
+        ["/api/agent", "/api/reports/describe", "/api/reports/pages", "/api/semantic/queries/pages"];
 
     /// <summary>The parts of the API that only an administrator changes.</summary>
     private static readonly string[] ForAdministratorsToChange = ["/api/administration/", "/api/connections"];

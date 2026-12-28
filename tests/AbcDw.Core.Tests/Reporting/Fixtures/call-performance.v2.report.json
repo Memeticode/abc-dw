@@ -1,0 +1,270 @@
+{
+  "schemaVersion": 2,
+  "id": "call-performance",
+  "title": "Call performance",
+  "parameters": [
+    {
+      "id": "period",
+      "kind": "dateRange",
+      "label": "Call date",
+      "bindings": [
+        {
+          "query": "overview",
+          "field": "placed-on"
+        },
+        {
+          "query": "geography",
+          "field": "placed-on"
+        }
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "id": "overview",
+      "query": {
+        "root": {
+          "id": "summary",
+          "kind": "aggregate",
+          "source": {
+            "universalOf": "call"
+          },
+          "attributes": [
+            {
+              "id": "calls",
+              "attribute": "total-calls"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "geography",
+      "query": {
+        "root": {
+          "id": "countries",
+          "kind": "aggregate",
+          "source": {
+            "universalOf": "call"
+          },
+          "segments": [
+            {
+              "id": "label",
+              "segment": "country"
+            }
+          ],
+          "attributes": [
+            {
+              "id": "calls",
+              "attribute": "total-calls"
+            }
+          ],
+          "calculations": [
+            {
+              "id": "hot",
+              "measure": {
+                "attribute": "total-calls",
+                "scope": "current",
+                "population": "hot-leads"
+              }
+            },
+            {
+              "id": "hot-rate",
+              "divide": [
+                {
+                  "attribute": "total-calls",
+                  "scope": "current",
+                  "population": "hot-leads"
+                },
+                {
+                  "attribute": "total-calls",
+                  "scope": "current"
+                }
+              ]
+            }
+          ],
+          "children": [
+            {
+              "scope": "parentMembers",
+              "node": {
+                "id": "states",
+                "kind": "aggregate",
+                "source": {
+                  "universalOf": "call"
+                },
+                "segments": [
+                  {
+                    "id": "label",
+                    "segment": "state"
+                  }
+                ],
+                "attributes": [
+                  {
+                    "id": "calls",
+                    "attribute": "total-calls"
+                  }
+                ],
+                "calculations": [
+                  {
+                    "id": "hot",
+                    "measure": {
+                      "attribute": "total-calls",
+                      "scope": "current",
+                      "population": "hot-leads"
+                    }
+                  },
+                  {
+                    "id": "hot-rate",
+                    "divide": [
+                      {
+                        "attribute": "total-calls",
+                        "scope": "current",
+                        "population": "hot-leads"
+                      },
+                      {
+                        "attribute": "total-calls",
+                        "scope": "current"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "share-of-parent",
+                    "divide": [
+                      {
+                        "attribute": "total-calls",
+                        "scope": "current"
+                      },
+                      {
+                        "attribute": "total-calls",
+                        "scope": "parent"
+                      }
+                    ]
+                  }
+                ],
+                "children": [
+                  {
+                    "scope": "parentMembers",
+                    "node": {
+                      "id": "calls",
+                      "kind": "members",
+                      "source": {
+                        "universalOf": "call"
+                      },
+                      "fields": [
+                        {
+                          "id": "call-id",
+                          "path": "id"
+                        },
+                        {
+                          "id": "person",
+                          "path": "person.name"
+                        },
+                        {
+                          "id": "status",
+                          "path": "status"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "root": {
+    "id": "body",
+    "kind": "flow",
+    "children": [
+      {
+        "id": "count",
+        "kind": "metric",
+        "title": "Total calls",
+        "query": "overview",
+        "node": "summary",
+        "output": "calls",
+        "format": "integer"
+      },
+      {
+        "id": "breakdown",
+        "kind": "table",
+        "title": "Calls by geography",
+        "query": "geography",
+        "levels": [
+          {
+            "node": "countries",
+            "columns": [
+              {
+                "output": "label",
+                "label": "Country"
+              },
+              {
+                "output": "calls",
+                "label": "Calls",
+                "format": "integer"
+              },
+              {
+                "output": "hot",
+                "label": "Hot leads",
+                "format": "integer"
+              },
+              {
+                "output": "hot-rate",
+                "label": "Hot rate",
+                "format": "percent"
+              }
+            ]
+          },
+          {
+            "node": "states",
+            "columns": [
+              {
+                "output": "label",
+                "label": "State"
+              },
+              {
+                "output": "calls",
+                "label": "Calls",
+                "format": "integer"
+              },
+              {
+                "output": "hot",
+                "label": "Hot leads",
+                "format": "integer"
+              },
+              {
+                "output": "hot-rate",
+                "label": "Hot rate",
+                "format": "percent"
+              },
+              {
+                "output": "share-of-parent",
+                "label": "Share of country",
+                "format": "percent"
+              }
+            ]
+          },
+          {
+            "node": "calls",
+            "columns": [
+              {
+                "output": "call-id",
+                "label": "Call"
+              },
+              {
+                "output": "person",
+                "label": "Person"
+              },
+              {
+                "output": "status",
+                "label": "Status"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,152 @@
+using AbcDw.Semantic;
+using Xunit;
+using static AbcDw.Core.Tests.Semantic.CallFixture;
+
+namespace AbcDw.Core.Tests.Semantic.Expressions;
+
+/// <summary>
+/// A field of an entity that an expression works out for each one of it: what the model lets
+/// it be, what it refuses, and that nothing is worked out from itself.
+/// </summary>
+public sealed class EntityFormulaTests
+{
+    private static EntityAttributeField Worked(string id, ValueKind kind, Expression expression) =>
+        new() { Id = id, Kind = kind, Expression = expression };
+
+    /// <summary>
+    /// Customers and the lines they ordered, with the fields given that are worked out for a
+    /// line and for a customer. The lines say what they come to together as the sum of the
+    /// field <c>amount</c> of a line, when a line has one.
+    /// </summary>
+    private static SemanticModel Model(EntityAttributeField[] ofLine, params EntityAttributeField[] ofCustomer) => new()
+    {
+        Entities =
+        [
+            new()
+            {
+                Id = "customer",
+                AttributeFields =
+                [
+                    new() { Id = "id", Kind = ValueKind.Integer },
+                    new() { Id = "country", Kind = ValueKind.Text },
+                    .. ofCustomer,
+                ],
+                PopulationFields = [new() { Id = "lines", Target = "lines", Relation = "customer" }],
+                KeyFields = ["id"],
+            },
+            new()
+            {
+                Id = "line",
+                AttributeFields =
+                [
+                    new() { Id = "number", Kind = ValueKind.Integer },
+                    new() { Id = "quantity", Kind = ValueKind.Integer },
+                    new() { Id = "unit-price", Kind = ValueKind.Number },
+                    .. ofLine,
+                ],
+                RelationFields = [new() { Id = "customer", Target = "customer" }],
+                KeyFields = ["number"],
+            },
+        ],
+        Populations =
+        [
+            new()
+            {
+                Id = "lines",
+                ComprisedOf = "line",
+                AttributeFields = ofLine.Any(field => field.Id == "amount")
+                    ? [new() { Id = "total", Kind = ValueKind.Number, Expression = Apply("sum", Field("amount")) }]
+                    : [],
+            },
+        ],
+    };
+
+    private static string Refusal(EntityAttributeField[] ofLine, params EntityAttributeField[] ofCustomer) =>
+        Assert.Throws<ArgumentException>(() => Model(ofLine, ofCustomer).Check()).Message;
+
+    private static readonly EntityAttributeField Amount = Worked("amount", ValueKind.Number, Apply("multiply", Field("quantity"), Field("unit-price")));
+
+    [Fact]
+    public void AFieldIsWorkedOutFromTheOtherFieldsOfTheOneAndFromWhatTheyLeadTo()
+    {
+        Model(
+            [
+                Amount,
+                // An integer stays one while nothing is divided, and an integer is a number too.
+                Worked("pairs", ValueKind.Integer, Apply("multiply", Field("quantity"), Value(ValueKind.Integer, "2"))),
+                Worked("pairs-as-number", ValueKind.Number, Apply("add", Field("quantity"), Field("quantity"))),
+                Worked("price-of-one", ValueKind.Number, Apply("divide", Field("amount"), Field("quantity"))),
+                Worked("is-large", ValueKind.Boolean, Apply("greater-than", Field("amount"), Value(ValueKind.Integer, "1000"))),
+                // A field of what a relation leads to, and a value that is the same for every one.
+                Worked("country", ValueKind.Text, Field("customer", "country")),
+                Worked("currency", ValueKind.Text, Value(ValueKind.Text, "EUR")),
+            ],
+            // What a population says of the lines that lead back, which reads a field that is worked out itself.
+            Worked("spend", ValueKind.Number, Field("lines", "total")))
+            .Check();
+    }
+
+    [Fact]
+    public void AFormulaGivesWhatItsFieldIsForEachOne()
+    {
+        Assert.Equal(
+            "Field 'amount' of entity 'line' is Integer for each one, and its expression gives Number for each member.",
+            Refusal([Worked("amount", ValueKind.Integer, Apply("multiply", Field("quantity"), Field("unit-price")))]));
+        Assert.Equal(
+            "Field 'share' of entity 'line' is Integer for each one, and its expression gives Number for each member.",
+            Refusal([Worked("share", ValueKind.Integer, Apply("divide", Field("quantity"), Field("quantity")))]));
+        Assert.Equal(
+            "Field 'lines' of entity 'line' is Integer for each one, and its expression gives Integer for all the members together.",
+            Refusal([Worked("lines", ValueKind.Integer, Apply("count"))]));
+        Assert.Equal(
+            "The expression of field 'amount' of entity 'line' cannot be read. The path 'price' cannot be followed: entity " +
+            "'line' has no field 'price'.",
+            Refusal([Worked("amount", ValueKind.Number, Field("price"))]));
+        Assert.Equal(
+            "The expression of field 'amount' of entity 'line' cannot be read. The function 'multiply' takes numbers, and was " +
+            "given Text.",
+            Refusal([Worked("amount", ValueKind.Number, Apply("multiply", Field("quantity"), Field("customer", "country")))]));
+    }
+
+    [Fact]
+    public void NothingIsWorkedOutFromItself()
+    {
+        Assert.Equal(
+            "Nothing can be worked out from itself: field 'more' of entity 'line', which reads field 'more' of entity 'line'.",
+            Refusal([Worked("more", ValueKind.Integer, Apply("add", Field("more"), Value(ValueKind.Integer, "1")))]));
+        Assert.Equal(
+            "Nothing can be worked out from itself: field 'one' of entity 'line', which reads field 'other' of entity 'line', " +
+            "which reads field 'one' of entity 'line'.",
+            Refusal(
+            [
+                Worked("one", ValueKind.Integer, Apply("add", Field("other"), Value(ValueKind.Integer, "1"))),
+                Worked("other", ValueKind.Integer, Apply("add", Field("one"), Value(ValueKind.Integer, "1"))),
+            ]));
+
+        // Round by way of another entity and of what a population says: a customer's spend is the total of
+        // its lines, the total is the sum of their amounts, and the amount of a line is its customer's spend.
+        var round = Refusal(
+            [Worked("amount", ValueKind.Number, Field("customer", "spend"))],
+            Worked("spend", ValueKind.Number, Field("lines", "total")));
+        Assert.StartsWith("Nothing can be worked out from itself: field 'spend' of entity 'customer', which reads ", round);
+        Assert.Contains("field 'total' of population 'lines', which reads field 'amount' of entity 'line'", round);
+        Assert.EndsWith("which reads field 'spend' of entity 'customer'.", round);
+    }
+
+    [Fact]
+    public void AFieldHasOneSourceSoOneThatIsWorkedOutIsNotReadFromADatasetToo()
+    {
+        var model = Model([Amount]);
+        EntityMapping Reading(params FieldColumn[] more) => new()
+        {
+            Entity = "line",
+            Core = new() { Dataset = new("warehouse", "lines"), Fields = [new FieldColumn("number", new("line_number")), .. more] },
+        };
+
+        Reading(new FieldColumn("quantity", new("quantity"))).Check(model);
+        Assert.Equal(
+            "The mapping of entity 'line' names field 'amount', which an expression works out. A field has one source: it is " +
+            "worked out, or it is read from a dataset.",
+            Assert.Throws<ArgumentException>(() => Reading(new FieldColumn("amount", new("amount"))).Check(model)).Message);
+    }
+}

@@ -100,6 +100,8 @@ test.describe('a chat in auto mode', () => {
     await agentButton(page).click()
     await expect(modePicker(page)).toHaveValue('Manual')
     await expect(modePicker(page).locator('option')).toHaveText(['Manual', 'Auto'])
+    const mode = (await modePicker(page).boundingBox())!
+    expect(mode.y + mode.height).toBeLessThanOrEqual((await draft(page).boundingBox())!.y)
     await expect(modelPicker(page)).toHaveCount(0)
     await expect(panel(page)).toContainText('propose changes to them, which are made only when you confirm them.')
 
@@ -231,7 +233,6 @@ test('the mode is chosen only where the deployment allows auto mode, and by some
   await ben.goto('/reference-data')
   await agentButton(ben).click()
   await expect(draft(ben)).toBeVisible()
-  await expect(panel(ben)).toContainText('What you write, and which page you have open, is sent to Anthropic')
   await expect(modePicker(ben)).toHaveCount(0)
   const refused = await context.request.post('/api/agent/chats', { headers: requestHeader, data: { mode: 'Auto' } })
   expect(refused.status()).toBe(409)
@@ -282,7 +283,7 @@ test.describe('the model that answers a chat', () => {
     await page.reload()
     const gone = panel(page).getByRole('note')
     await expect(gone).toHaveText(
-      'This chat is answered by the model claude-sonnet-5, which is no longer offered here. Choose another model for it, under the box you write in, before you write on.',
+      'This chat is answered by the model claude-sonnet-5, which is no longer offered here. Choose another model for it, over the box you write in, before you write on.',
     )
     await expect(modelPicker(page).locator('option')).toHaveText(['claude-opus-5-5 (default)', 'claude-sonnet-5 (no longer offered)'])
     await expect(modelPicker(page)).toHaveValue('claude-sonnet-5')
@@ -335,14 +336,19 @@ test('who answers is chosen in two steps, a provider and one of its models, and 
   await expect(providerPicker(page)).toHaveValue('Claude')
   await expect(modelPicker(page).locator('option')).toHaveText(['claude-opus-5-5 (default)', 'claude-sonnet-5-5'])
   await expect(modelPicker(page)).toHaveValue('claude-opus-5-5')
-  await expect(panel(page)).toContainText('What you write, and which page you have open, is sent to Anthropic, which answers for the agent.')
+
+  // Both are chosen over the box to write in.
+  const box = (await draft(page).boundingBox())!
+  for (const picker of [providerPicker(page), modelPicker(page)]) {
+    const where = (await picker.boundingBox())!
+    expect(where.y + where.height).toBeLessThanOrEqual(box.y)
+  }
 
   // Another provider is chosen with the first of its models, and the models to choose from are that provider's.
   await providerPicker(page).selectOption('OpenAI')
   await expect(modelPicker(page).locator('option')).toHaveText(['gpt-6.3-astra', 'gpt-6.2-sol'])
   await expect(modelPicker(page)).toHaveValue('gpt-6.3-astra')
   await modelPicker(page).selectOption('gpt-6.2-sol')
-  await expect(panel(page)).toContainText('What you write, and which page you have open, is sent to OpenAI, which answers for the agent.')
 
   // What was chosen stays while the panel is closed, and when the page is loaded again.
   await panel(page).getByRole('button', { name: 'Close the agent' }).click()

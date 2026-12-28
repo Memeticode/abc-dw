@@ -29,12 +29,14 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
     /// <param name="Identity">For each part of a row's identity: its name, the place of its value, and its kind. A part that is not shown has a place after the outputs.</param>
     /// <param name="Checks">The keys the read makes sure of, in the order the read has them.</param>
     /// <param name="Above">The IDs of the nodes whose row above the read requires to be there, in the order the read has them.</param>
+    /// <param name="Represented">For each output that holds a thing something stands for: its ID, the place of what stands for it, and its kind. Its place is after the outputs and the identity.</param>
     public sealed record Compiled(
         ReadQuery Query,
         IReadOnlyList<(string Id, int Place, ValueKind Kind)> Shown,
         IReadOnlyList<(string Component, int Place, ValueKind Kind)> Identity,
         IReadOnlyList<PlannedKeyCheck> Checks,
-        IReadOnlyList<string> Above);
+        IReadOnlyList<string> Above,
+        IReadOnlyList<(string Id, int Place, ValueKind Kind)> Represented);
 
     private QueryPlan Plan => plan;
 
@@ -54,8 +56,9 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
     /// <param name="ancestors">The rows it is read under, from the root down, as the request gives them. They are the rows the node is under: one for each, with every part of its identity.</param>
     /// <param name="offset">How many rows to skip.</param>
     /// <param name="limit">The most rows to return.</param>
+    /// <param name="countsRows">Whether the read also says how many rows the node has in all under the rows above.</param>
     /// <exception cref="NotSupportedException">The node asks for something that is not read yet. The message says what.</exception>
-    public Compiled Compile(PlannedNode node, IReadOnlyList<QueryRowKey> ancestors, long offset, int limit)
+    public Compiled Compile(PlannedNode node, IReadOnlyList<QueryRowKey> ancestors, long offset, int limit, bool countsRows = false)
     {
         foreach (var (planned, given) in node.Ancestors.Zip(ancestors))
         {
@@ -172,10 +175,23 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             outputs.Add(source.Said(part.Expression));
         }
 
+        // What stands for a thing is read beside its key, and is no column of the page itself.
+        var represented = new List<(string Id, int Place, ValueKind Kind)>();
+        foreach (var output in node.Outputs)
+        {
+            if (output.Shown is { } stands)
+            {
+                represented.Add((output.Id, outputs.Count, stands.Kind));
+                outputs.Add(source.Said(stands));
+            }
+        }
+
+        // An output that holds a thing is ordered by what stands for it, which is what a row shows there.
         var order = node.Sorts
             .Select(sort => new SqlReadOrder(
                 sort.Output is { } output
-                    ? shown.First(each => each.Id == output).Place
+                    ? represented.Where(each => each.Id == output).Select(each => (int?)each.Place).FirstOrDefault()
+                        ?? shown.First(each => each.Id == output).Place
                     : identity.First(each => each.Component == sort.Identity).Place,
                 sort.Direction == QuerySortDirection.Descending))
             .ToArray();
@@ -186,6 +202,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             node.Members,
             node.Identity.Select(part => part.Expression)
                 .Concat(node.Outputs.Select(output => output.Value).OfType<PlannedExpression>())
+                .Concat(node.Outputs.Select(output => output.Shown).OfType<PlannedExpression>())
                 .Concat(measures
                     .Where(measure => measure.IsPerRow)
                     .SelectMany(measure => measure.Members.Predicates.Select(predicate => predicate.Condition).Append(measure.Argument))
@@ -200,7 +217,12 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                     From = rows.From,
                     Joins = rows.Joins,
                     Where = rows.Where,
-                    GroupBy = isGrouped ? node.Identity.Select(part => source.Said(part.Expression)).ToArray() : null,
+                    // What stands for a thing rows are grouped by goes with its key: each thing has one, so the groups are the same.
+                    GroupBy = isGrouped
+                        ? node.Identity.Select(part => source.Said(part.Expression))
+                            .Concat(node.Outputs.Select(output => output.Shown).OfType<PlannedExpression>().Select(source.Said))
+                            .ToArray()
+                        : null,
                     Outputs = outputs,
                     OrderBy = order,
                 },
@@ -214,11 +236,13 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 Offset = offset,
                 Limit = limit,
                 RunAs = AbcDwRoles.ConsumerReads,
+                CountsRows = countsRows,
             },
             shown,
             identity,
             checks,
-            above.Select(row => row.Node).ToArray());
+            above.Select(row => row.Node).ToArray(),
+            represented);
     }
 
     /// <summary>
@@ -372,6 +396,16 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
 
                 case PlannedFunction { Arguments: [var left, var right] } compared when Comparisons.TryGetValue(compared.Function, out var how):
                     return new SqlReadComparison(how, Said(left), Said(right));
+
+                // What is looked for is a stated text, which the plan made sure of. It goes with the search, and is no value of its own.
+                case PlannedFunction { Function: "contains" or "starts-with", Arguments: [var text, PlannedConstant sought] } search:
+                    return new SqlReadTextSearch(
+                        Said(text),
+                        compiler.Plan.Constants.First(each => each.Parameter == sought.Parameter).Text,
+                        AtStart: search.Function is "starts-with");
+
+                case PlannedFunction { Function: "is-empty", Arguments: [var asked] }:
+                    return new SqlReadIsNothing(Said(asked));
 
                 case PlannedFunction function:
                     throw new NotSupportedException($"Function '{function.Function}' is not read yet.");

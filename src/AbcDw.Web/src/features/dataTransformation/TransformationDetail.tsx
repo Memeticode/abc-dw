@@ -32,6 +32,7 @@ import { TransformationDependencies } from './TransformationDependencies'
 import { TransformationConstraints } from './TransformationConstraints'
 import { TransformationHistory } from './TransformationHistory'
 import { TransformationIndexes } from './TransformationIndexes'
+import { TransformationTags } from './TransformationTags'
 import { TransformationValidations } from './TransformationValidations'
 import { ValidationStatusBadge } from './ValidationBadges'
 import { summaryText } from './validationText'
@@ -205,7 +206,7 @@ function Loaded({ transformation }: { transformation: Transformation }) {
             </div>
           )}
 
-          {/* What people call it and what it is for, which a change can set without making a new revision. */}
+          {/* What people call it, what it is for, and what it is marked with, none of which makes a new revision. */}
           <div className="panel facts">
             <dl className="values description-values">
               <div>
@@ -215,6 +216,12 @@ function Loaded({ transformation }: { transformation: Transformation }) {
               <div>
                 <dt>Description</dt>
                 <dd>{transformation.description ?? <span className="muted">None</span>}</dd>
+              </div>
+              <div>
+                <dt>Tags</dt>
+                <dd>
+                  <TransformationTags transformation={transformation} />
+                </dd>
               </div>
             </dl>
           </div>

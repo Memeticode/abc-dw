@@ -64,9 +64,17 @@ public sealed class ExpressionFunction
         new("greater-than", "Whether the first value comes after the second.", false, (f, a) => Compare(f, a, inOrder: true)),
         new("greater-than-or-equals", "Whether the first value comes after the second or is the same.", false,
             (f, a) => Compare(f, a, inOrder: true)),
+        new("contains", "Whether a text holds another, whatever its capitals.", false, Search),
+        new("starts-with", "Whether a text begins with another, whatever its capitals.", false, Search),
+        new("is-empty", "Whether there is nothing there: no value, or no thing that is led to.", false, IsEmpty),
         new("and", "Whether every one of two or more conditions holds.", false, (f, a) => Combine(f, a, atLeast: 2)),
         new("or", "Whether at least one of two or more conditions holds.", false, (f, a) => Combine(f, a, atLeast: 2)),
         new("not", "Whether a condition does not hold.", false, (f, a) => Combine(f, a, atLeast: 1)),
+        new("add", "What two or more numbers come to added up.", false, (f, a) => Calculate(f, a, exactlyTwo: false, mayHaveAFraction: false)),
+        new("subtract", "The first number less the second.", false, (f, a) => Calculate(f, a, exactlyTwo: true, mayHaveAFraction: false)),
+        new("multiply", "Two or more numbers multiplied.", false, (f, a) => Calculate(f, a, exactlyTwo: false, mayHaveAFraction: false)),
+        new("divide", "The first number divided by the second: nothing when the second is zero or nothing.", false,
+            (f, a) => Calculate(f, a, exactlyTwo: true, mayHaveAFraction: true)),
         new("count", "How many members there are, or how many values a list or a map holds.", true, Count),
         new("sum", "What the numbers of a list or a map, or a number each member has, come to added up.", true,
             (f, a) => Aggregate(f, a, numbers: true)),
@@ -120,6 +128,41 @@ public sealed class ExpressionFunction
         return new() { Level = LevelOf(function, arguments), Kind = ValueKind.Boolean };
     }
 
+    /// <summary>A search of a text for another gives a condition of the level the texts are at.</summary>
+    private static ExpressionResult Search(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments)
+    {
+        if (arguments.Count != 2)
+        {
+            throw Refusal(function, $"takes a text and the text to look for in it, and was given {arguments.Count}.");
+        }
+
+        if (arguments.FirstOrDefault(argument => !argument.IsOneValue || argument.Kind is not ValueKind.Text) is { } other)
+        {
+            throw Refusal(function, $"takes texts, and was given {other.InWords}.");
+        }
+
+        return new() { Level = LevelOf(function, arguments), Kind = ValueKind.Boolean };
+    }
+
+    /// <summary>Whether there is nothing is asked of one value or of one thing, and is a condition of its level.</summary>
+    private static ExpressionResult IsEmpty(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments)
+    {
+        if (arguments.Count != 1)
+        {
+            throw Refusal(function, $"takes one value or one thing, and was given {arguments.Count}.");
+        }
+
+        var asked = arguments[0];
+        if (asked.Forms.Count > 0)
+        {
+            throw Refusal(function, $"takes one value or one thing, and was given {asked.InWords}.");
+        }
+
+        return asked.Level is null
+            ? throw Refusal(function, "was given a stated value, which is never nothing.")
+            : new() { Level = asked.Level, Kind = ValueKind.Boolean };
+    }
+
     private static ExpressionResult Combine(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments, int atLeast)
     {
         if (atLeast == 1 ? arguments.Count != 1 : arguments.Count < atLeast)
@@ -135,6 +178,31 @@ public sealed class ExpressionFunction
         }
 
         return new() { Level = LevelOf(function, arguments), Kind = ValueKind.Boolean };
+    }
+
+    /// <summary>
+    /// What a calculation gives: a number of the level its numbers are at. It is an integer
+    /// when every number is one and nothing is divided, and a number that may have a fraction
+    /// otherwise.
+    /// </summary>
+    private static ExpressionResult Calculate(
+        ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments, bool exactlyTwo, bool mayHaveAFraction)
+    {
+        if (exactlyTwo ? arguments.Count != 2 : arguments.Count < 2)
+        {
+            throw Refusal(function, $"takes {(exactlyTwo ? "two numbers" : "two or more numbers")}, and was given {arguments.Count}.");
+        }
+
+        if (arguments.FirstOrDefault(argument => !argument.IsOneValue || !IsNumber(argument.Kind)) is { } other)
+        {
+            throw Refusal(function, $"takes numbers, and was given {other.InWords}.");
+        }
+
+        return new()
+        {
+            Level = LevelOf(function, arguments),
+            Kind = mayHaveAFraction || arguments.Any(argument => argument.Kind is ValueKind.Number) ? ValueKind.Number : ValueKind.Integer,
+        };
     }
 
     /// <summary>What is left of a list or a map when its innermost form is made into one.</summary>

@@ -29,6 +29,46 @@ public sealed class QueryBindingDiagnosticTests
     private static CatalogRelation CallsWith(params (string Name, SqlDataKind Kind, bool IsNullable)[] columns) =>
         Relation("warehouse", "fact_contact", CatalogRelationKind.Transformation, ["contact_key"], columns);
 
+    // What a query cannot work out yet
+
+    [Fact]
+    public void AFieldOfAnEntityThatIsWorkedOutIsSaidToBeSomethingAQueryCannotWorkOutYet()
+    {
+        var call = CallFixture.Call();
+        var withMinutes = new Entity
+        {
+            Id = call.Id,
+            Name = call.Name,
+            AttributeFields =
+            [
+                .. call.AttributeFields,
+                new()
+                {
+                    Id = "minutes",
+                    Kind = ValueKind.Number,
+                    Expression = CallFixture.Apply("divide", CallFixture.Field("duration"), CallFixture.Value(ValueKind.Integer, "60")),
+                },
+            ],
+            RelationFields = call.RelationFields,
+            KeyFields = call.KeyFields,
+        };
+        var layer = Layer(new SemanticModel { Entities = [CallFixture.Person, withMinutes] });
+        layer.Check();
+
+        var told = Assert.Single(Told(
+            """{"root":{"id":"calls","kind":"members","source":{"universalOf":"call"},"fields":[{"id":"minutes","path":"minutes"}]}}""",
+            layer));
+
+        // It is not said to lack a column, which it never has: it is worked out.
+        Assert.Equal(
+            (BindingDiagnosticCode.UnsupportedExpression, "$.root.fields[0].path", "calls", "field 'minutes' of entity 'call'"),
+            (told.Code, told.Path, told.Node, told.Reference));
+        Assert.Equal(
+            "Field 'minutes' of entity 'call' is worked out by an expression, and has no column to read. A query cannot work " +
+            "the fields of an entity out from the data yet.",
+            told.Message);
+    }
+
     // Mappings
 
     [Fact]

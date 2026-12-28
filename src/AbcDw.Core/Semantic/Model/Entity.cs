@@ -61,6 +61,14 @@ public sealed class Entity
     public required IReadOnlyList<string> KeyFields { get; init; }
 
     /// <summary>
+    /// The ID of the attribute field that stands for one of the entity where it is shown to
+    /// people, such as the name of a customer, which says more to them than the number that
+    /// tells it apart. Where another entity leads to one of these, this is what is shown of
+    /// it. Null when nothing stands for it but its key.
+    /// </summary>
+    public string? RepresentationField { get; init; }
+
+    /// <summary>
     /// What the entity says of its universal population, the population of every one of its
     /// things: segments and attributes that each population of the entity has too. Null when
     /// it says nothing, which leaves the universal population there, with no fields.
@@ -82,6 +90,7 @@ public sealed class Entity
         RelationFields = RelationFields,
         PopulationFields = PopulationFields,
         KeyFields = KeyFields,
+        RepresentationField = RepresentationField,
         UniversalPopulation = universalPopulation,
     };
 
@@ -89,8 +98,10 @@ public sealed class Entity
     /// <exception cref="ArgumentException">
     /// The ID, the name, or the description breaks a rule of <see cref="DefinitionRules"/>, a
     /// field breaks a rule of its own, two fields have the same ID, there is no key field, a
-    /// key field is listed twice, is no field of the entity, holds a list, a map, or JSON, or
-    /// leads to a population, or what it says of its universal population breaks a rule of
+    /// key field is listed twice, is no field of the entity, holds a list, a map, or JSON, is
+    /// worked out by an expression, or leads to a population, the representation field is no
+    /// attribute field of the entity or holds a list, a map, or JSON, or what it says of its
+    /// universal population breaks a rule of
     /// <see cref="Semantic.UniversalPopulation.Check"/>. Whether what the fields lead to
     /// exists is not checked here: that takes the other entities and the populations.
     /// </exception>
@@ -146,6 +157,13 @@ public sealed class Entity
                     throw new ArgumentException(
                         $"Field '{key}' of entity '{Id}' cannot be a key field because it holds JSON, which is never looked into.");
                 }
+
+                if (attribute.Expression is not null)
+                {
+                    throw new ArgumentException(
+                        $"Field '{key}' of entity '{Id}' cannot be a key field because an expression works it out. A key " +
+                        "field is read from the dataset, which is what tells one row from another.");
+                }
             }
             else if (PopulationFields.Any(field => field.Id == key))
             {
@@ -155,6 +173,26 @@ public sealed class Entity
             else if (!RelationFields.Any(field => field.Id == key))
             {
                 throw new ArgumentException($"Entity '{Id}' has no field with the ID '{key}' to use as a key field.");
+            }
+        }
+
+        if (RepresentationField is { } shown)
+        {
+            if (AttributeFields.FirstOrDefault(field => field.Id == shown) is not { } attribute)
+            {
+                throw new ArgumentException(
+                    RelationFields.Any(field => field.Id == shown) || PopulationFields.Any(field => field.Id == shown)
+                        ? $"Field '{shown}' of entity '{Id}' cannot be its representation field because it leads to something " +
+                          "else. What stands for one of the entity is a value of its own."
+                        : $"Entity '{Id}' has no field with the ID '{shown}' to use as its representation field.");
+            }
+
+            if (!attribute.IsSingle || attribute.Kind is ValueKind.JSON)
+            {
+                throw new ArgumentException(
+                    $"Field '{shown}' of entity '{Id}' cannot be its representation field because it holds " +
+                    $"{(attribute.IsSingle ? "JSON, which is never looked into" : "a list or a map")}. What stands for one of " +
+                    "the entity is one plain value.");
             }
         }
 

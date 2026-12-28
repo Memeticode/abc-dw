@@ -1022,19 +1022,27 @@ pre.agent-proposal-input {
 }
 
 .agent-write textarea {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   resize: none;
 }
 
-.agent-write-foot {
+/* The box to write in with the button that sends what is written, or stops the answer, beside it at the middle of its height. */
+.agent-write-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 12px;
+  gap: 8px;
 }
 
-/* The mode the chat is in and the model that answers it, chosen under the box to write in. */
+/* That button shows an icon and no words, so it is as wide as it is high. */
+.agent-send {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+/* The mode the chat is in and the model that answers it, chosen over the box to write in. */
 .agent-choices {
   display: flex;
   flex-wrap: wrap;
@@ -5599,6 +5607,45 @@ a.list-pane-heading.active .tree-toggle {
   display: block;
 }
 
+/* What a reader may set of a report, above what it shows: one line, which wraps where the page is narrow. */
+.report-parameters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-bottom: 12px;
+}
+
+.report-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.report-period-label {
+  font-weight: 600;
+}
+
+.report-period input[type='date'] {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 7px;
+  font-size: 13px;
+}
+
+.report-period-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+}
+
+.report-period-note.wrong {
+  color: var(--danger);
+}
+
 /* What was written of a report that is no longer there, kept to be copied. */
 .report-left-behind {
   display: grid;
@@ -5612,42 +5659,6 @@ a.list-pane-heading.active .tree-toggle {
 
 .report-editor > .note {
   margin-bottom: 10px;
-}
-
-/*
- * A group of the parts of a definition under a heading of its own, as what an entity says of
- * each of its things, and of all of them together. Its parts are headed one step smaller.
- */
-.definition-group {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding-top: 4px;
-}
-
-.definition-group > header {
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-}
-
-.definition-group > header h3 {
-  font-size: 15px;
-}
-
-.definition-group > header p {
-  margin-top: 2px;
-  font-size: 13px;
-}
-
-.definition-group > header .described-text {
-  margin-top: 6px;
-}
-
-details.section > summary h4 {
-  display: inline;
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
 }
 
 /* Where a field comes from when what shows it did not declare it, after its ID. */
@@ -5777,4 +5788,111 @@ details.section > summary h4 {
 /* The colours of a tag to choose from: the dots of the form, each in its shade. */
 .swatch.tag-swatch span {
   background: var(--tag);
+}
+
+/* Several tags side by side, which go on to the next line where there is no room. */
+.tag-list {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The tags of a transformation where it is defined, with the pencil that changes them at the far right. */
+.tags-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tags-row > .muted {
+  flex: 1;
+}
+
+.tags-row .icon-button {
+  flex: none;
+}
+
+/* The tags to choose from: each with a box to tick before it. */
+.tag-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 2px 0;
+}
+
+.tag-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.tag-choice input {
+  margin: 0;
+}
+
+/* The tags an entry of a history gave and took, under what else it says. */
+.values.tag-changes dd {
+  display: flex;
+}
+
+/*
+ * A tag in a box of the graph, under the name of its transformation: a pill with its name in
+ * the colour of all writing, and a dot and a wash of its colour when it has one. The pill is
+ * named for what it is, so that what is said of the frame of a box does not reach it.
+ */
+.dependency-graph .dependency-box .dependency-tag rect.dependency-tag-pill {
+  fill: var(--surface-raised);
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: none;
+}
+
+.dependency-graph .dependency-box .dependency-tag.colored rect.dependency-tag-pill {
+  fill: color-mix(in srgb, var(--tag) 14%, var(--surface));
+  stroke: color-mix(in srgb, var(--tag) 45%, transparent);
+}
+
+.dependency-tag circle {
+  fill: var(--tag);
+}
+
+.dependency-tag text {
+  fill: var(--text);
+  font-family: var(--font);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* A line under a field of a form that says something of it and asks nothing, such as the dataset a relation is linked to. */
+.field-drafts tr.under.linked td {
+  padding-bottom: 4px;
+  font-size: 12px;
+}
+
+.field-drafts .under-label {
+  display: inline-block;
+  min-width: 80px;
+  color: var(--muted);
+}
+
+/* In the form of a definition a field says its column in its own row, beside what it is, so
+   the columns that are chosen from a list are narrower there and leave room for its ID and its name. */
+.field-drafts:not(.mapping-drafts) th.for-column {
+  width: 200px;
+}
+
+.field-drafts:not(.mapping-drafts) th.for-kind {
+  width: 118px;
+}
+
+/* A choice that follows the tables of fields in the form of a definition keeps a little room from them. */
+.field-drafts + .field.after-drafts {
+  margin-top: 14px;
 }

@@ -484,4 +484,265 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         await AssertProblemAsync(await PutAsync(client, changed, id: Id), HttpStatusCode.BadRequest, "the address names 'call-performance'");
         Assert.Equal(before, await KeptAsync());
     }
+
+    // The period a report declares
+
+    private static JsonObject March(int from, int through) =>
+        new() { ["period"] = new JsonObject { ["from"] = $"2026-03-{from:00}", ["through"] = $"2026-03-{through:00}" } };
+
+    /// <summary>A request for a page of a source, a kept report at a revision or a definition that is not saved, with what is set.</summary>
+    private static JsonObject Asked(
+        JsonObject source, string query, string node, JsonNode? values = null, JsonNode?[]? under = null, string? version = null, int? offset = null, int? limit = null)
+    {
+        var request = source.DeepClone().AsObject();
+        request["query"] = query;
+        request["node"] = node;
+        foreach (var (name, value) in new (string, JsonNode?)[]
+                 {
+                     ("values", values?.DeepClone()), ("ancestors", under is null ? null : new JsonArray([.. under.Select(row => row?.DeepClone())])),
+                     ("version", version), ("offset", offset), ("limit", limit),
+                 })
+        {
+            if (value is not null)
+            {
+                request[name] = value;
+            }
+        }
+
+        return request;
+    }
+
+    private static JsonObject Under(JsonNode page, string label) => new()
+    {
+        ["node"] = page["node"]!.GetValue<string>(),
+        ["identity"] = page["rows"]!.AsArray().Single(row => row!["values"]!["label"]!.GetValue<string>() == label)!["identity"]!.DeepClone(),
+    };
+
+    /// <summary>The rows of a page as text: each as its label, its calls, its hot leads, and the shares asked for, as they were sent.</summary>
+    private static string[] Rows(JsonNode page, params string[] shares) => page["rows"]!.AsArray()
+        .Select(row => string.Join(" ", new[] { "label", "calls", "hot" }.Concat(shares).Select(output => row!["values"]![output]?.ToString() ?? "none")))
+        .ToArray();
+
+    [Fact]
+    public async Task ThePeriodAReportDeclaresNarrowsItsPagesAsWhoeverReadsItSetsForAKeptReportAndOneThatIsNotSavedAlike()
+    {
+        var (own, database) = await StartAsync();
+        await using var disposal = own;
+        await SeedAsync(own, database);
+        var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
+
+        // Whoever is signed in saves a report that declares a period. It is kept in version 2 of the format, as it was written.
+        var saved = await ReadAsync(await PutAsync(consumer, CallReport.Dated()), HttpStatusCode.OK);
+        Assert.Equal(1, saved["revision"]!.GetValue<int>());
+        var kept = await (await consumer.GetAsync($"{Path}/{Id}")).Content.ReadAsStringAsync();
+        var history = await (await consumer.GetAsync($"{Path}/{Id}/history")).Content.ReadAsStringAsync();
+        Assert.True(JsonNode.DeepEquals(CallReport.Dated(), JsonNode.Parse(kept)!["definition"]));
+        Assert.True(JsonNode.Parse(kept)!["holds"]!.GetValue<bool>());
+
+        async Task<JsonNode> ReadPageAsync(JsonObject request) => await ReadAsync(await PageAsync(consumer, request), HttpStatusCode.OK);
+
+        foreach (var source in new[]
+                 {
+                     new JsonObject { ["report"] = Id, ["revision"] = 1 },
+                     new JsonObject { ["definition"] = CallReport.Dated(report => report["id"] = "not-saved") },
+                 })
+        {
+            // Nothing set, by no values and by values that say nothing: all ten calls.
+            foreach (var none in new JsonNode?[] { null, new JsonObject() })
+            {
+                Assert.Equal(["10"], Of(await ReadPageAsync(Asked(source, "overview", "summary", none)), "calls"));
+                var all = await ReadPageAsync(Asked(source, "geography", "countries", none));
+                Assert.Equal(["CA 5 1 0.2", "US 5 3 0.6"], Rows(all, "hot-rate"));
+                Assert.Equal(
+                    ["MA 3 1 0.6", "NH 2 2 0.4"],
+                    Rows(await ReadPageAsync(Asked(source, "geography", "states", none, [Under(all, "US")], all["version"]!.GetValue<string>())), "share-of-parent"));
+            }
+
+            // The 2nd to the 6th of March, both days taken: the number and the table are narrowed alike.
+            var period = March(2, 6);
+            Assert.Equal(["5"], Of(await ReadPageAsync(Asked(source, "overview", "summary", period)), "calls"));
+            var countries = await ReadPageAsync(Asked(source, "geography", "countries", period));
+            Assert.Equal(["CA 1 1 1", "US 4 2 0.5"], Rows(countries, "hot-rate"));
+            var version = countries["version"]!.GetValue<string>();
+
+            // The United States opened, and New Hampshire under it: each state has half of the calls of its country in the period.
+            var states = await ReadPageAsync(Asked(source, "geography", "states", period, [Under(countries, "US")], version));
+            Assert.Equal(["MA 2 0 0 0.5", "NH 2 2 1 0.5"], Rows(states, "hot-rate", "share-of-parent"));
+            var calls = await ReadPageAsync(Asked(
+                source, "geography", "calls", period, [Under(countries, "US"), Under(states, "NH")], states["version"]!.GetValue<string>()));
+            Assert.Equal(["4", "5"], Of(calls, "call-id"));
+            Assert.Equal(["hot", "hot"], Of(calls, "status"));
+
+            // A page of one row: its share is of the country in the period, not of what the page shows.
+            var second = await ReadPageAsync(Asked(source, "geography", "states", period, [Under(countries, "US")], version, offset: 1, limit: 1));
+            Assert.Equal(["NH 2 2 1 0.5"], Rows(second, "hot-rate", "share-of-parent"));
+
+            // One day: call 6, to Ontario. And a period no call was placed in: zero, and a table that is read and has no rows.
+            Assert.Equal(["1"], Of(await ReadPageAsync(Asked(source, "overview", "summary", March(6, 6))), "calls"));
+            var onTheSixth = await ReadPageAsync(Asked(source, "geography", "countries", March(6, 6)));
+            Assert.Equal(["CA 1 1 1"], Rows(onTheSixth, "hot-rate"));
+            var inCanada = await ReadPageAsync(Asked(source, "geography", "states", March(6, 6), [Under(onTheSixth, "CA")]));
+            Assert.Equal(["ON 1 1 1 1"], Rows(inCanada, "hot-rate", "share-of-parent"));
+            Assert.Equal(["6"], Of(await ReadPageAsync(Asked(source, "geography", "calls", March(6, 6), [Under(onTheSixth, "CA"), Under(inCanada, "ON")])), "call-id"));
+            Assert.Equal(["0"], Of(await ReadPageAsync(Asked(source, "overview", "summary", March(11, 12))), "calls"));
+            Assert.Empty((await ReadPageAsync(Asked(source, "geography", "countries", March(11, 12))))["rows"]!.AsArray());
+
+            // A row that was read under one period is not opened under another, or once the period is cleared: the page says so.
+            foreach (var other in new JsonNode?[] { March(6, 6), null })
+            {
+                var stale = await ReadAsync(
+                    await PageAsync(consumer, Asked(source, "geography", "states", other, [Under(countries, "US")], version)), HttpStatusCode.Conflict);
+                Assert.Equal("StaleRequest", stale["code"]!.GetValue<string>());
+            }
+
+            // Without the mark of the page above, a row the new period leaves no calls for is no row any more.
+            var gone = await ReadAsync(
+                await PageAsync(consumer, Asked(source, "geography", "states", March(6, 6), [Under(countries, "US")])), HttpStatusCode.Conflict);
+            Assert.Equal("PathNotFound", gone["code"]!.GetValue<string>());
+        }
+
+        // Nothing anyone set is kept: the report and its history are what they were, to the letter.
+        Assert.Equal(kept, await (await consumer.GetAsync($"{Path}/{Id}")).Content.ReadAsStringAsync());
+        Assert.Equal(history, await (await consumer.GetAsync($"{Path}/{Id}/history")).Content.ReadAsStringAsync());
+        Assert.DoesNotContain("2026-03", kept + history, StringComparison.Ordinal);
+
+        // A period that narrows the table alone leaves the number the count of all calls, whatever is set.
+        var tableOnly = new JsonObject { ["definition"] = CallReport.Dated(report => report["parameters"]![0]!["bindings"]!.AsArray().RemoveAt(0)) };
+        Assert.Equal(["10"], Of(await ReadPageAsync(Asked(tableOnly, "overview", "summary", March(2, 6))), "calls"));
+        Assert.Equal(["CA 1 1", "US 4 2"], Rows(await ReadPageAsync(Asked(tableOnly, "geography", "countries", March(2, 6)))));
+
+        // A page of a revision the report is no longer at is refused with a period set as without.
+        await ReadAsync(await PutAsync(own.Client, CallReport.Dated(report => report["title"] = "How the calls went"), basedOn: 1), HttpStatusCode.OK);
+        var moved = await ReadAsync(
+            await PageAsync(consumer, Asked(new() { ["report"] = Id, ["revision"] = 1 }, "overview", "summary", March(2, 6))), HttpStatusCode.Conflict);
+        Assert.Equal("ReportRevisionChanged", moved["code"]!.GetValue<string>());
+        Assert.Equal(["5"], Of(await ReadPageAsync(Asked(new() { ["report"] = Id, ["revision"] = 2 }, "overview", "summary", March(2, 6))), "calls"));
+    }
+
+    [Fact]
+    public async Task ValuesThatAreNotOfTheReportOrNotWrittenAsTwoDaysAreRefusedBeforeAnythingIsRead()
+    {
+        var (own, database) = await StartAsync();
+        await using var disposal = own;
+        await SeedAsync(own, database);
+        await ReadAsync(await PutAsync(own.Client, CallReport.Dated()), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own.Client, Report(report => report["id"] = "undated")), HttpStatusCode.OK);
+        var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
+        var dated = new JsonObject { ["report"] = Id, ["revision"] = 1 };
+        var undated = new JsonObject { ["report"] = "undated", ["revision"] = 1 };
+
+        async Task RefusedAsync(JsonObject source, string values, params (string Code, string Path)[] expected)
+        {
+            foreach (var query in new[] { ("overview", "summary"), ("geography", "countries") })
+            {
+                var request = Asked(source, query.Item1, query.Item2).ToJsonString();
+                var written = new StringContent($"{request[..^1]},\"values\":{values}}}", System.Text.Encoding.UTF8, "application/json");
+                var answer = await ReadAsync(await consumer.PostAsync($"{Path}/pages", written), HttpStatusCode.BadRequest);
+                Assert.Equal(expected, Errors(answer));
+                Assert.All(answer["errors"]!.AsArray(), error => Assert.StartsWith("$.values", error!["path"]!.GetValue<string>(), StringComparison.Ordinal));
+            }
+        }
+
+        // Not values at all, and a value that is none: nothing set is said by leaving it out.
+        await RefusedAsync(dated, "null", ("InvalidValue", "$.values"));
+        await RefusedAsync(dated, "[]", ("InvalidValue", "$.values"));
+        await RefusedAsync(dated, """{"period":null}""", ("InvalidValue", "$.values.period"));
+        await RefusedAsync(dated, """{"period":"2026-03-02"}""", ("InvalidValue", "$.values.period"));
+
+        // A period says both of its days, each a day of the calendar and nothing more, and does not end before it starts.
+        await RefusedAsync(dated, """{"period":{"from":"2026-03-02"}}""", ("MissingProperty", "$.values.period.through"));
+        await RefusedAsync(dated, """{"period":{"from":"2026-03-02","through":null}}""", ("InvalidValue", "$.values.period.through"));
+        await RefusedAsync(dated, """{"period":{"from":"2026-03-02T00:00:00","through":"2026-03-06"}}""", ("InvalidDate", "$.values.period.from"));
+        await RefusedAsync(dated, """{"period":{"from":"2026-03-02","through":"2026-03-06Z"}}""", ("InvalidDate", "$.values.period.through"));
+        await RefusedAsync(dated, """{"period":{"from":"2026-02-30","through":"2026-03-06"}}""", ("InvalidDate", "$.values.period.from"));
+        await RefusedAsync(dated, """{"period":{"from":"2026-03-06","through":"2026-03-02"}}""", ("ReversedRange", "$.values.period"));
+
+        // A parameter the report does not declare, and one said twice.
+        await RefusedAsync(dated, """{"region":{"from":"2026-03-02","through":"2026-03-06"}}""", ("UnknownParameter", "$.values.region"));
+        await RefusedAsync(
+            dated, """{"period":{"from":"2026-03-02","through":"2026-03-06"},"period":{"from":"2026-03-01","through":"2026-03-10"}}""",
+            ("DuplicateProperty", "$.values.period"));
+
+        // Nothing in a value says what to narrow by or how: not a field, not a condition, not what a person may see.
+        await RefusedAsync(
+            dated, """{"period":{"from":"2026-03-02","through":"2026-03-06","field":"status","condition":"equals(status, \"hot\")"}}""",
+            ("UnknownProperty", "$.values.period.field"), ("UnknownProperty", "$.values.period.condition"));
+        await RefusedAsync(
+            dated, """{"restrictions":[{"id":"mine","entity":"call","condition":"equals(status, \"hot\")"}]}""", ("InvalidValue", "$.values.restrictions"));
+        foreach (var beside in new[] { "restrictions", "filters", "context" })
+        {
+            var request = Asked(dated, "overview", "summary", March(2, 6));
+            request[beside] = new JsonArray();
+            await AssertProblemAsync(await PageAsync(consumer, request), HttpStatusCode.BadRequest, "is not for a request to say");
+        }
+
+        // A report of version 1 declares no parameter: it takes no value by any name, and values that say nothing are nothing set.
+        await RefusedAsync(undated, """{"period":{"from":"2026-03-02","through":"2026-03-06"}}""", ("UnknownParameter", "$.values.period"));
+        Assert.Equal(["10"], Of(await ReadAsync(await PageAsync(consumer, Asked(undated, "overview", "summary", new JsonObject())), HttpStatusCode.OK), "calls"));
+
+        // The same holds for a definition that is not saved.
+        var unsaved = new JsonObject { ["definition"] = CallReport.Dated(report => report["id"] = "not-saved") };
+        await RefusedAsync(unsaved, """{"period":{"from":"2026-03-06","through":"2026-03-02"}}""", ("ReversedRange", "$.values.period"));
+        await RefusedAsync(unsaved, """{"region":{"from":"2026-03-02","through":"2026-03-06"}}""", ("UnknownParameter", "$.values.region"));
+
+        // With the table of the calls gone, a page that is asked for rightly says that the data is not there. One that is
+        // asked for wrongly is still told what is wrong with the request, as before: it never came to reading anything.
+        await Api.ExecuteAsync("DROP TABLE reference.call", database);
+        var unread = await ReadAsync(await PageAsync(consumer, Asked(dated, "overview", "summary", March(2, 6))), HttpStatusCode.Conflict);
+        Assert.Equal("NotBound", unread["code"]!.GetValue<string>());
+        await RefusedAsync(dated, """{"period":{"from":"2026-03-06","through":"2026-03-02"}}""", ("ReversedRange", "$.values.period"));
+        await RefusedAsync(dated, """{"period":{"from":"soon","through":"2026-03-02"}}""", ("InvalidDate", "$.values.period.from"));
+    }
+
+    [Fact]
+    public async Task AQueryWhosePeriodNoLongerFindsItsFieldIsNotReadWhetherOrNotAPeriodIsSetAndTheOthersAre()
+    {
+        var (own, database) = await StartAsync();
+        await using var disposal = own;
+        await SeedAsync(own, database);
+        var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
+
+        // The period narrows the table alone.
+        var report = CallReport.Dated(dated => dated["parameters"]![0]!["bindings"]!.AsArray().RemoveAt(0));
+        await ReadAsync(await PutAsync(own.Client, report), HttpStatusCode.OK);
+        var source = new JsonObject { ["report"] = Id, ["revision"] = 1 };
+        Assert.Equal(
+            ["CA 1 1", "US 4 2"], Rows(await ReadAsync(await PageAsync(consumer, Asked(source, "geography", "countries", March(2, 6))), HttpStatusCode.OK)));
+
+        // The model moves on: a call no longer says the day it was placed on. The report is still there, and says what its period no longer finds.
+        await CallReport.ForgetTheDayAsync(own);
+        var kept = await ReadAsync(await consumer.GetAsync($"{Path}/{Id}"), HttpStatusCode.OK);
+        Assert.Equal((1, false), (kept["revision"]!.GetValue<int>(), kept["holds"]!.GetValue<bool>()));
+        Assert.Equal([("UnknownBindingField", "$.parameters[0].bindings[0].field")], Errors(kept));
+        Assert.True(JsonNode.DeepEquals(report, kept["definition"]), "The report is kept as it was saved, to be put right.");
+
+        // The table is not read: not with a period set, and not without one, which would show every call as if the report said so.
+        foreach (var values in new JsonNode?[] { null, new JsonObject(), March(2, 6) })
+        {
+            foreach (var request in new[]
+                     {
+                         Asked(source, "geography", "countries", values),
+                         Asked(new() { ["definition"] = report.DeepClone() }, "geography", "countries", values),
+                     })
+            {
+                var refused = await ReadAsync(await PageAsync(consumer, request), HttpStatusCode.Conflict);
+                Assert.Equal("ParameterNotBound", refused["code"]!.GetValue<string>());
+                Assert.Equal([("UnknownBindingField", "$.parameters[0].bindings[0].field")], Errors(refused));
+                Assert.Equal("geography", refused["errors"]![0]!["query"]!.GetValue<string>());
+                Assert.Contains("is bound to field 'placed-on' of entity 'call'", refused["errors"]![0]!["message"]!.GetValue<string>(), StringComparison.Ordinal);
+                Assert.Null(refused["rows"]);
+            }
+
+            // The number is bound to nothing, and is read as ever.
+            Assert.Equal(["10"], Of(await ReadAsync(await PageAsync(consumer, Asked(source, "overview", "summary", values)), HttpStatusCode.OK), "calls"));
+        }
+
+        // Saved as it is, it is refused. With the period taken out, it is the next revision, and is read whole.
+        await ReadAsync(await PutAsync(own.Client, report, basedOn: 1), HttpStatusCode.BadRequest);
+        var putRight = CallReport.Dated(dated => dated["parameters"] = new JsonArray());
+        Assert.Equal(2, (await ReadAsync(await PutAsync(own.Client, putRight, basedOn: 1), HttpStatusCode.OK))["revision"]!.GetValue<int>());
+        Assert.Equal(
+            ["CA 5 1", "US 5 3"],
+            Rows(await ReadAsync(await PageAsync(consumer, Asked(new() { ["report"] = Id, ["revision"] = 2 }, "geography", "countries")), HttpStatusCode.OK)));
+    }
 }

@@ -27,6 +27,13 @@ public sealed record QueryPageRequest
     /// <summary>The most rows to return, from 1 to <see cref="MaxLimit"/>.</summary>
     public int Limit { get; init; } = 100;
 
+    /// <summary>
+    /// Whether the page also says how many rows the node has in all under the rows above,
+    /// counted by the same read, of the same moment. It costs the reading of every such row,
+    /// so it is asked for where it is shown.
+    /// </summary>
+    public bool IncludeTotal { get; init; }
+
     /// <summary>The most rows one page can hold.</summary>
     public const int MaxLimit = GetRowsQuery.MaxLimit;
 }
@@ -79,6 +86,18 @@ public sealed class QueryPage
     public bool HasMore { get; init; }
 
     /// <summary>
+    /// The outputs that hold a thing whose entity names a field to stand for it: the field,
+    /// and why it is not read where it is not. A row then shows the key of the thing there.
+    /// </summary>
+    public IReadOnlyList<QueryPageRepresentation> Representations { get; init; } = [];
+
+    /// <summary>
+    /// How many rows the node has in all under the rows above, when the request asked for
+    /// that. Null when it did not, and when the page asked for lies past the last row.
+    /// </summary>
+    public long? Total { get; init; }
+
+    /// <summary>
     /// What the page was read from, as a mark: every definition, mapping, and column the query
     /// reads, and the restrictions and filters it was asked under. Another mark means one of
     /// them has changed. A page below is asked for with it, to be told when the rows it is
@@ -95,7 +114,22 @@ public sealed class QueryPage
 /// with, and is kept apart from what the row shows.
 /// </param>
 /// <param name="Values">What the row shows, by the ID of the output.</param>
-public sealed record QueryPageRow(IReadOnlyDictionary<string, object?> Identity, IReadOnlyDictionary<string, object?> Values);
+public sealed record QueryPageRow(IReadOnlyDictionary<string, object?> Identity, IReadOnlyDictionary<string, object?> Values)
+{
+    /// <summary>
+    /// What stands for the thing an output holds, by the ID of the output, for the outputs
+    /// that have something read to stand for them. Their value is still the key of the thing.
+    /// </summary>
+    public IReadOnlyDictionary<string, object?> Shown { get; init; } = new Dictionary<string, object?>();
+}
+
+/// <summary>What stands for the things one output of a page holds.</summary>
+/// <param name="Output">The ID of the output.</param>
+/// <param name="Entity">The ID of the entity the things are of.</param>
+/// <param name="Field">The ID of the field of that entity that stands for one of them.</param>
+/// <param name="Kind">The kind of that field, when it is read.</param>
+/// <param name="NotShown">Why it is not read, when it is not: the rows then show the key alone.</param>
+public sealed record QueryPageRepresentation(string Output, string Entity, string Field, ValueKind? Kind, string? NotShown);
 
 /// <summary>A node that the rows of a page open into.</summary>
 /// <param name="Node">The ID of the node below.</param>

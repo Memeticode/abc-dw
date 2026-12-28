@@ -1,7 +1,7 @@
 import { expect, test } from '../support/app.ts'
 
 // The Semantic Layer feature: it opens on the graph, entities and populations are defined,
-// changed and removed in forms, with expressions typed as lines of text, and the graph draws
+// changed and removed in forms, with formulas typed as lines of text, and the graph draws
 // each entity as a box with its populations inside it and its fields when the box is opened.
 
 const graphName = 'The entities of the semantic layer, their populations, and the relations between them'
@@ -38,8 +38,12 @@ test('entities and populations are defined in forms and drawn in the graph the f
   await expect(page).toHaveTitle('customer · Semantic Layer · AbcDw')
   await expect(page.getByRole('heading', { name: 'Customer', exact: true })).toBeVisible()
   await expect(page.getByText('Someone who buys from us.')).toBeVisible()
-  const attributes = page.getByRole('table', { name: 'Attribute fields' })
-  await expect(attributes.locator('tbody tr')).toHaveText([/customer-number\s*none\s*Integer/, /tags\s*none\s*List of text/])
+  // Its fields are one list, each with its type and where it comes from, which is nowhere yet.
+  const fields = page.getByRole('table', { name: 'Entity fields' })
+  await expect(fields.locator('tbody tr')).toHaveText([
+    /customer-number\s*none\s*Attribute\s*Integer\s*no dataset yet/,
+    /tags\s*none\s*Attribute\s*List of text\s*no dataset yet/,
+  ])
 
   // A second entity that leads to the first. What does not hold together is said in the server's words.
   await list.getByRole('button', { name: 'New', exact: true }).click()
@@ -62,7 +66,9 @@ test('entities and populations are defined in forms and drawn in the graph the f
   await form.getByLabel('Entity that relation field 1 leads to').selectOption({ label: 'Customer' })
   await form.getByRole('button', { name: 'Define entity' }).click()
   await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order$/)
-  await expect(page.getByRole('table', { name: 'Relation fields' }).locator('tbody tr')).toHaveText([/customer\s*none\s*One of Customer/])
+  await expect(fields.locator('tbody tr').last()).toHaveText(
+    /customer\s*none\s*Relation\s*Customer\s*no dataset yet\s*linked to the dataset of Customer, which is not named yet/,
+  )
 
   // A population of it, from its page. An expression that is none is refused with where it stops being one.
   await page.getByRole('button', { name: 'Define a population of it' }).click()
@@ -73,13 +79,13 @@ test('entities and populations are defined in forms and drawn in the graph the f
   await form.getByLabel('Condition').fill('status = open')
   await form.getByRole('button', { name: 'Add segment field' }).click()
   await form.getByLabel('ID of segment field 1').fill('status')
-  await form.getByLabel('Expression of segment field 1').fill('status')
+  await form.getByLabel('Formula of segment field 1').fill('status')
   await form.getByLabel('Values of segment field 1').fill('open\nshipped')
   await form.getByRole('button', { name: 'Add attribute field' }).click()
   await form.getByLabel('ID of attribute field 1').fill('total-amount')
   await form.getByLabel('Kind of attribute field 1').selectOption({ label: 'Number' })
-  await form.getByLabel('Expression of attribute field 1').fill('sum(amount)')
-  await form.getByText('How an expression is written').click()
+  await form.getByLabel('Formula of attribute field 1').fill('sum(amount)')
+  await form.getByText('How a formula is written').click()
   await expect(form.getByText('Whether two values are the same.')).toBeVisible()
   await form.getByRole('button', { name: 'Define population' }).click()
   await expect(form.getByRole('alert')).toContainText(
@@ -91,11 +97,9 @@ test('entities and populations are defined in forms and drawn in the graph the f
   await expect(page).toHaveURL(/\/semantic-layer\/populations\/open-sales-orders$/)
   await expect(page.getByRole('heading', { name: 'Open Sales Orders', exact: true })).toBeVisible()
   await expect(page.getByText('equals(status, "open")')).toBeVisible()
-  await expect(page.getByRole('table', { name: 'Segment fields' }).locator('tbody tr')).toHaveText([
-    /status\s*none\s*Text\s*status\s*open, shipped/,
-  ])
-  await expect(page.getByRole('table', { name: 'Attribute fields' }).locator('tbody tr')).toHaveText([
-    /total-amount\s*none\s*Number\s*sum\(amount\)/,
+  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveText([
+    /status\s*none\s*Segment\s*Text\s*open, shipped\s*formula\s*status/,
+    /total-amount\s*none\s*Attribute\s*Number\s*formula\s*sum\(amount\)/,
   ])
 
   // The list has the entities, each with its populations under it.
@@ -113,9 +117,9 @@ test('entities and populations are defined in forms and drawn in the graph the f
   // Only one relation field leads back, so it is chosen.
   await expect(form.getByLabel('Relation field that leads back to population field 1')).toHaveValue('customer')
   await form.getByRole('button', { name: 'Save changes' }).click()
-  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveText([
-    /orders\s*none\s*Many: Open Sales Orders\s*customer/,
-  ])
+  await expect(fields.locator('tbody tr').last()).toHaveText(
+    /orders\s*none\s*Population\s*Open Sales Orders\s*linked to the dataset of Sales Order, which is not named yet\s*each led back by its\s*customer/,
+  )
 
   // What was saved is the definitions, with each expression as its tree.
   const layer = await (await request.get('/api/semantic')).json()
@@ -188,7 +192,7 @@ test('entities and populations are defined in forms and drawn in the graph the f
   form = page.getByRole('dialog', { name: 'Change entity customer' })
   await form.getByRole('button', { name: 'Remove population field 1' }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
-  await expect(page.getByText('No field leads to a population.')).toBeVisible()
+  await expect(fields.locator('tbody tr')).toHaveCount(2)
   await list.getByRole('link', { name: 'Open Sales Orders' }).click()
   await page.getByRole('button', { name: 'Remove', exact: true }).click()
   removal = page.getByRole('dialog', { name: 'Remove population open-sales-orders' })

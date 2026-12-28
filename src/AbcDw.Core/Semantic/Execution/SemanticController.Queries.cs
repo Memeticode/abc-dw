@@ -109,12 +109,22 @@ public sealed partial class SemanticController
             Rows = answer.Rows
                 .Select(row => new QueryPageRow(
                     read.Compiled.Identity.ToDictionary(part => part.Component, part => QueryCompiler.AsKind(row[part.Place], part.Kind)),
-                    read.Compiled.Shown.ToDictionary(output => output.Id, output => QueryCompiler.AsKind(row[output.Place], output.Kind))))
+                    read.Compiled.Shown.ToDictionary(output => output.Id, output => QueryCompiler.AsKind(row[output.Place], output.Kind)))
+                {
+                    Shown = read.Compiled.Represented.ToDictionary(
+                        output => output.Id, output => QueryCompiler.AsKind(row[output.Place], output.Kind)),
+                })
+                .ToArray(),
+            Representations = read.Node.Outputs
+                .Where(output => output.ShownField is not null)
+                .Select(output => new QueryPageRepresentation(
+                    output.Id, output.Entity!, output.ShownField!, output.Shown?.Kind, output.NotShown))
                 .ToArray(),
             Children = read.Node.Children.Select(child => new QueryPageChild(child.Node.Id, child.Scope, child.Through)).ToArray(),
             Offset = request.Offset,
             Limit = request.Limit,
             HasMore = answer.HasMore,
+            Total = answer.TotalRows,
         };
     }
 
@@ -240,7 +250,7 @@ public sealed partial class SemanticController
         QueryCompiler.Compiled compiled;
         try
         {
-            compiled = new QueryCompiler(plan, catalog).Compile(node, request.Ancestors, request.Offset, request.Limit);
+            compiled = new QueryCompiler(plan, catalog).Compile(node, request.Ancestors, request.Offset, request.Limit, request.IncludeTotal);
         }
         catch (NotSupportedException notYet)
         {

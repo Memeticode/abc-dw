@@ -15,6 +15,7 @@ import {
   type TransformationTag,
   type TransformationTagDraft,
 } from '../../api/transformationTags'
+import { transformationKeys } from '../../api/transformations'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote, Loading } from '../../components/Feedback'
@@ -49,8 +50,9 @@ export function TransformationMetadata() {
 }
 
 /**
- * The tags there are, each as it is shown, with what it means and who saved it last. One is
- * created and changed in a dialog, and deleted once what that does was looked over.
+ * The tags there are, each as it is shown, with what it means, how many transformations are
+ * marked with it, and who saved it last. One is created and changed in a dialog, and deleted
+ * once what that does was looked over, which says which transformations lose it.
  */
 function Tags() {
   const queryClient = useQueryClient()
@@ -102,6 +104,7 @@ function Tags() {
                 <tr>
                   <th scope="col"><span className="th-label">Tag</span></th>
                   <th scope="col"><span className="th-label">Description</span></th>
+                  <th scope="col" className="num"><span className="th-label">Transformations</span></th>
                   <th scope="col"><span className="th-label">Last saved</span></th>
                   {allowed.change && (
                     <th scope="col" className="actions"><span className="visually-hidden">Actions</span></th>
@@ -121,6 +124,9 @@ function Tags() {
                         // What it means is shown with the line breaks it was written with.
                         <div className="described-text">{tag.description}</div>
                       )}
+                    </td>
+                    <td className="num" title="How many transformations are marked with it">
+                      {tag.transformationCount}
                     </td>
                     <td className="muted">
                       {tag.changedAt === null ? '–' : formatMoment(tag.changedAt)}
@@ -164,6 +170,8 @@ function Tags() {
           onDone={() => {
             setEditing(null)
             refresh()
+            // The transformations it marks say its name and show its colour.
+            void queryClient.invalidateQueries({ queryKey: transformationKeys.all })
           }}
         />
       )}
@@ -172,6 +180,9 @@ function Tags() {
         <ConfirmChangeDialog
           title={`Delete tag ${deleting.name}`}
           confirmLabel="Delete tag"
+          confirmWithWarningsLabel="Delete tag and take it from them"
+          warningsTitle="Transformations are marked with this tag."
+          warningsNote="Each of them gets an entry in its history that says the tag was taken from it."
           danger
           preview={() => previewDeleteTransformationTag(deleting.id)}
           apply={() => deleteTransformationTag(deleting.id)}
@@ -179,6 +190,8 @@ function Tags() {
           onDone={() => {
             setDeleting(null)
             refresh()
+            // The transformations it marked no longer say it.
+            void queryClient.invalidateQueries({ queryKey: transformationKeys.all })
           }}
         >
           <p>

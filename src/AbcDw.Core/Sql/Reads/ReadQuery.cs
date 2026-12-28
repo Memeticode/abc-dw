@@ -65,6 +65,13 @@ public sealed record ReadQuery : ISqlQuery<SqlReadResult>
     /// is read as the login the controller connects with.
     /// </summary>
     public required SqlRunAs RunAs { get; init; }
+
+    /// <summary>
+    /// Whether the answer also says how many rows there are in all, whatever the page. It is
+    /// counted by the same statement, of the same moment, and costs the database the reading
+    /// of every row.
+    /// </summary>
+    public bool CountsRows { get; init; }
 }
 
 /// <summary>
@@ -152,6 +159,12 @@ public sealed record SqlReadResult
 
     /// <summary>Whether rows follow the last one returned.</summary>
     public bool HasMore { get; init; }
+
+    /// <summary>
+    /// How many rows there are in all, when the query asked for that. Null when it did not,
+    /// and when a page past the last row was asked for, which holds no row to say it.
+    /// </summary>
+    public long? TotalRows { get; init; }
 
     /// <summary>
     /// The place among <see cref="ReadQuery.KeyChecks"/> of the first check that did not hold,

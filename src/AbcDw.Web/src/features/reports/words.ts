@@ -14,6 +14,14 @@ export const reportPath = (id: string) => `${reportsPath}/view/${encodeURICompon
 /** Whether values of a kind are numbers, which stand to the right in a column. */
 export const isNumber = (kind: ValueKind | null) => kind === 'integer' || kind === 'number'
 
+const calendarDay = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+
+/** A day that is written as `2026-03-02`, as a reader's language writes one. It is a day of the calendar, the same wherever it is read. */
+export function dayText(day: string): string {
+  const read = new Date(`${day}T00:00:00Z`)
+  return Number.isNaN(read.getTime()) ? day : calendarDay.format(read)
+}
+
 const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 })
 const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 10 })
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 })

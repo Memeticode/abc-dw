@@ -31,10 +31,17 @@ public abstract partial class SqlDbController
         int KeyChecks,
         int RowsRequired,
         IReadOnlyList<SqlDataKind> Outputs,
-        SqlRunAs RunAs)
+        SqlRunAs RunAs,
+        bool CountsRows = false)
     {
-        /// <summary>How many 64-bit integers a row of the answer begins with: the checks, and the number of the row.</summary>
-        public int Leading => KeyChecks + RowsRequired + 1;
+        /// <summary>
+        /// How many 64-bit integers a row of the answer begins with: the checks, the number
+        /// of the row, and how many rows there are in all where that is counted.
+        /// </summary>
+        public int Leading => KeyChecks + RowsRequired + 1 + (CountsRows ? 1 : 0);
+
+        /// <summary>Where in a row of the answer the number of the row is.</summary>
+        public int Numbered => KeyChecks + RowsRequired;
     }
 
     /// <summary>
@@ -139,13 +146,18 @@ public abstract partial class SqlDbController
             }
         }
 
-        var numbered = statement.Leading - 1;
-        var rows = answer
-            .Where(row => row[numbered] is not null)
-            .Select(row => (IReadOnlyList<object?>)row[statement.Leading..])
-            .ToList();
+        var numbered = statement.Numbered;
+        var found = answer.Where(row => row[numbered] is not null).ToList();
+        var rows = found.Select(row => (IReadOnlyList<object?>)row[statement.Leading..]).ToList();
         var hasMore = rows.Count > query.Limit;
-        return new SqlReadResult { Rows = hasMore ? rows.GetRange(0, query.Limit) : rows, HasMore = hasMore };
+
+        // Every row says how many there are in all. With no row, there are none when the page
+        // is the first, and past the last row nothing says how many came before.
+        long? total = !statement.CountsRows ? null
+            : found.Count > 0 ? Convert.ToInt64(found[0][numbered + 1], CultureInfo.InvariantCulture)
+            : query.Offset == 0 ? 0
+            : null;
+        return new SqlReadResult { Rows = hasMore ? rows.GetRange(0, query.Limit) : rows, HasMore = hasMore, TotalRows = total };
     }
 
     /// <summary>Writes the one statement of a read, with every value as a parameter, and nothing in it that the read at hand does not need.</summary>
@@ -295,6 +307,21 @@ public abstract partial class SqlDbController
                     }
                         ? $"{plain} AND {exact}"
                         : exact;
+
+                case SqlReadTextSearch search:
+                    if (!IsText(search.Text))
+                    {
+                        throw new ArgumentException($"A value of kind {search.Text.Kind} is not searched: a text is.");
+                    }
+
+                    // What is looked for is sent as a value, with what has a meaning in a pattern taken as it is written.
+                    var pattern = $"p{values.Count}";
+                    values.Add(new SqlParameterValue(
+                        pattern, SqlDataKind.String, $"{(search.AtStart ? "" : "%")}{EscapeLike(search.Sought)}%"));
+                    return TextMatchSql(Value(search.Text), pattern);
+
+                case SqlReadIsNothing nothing:
+                    return $"{Value(nothing.Value)} IS NULL";
 
                 case SqlReadAmong among:
                     var bothExact = !IsText(among.Value) || (IsExact(among.Value) && IsExact(among.Of));
@@ -519,6 +546,7 @@ public abstract partial class SqlDbController
         var page = $"r.n > @{offset} AND r.n <= @{offset} + @{limit} + 1";
         var numbered =
             $"SELECT ROW_NUMBER() OVER {(order.Count > 0 ? $"(ORDER BY {string.Join(", ", order)})" : NoOrderSql)} AS n,\n       " +
+            (query.CountsRows ? $"{CountSql("*")} OVER () AS t,\n       " : "") +
             string.Join(",\n       ", outputs.Select((output, at) => $"{output} AS c{at.ToString(CultureInfo.InvariantCulture)}")) +
             $"\nFROM {from}";
         var counts = Enumerable.Range(0, checks.Count).Select(at => $"k{at.ToString(CultureInfo.InvariantCulture)}").ToList();
@@ -526,6 +554,7 @@ public abstract partial class SqlDbController
             ", ",
             counts.Select(count => ReadAsKindSql($"k.{count}", SqlDataKind.Int64))
                 .Append(ReadAsKindSql("r.n", SqlDataKind.Int64))
+                .Concat(query.CountsRows ? [ReadAsKindSql("r.t", SqlDataKind.Int64)] : Array.Empty<string>())
                 .Concat(kinds.Select((kind, at) => ReadAsKindSql($"r.c{at.ToString(CultureInfo.InvariantCulture)}", kind))));
 
         // With nothing to check, the rows are numbered and the page is cut from them. With
@@ -535,7 +564,7 @@ public abstract partial class SqlDbController
             ? $"SELECT {returned}\nFROM (\n{Indented(numbered)}\n) AS r\nWHERE {page}\nORDER BY r.n"
             : $"SELECT {returned}\nFROM (\n{Indented($"SELECT {string.Join(",\n       ", checks)}")}\n) AS k\n" +
               $"LEFT JOIN (\n{Indented(numbered)}\n) AS r ON {string.Concat(counts.Select(count => $"k.{count} = 0 AND "))}{page}\nORDER BY r.n";
-        return new SqlReadStatement(sql, values, query.KeyChecks.Count, query.RowsRequired.Count, kinds, query.RunAs);
+        return new SqlReadStatement(sql, values, query.KeyChecks.Count, query.RowsRequired.Count, kinds, query.RunAs, query.CountsRows);
     }
 
     /// <summary>A piece of a statement that was written over several lines, on one.</summary>

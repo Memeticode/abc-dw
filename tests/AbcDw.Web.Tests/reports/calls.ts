@@ -15,7 +15,16 @@ export const callPerformance = (): Record<string, any> =>
     ),
   )
 
-/** Ten calls to the people of three states of two countries, four of them hot. */
+/** The same report in version 2 of the format, with a period that narrows both of its queries by the day a call was placed on. */
+export const datedCallPerformance = (): Record<string, any> =>
+  JSON.parse(
+    readFileSync(
+      path.join(repoRoot, 'tests', 'AbcDw.Core.Tests', 'Reporting', 'Fixtures', 'call-performance.v2.report.json'),
+      'utf8',
+    ),
+  )
+
+/** Ten calls to the people of three states of two countries, four of them hot. The call of ID n was placed on the n-th of March 2026. */
 const calls = `
   CREATE TABLE reference.person (id int NOT NULL PRIMARY KEY, name varchar(40), country varchar(10), state varchar(10));
   CREATE TABLE reference.call (id bigint NOT NULL PRIMARY KEY, status varchar(20), duration decimal(9, 2), placed_on date, person_id int);

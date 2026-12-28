@@ -328,6 +328,201 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
     // Rows of segment values
 
     /// <summary>The rows the fixture says a node of calls by country gives, by the name of each output.</summary>
+    // Counting the rows of a node and searching them, which a list of things on a page asks for
+
+    /// <summary>A page that also says how many rows its node has in all.</summary>
+    private Task<QueryPage> CountedAsync(string json, int limit = 100, long offset = 0) =>
+        Semantic.ExecuteAsync(
+            Query(json),
+            context: null,
+            new QueryPageRequest
+            {
+                Node = JsonDocument.Parse(json).RootElement.GetProperty("root").GetProperty("id").GetString()!,
+                Limit = limit,
+                Offset = offset,
+                IncludeTotal = true,
+            });
+
+    /// <summary>All calls, each with its number and who was called, narrowed by a condition.</summary>
+    private static string CallsWhere(string condition) =>
+        $$"""
+        {
+          "root": {
+            "id": "calls", "kind": "members", "source": { "universalOf": "call" },
+            "fields": [{ "id": "id", "path": "id" }, { "id": "who", "path": "person.name" }],
+            "filter": {{JsonSerializer.Serialize(condition)}}
+          }
+        }
+        """;
+
+    [Fact]
+    public async Task APageSaysHowManyRowsThereAreInAllWhenThatIsAskedFor()
+    {
+        await SeedAsync();
+        var hot = Fixture("hot-leads.query.json");
+
+        var first = await CountedAsync(hot, limit: 3);
+        var last = await CountedAsync(hot, limit: 3, offset: 3);
+        var past = await CountedAsync(hot, limit: 3, offset: 9);
+        var notAsked = await PageAsync(hot, limit: 3);
+        var countries = await CountedAsync(Countries(), limit: 1);
+        var none = await CountedAsync(CallsWhere("equals(status, \"lost\")"));
+
+        // Every page says the same number, whichever rows it holds.
+        Assert.True(first.IsRead, first.Failure?.Message);
+        Assert.Equal(4L, first.Total);
+        Assert.Equal((3, true), (first.Rows.Count, first.HasMore));
+        Assert.Equal(4L, last.Total);
+        Assert.Equal((1, false), (last.Rows.Count, last.HasMore));
+
+        // A page past the last row holds no row to say it, and a page that was not asked does not count.
+        Assert.True(past.IsRead, past.Failure?.Message);
+        Assert.Empty(past.Rows);
+        Assert.Null(past.Total);
+        Assert.Null(notAsked.Total);
+
+        // The rows of a node that groups are its groups, and a node with no row has none.
+        Assert.True(countries.IsRead, countries.Failure?.Message);
+        Assert.Equal(2L, countries.Total);
+        Assert.Single(countries.Rows);
+        Assert.True(none.IsRead, none.Failure?.Message);
+        Assert.Equal(0L, none.Total);
+        Assert.Empty(none.Rows);
+    }
+
+    [Fact]
+    public async Task ATextIsSearchedWhateverItsCapitalsAndWhatIsNotThereIsFoundAsNothing()
+    {
+        var data = await SeedAsync();
+
+        // A person whose name holds what has a meaning in a pattern, and a call to nobody.
+        await InsertAsync(data.PeopleTable, ["party_key", "full_name", "nation", "region"], [60, "100%_sure [x]", "US", "VT"]);
+        await InsertAsync(
+            data.Calls,
+            ["contact_key", "outcome", "seconds", "made_on", "callee_ref"],
+            [41L, "cold", 1m, new DateOnly(2026, 3, 21), 60],
+            [42L, "cold", 1m, new DateOnly(2026, 3, 22), null]);
+        async Task<object?[]> NumbersAsync(string condition)
+        {
+            var page = await CountedAsync(CallsWhere(condition));
+            Assert.True(page.IsRead, page.Failure?.Message);
+            Assert.Equal(page.Rows.Count, page.Total);
+            return Of(page, "id");
+        }
+
+        // A search takes no notice of capitals, where a comparison tells two texts apart exactly.
+        Assert.Equal(new object?[] { 4L, 5L }, await NumbersAsync("contains(person.name, \"OF nh\")"));
+        Assert.Equal(new object?[] { 1L, 2L, 3L }, await NumbersAsync("contains(person.state, \"ma\")"));
+        Assert.Empty(await NumbersAsync("equals(person.state, \"ma\")"));
+        Assert.Equal(new object?[] { 1L, 4L, 5L, 6L }, await NumbersAsync("starts-with(status, \"H\")"));
+        Assert.Empty(await NumbersAsync("starts-with(status, \"ot\")"));
+
+        // What is looked for is taken as it is written: a percent sign, an underscore, and a bracket are themselves.
+        Assert.Equal(new object?[] { 41L }, await NumbersAsync("contains(person.name, \"0%_s\")"));
+        Assert.Equal(new object?[] { 41L }, await NumbersAsync("contains(person.name, \"[x]\")"));
+        Assert.Empty(await NumbersAsync("contains(person.name, \"1__%\")"));
+
+        // Nothing is found as nothing: the call to nobody, and with it what is said of who was called.
+        Assert.Equal(new object?[] { 42L }, await NumbersAsync("is-empty(person)"));
+        Assert.Equal(new object?[] { 42L }, await NumbersAsync("is-empty(person.name)"));
+        Assert.Equal(
+            new object?[] { 41L },
+            await NumbersAsync("and(not(is-empty(person)), equals(status, \"cold\"), starts-with(person.name, \"100\"))"));
+        // A search of nothing finds nothing, and its opposite does not find it either.
+        Assert.DoesNotContain(42L, await NumbersAsync("contains(person.name, \"person\")"));
+    }
+
+    // What stands for a thing
+
+    /// <summary>The person, with the field that stands for one where it is shown, and more fields when given.</summary>
+    private static Entity PersonShownBy(string field, params EntityAttributeField[] more) => new()
+    {
+        Id = CallFixture.Person.Id,
+        Name = CallFixture.Person.Name,
+        AttributeFields = [.. CallFixture.Person.AttributeFields, .. more],
+        KeyFields = CallFixture.Person.KeyFields,
+        RepresentationField = field,
+    };
+
+    [Fact]
+    public async Task AThingIsShownByWhatStandsForItBesideItsKeyAndByItsKeyAloneWhereThatCannotBeRead()
+    {
+        await SeedAsync();
+        const string calls =
+            """
+            {
+              "root": {
+                "id": "calls", "kind": "members", "source": { "universalOf": "call" },
+                "fields": [{ "id": "id", "path": "id" }, { "id": "who", "path": "person" }],
+                "sorts": [{ "output": "who", "direction": "descending" }]
+              }
+            }
+            """;
+
+        // Nothing stands for a person yet: the output is the key, and nothing more is said or read.
+        var plain = await PageAsync(calls);
+        Assert.True(plain.IsRead, plain.Failure?.Message);
+        Assert.Empty(plain.Representations);
+        Assert.All(plain.Rows, row => Assert.Empty(row.Shown));
+
+        // The name stands for a person: it is read beside the key, and the rows are ordered by it, which is what they show.
+        await Semantic.SaveAsync(PersonShownBy("name"));
+        var page = await PageAsync(calls);
+        Assert.True(page.IsRead, page.Failure?.Message);
+        Assert.Equal([new QueryPageRepresentation("who", "person", "name", ValueKind.Text, null)], page.Representations);
+        Assert.Equal(
+            Enumerable.Repeat<object?>("Person of ON", 5).Concat(Enumerable.Repeat<object?>("Person of NH", 2))
+                .Concat(Enumerable.Repeat<object?>("Person of MA", 3)),
+            page.Rows.Select(row => row.Shown["who"]));
+        Assert.Equal(new object?[] { 6L, 7L, 8L, 9L, 10L, 4L, 5L, 1L, 2L, 3L }, Of(page, "id"));
+        Assert.Equal(new object?[] { 3L, 3L, 3L, 3L, 3L, 2L, 2L, 1L, 1L, 1L }, Of(page, "who"));
+        Assert.Equal(["id", "who"], page.Columns.Select(column => column.Id));
+
+        // Rows that are grouped by a thing are told apart by its key and show what stands for it.
+        await Semantic.SaveAsync(CallFixture.Call(new UniversalPopulation
+        {
+            Name = CallFixture.OfAllCalls.Name,
+            SegmentFields =
+            [
+                .. CallFixture.OfAllCalls.SegmentFields,
+                new() { Id = "callee", Target = "person", Expression = CallFixture.Field("person") },
+            ],
+            AttributeFields = CallFixture.OfAllCalls.AttributeFields,
+        }));
+        var byPerson = await PageAsync(
+            """
+            {
+              "root": {
+                "id": "people", "kind": "aggregate", "source": { "universalOf": "call" },
+                "segments": [{ "id": "callee", "segment": "callee" }],
+                "attributes": [{ "id": "calls", "attribute": "total-calls" }],
+                "sorts": [{ "output": "callee" }]
+              }
+            }
+            """);
+        Assert.True(byPerson.IsRead, byPerson.Failure?.Message);
+        Assert.Equal(new object?[] { "Person of MA", "Person of NH", "Person of ON" }, byPerson.Rows.Select(row => row.Shown["callee"]));
+        Assert.Equal(new object?[] { 1L, 2L, 3L }, Of(byPerson, "callee"));
+        Assert.Equal(new object?[] { 3L, 2L, 5L }, Of(byPerson, "calls"));
+
+        // What stands for a person is a field that is not read: the rows show the key, the page says why, and all of it is still read.
+        await Semantic.SaveAsync(PersonShownBy("nickname", new EntityAttributeField { Id = "nickname", Kind = ValueKind.Text }));
+        var keyed = await PageAsync(calls);
+        Assert.True(keyed.IsRead, keyed.Failure?.Message);
+        var notShown = Assert.Single(keyed.Representations);
+        Assert.Equal(("who", "person", "nickname"), (notShown.Output, notShown.Entity, notShown.Field));
+        Assert.Null(notShown.Kind);
+        Assert.StartsWith("Field 'nickname' of entity 'person' is not read from the entity's dataset.", notShown.NotShown);
+        Assert.All(keyed.Rows, row => Assert.Empty(row.Shown));
+        Assert.Equal(new object?[] { 3L, 3L, 3L, 3L, 3L, 2L, 2L, 1L, 1L, 1L }, Of(keyed, "who"));
+
+        // What stands for a person is what tells it apart already: nothing is added.
+        await Semantic.SaveAsync(PersonShownBy("id"));
+        var byKey = await PageAsync(calls);
+        Assert.True(byKey.IsRead, byKey.Failure?.Message);
+        Assert.Empty(byKey.Representations);
+    }
+
     private static IReadOnlyList<IReadOnlyDictionary<string, JsonElement>> FixtureRows(string node)
     {
         using var rows = JsonDocument.Parse(Fixture("calls-by-country.rows.json"));

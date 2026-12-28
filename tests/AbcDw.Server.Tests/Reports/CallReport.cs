@@ -28,11 +28,47 @@ internal static class CallReport
     }
 
     /// <summary>The call report as the core's tests keep it, after something of it was changed.</summary>
-    public static JsonObject Definition(Action<JsonObject>? change = null)
+    public static JsonObject Definition(Action<JsonObject>? change = null) => Read("call-performance.report.json", change);
+
+    /// <summary>
+    /// The call report in version 2 of the format, as the core's tests keep it: the same
+    /// report, with a period that narrows both of its queries by the day a call was placed on.
+    /// </summary>
+    public static JsonObject Dated(Action<JsonObject>? change = null) => Read("call-performance.v2.report.json", change);
+
+    private static JsonObject Read(string name, Action<JsonObject>? change)
     {
-        var report = JsonNode.Parse(Fixture("Reporting", "Fixtures", "call-performance.report.json"))!.AsObject();
+        var report = JsonNode.Parse(Fixture("Reporting", "Fixtures", name))!.AsObject();
         change?.Invoke(report);
         return report;
+    }
+
+    /// <summary>
+    /// Takes the day a call was placed on out of the semantic layer, as when a model moves on
+    /// under a report that was saved: out of what the call is mapped to first, then out of the call.
+    /// </summary>
+    public static async Task ForgetTheDayAsync(TestApi own)
+    {
+        var semantic = new SemanticController(own.Sql);
+        await semantic.SaveAsync(new EntityMapping
+        {
+            Entity = "call",
+            Core = new()
+            {
+                Dataset = new("reference", "call"),
+                Fields = [new("id", new("id")), new("status", new("status")), new("duration", new("duration")), new("person", new("person_id"))],
+            },
+        });
+        var call = CallFixture.Call(CallFixture.OfAllCalls);
+        await semantic.SaveAsync(new Entity
+        {
+            Id = call.Id,
+            Name = call.Name,
+            AttributeFields = [.. call.AttributeFields.Where(field => field.Id != "placed-on")],
+            RelationFields = call.RelationFields,
+            KeyFields = call.KeyFields,
+            UniversalPopulation = call.UniversalPopulation,
+        });
     }
 
     /// <summary>Defines the people, the calls with what is said of all calls, and the hot leads in the semantic layer of a database.</summary>

@@ -12,11 +12,33 @@ import {
   type RelationDraft,
   type SegmentDraft,
 } from './drafts'
+import { ColumnChoice } from './MappingFields'
 import { formsOf, formsWord, kindWord, offeredForms, valueKinds } from './words'
 
-// The fields of a definition as a form holds them: a table for each kind of field, with a row
+// The fields of a definition as a form holds them: a table for each type of field, with a row
 // to fill in for each field, what does not fit a cell on lines of their own under it, and a
-// button that adds a field.
+// button that adds a field. A field says what it is and where it comes from in the same row:
+// the column of the dataset it is read from, or the formula that works it out.
+
+/** The dataset a form reads from: its columns, and whether one is chosen at all. */
+export interface Reading {
+  hasDataset: boolean
+  columns: { name: string; dataKind: string }[]
+}
+
+/** The choice of the column a field is read from, which waits for a dataset to be chosen. */
+function Column({ what, value, reading, onChoose }: { what: string; value: string; reading: Reading; onChoose: (column: string) => void }) {
+  return (
+    <ColumnChoice
+      label={`Column of ${what}`}
+      columns={reading.columns}
+      value={value}
+      none={reading.hasDataset ? 'Not read' : 'No dataset'}
+      disabled={!reading.hasDataset}
+      onChoose={onChoose}
+    />
+  )
+}
 
 /** Something to choose in a list: an entity, a population, or a field. */
 export interface Choice {
@@ -133,6 +155,18 @@ function Line({ label, span, children }: { label: string; span: number; children
   )
 }
 
+/** A line under a field that says something of it and asks nothing, such as the dataset a relation is linked to. */
+function Note({ label, span, children }: { label: string; span: number; children: ReactNode }) {
+  return (
+    <tr className="under linked">
+      <td colSpan={span}>
+        <span className="under-label">{label}</span>
+        {children}
+      </td>
+    </tr>
+  )
+}
+
 function Description({ draft, what, span, update }: { draft: Draft; what: string; span: number; update: (change: Partial<Draft>) => void }) {
   return (
     <Line label="Description" span={span}>
@@ -150,11 +184,11 @@ function Description({ draft, what, span, update }: { draft: Draft; what: string
 
 function Expression({ value, what, placeholder, span, onChange }: { value: string; what: string; placeholder: string; span: number; onChange: (value: string) => void }) {
   return (
-    <Line label="Expression" span={span}>
+    <Line label="Formula" span={span}>
       <input
         type="text"
         className="mono"
-        aria-label={`Expression of ${what}`}
+        aria-label={`Formula of ${what}`}
         placeholder={placeholder}
         value={value}
         autoComplete="off"
@@ -217,26 +251,30 @@ function changing<T extends Draft>(drafts: T[], onChange: (drafts: T[]) => void)
 
 /**
  * The fields that hold values. Those of an entity say whether they are part of its key, and
- * those of a population how they are worked out.
+ * those of a population the formula that works them out. Each says the column it is read
+ * from, unless a formula works it out or it holds a list or a map.
  */
 export function AttributeDrafts({
   drafts,
   onChange,
   of,
+  reading,
 }: {
   drafts: AttributeDraft[]
   onChange: (drafts: AttributeDraft[]) => void
   of: 'entity' | 'population'
+  /** The dataset the fields are read from. */
+  reading: Reading
 }) {
   const { update, remove } = changing(drafts, onChange)
-  const span = of === 'entity' ? 5 : 4
+  const span = of === 'entity' ? 6 : 5
   return (
     <Drafts
       legend="Attribute fields"
       hint={
         of === 'entity'
-          ? 'What is known of each one: a value, or values in a list or a map. Tick Key for what tells one from another.'
-          : 'What is said of all the members together, such as how many there are. An expression says how it is worked out, and one without is read from a mapping.'
+          ? 'What is known of each one: a value, or values in a list or a map. Each is read from a column of the dataset, or worked out by a formula from other fields. Tick Key for what tells one from another: a key field is read from a column.'
+          : 'What is said of all the members together, such as how many there are. A formula says how it is worked out, and one without is read from a column of the dataset.'
       }
       none={of === 'entity' ? 'No field holds a value yet.' : 'Nothing is said of all the members yet.'}
       addLabel="Add attribute field"
@@ -254,11 +292,17 @@ export function AttributeDrafts({
               Key
             </th>
           )}
+          <th scope="col" className="for-column">
+            Column
+          </th>
         </>
       }
     >
       {drafts.map((draft, index) => {
         const what = `attribute field ${index + 1}`
+        // A field has one source: what a formula works out is not read from a column too.
+        const notRead =
+          draft.expression.trim() !== '' ? 'Worked out by its formula' : draft.forms !== '' ? 'A list or a map is not read yet' : null
         return (
           <tbody key={draft.draftId}>
             <tr>
@@ -279,17 +323,26 @@ export function AttributeDrafts({
                   />
                 </td>
               )}
+              <td>
+                {notRead === null ? (
+                  <Column what={what} value={draft.column} reading={reading} onChoose={(column) => update(draft.draftId)({ column })} />
+                ) : (
+                  <span className="muted">{notRead}</span>
+                )}
+              </td>
               <Remove what={what} onRemove={remove(draft.draftId)} />
             </tr>
-            {of === 'population' && (
-              <Expression
-                value={draft.expression}
-                what={what}
-                placeholder="How it is worked out, such as sum(amount). Left empty, it is read from a mapping."
-                span={span}
-                onChange={(expression) => update(draft.draftId)({ expression })}
-              />
-            )}
+            <Expression
+              value={draft.expression}
+              what={what}
+              placeholder={
+                of === 'entity'
+                  ? 'How it is worked out for each one, such as multiply(quantity, unit-price). Left empty, it is read from a column.'
+                  : 'How it is worked out, such as sum(amount). Left empty, it is read from a column.'
+              }
+              span={span}
+              onChange={(expression) => update(draft.draftId)({ expression })}
+            />
             <Description draft={draft} what={what} span={span} update={update(draft.draftId)} />
           </tbody>
         )
@@ -299,28 +352,37 @@ export function AttributeDrafts({
 }
 
 /**
- * The fields that lead to an entity. Those of an entity lead to one thing and say whether
- * they are part of its key, and those of a population say in what form the things are held.
+ * The fields that lead to an entity. Those of an entity lead to one thing, say whether they
+ * are part of its key, and are read from the column that holds the key of what they lead to,
+ * which links them to the dataset of that entity. Those of a population say in what form the
+ * things are held.
  */
 export function RelationDrafts({
   drafts,
   onChange,
   of,
   entities,
+  reading,
+  linkedTo,
 }: {
   drafts: RelationDraft[]
   onChange: (drafts: RelationDraft[]) => void
   of: 'entity' | 'population'
   /** The entities a field can lead to. */
   entities: Choice[]
+  /** For the fields of an entity, the dataset they are read from. */
+  reading?: Reading
+  /** For the fields of an entity, the dataset of the entity one leads to, in words. */
+  linkedTo?: (entity: string) => ReactNode
 }) {
   const { update, remove } = changing(drafts, onChange)
+  const span = of === 'entity' ? 5 : 4
   return (
     <Drafts
       legend="Relation fields"
       hint={
         of === 'entity'
-          ? 'What leads from each one to one thing of an entity, such as the customer of an order.'
+          ? 'What leads from each one to one thing of an entity, such as the customer of an order. Its column holds the key of that thing, which links it to the dataset of that entity.'
           : 'Things of an entity that are said of all the members together, such as the top customers.'
       }
       none={of === 'entity' ? 'No field leads to another entity yet.' : 'No things are said of all the members yet.'}
@@ -338,6 +400,11 @@ export function RelationDrafts({
           ) : (
             <th scope="col" className="for-kind">
               Form
+            </th>
+          )}
+          {of === 'entity' && (
+            <th scope="col" className="for-column">
+              Column
             </th>
           )}
         </>
@@ -371,9 +438,19 @@ export function RelationDrafts({
                   <FormsChoice forms={draft.forms} what={what} onChoose={(forms) => update(draft.draftId)({ forms })} />
                 </td>
               )}
+              {of === 'entity' && reading && (
+                <td>
+                  <Column what={what} value={draft.column} reading={reading} onChoose={(column) => update(draft.draftId)({ column })} />
+                </td>
+              )}
               <Remove what={what} onRemove={remove(draft.draftId)} />
             </tr>
-            <Description draft={draft} what={what} span={4} update={update(draft.draftId)} />
+            {of === 'entity' && linkedTo && draft.target !== '' && (
+              <Note label="Linked to" span={span}>
+                {linkedTo(draft.target)}
+              </Note>
+            )}
+            <Description draft={draft} what={what} span={span} update={update(draft.draftId)} />
           </tbody>
         )
       })}
@@ -387,6 +464,7 @@ export function PopulationFieldDrafts({
   onChange,
   populations,
   relationsOf,
+  linkedTo,
 }: {
   drafts: PopulationFieldDraft[]
   onChange: (drafts: PopulationFieldDraft[]) => void
@@ -394,12 +472,14 @@ export function PopulationFieldDrafts({
   populations: Choice[]
   /** The relation fields that lead back from the members of a population to the entity. */
   relationsOf: (population: string) => Choice[]
+  /** The dataset of the members of a population, and how they lead back through a relation field, in words. */
+  linkedTo: (population: string, relation: string) => ReactNode
 }) {
   const { update, remove } = changing(drafts, onChange)
   return (
     <Drafts
       legend="Population fields"
-      hint="What leads from each one to many, such as the orders of a customer: a population whose members each lead back through a relation field of theirs."
+      hint="What leads from each one to many, such as the orders of a customer: a population whose members each lead back through a relation field of theirs. It has no column of its own: it is linked to the dataset of those members."
       none="No field leads to a population yet."
       addLabel="Add population field"
       onAdd={() => onChange([...drafts, blankPopulationField()])}
@@ -442,6 +522,11 @@ export function PopulationFieldDrafts({
               </td>
               <Remove what={what} onRemove={remove(draft.draftId)} />
             </tr>
+            {draft.target !== '' && (
+              <Note label="Linked to" span={4}>
+                {linkedTo(draft.target, draft.relation)}
+              </Note>
+            )}
             <Description draft={draft} what={what} span={4} update={update(draft.draftId)} />
           </tbody>
         )
@@ -455,11 +540,14 @@ export function SegmentDrafts({
   drafts,
   onChange,
   entities,
+  reading,
 }: {
   drafts: SegmentDraft[]
   onChange: (drafts: SegmentDraft[]) => void
   /** The entities whose things members can be told apart by. */
   entities: Choice[]
+  /** The dataset that holds what the population says worked out. */
+  reading: Reading
 }) {
   const { update, remove } = changing(drafts, onChange)
   // Nothing can be told apart by JSON, which is never looked into.
@@ -478,6 +566,9 @@ export function SegmentDrafts({
           </th>
           <th scope="col" className="for-target">
             Entity
+          </th>
+          <th scope="col" className="for-column">
+            Column
           </th>
         </>
       }
@@ -512,17 +603,33 @@ export function SegmentDrafts({
                   />
                 )}
               </td>
+              <td>
+                <Column what={what} value={draft.column} reading={reading} onChoose={(column) => update(draft.draftId)({ column })} />
+              </td>
               <Remove what={what} onRemove={remove(draft.draftId)} />
             </tr>
             <Expression
               value={draft.expression}
               what={what}
               placeholder="What a member has for it, such as status or customer.country. Optional."
-              span={4}
+              span={5}
               onChange={(expression) => update(draft.draftId)({ expression })}
             />
+            {draft.column !== '' && (
+              <Line label="All members" span={5}>
+                <input
+                  type="text"
+                  aria-label={`What marks all members in ${what}`}
+                  placeholder="What the column holds in a row about all members. Left empty, an empty column."
+                  value={draft.all}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => update(draft.draftId)({ all: event.target.value })}
+                />
+              </Line>
+            )}
             {draft.holds !== anEntity && (
-              <Line label="Values" span={4}>
+              <Line label="Values" span={5}>
                 <textarea
                   rows={2}
                   aria-label={`Values of ${what}`}
@@ -533,7 +640,7 @@ export function SegmentDrafts({
                 />
               </Line>
             )}
-            <Description draft={draft} what={what} span={4} update={update(draft.draftId)} />
+            <Description draft={draft} what={what} span={5} update={update(draft.draftId)} />
           </tbody>
         )
       })}

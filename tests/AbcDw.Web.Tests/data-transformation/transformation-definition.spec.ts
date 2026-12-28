@@ -88,7 +88,7 @@ test('the list finds a transformation by the words of its description, and shows
   await search.fill('enriched act')
   await expect(enriched).toBeVisible()
   await search.fill('nothing like it')
-  await expect(list.getByText('No transformation has that in its ID, its name, or its description.')).toBeVisible()
+  await expect(list.getByText('No transformation has that in its ID, its name, its description, or its tags.')).toBeVisible()
 })
 
 test('the Change form keeps the lines of a description, and a change to them is kept', async ({ page, request }) => {

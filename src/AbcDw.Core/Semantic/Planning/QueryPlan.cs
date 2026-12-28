@@ -158,6 +158,24 @@ public sealed class PlannedOutput
     /// divided, which gives nothing where there is nothing or zero to divide by.
     /// </summary>
     public IReadOnlyList<PlannedMeasure>? Divide { get; init; }
+
+    /// <summary>
+    /// What stands for the thing the output holds, where it is shown to people: the field its
+    /// entity names for that, read from the thing itself. The output is still its key. Null
+    /// when the output is no thing, its entity names no such field, or the field cannot be
+    /// read, which <see cref="NotShown"/> then says.
+    /// </summary>
+    public PlannedExpression? Shown { get; init; }
+
+    /// <summary>The ID of the field of the output's entity that stands for one of it, when the entity names one.</summary>
+    public string? ShownField { get; init; }
+
+    /// <summary>
+    /// Why what stands for the thing is not read, when its entity names a field for that and
+    /// the field cannot be read: the output then shows its key, and nothing else of the node
+    /// is kept from being read for it.
+    /// </summary>
+    public string? NotShown { get; init; }
 }
 
 /// <summary>An attribute as a plan works it out: one aggregate, of one thing each row has, over the rows that count for it.</summary>

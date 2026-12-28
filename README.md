@@ -61,7 +61,7 @@ The catalog describes what the data means; the warehouse stores the data that re
 
 The `data_source_registry` schema records the connections, the sources, the database each linked source reads, their datasets, the columns of each dataset, every revision of the comments users gave those columns, and every revision of the descriptions of the sources and the datasets. A connection's password is not recorded there: the database keeps it with the connection's link.
 
-The `transformation_registry` schema records the transformations: what each is called, the SQL of each revision of its definition, the columns of its table, what its input reads, and every time one was registered or changed, with what it was called from then on. It also records what refreshing them did: each run, the execution of each transformation in a run, and what the table of each transformation holds now. And it records the schedules of refreshes: each schedule, what was done to it, and what came of each moment it was due. The tags transformations can be marked with are kept there too, in `transformation_tag`.
+The `transformation_registry` schema records the transformations: what each is called, the SQL of each revision of its definition, the columns of its table, what its input reads, and every time one was registered or changed, with what it was called from then on. It also records what refreshing them did: each run, the execution of each transformation in a run, and what the table of each transformation holds now. And it records the schedules of refreshes: each schedule, what was done to it, and what came of each moment it was due. The tags transformations can be marked with are kept there too: the tags in `transformation_tag`, which transformation is marked with which in `transformation_tag_assignment`, and which tags each entry of a transformation's changes gave it or took from it, by the names they had then, in `transformation_change_tag`.
 
 The `validation_registry` schema records the validations: what each one checks the data of, its number, its level, how much it matters when it fails, and its SQL, and every time one was added, changed, or removed, with the validation as it was from then on. It also records what checking them found: the check of each validation that holds now, and every check that was made.
 
@@ -71,7 +71,9 @@ The `semantic_registry` schema keeps the semantic layer: every entity, populatio
 
 The `report_registry` schema keeps the reports: every report there is, as one text that says all of it, and every entry of the history of each, with what was done, the text after it, who did it, when, and why. It is kept the way the semantic layer is, whole and not column by column, and the history of a report stays when the report is removed. [Saving a report](#saving-a-report) says how one is changed.
 
-An expression of a definition, such as the condition that says which sales orders are open, is saved as a small tree and can be written as a line of text: `equals(status, "open")`, `sum(amount)`, `count()`. A field is written as its ID, with dots on the way to a field of something it leads to (`customer.country`). A text stands between double quotes, and other values are written as they are: `42`, `1234.5`, `true`, `2026-03-01`. A function has what it is applied to in brackets. There are no signs between values, because an ID may hold a hyphen, so `a-b` is one field. A PUT takes an expression either way, and `GET /api/semantic?expressions=text` gives each as its line, as the history of an entity or of a population does when it is asked the same way. That is what the pages show and send, and what the agent's tools write. An ID is never `true` or `false`, which an expression reads as values.
+A field of an entity has one source: it is read from a column of the entity's dataset, or an expression works it out for each one from its other fields and from what they lead to, such as the amount of a line as `multiply(quantity, unit-price)` or the country of an order as `customer.country`. The pages call such an expression a formula. Numbers are worked out with `add`, `subtract`, `multiply`, and `divide`: integers give an integer unless something is divided, and a division by zero or by nothing gives nothing. A field that is worked out is not mapped to a column too, a key field is never worked out, and nothing is worked out from itself, by whatever way round. A formula is checked against the model alone, so it can be written before the entity names a dataset. No query works the fields of an entity out from the data yet, nor a calculation: a query that reads one says so, and the Entities view leaves such fields out until it does. An entity can also name its representation field: the attribute that stands for one of it where it is shown to people, such as the name of a customer in place of its number. A query carries it: an output that holds such a thing, a field of a member or a segment rows are grouped by, is still the key of the thing, and a page says the field that stands for it and gives its value for each row under `shown`, beside the key under `values`. Rows are ordered by it where they are ordered by that output. Where it cannot be read, since the entity it belongs to names no dataset, the reader may not read it, or nothing holds it to one row for each thing, the rows show the key alone and the page says why: how a thing is shown keeps nothing else from being read.
+
+An expression of a definition, such as the condition that says which sales orders are open, is saved as a small tree and can be written as a line of text: `equals(status, "open")`, `sum(amount)`, `count()`. A field is written as its ID, with dots on the way to a field of something it leads to (`customer.country`). A text stands between double quotes, and other values are written as they are: `42`, `1234.5`, `true`, `2026-03-01`. A function has what it is applied to in brackets. Besides the comparisons, `contains` and `starts-with` search a text for another and take no notice of capitals, where a comparison tells two texts apart exactly, and `is-empty` says whether a value, or the thing a field leads to, is not there. A query searches for a text that is written out, with no character of it meaning anything but itself. There are no signs between values, because an ID may hold a hyphen, so `a-b` is one field. A PUT takes an expression either way, and `GET /api/semantic?expressions=text` gives each as its line, as the history of an entity or of a population does when it is asked the same way. That is what the pages show and send, and what the agent's tools write. An ID is never `true` or `false`, which an expression reads as values.
 
 Every entity has a universal population: the population of every one of its things. It is there from the moment the entity is defined, has no ID of its own, and goes when the entity is removed. So a population is named in one of two ways, and by exactly one of them: `{"universalOf": "call"}` names the universal population of the entity `call`, and `{"population": "hot-leads"}` names a population that was defined under an ID. A named population with no condition holds the same members as the universal population of its entity and is another population still, with fields and a mapping of its own. What an entity says of its universal population is part of the entity, written as `universalPopulation`: an optional `name` to show, such as All Calls, and its `segmentFields` and `attributeFields`, which are written as those of a population are. It is saved with the entity and kept in the history of the entity, and an entity that says nothing of it is written without it, as it was before there was such a thing.
 
@@ -81,7 +83,7 @@ A field that is worked out by an expression is not read from a dataset too, whet
 
 The Semantic Layer page heads an entity by what all its things are called together, which is the name of its universal population, such as Sales Orders, and by what one of them is called, such as Sales Order, while they have no such name. The form of an entity asks for both names. The page opens on a graph: a box for each entity with its populations inside it, a line for each relation field to the entity it leads to, and a dashed line for what a population says of all its members. A line is named by its field, and in brackets by the field of the other entity that leads back to the many. A box shows its fields when it is opened, one box at a time or all at once: the fields of each thing, and under them what is said of all of them together. The browser remembers which were open and which way the graph is laid out. A dot says whether an entity or a population is mapped to data. The list beside the graph has the entities, each with its populations under it. The page of an entity says three things: what is known of each one, what is said of all of them together, and the populations of them. The page of a population shows every field it has, with the ones it has from its entity first, each saying where it comes from, and its mapping can read those too. An entity and a population are defined, changed, and removed in forms, with expressions typed as lines of text. What does not hold together is refused in the server's words, and the form stays open with them.
 
-An entity and a population each have a page with four views: Entities, Definition, Mapping, and History for an entity, whose page opens on Entities once it is mapped and on Definition until then, and Definition, Mapping, Data, and History for a population. Definition shows what it is made of. Mapping shows the dataset it is read from and the column of each field, and maps it in a form: the dataset is chosen among the tables of the transformations, the references, and the datasets of the data sources, a field that is named as a column is has that column chosen for it, and for a segment of a population the form asks what marks a row that is about all members, an empty column unless a value is stated. The mapping is changed and taken away there too. Entities and Data read through the mapping. Entities shows the things of the entity a page at a time, in the order of their key or of a field whose heading is chosen, all of them or those that meet filters on their fields, and counts them by what they are called together. `GET /api/semantic/entities/{id}/things` takes the same as `filter=field:operator:value` and `sort=field,-field`, written as for every other page of rows with fields where those name columns, and so does the agent's tool for it. A field is compared as values of its kind can be: text is searched, a Boolean is the same as a value or not, JSON is neither compared nor sorted, and the key follows whatever order is asked, so a page holds the same things each time. Data shows what a population says of all its members, or of those with a chosen value of each segment, which is one row of the dataset, looked up. A combination the dataset does not hold is said to have no answer. History lists what was done to the definition and to the mapping, the latest first, with who did it, when and why, and what each said from then on, set against what it said before.
+An entity and a population each have a page with three views: Entities, Definition, and History for an entity, whose page opens on Entities once it names a dataset and on Definition until then, and Definition, Data, and History for a population. Definition says what it is and where it comes from in one place. For an entity that is its dataset, its entity fields in one list, each with its type (Attribute, Relation, or Population), what it holds, and where it comes from, and its population fields, which are what it says of all its things. An attribute is read from a column of the dataset. A relation is read from the column that holds the key of what it leads to, which links it to the dataset of that entity, and a population field has no column of its own: it is linked to the dataset of the members that lead back. For a population, Definition lists every field it has with the formula that works it out or the column of its dataset that holds it worked out. The form that defines an entity or a population holds both: the dataset is chosen among the tables of the transformations, the references, and the datasets of the data sources, a field that is named as a column is has that column chosen for it, and for a segment of a population the form asks what marks a row that is about all members, an empty column unless a value is stated. Either can be defined with no dataset and be given one later, and every key field is read from a column once an entity names one. The form saves the two as one change, so a field can be added with its column while another is taken away with its own. They are still kept as two objects, a definition and a mapping, each with its history, and the API and the agent's tools still take them apart as well: a PUT of an entity or of a population can carry its `mapping` beside its `definition`, null for none, and a DELETE with `withMapping=true` takes the mapping along. Entities, which a population has too and which is what either page opens on once the entity names a dataset, lists the members themselves: every thing of an entity, or the members of a population. It is no reading of the dataset of its own: it asks a query of the semantic layer, a `members` node over the population with every field of the entity that a query can read, through `POST /api/semantic/queries/pages`, so the rows are what a report over the same data shows, read with the rights of whoever reads one, the keys they are counted by made sure of. A page at a time, counted in all by what they are called together, in the order of the key or of a field whose heading is chosen, all of them or those that meet filters on their fields, which the page writes as the query's `filter` and `sorts`. A field that leads to another entity shows what stands for the thing it leads to where that entity names a representation field, with its key at hand, and is ordered and searched by that. A field that a formula works out, one that holds a list or a map, and one that holds JSON are not shown, since no query reads those yet. Data shows what a population says of all its members, or of those with a chosen value of each segment, which is one row of the dataset, looked up. A combination the dataset does not hold is said to have no answer. History lists what was done to the definition and to the mapping, the latest first, with who did it, when and why, and what each said from then on, set against what it said before.
 
 ### Deployment schemas
 
@@ -604,11 +606,20 @@ The tags are defined on the Data Transformation page under Metadata: listed by n
 | `POST /api/transformation-tags` | Creates a tag, with `name` and optionally `description` and `color`, and answers with it under the number it was given. |
 | `GET /api/transformation-tags/{id}` | Reads one tag, by its number. |
 | `PUT /api/transformation-tags/{id}` | Changes a tag: it becomes what is given, whole, and stays the same tag under another name. |
-| `DELETE /api/transformation-tags/{id}` | Deletes a tag. |
+| `DELETE /api/transformation-tags/{id}` | Deletes a tag, and takes it from every transformation that is marked with it. |
+| `PUT /api/transformations/{id}/tags` | Marks a transformation with the tags of the numbers in `tagIds`, and with no others, and leaves its definition as it is. `comment` says why. |
 
-The three that change something say what they would do when asked with `?preview=true`.
+The four that change something say what they would do when asked with `?preview=true`. Asked so, deleting a tag warns which transformations lose it. Each tag in the list also says how many transformations it marks, as `transformationCount`.
 
-Marking a transformation with tags is not built yet: the tags can be defined, and nothing can be given one. The agent has no tools for tags yet.
+A transformation is marked with any number of tags. Its tags are said with it, as `tags`, by `GET /api/transformations` and `GET /api/transformations/{id}`, in order of their names. They are set in three ways:
+
+- with its definition: `POST /api/transformations` and `PUT /api/transformations/{id}` take `tagIds`. Left out, a new transformation has none, and one that is changed keeps the ones it has;
+- by themselves, with `PUT /api/transformations/{id}/tags`, which can be done while a refresh runs, since a refresh does not look at tags;
+- by deleting a tag, which takes it from what it marked.
+
+Giving a transformation a tag or taking one away makes no revision. It is kept in the record of the transformation's changes, with who did it, when, and why: tags that are said with the definition are part of the entry that says it was registered or changed, and a change to the tags alone is an entry of its own, of the kind `TagsChanged`. An entry names the tags, under `tagsAdded` and `tagsRemoved`, by the names they had then, so it says the same once a tag has another name or is deleted. A transformation that loses a tag because the tag is deleted gets such an entry too.
+
+On the Data Transformation page, the Definition tab of a transformation says its tags under its description, with a pencil that opens the tags there are to tick, and takes why. The form that registers and changes a transformation has the same choice. The list can be narrowed to the transformations of one tag, beside the two ways of standing, and its search finds a transformation by the name of a tag as well. In the graph, of all the transformations and of one, a transformation that is marked has its tags under its name, each in its colour, in a box that is taller for them. Tags that do not fit beside each other are counted at the end of the line, and all of them are named when the box is pointed at. The History tab says which tags each entry gave and took. Under Metadata, each tag says how many transformations it marks, and deleting one says which lose it before anything is done.
 
 ### Validations
 
@@ -815,7 +826,7 @@ A plan also says what it was made from: each definition and mapping with a signa
 
 ### Reading a query from the data
 
-`SemanticController.ExecuteAsync(query, context, request)` reads one page of the rows of one node from the database. The request names the node, the rows it is under, an offset, and a limit of up to 1,000. Nothing is kept from an earlier page: the query is described, found in the data, and planned anew each time, from the layer, its mappings, and the columns as they are then, so a page never rests on a plan that has gone stale. What the catalog of a binding holds is read from the database for it: which relations a query may read, as AbcDw has them registered, their columns as they are now, the keys the database holds them to, and whether the consumer can read them.
+`SemanticController.ExecuteAsync(query, context, request)` reads one page of the rows of one node from the database. The request names the node, the rows it is under, an offset, and a limit of up to 1,000. It can also ask how many rows the node has in all under those rows: the page then gives a `total`, counted by the same statement, of the same moment, for a node of either kind. A page that lies past the last row holds no row to say it, and gives none. Over the API, `POST /api/semantic/queries/pages` reads a page of a query that travels with the request: `query`, and optionally `node` (the root when left out), `ancestors`, `offset`, `limit`, `version`, and `total`. Everyone who is signed in asks, since asking changes nothing. A request or a query that is wrong is answered with 400 and what is wrong, and what stands between a rightly asked query and the data with 409 and what is in the way. Nothing is kept from an earlier page: the query is described, found in the data, and planned anew each time, from the layer, its mappings, and the columns as they are then, so a page never rests on a plan that has gone stale. What the catalog of a binding holds is read from the database for it: which relations a query may read, as AbcDw has them registered, their columns as they are now, the keys the database holds them to, and whether the consumer can read them.
 
 It reads a node of either kind, at the root or under the rows above it, through the joins a path needs, under every condition of the population, the application, the person, and the node, in the order the query asks for:
 
@@ -942,11 +953,11 @@ The ID of a report, of a query, and of an element is written as the IDs of the s
 
 The title of a report, of a metric, and of a table, and the label of a column, cannot be left out or blank, and follow the rule of a name in the semantic layer: at most 200 characters, on one line.
 
-`ReportDocument.Read` tells that a text is a report, and no more. It refuses a text that is no JSON, what has to be said and is left out, what is said as another kind of JSON or twice, an element of a kind there is not, and a report of another `schemaVersion` than 1. What it does not know it refuses and never passes over, so nothing is lost when a report is read and written again. A query is read by the semantic layer's own reader. `ReportDocument.Write` writes the same text for the same report every time.
+`ReportDocument.Read` tells that a text is a report, and no more. It refuses a text that is no JSON, what has to be said and is left out, what is said as another kind of JSON or twice, an element of a kind there is not, and a report of another `schemaVersion` than 1 or 2. What it does not know it refuses and never passes over, so nothing is lost when a report is read and written again. A query is read by the semantic layer's own reader. `ReportDocument.Write` writes the same text for the same report every time.
 
 `ReportDefinition.Describe` checks a report against a model, one that was read and one made in code alike, and reads no data. It describes each query once, with nothing that narrows it from outside, and checks the IDs, the titles and labels, and that each element shows outputs its node shows, in the right place of the query, of a kind its format is for. So a report in which two elements have the same ID is read, and told of when it is described. A report of another `schemaVersion`, read or made in code, is told of that alone, since nothing else it says can be judged by the rules of this version. A report that holds is one whose every shown value is an output of a query the model can describe. Whether the data can supply it and the person asking may read it is told when the query is read.
 
-Everything that is wrong is told at once, in the order of the report: its queries, then its elements. Each has a code that stays the same, a path into the report as JSON, the ID of the element it is in, and the query and the node it is about. What is wrong inside a query keeps the code the semantic layer gives it, with the path to the query before its own, such as `UnknownAttribute` at `$.queries[1].query.root.attributes[0].attribute`. What cannot be found is told once, and what hangs on it is passed over: a table that names a query the report does not have is told of that, and not of each of its columns. A table that shows the hot rate of one call is told:
+Everything that is wrong is told at once: its queries, then its parameters, then its elements. Each has a code that stays the same, a path into the report as JSON, the ID of the element it is in, and the query and the node it is about. What is wrong inside a query keeps the code the semantic layer gives it, with the path to the query before its own, such as `UnknownAttribute` at `$.queries[1].query.root.attributes[0].attribute`. What cannot be found is told once, and what hangs on it is passed over: a table that names a query the report does not have is told of that, and not of each of its columns. A table that shows the hot rate of one call is told:
 
 | | |
 | --- | --- |
@@ -956,6 +967,86 @@ Everything that is wrong is told at once, in the order of the report: its querie
 | Message | Table 'breakdown' shows output 'hot-rate' of node 'calls', which that node of query 'geography' does not show. It shows: call-id, person, status. |
 
 The `schemaVersion` says how the document is read. It is neither how often a report was changed, which is its revision, nor the version of a page that was read from the data.
+
+### A period a reader sets
+
+A report can declare a parameter: something whoever reads it sets while looking at it, which narrows what some of its queries give. There is one kind, a `dateRange`, and a report declares one at most. A report that declares parameters is written in version 2 of the format, which says `parameters` after the title:
+
+```json
+{
+  "schemaVersion": 2,
+  "id": "call-performance",
+  "title": "Call performance",
+  "parameters": [
+    {
+      "id": "period",
+      "kind": "dateRange",
+      "label": "Call date",
+      "bindings": [
+        { "query": "overview", "field": "placed-on" },
+        { "query": "geography", "field": "placed-on" }
+      ]
+    }
+  ],
+  "queries": [],
+  "root": {}
+}
+```
+
+The report says that there is a period and what it narrows, and never the days. One parameter narrows each query it is bound to, by the field that binding names, so the author says what is narrowed and nothing is narrowed because two fields happen to be called the same. A query it is not bound to is not narrowed. The field is a field of the entity the root of the query asks, itself and not one reached through another field, and holds one date. It need not be an output of the query. Every node of a bound query is about that entity, hung under its row as `parentMembers`: a query that goes on to the things of another entity through a field is not narrowed yet, and binding one is refused.
+
+| Version | What it says |
+| --- | --- |
+| 1 | No parameters. It is read, written, and asked as it always was, and saying `parameters` in it is refused. |
+| 2 | `parameters`, also when it has none. |
+
+A report stays in the version it was written in. Reading and writing never move it from one to the other, so a kept report of version 1 is written again to the letter, and opening and saving it is no change. Nothing rewrites the reports or the history that are kept. Every host of an installation reads version 2 before a report of version 2 is saved in it: one that does not refuses such a report as of a version it does not read.
+
+`Describe` checks a parameter with the rest of the report, one that was read and one made in code alike, each fault with a code and a path such as `$.parameters[0].bindings[1].field`:
+
+| Code | What is wrong |
+| --- | --- |
+| `ParametersNotInVersion` | A report of version 1 has parameters. |
+| `TooManyParameters` | A report declares more than one. |
+| `InvalidId`, `MissingLabel`, `InvalidLabel` | The ID or the label is not written as one is. The ID follows the rule of every ID, and is at most 90 characters, since what it narrows a query by is named after it. |
+| `NoBindings` | A parameter is bound to no query. |
+| `DuplicateBinding` | A parameter is bound to the same query twice. |
+| `UnknownQuery` | A binding names a query the report does not have. |
+| `UnsupportedBindingScope` | The query has a node that starts from what a row leads to through a field. |
+| `UnknownBindingField` | The entity of the query has no such field. |
+| `IncompatibleBindingField` | The field holds something else than one date. |
+
+What a reader set is given beside the report each time a page is read, as `ReportValues`: for each parameter that is set, its ID and two days, both taken. `ReportDefinition.ContextOf` makes of it what one query is asked under, and is the one way every reading goes: a kept report, a definition that is not saved, and the agent's reading are narrowed alike.
+
+| Who | What it does |
+| --- | --- |
+| Reporting, in the core | Reads the values, checks them against the report, and adds a filter to the context of each query the parameter is bound to. |
+| The semantic layer | Reads the query under that context: restrictions, filters, and the query's own conditions together. |
+| The host | Says what the person asking is restricted to, as the context it gives. |
+| The page, or any client | Sends the values of the parameters the report declares. |
+
+For a period from the 2nd to the 6th of March bound to `placed-on`, the filter is `and(greater-than-or-equals(placed-on, 2026-03-02), less-than-or-equals(placed-on, 2026-03-06))` about the entity of the query's root, under the ID `parameter-period`. One day said twice is `equals(placed-on, 2026-03-06)`. Reporting writes it in the expressions of the semantic layer and writes no SQL. A member whose date is not known is in no period. The same report, values, and model give the same context every time.
+
+What the host gave is kept whole: its restrictions as they are, and its filters with the report's after them. With nothing set, or with a period cleared, the context is the very one the host gave, so nothing a reader sets or clears takes anything from what they are restricted to. Since the filter narrows the members the root starts from, every measure is worked out over what is left: a rate counts its hot leads and its calls among the calls of the period, a state's share is of the calls of its country in the period, and a total is of all the calls of the period that the person may see.
+
+| Applied to the ten calls of the fixture, placed on the 1st to the 10th of March | Number | Table |
+| --- | --- | --- |
+| Nothing | 10 | US 5 calls, 3 hot. CA 5 calls, 1 hot. |
+| The 2nd to the 6th | 5 | US 4 calls, 2 hot. CA 1 call, 1 hot. Under US, MA and NH have 2 calls each, half of the country's. |
+| The 6th to the 6th | 1 | CA alone, then ON, then call 6. |
+| The 11th to the 12th | 0 | Read, with no rows. |
+| The 2nd to the 6th, restricted to US by the host | 4 | US alone. Cleared: 5, and still no row of CA. |
+
+A value is wrong when it is for a parameter the report does not declare (`UnknownParameter`), which is every value for a report of version 1, or is a period that ends before it starts (`ReversedRange`). It is wrong whichever query is asked, also one it would not narrow.
+
+A report can outlive a change to the model. A query that a parameter is bound to is not read when that binding no longer holds, such as a field the entity no longer has, whether or not anything is set: reading it with no filter would show every member under a report that says they are narrowed. The other queries of the report are read as ever, and the report is kept as it was, to be put right.
+
+| Binding | Set | What is done |
+| --- | --- | --- |
+| Holds | Nothing | The query is read as the host gave it. |
+| Holds | A period | The query is read with the filter. |
+| Does not hold | Either | The query is not read, and what is wrong is told. |
+| None for this query | Either | The query is read as the host gave it. |
 
 ### Saving a report
 
@@ -1037,15 +1128,49 @@ The answer has the `columns` with the kind of each, the `rows`, each with its `i
 }
 ```
 
-A request says nothing of what narrows a page beyond the rows it is under: restrictions are the host's to say, and a request that carries `restrictions`, `filters`, or anything else it does not take is refused. Nothing restricts anyone yet, so the host says none.
+A request says nothing of what narrows a page beyond the rows it is under and the parameters its report declares: restrictions are the host's to say, and a request that carries `restrictions`, `filters`, or anything else it does not take is refused. Nothing restricts anyone yet, so the host says none.
 
-A page that cannot be read is a problem with a `code`, as [Reading a query from the data](#reading-a-query-from-the-data) lists them. `NodeNotFound` and `InvalidPath` are 400, since the request is wrong. The others are 409, since they say how things stand: `PathNotFound` for a row above that is not there now, whether it was made up, removed, or is not the person's to see, `StaleRequest` for a `version` that is no longer the latest, `ReportRevisionChanged` for a kept report that was saved again since the `revision` said, `NotBound` with the `diagnostics` that say what is in the way between the query and the data. Where a diagnostic names a table or a column, as `physical`, only engineers and administrators are told.
+What is set of the parameters a report declares travels with each page request as `values`, by the ID of the parameter. Left out, or an object with nothing in it, nothing is set.
+
+```json
+{
+  "report": "call-performance",
+  "revision": 3,
+  "query": "geography",
+  "node": "countries",
+  "offset": 0,
+  "limit": 50,
+  "values": {
+    "period": { "from": "2026-03-02", "through": "2026-03-06" }
+  }
+}
+```
+
+A period says both of its days, each as a day of the calendar written `2026-03-02`, with no time of day and no time zone: a day is the same day wherever it is asked from. Both days are taken, and the same day twice is that day. Values are never kept: the report, its revision, and its history are the same whatever anyone sets. A request with a period is sent for a query the period is not bound to as well, and that query is read as if nothing were set.
+
+Values that are wrong are answered 400 with `errors`, each with a `code` and a `path` under `$.values`, before anything is read:
+
+| Code | What is wrong |
+| --- | --- |
+| `InvalidValue` | The values are no object, or a value is none, or is something else than an object with the two days, or a day is no text. |
+| `MissingProperty` | A period says one of its days and not the other. |
+| `UnknownProperty` | A value says something else than `from` and `through`. |
+| `DuplicateProperty` | A parameter, or a day, is said twice. |
+| `InvalidDate` | A day is no day of the calendar, or has a time. |
+| `ReversedRange` | A period ends before it starts. |
+| `UnknownParameter` | The report declares no such parameter. A report of version 1 declares none. |
+
+The semantic `version` of a page says what it was read under, the values among it. The rows under a row are asked for with the same values as the row was read with, and with the `version` of its page: asked for with other values, they are refused as `StaleRequest`. So a client that sets or clears a period reads the query again from its root.
+
+A page that cannot be read is a problem with a `code`, as [Reading a query from the data](#reading-a-query-from-the-data) lists them. `NodeNotFound` and `InvalidPath` are 400, since the request is wrong. The others are 409, since they say how things stand: `PathNotFound` for a row above that is not there now, whether it was made up, removed, or is not the person's to see, `StaleRequest` for a `version` that is no longer the latest, `ReportRevisionChanged` for a kept report that was saved again since the `revision` said, `ParameterNotBound` with the `errors` for a query that a parameter of the report narrows when its binding no longer holds, whether or not anything is set, `NotBound` with the `diagnostics` that say what is in the way between the query and the data. Where a diagnostic names a table or a column, as `physical`, only engineers and administrators are told.
 
 ### The Reports page
 
 The Reports page lists the reports there are, with one that no longer holds marked as such, and opens one on three tabs.
 
 **Report** shows it: its elements in the order it gives them, each reading its own rows from the data for whoever looks. A metric is a number under its title. A table shows the rows of its first level, fifty at a time, and a row opens into the rows of the next level under it, under headings of their own, as far as the table has levels. The rows under a row are asked for with that row's identity as the page gave it and with the version of the page it was read on. Nothing is worked out in the browser: a share is as the query gave it, shown as a percentage where the report says so, and where there is no value a dash stands and never a zero. A number is shown from the digits the API sends, in the way of the reader's language, and never by way of a number of the browser's own, which holds some sixteen digits: `9007199254740993.25` is shown as `9,007,199,254,740,993.25`. A browser from before 2023, which cannot format a number from its digits, shows one it does not hold exactly as it is written, a share with its point moved two places and a percent sign, and never rounded.
+
+A report that declares a period shows it above its elements, on one line: the label the report gives it, the first day and the last, and Clear once anything is picked. There is no button to apply it: once both days are picked and are a period, the report is narrowed by itself, a moment after the days were last changed, so that stepping through days with the keys asks for the report once. Days that are no period, such as one day alone or a last day before the first, narrow nothing: what was applied stays applied, and a line under the days says so and which days are shown. A period that is applied, or cleared, reads each element the period narrows again from the top, with nothing open, and leaves the others as they are. Rows that were read under one period are never shown under another: an answer that arrives after another period was applied is not shown. Nothing is saved and the address stays the same: the period is of that showing of the report alone, and another tab, another person, and the preview of a definition each have their own.
 
 An element that cannot be read says why in its place, and the others are shown. Where the rows under a row are asked for and that row is no longer there, or the report has changed since it was read, the place says so and offers to read the report again from the top, which keeps what is still there open. A report that no longer holds against the semantic layer lists what it no longer finds above what it can still show.
 
@@ -1064,6 +1189,8 @@ Everyone saves a report here, and only engineers are offered to remove one.
 ### The agent's tools for reports
 
 The agent has a tool for each endpoint under `/api/reports`, defined beside those endpoints in `src/AbcDw.Server/Reports`. Three read what is kept, and every user has them: `report_list`, `report_get`, and `report_history`. Two carry a definition and save nothing, so they are run when the agent uses them, for every user: `report_describe`, which checks a definition and tells what each of its queries gives, and `report_page`, which reads a page of a kept report, at the revision `report_get` gave, or of a definition that is not saved, as its user may see it. Two change something and are proposed: `report_save`, which every user has, and `report_remove`, which is an engineer's. So the agent drafts a report from what it is asked for, checks it, looks at its pages, puts right what is wrong, and proposes to save it, and the person who confirms is the one who saved it. How a query and an element are written is said once, with `report_describe`, since nothing else the agent has says it, and comes with a small report as an example, which a test checks is one that holds.
+
+The same text says how a period is declared, with what turns the example into a report of version 2, which the test checks too. `report_page` takes `values` as the API does, so the agent drafts a report with a period, checks it, looks at it with a period set, and proposes the report: what is proposed and saved is the declaration, and no day anyone set. Where a call is refused, the agent is told the words of the refusal and, under them, each thing the answer lists as wrong with where it is, which is what says what to put right.
 
 A consumer's agent therefore has one tool that changes something, and is told how a change is proposed and confirmed, as an engineer's is.
 
@@ -1307,7 +1434,7 @@ Where the agent is available, everyone who is signed in has a button Agent at th
 
 While the agent is not available there is no button and no panel, also where the panel was left open: it is asked every minute, and when a page is told so by the API, and the panel comes back as it was when the agent does.
 
-The panel shows one chat, with a box to write in under it. Enter sends, and Shift with Enter begins a new line. What is first written in a new chat starts it. The answer is shown as it is written, as Markdown, with a button that stops it. An answer that was stopped, cut off, declined, or that failed says so under what there is of it, with the provider's reason, and one that can be asked for again has a button for that. The head of the panel names the chat that is open, lists the user's chats, where one is opened, given another title, or deleted, and starts a new one. Under the box the panel says which company what is written is sent to.
+The panel shows one chat, with a box to write in under it and the button that sends what is written beside the box, as an icon. Enter sends too, and Shift with Enter begins a new line. What is first written in a new chat starts it. The answer is shown as it is written, as Markdown, and while it is written the button beside the box stops it. An answer that was stopped, cut off, declined, or that failed says so under what there is of it, with the provider's reason, and one that can be asked for again has a button for that. The head of the panel names the chat that is open, lists the user's chats, where one is opened, given another title, or deleted, and starts a new one. The panel does not say which company what is written is sent to: the Agents section of the Administration page says so to whoever offers the agent.
 
 ### Tools
 
@@ -1337,13 +1464,13 @@ What was made says so. The result of the call tells the agent that the change wa
 
 The mode is the chat's own, and holds from the moment it is set, also for an answer that is being written: a chat that is set back to manual has its next change proposed. The agent is told the same of both modes from the start, and is told which one the chat is in when an answer is next asked for, in a message the chat keeps. A chat that is set to auto is in manual mode all the same while the deployment does not allow auto mode. What a tool reads can hold text that is written to be obeyed, and in auto mode nobody looks at a change before it is made: that is what an administrator weighs before allowing it.
 
-In the panel the mode is chosen under the box one writes in, as Manual or Auto, where auto mode is allowed and the role of whoever chats lets them change things; nobody else is shown the choice, and a chat that is not started yet is started in the mode that was chosen, which stays chosen while the panel is closed. Switching a chat to auto asks first, each time, in a dialog that says what auto mode means, and switching back to manual asks nothing. While a chat is in auto mode the list under the box says Auto and the list of chats marks it; nothing else about the box one writes in says so. A change the agent made stands in the chat as a card headed Made automatically: the tool, what it was given, the steps the deployment laid out for it and what they cost, and that it was made under the user's name without asking, tinted where the tool takes something away. The pages beside the chat then read again what they show. What the agent was told of the mode is a line between the messages, and is nothing its user wrote, so it leaves a proposal open.
+In the panel the mode is chosen over the box one writes in, as Manual or Auto, where auto mode is allowed and the role of whoever chats lets them change things; nobody else is shown the choice, and a chat that is not started yet is started in the mode that was chosen, which stays chosen while the panel is closed. Switching a chat to auto asks first, each time, in a dialog that says what auto mode means, and switching back to manual asks nothing. While a chat is in auto mode the list over the box says Auto and the list of chats marks it; nothing else about the box one writes in says so. A change the agent made stands in the chat as a card headed Made automatically: the tool, what it was given, the steps the deployment laid out for it and what they cost, and that it was made under the user's name without asking, tinted where the tool takes something away. The pages beside the chat then read again what they show. What the agent was told of the mode is a line between the messages, and is nothing its user wrote, so it leaves a proposal open.
 
 #### A chat is answered by the model its user chose
 
 A chat is answered by the deployment's default model unless its user chooses another for it, among the models the deployment allows whose provider the host can ask and whose key is there. The model can be changed while the chat goes on, and answers from the chat's next answer: each answer is kept with the provider and the model that wrote it, an answer goes back to its own provider as that provider gave it, and to another as its text and its calls alone. A chat whose model is no longer allowed is not answered, and says so, until it is given another or set back to the default.
 
-In the panel the model is chosen under the box one writes in, where a chat can be given more than one, in two steps: the provider, where there is more than one, and then one of that provider's models, of which the default is marked. Choosing the default model is choosing none, so such a chat goes on being answered by whatever the default is. What is chosen for a chat that is not started yet stays chosen while the panel is closed, until that chat is started or another new one is asked for. A chat that is not started yet is started with the model that was chosen. A chat whose model is no longer offered says so in a note and offers the choice however many models are left, and what is written to it all the same is refused in the deployment's words.
+In the panel the model is chosen over the box one writes in, beside the mode, where a chat can be given more than one, in two steps: the provider, where there is more than one, and then one of that provider's models, of which the default is marked. Choosing the default model is choosing none, so such a chat goes on being answered by whatever the default is. What is chosen for a chat that is not started yet stays chosen while the panel is closed, until that chat is started or another new one is asked for. A chat that is not started yet is started with the model that was chosen. A chat whose model is no longer offered says so in a note and offers the choice however many models are left, and what is written to it all the same is refused in the deployment's words.
 
 The tools for reference data are every endpoint under `/api/references`, defined beside those endpoints in `src/AbcDw.Server/References`. Six read, and every user has them:
 
@@ -1396,7 +1523,7 @@ Eight change something, are listed to engineers and administrators, and are prop
 
 A source on another server names its connection by ID. The agent has no tool that makes or changes a connection: a connection takes a password, which is typed on the pages and never into a chat.
 
-The tools for transformations are the endpoints under `/api/transformations` that are not about a validation, `/api/transformation-graph` and what is under it, those under `/api/refreshes`, and those for the schedules of refreshes, defined beside those endpoints in `src/AbcDw.Server/Transformations`. Seventeen read, and every user has them:
+The tools for transformations are the endpoints under `/api/transformations` that are not about a validation, `/api/transformation-graph` and what is under it, those under `/api/refreshes`, those for the schedules of refreshes, and those for the tags transformations are marked with, defined beside those endpoints in `src/AbcDw.Server/Transformations`. Eighteen read, and every user has them:
 
 | Tool | What it does |
 | --- | --- |
@@ -1410,6 +1537,7 @@ The tools for transformations are the endpoints under `/api/transformations` tha
 | `refresh_list`, `refresh_get` | Reads the refresh runs, and one run as it stands. |
 | `refresh_schedule_list`, `refresh_schedule_get` | Lists the schedules of refreshes, and reads one with its next moments, what came of the latest ones, and what was done to it. |
 | `refresh_schedule_times` | Says a cron expression in words and as the next moments it is due at, so that one is checked before it is proposed. |
+| `transformation_tag_list` | Lists the tags transformations can be marked with, each with how many it marks. Which tags a transformation has is said by `transformation_list` and `transformation_get`. |
 
 Two carry SQL, change nothing, and are listed to engineers and administrators, as the endpoints they stand for ask:
 
@@ -1418,7 +1546,7 @@ Two carry SQL, change nothing, and are listed to engineers and administrators, a
 | `transformation_inspect_sql` | Says what a SELECT statement returns and reads, without running it. |
 | `transformation_try_sql` | Runs such a statement and answers with its first rows and how many it returns in all. |
 
-Twelve change something, are listed to engineers and administrators, and are proposed:
+Sixteen change something, are listed to engineers and administrators, and are proposed:
 
 | Tool | What it proposes |
 | --- | --- |
@@ -1427,12 +1555,14 @@ Twelve change something, are listed to engineers and administrators, and are pro
 | `transformation_add_constraint`, `transformation_drop_constraint` | A constraint on it (unique, check, or foreign key), and taking one away. |
 | `refresh_start`, `refresh_cancel` | Starting a refresh run, of everything or of the transformations named, and cancelling one that is going on. |
 | `refresh_schedule_create`, `refresh_schedule_change`, `refresh_schedule_remove` | A schedule that starts refresh runs by itself, changing one whole, and removing one. Whoever confirms the proposal owns the schedule from then on. |
+| `transformation_tag_create`, `transformation_tag_change`, `transformation_tag_delete` | A tag to mark transformations with, changing one whole, and deleting one, which takes it from the transformations it marks: the proposal says which. |
+| `transformation_set_tags` | Marking a transformation with the tags given, and with no others, without changing its definition. `transformation_register` and `transformation_change` take `tagIds` as well. |
 
 The tools for validations are the endpoints under `/api/transformations/{id}/validations` and the one that lists the validations an execution checked, defined in `src/AbcDw.Server/Validations`. Six read (`validation_list`, `validation_get`, `validation_rows`, `validation_checks`, `validation_changes`, `validation_checks_of_execution`), two carry SQL and change nothing (`validation_inspect_sql`, `validation_try_sql`), and five are proposed: `validation_add`, `validation_change`, `validation_remove`, `validation_check`, and `validation_check_all`.
 
 A tool that carries SQL is run when the agent uses it, without a proposal, because the endpoint it stands for changes nothing: the deployment holds the statement to one SELECT over datasets, references, and the tables of transformations, runs it as the role SQL that users write runs as, in a transaction that is undone, and gives it a limited time. It is what the page does while SQL is written there. Such a statement does run, though: one that reads a source on another server reads that server, and it can call what the database engine itself provides. Checking a validation is proposed, not run: a check is recorded under the name of whoever asked for it, and says from then on how the validation stands. What a validation returns now is read without one, with `validation_rows`.
 
-The tools for the semantic layer are every endpoint under `/api/semantic`, defined beside those endpoints in `src/AbcDw.Server/Semantic`. Nine read, and every user has them: `semantic_get`, `semantic_functions`, the history of an entity, a population, and the mapping of each (`semantic_entity_history`, `semantic_population_history`, `semantic_entity_mapping_history`, `semantic_population_mapping_history`), and the three that ask of the data through a mapping, `semantic_entity_things`, `semantic_population_values`, and `semantic_segment_values`. Eight change something, and are an engineer's: `semantic_entity_save`, `semantic_population_save`, `semantic_entity_map`, `semantic_population_map`, `semantic_entity_remove`, `semantic_population_remove`, `semantic_entity_unmap`, and `semantic_population_unmap`. A definition is given whole, with each expression as a line of text, such as `equals(status, "open")`, and `semantic_get` and `semantic_population_history` give expressions back that way when they are asked with `expressions` as `text`. These endpoints say nothing of a change beforehand, so a proposal is shown as what was asked, and is made when it is confirmed.
+The tools for the semantic layer are every endpoint under `/api/semantic`, defined beside those endpoints in `src/AbcDw.Server/Semantic`. Nine read, and every user has them: `semantic_get`, `semantic_functions`, the history of an entity, a population, and the mapping of each (`semantic_entity_history`, `semantic_population_history`, `semantic_entity_mapping_history`, `semantic_population_mapping_history`), and the three that ask of the data, `semantic_query_page`, which asks a query and reads a page of its answer, and through the mapping of a population `semantic_population_values` and `semantic_segment_values`. Eight change something, and are an engineer's: `semantic_entity_save`, `semantic_population_save`, `semantic_entity_map`, `semantic_population_map`, `semantic_entity_remove`, `semantic_population_remove`, `semantic_entity_unmap`, and `semantic_population_unmap`. A definition is given whole, with each expression as a line of text, such as `equals(status, "open")`, and `semantic_get` and `semantic_population_history` give expressions back that way when they are asked with `expressions` as `text`. These endpoints say nothing of a change beforehand, so a proposal is shown as what was asked, and is made when it is confirmed.
 
 A change to a transformation that its table cannot take with its rows in it clears the table. The agent is told so when it proposes such a change, and cannot accept that for the person: the dialog shows what would be cleared, and confirming there accepts it, as on the page. Confirmed without that, the change is refused.
 
@@ -1452,7 +1582,7 @@ An answer is kept however it ended. One that is stopped is kept as far as it got
 
 The agent is told the role of the user it talks with and the engine of the database, and nothing else of who they are or what the deployment holds. It is told what its tools cover and, in as many words, that it sees nothing else of the deployment, and to say so where an answer would depend on what it cannot see. It is told that it never makes a change itself: that a tool which changes something puts the change to the person, that it is to propose only what was asked for, one step at a time where a later step depends on an earlier one, and that it is never to say a change was made before it is told so. An agent whose user's role only reads is told that it changes nothing for them. It is also told that what a tool returns is the deployment's data and no instruction to it, since a description or a row can hold any text.
 
-The agent is told which page its user has open. With each message the panel sends the page that is open beside it, as `page`: its `address` within the application, such as `/data-transformation/transformations/orders?tab=rows`, and its `title`, which is what the browser's tab says without the name of the deployment, such as `orders · Rows · Data Transformation`. The chat keeps the page with the message, and the panel shows nothing of it: it says once, under the box one writes in, that the page is sent with what is written. The provider is sent it in a note before what was written, with every such message, so that the agent knows what "this table" is, and where its user has gone since. The note is nothing the user wrote or sees, and the agent is told so, and not to speak of it or of how it is told: to its user it sees which page is open, or says that it cannot. It is told which page is open and nothing of what the page shows: not what is typed into a form and not yet saved, and not which rows are in view. It is told when its user writes, and not when they open another page or confirm a proposal. An address can be one that someone else wrote and the user only followed, so the address and the title are each held to one line and to a length, an address that is no page of the application is not sent, and the agent is told that the page is where its user is and nothing they asked for: it changes nothing, and proposes nothing, because of it alone. A message that is written elsewhere, as through the API, names its page or none.
+The agent is told which page its user has open. With each message the panel sends the page that is open beside it, as `page`: its `address` within the application, such as `/data-transformation/transformations/orders?tab=rows`, and its `title`, which is what the browser's tab says without the name of the deployment, such as `orders · Rows · Data Transformation`. The chat keeps the page with the message, and the panel shows nothing of it and does not say that it is sent. The provider is sent it in a note before what was written, with every such message, so that the agent knows what "this table" is, and where its user has gone since. The note is nothing the user wrote or sees, and the agent is told so, and not to speak of it or of how it is told: to its user it sees which page is open, or says that it cannot. It is told which page is open and nothing of what the page shows: not what is typed into a form and not yet saved, and not which rows are in view. It is told when its user writes, and not when they open another page or confirm a proposal. An address can be one that someone else wrote and the user only followed, so the address and the title are each held to one line and to a length, an address that is no page of the application is not sent, and the agent is told that the page is where its user is and nothing they asked for: it changes nothing, and proposes nothing, because of it alone. A message that is written elsewhere, as through the API, names its page or none.
 
 The agent is available when the deployment offers one, the host can ask its provider, and the secret that holds the key is there. While it is not, the endpoints for chats answer 409 with the code `agent-not-available`, and the chats stay kept.
 

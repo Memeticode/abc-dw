@@ -2,7 +2,8 @@ namespace AbcDw;
 
 /// <summary>
 /// One entry in the record of what was done to a transformation: that it was registered or
-/// changed, or that its table was given an index or a constraint or lost one, by whom, when, and why, with
+/// changed, that its table was given an index or a constraint or lost one, or that it was given
+/// tags or lost some, by whom, when, and why, with
 /// what it was called and which revision of its definition it was at from then on.
 /// </summary>
 /// <param name="TransformationId">The transformation's ID.</param>
@@ -64,6 +65,24 @@ public sealed record DataTransformationChange(
     /// table could not take with its rows in it. Empty for a change that left the rows where they were.
     /// </summary>
     public IReadOnlyList<string> ClearedTables { get; init; } = [];
+
+    /// <summary>
+    /// The tags the transformation was given by what the entry says was done, by the names
+    /// they had then, in order of those names. A tag may have another name since, or be
+    /// deleted. Empty for an entry that gave it none.
+    /// </summary>
+    /// <remarks>
+    /// An entry of any kind can give tags and take them: one that says the transformation was
+    /// registered or changed does when the tags were said with the definition, and one of the
+    /// kind <see cref="DataTransformationChangeKind.TagsChanged"/> did nothing else.
+    /// </remarks>
+    public IReadOnlyList<string> TagsAdded { get; init; } = [];
+
+    /// <summary>
+    /// The tags that were taken from the transformation by what the entry says was done, by
+    /// the names they had then, in order of those names. Empty for an entry that took none.
+    /// </summary>
+    public IReadOnlyList<string> TagsRemoved { get; init; } = [];
 
     /// <summary>The entry that says a transformation was registered or changed, and is from then on as given.</summary>
     /// <param name="transformation">The transformation as it is from then on, with the revision it is then at.</param>
@@ -153,4 +172,10 @@ public enum DataTransformationChangeKind
 
     /// <summary>A constraint was taken away from its table. The transformation is otherwise as it was.</summary>
     ConstraintDropped,
+
+    /// <summary>
+    /// It was given tags, or tags were taken from it, also by a tag it was marked with being
+    /// deleted. The transformation is otherwise as it was.
+    /// </summary>
+    TagsChanged,
 }
