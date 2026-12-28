@@ -5,7 +5,7 @@ import { getReadable, transformationKeys } from '../../api/transformations'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { draftOfEntity, entityMappingOf, entityOf, type EntityDraft } from './drafts'
-import { AttributeDrafts, PopulationFieldDrafts, RelationDrafts, type Choice } from './FieldDrafts'
+import { EntityFieldDrafts, SaidDrafts, type Choice } from './FieldDrafts'
 import { FormulaHelp } from './FormulaHelp'
 import { datasetText, likelyColumn, readablesOf } from './mapping'
 import { DatasetField } from './MappingFields'
@@ -14,8 +14,9 @@ import { DatasetField } from './MappingFields'
  * The form that defines an entity: a new one, or the one given, whose ID then stays. It asks
  * what one of its things is called and what all of them are called together, and holds what
  * the entity is and where it is read from as one: the dataset that holds one row for each, and
- * beside each field the column it is read from. An entity can be defined with no dataset, and
- * be given one later. The two are saved as one change. Whether
+ * beside each field the column it is read from. Its fields are one list, in the order they are
+ * shown in, and what it says of all of them together is another. An entity can be defined with
+ * no dataset, and be given one later. The two are saved as one change. Whether
  * what was filled in holds together is for the server to say, in its own words, and the form
  * stays open with them until it does.
  */
@@ -49,8 +50,8 @@ export function EntityDialog({
   // one is given the column named as it is, when there is one.
   const choose = (key: string) => {
     const next = readables?.find((each) => each.key === key)
-    const columnIn = <T extends { id: string; column: string }>(field: T): T =>
-      next === undefined
+    const columnIn = <T extends { id: string; column: string; type: string }>(field: T): T =>
+      next === undefined || field.type === 'population'
         ? field
         : {
             ...field,
@@ -59,8 +60,7 @@ export function EntityDialog({
     setDraft((was) => ({
       ...was,
       dataset: key,
-      attributes: was.attributes.map(columnIn),
-      relations: was.relations.map(columnIn),
+      fields: was.fields.map(columnIn),
     }))
   }
 
@@ -95,14 +95,14 @@ export function EntityDialog({
     if (population === undefined) return []
     const fields =
       population.comprisedOf === ownId
-        ? draft.relations.map((field) => ({ id: field.id.trim(), target: field.target }))
+        ? draft.fields.filter((field) => field.type === 'relation').map((field) => ({ id: field.id.trim(), target: field.target }))
         : (layer.entities.find((each) => each.id === population.comprisedOf)?.relationFields ?? [])
     return fields.filter((field) => field.target === ownId && field.id !== '').map((field) => ({ id: field.id, label: field.id }))
   }
 
   // The fields that can stand for one of them: those that hold one plain value.
-  const representable = draft.attributes
-    .filter((field) => field.id.trim() !== '' && field.forms === '' && field.kind !== 'json')
+  const representable = draft.fields
+    .filter((field) => field.type === 'attribute' && field.id.trim() !== '' && field.forms === '' && field.kind !== 'json')
     .map((field) => field.id.trim())
 
   // Where a relation or a population field is linked to: the dataset of the entity at its other end.
@@ -153,7 +153,7 @@ export function EntityDialog({
   }
 
   return (
-    <Dialog title={entity ? `Change entity ${entity.id}` : 'New entity'} onClose={onClose} wide>
+    <Dialog title={entity ? `Change entity ${entity.id}` : 'New entity'} onClose={onClose} wide wider>
       <form className="dialog-form" onSubmit={submit} noValidate>
         <div className="dialog-body">
           <div className="field-row even">
@@ -241,7 +241,16 @@ export function EntityDialog({
 
           <FormulaHelp />
 
-          <AttributeDrafts drafts={draft.attributes} onChange={(attributes) => set({ attributes })} of="entity" reading={reading} />
+          <EntityFieldDrafts
+            drafts={draft.fields}
+            onChange={(fields) => set({ fields })}
+            entities={entities}
+            populations={layer.populations.map((each) => ({ id: each.id, label: labelOf(each) }))}
+            relationsOf={relationsOf}
+            reading={reading}
+            linkedTo={linkedTo}
+            linkedBack={linkedBack}
+          />
 
           <div className="field after-drafts">
             <label htmlFor={`${formId}-representation`}>
@@ -271,21 +280,7 @@ export function EntityDialog({
             </p>
           </div>
 
-          <RelationDrafts
-            drafts={draft.relations}
-            onChange={(relations) => set({ relations })}
-            of="entity"
-            entities={entities}
-            reading={reading}
-            linkedTo={linkedTo}
-          />
-          <PopulationFieldDrafts
-            drafts={draft.populations}
-            onChange={(populations) => set({ populations })}
-            populations={layer.populations.map((each) => ({ id: each.id, label: labelOf(each) }))}
-            relationsOf={relationsOf}
-            linkedTo={linkedBack}
-          />
+          <SaidDrafts drafts={draft.said} onChange={(said) => set({ said })} entities={entities} />
 
           <div className="field comment-field">
             <label htmlFor={`${formId}-why`}>

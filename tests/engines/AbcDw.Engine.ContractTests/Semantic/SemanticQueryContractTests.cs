@@ -1247,6 +1247,317 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         AssertStatement("buyer-of-order", await StatementAsync(named, ordersWithTheirBuyer, null, "buyer", Row("orders", "id", 104L)));
     }
 
+    // Segments that are worked out: a part of a date, and a rank among the members
+
+    /// <summary>
+    /// All calls as the fixture has them, also told apart by the year and the month they were
+    /// placed in, and by where each ranks among the calls that are asked: by its duration in
+    /// quarters, thirds, and tenths, by the person it leads to, and by its own key.
+    /// </summary>
+    private static readonly UniversalPopulation RankedCalls = new()
+    {
+        Name = "All Calls",
+        SegmentFields =
+        [
+            .. CallFixture.OfAllCalls.SegmentFields,
+            Worked("year", CallFixture.Apply("year", CallFixture.Field("placed-on"))),
+            Worked("month", CallFixture.Apply("month", CallFixture.Field("placed-on"))),
+            Worked("quartile", CallFixture.Apply("quartile", CallFixture.Field("duration"))),
+            Worked("third", CallFixture.Apply("ntile", CallFixture.Field("duration"), CallFixture.Value(ValueKind.Integer, "3"))),
+            Worked("tenth", CallFixture.Apply("decile", CallFixture.Field("duration"))),
+            Worked("half-by-person", CallFixture.Apply("ntile", CallFixture.Field("person", "id"), CallFixture.Value(ValueKind.Integer, "2"))),
+            Worked("half-by-key", CallFixture.Apply("ntile", CallFixture.Field("id"), CallFixture.Value(ValueKind.Integer, "2"))),
+            new()
+            {
+                Id = "is-long",
+                Kind = ValueKind.Boolean,
+                Expression = CallFixture.Apply("greater-than", CallFixture.Field("duration"), CallFixture.Value(ValueKind.Integer, "50")),
+            },
+        ],
+        AttributeFields = CallFixture.OfAllCalls.AttributeFields,
+    };
+
+    private static PopulationSegmentField Worked(string id, Expression expression) =>
+        new() { Id = id, Kind = ValueKind.Integer, Expression = expression };
+
+    /// <summary>The calls told apart by one segment, each row with its count and its average duration, opening into its calls.</summary>
+    private static string CallsBy(string segment, string source = """{ "universalOf": "call" }""", string rest = "") =>
+        $$"""
+        {
+          "root": {
+            "id": "ranks", "kind": "aggregate", "source": {{source}},
+            "segments": [{ "id": "rank", "segment": "{{segment}}" }],
+            "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "average", "attribute": "average-duration" }],
+            "children": [{ "scope": "parentMembers", "node": {
+              "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }] } }]{{rest}}
+          }
+        }
+        """;
+
+    private static QueryRowKey RowAt(QueryPage page, int at) => new(page.Node, page.Rows[at].Identity);
+
+    [Fact]
+    public async Task ASegmentThatIsAPartOfADateIsWorkedOutForEachMemberAndGroupedBy()
+    {
+        var data = await SeedAsync();
+        await Semantic.SaveAsync(CallFixture.Call(RankedCalls));
+
+        // Two calls of the last month of the year before, and one that does not say when it was placed.
+        await Engine.RunSqlAsync(Controller, $"UPDATE reference.{data.Calls.Name} SET made_on = '2025-12-31' WHERE contact_key IN (1, 2)");
+        await Engine.RunSqlAsync(Controller, $"UPDATE reference.{data.Calls.Name} SET made_on = NULL WHERE contact_key = 10");
+        const string byMonth =
+            """
+            {
+              "root": {
+                "id": "months", "kind": "aggregate", "source": { "universalOf": "call" },
+                "segments": [{ "id": "year", "segment": "year" }, { "id": "month", "segment": "month" }],
+                "attributes": [{ "id": "calls", "attribute": "total-calls" }],
+                "children": [{ "scope": "parentMembers", "node": {
+                  "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }] } }]
+              }
+            }
+            """;
+
+        var months = await PageAsync(byMonth);
+
+        // A year and a month are whole numbers. A call with no date has neither, and is a row of its own, which comes last.
+        Assert.True(months.IsRead, months.Failure?.Message);
+        Assert.Equal<object?[]>([[2025L, 12L, 2L], [2026L, 3L, 7L], [null, null, 1L]], Shown(months, "year", "month", "calls"));
+        Assert.Equal([ValueKind.Integer, ValueKind.Integer, ValueKind.Integer], months.Columns.Select(column => column.Kind));
+
+        // A row opens into the calls of its year and month, and the row of no date into the call that has none.
+        Assert.Equal(new object?[] { 1L, 2L }, Of(await OpenAsync(byMonth, "calls", [RowAt(months, 0)]), "id"));
+        Assert.Equal(new object?[] { 3L, 4L, 5L, 6L, 7L, 8L, 9L }, Of(await OpenAsync(byMonth, "calls", [RowAt(months, 1)]), "id"));
+        Assert.Equal(new object?[] { 10L }, Of(await OpenAsync(byMonth, "calls", [RowAt(months, 2)]), "id"));
+
+        // A filter asks a part of a date the same way.
+        var ofLastYear = await PageAsync(
+            """
+            {
+              "root": {
+                "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }],
+                "filter": "and(equals(year(placed-on), 2025), equals(month(placed-on), 12))"
+              }
+            }
+            """);
+        Assert.True(ofLastYear.IsRead, ofLastYear.Failure?.Message);
+        Assert.Equal(new object?[] { 1L, 2L }, Of(ofLastYear, "id"));
+    }
+
+    [Fact]
+    public async Task ARankPutsTheMembersInGroupsOfEqualSizeByAValueEachHas()
+    {
+        var data = await SeedAsync();
+        await Semantic.SaveAsync(CallFixture.Call(RankedCalls));
+
+        // Ten calls with durations of 10 to 100. Quarters of them are of three, three, two, and two, the shortest calls first.
+        var quarters = await PageAsync(CallsBy("quartile"));
+
+        Assert.True(quarters.IsRead, quarters.Failure?.Message);
+        Assert.Equal<object?[]>([[1L, 3L, 20m], [2L, 3L, 50m], [3L, 2L, 75m], [4L, 2L, 95m]], Shown(quarters, "rank", "calls", "average"));
+        Assert.Equal(ValueKind.Integer, quarters.Columns[0].Kind);
+        Assert.Equal(new object?[] { 4L, 5L, 6L }, Of(await OpenAsync(CallsBy("quartile"), "calls", [RowAt(quarters, 1)]), "id"));
+
+        // Thirds are of four, three, and three, and every call is a tenth of its own.
+        Assert.Equal<object?[]>([[1L, 4L], [2L, 3L], [3L, 3L]], Shown(await PageAsync(CallsBy("third")), "rank", "calls"));
+        Assert.Equal(
+            Enumerable.Range(1, 10).Select(tenth => new object?[] { (long)tenth, 1L, 10m * tenth }),
+            Shown(await PageAsync(CallsBy("tenth")), "rank", "calls", "average"));
+
+        // The rows are ordered by the rank as by anything a row shows.
+        var longestFirst = await PageAsync(CallsBy("quartile", rest: """, "sorts": [{ "output": "rank", "direction": "descending" }]"""));
+        Assert.Equal(new object?[] { 4L, 3L, 2L, 1L }, Of(longestFirst, "rank"));
+
+        // By something of what a call leads to: the person, whom several calls share. Calls with the same value are
+        // put in the order of their key, so the first five are one half. And by a value that is never missing.
+        var byPerson = await PageAsync(CallsBy("half-by-person"));
+        Assert.True(byPerson.IsRead, byPerson.Failure?.Message);
+        Assert.Equal<object?[]>([[1L, 5L], [2L, 5L]], Shown(byPerson, "rank", "calls"));
+        Assert.Equal(new object?[] { 1L, 2L, 3L, 4L, 5L }, Of(await OpenAsync(CallsBy("half-by-person"), "calls", [RowAt(byPerson, 0)]), "id"));
+        Assert.Equal<object?[]>([[1L, 5L], [2L, 5L]], Shown(await PageAsync(CallsBy("half-by-key")), "rank", "calls"));
+
+        // A call with no duration has no rank and takes no place among the others: the quarters are as they were,
+        // and the call is a row of its own, which comes last and opens into it.
+        await InsertAsync(
+            data.Calls, ["contact_key", "outcome", "seconds", "made_on", "callee_ref"], [11L, "cold", null, new DateOnly(2026, 3, 11), 1]);
+        var withOneUnranked = await PageAsync(CallsBy("quartile"));
+        Assert.Equal<object?[]>(
+            [[1L, 3L, 20m], [2L, 3L, 50m], [3L, 2L, 75m], [4L, 2L, 95m], [null, 1L, null]], Shown(withOneUnranked, "rank", "calls", "average"));
+        Assert.Equal(new object?[] { 11L }, Of(await OpenAsync(CallsBy("quartile"), "calls", [RowAt(withOneUnranked, 4)]), "id"));
+
+        // Calls of one and the same duration are ranked in the order of their key, the same each time.
+        await Engine.RunSqlAsync(Controller, $"UPDATE reference.{data.Calls.Name} SET seconds = 5 WHERE seconds IS NOT NULL");
+        var alike = await PageAsync(CallsBy("quartile"));
+        Assert.Equal<object?[]>([[1L, 3L], [2L, 3L], [3L, 2L], [4L, 2L], [null, 1L]], Shown(alike, "rank", "calls"));
+        Assert.Equal(new object?[] { 1L, 2L, 3L }, Of(await OpenAsync(CallsBy("quartile"), "calls", [RowAt(alike, 0)]), "id"));
+        Assert.Equal(new object?[] { 9L, 10L }, Of(await OpenAsync(CallsBy("quartile"), "calls", [RowAt(alike, 3)]), "id"));
+
+        // A segment that is a condition of its own is still not read, which is said and is no page with no rows.
+        var notYet = await PageAsync(CallsBy("is-long"));
+        Assert.Equal(QueryPageFailureCode.NotReadYet, notYet.Failure?.Code);
+        Assert.Contains("A field, a part of a date, a rank, a measure, and a division of two measures are read.", notYet.Failure!.Message);
+    }
+
+    [Fact]
+    public async Task ARankIsAmongTheMembersThatAreAskedWhateverNarrowsThem()
+    {
+        await SeedAsync();
+        await Semantic.SaveAsync(CallFixture.Call(RankedCalls));
+
+        // The hot leads are calls 1, 4, 5, and 6, and have the segment from all calls: each is a quarter of the hot leads.
+        var ofHotLeads = await PageAsync(CallsBy("quartile", source: """{ "population": "hot-leads" }"""));
+        Assert.True(ofHotLeads.IsRead, ofHotLeads.Failure?.Message);
+        Assert.Equal<object?[]>([[1L, 1L, 10m], [2L, 1L, 40m], [3L, 1L, 50m], [4L, 1L, 60m]], Shown(ofHotLeads, "rank", "calls", "average"));
+
+        // A filter of the node narrows the calls before they are ranked: the eight longer than 20, two to a quarter.
+        var longer = await PageAsync(CallsBy("quartile", rest: """, "filter": "greater-than(duration, 20)" """));
+        Assert.True(longer.IsRead, longer.Failure?.Message);
+        Assert.Equal<object?[]>([[1L, 2L, 35m], [2L, 2L, 55m], [3L, 2L, 75m], [4L, 2L, 95m]], Shown(longer, "rank", "calls", "average"));
+
+        // So does what the person asking has filtered, and what the application requires: the five calls to the
+        // States are quarters of two, one, one, and one.
+        var toTheStates = Condition("region", "call", CountryIs("US"));
+        Assert.Equal<object?[]>(
+            [[1L, 2L], [2L, 1L], [3L, 1L], [4L, 1L]],
+            Shown(await PageAsync(CallsBy("quartile"), new() { Filters = [toTheStates] }), "rank", "calls"));
+        var required = await PageAsync(CallsBy("quartile"), new() { Restrictions = [toTheStates] });
+        Assert.Equal<object?[]>([[1L, 2L], [2L, 1L], [3L, 1L], [4L, 1L]], Shown(required, "rank", "calls"));
+        Assert.Equal(
+            new object?[] { 1L, 2L },
+            Of(await OpenAsync(CallsBy("quartile"), "calls", [RowAt(required, 0)], new() { Restrictions = [toTheStates] }), "id"));
+    }
+
+    [Fact]
+    public async Task TheOrdersARowLeadsToAreRankedAmongThemselves()
+    {
+        await SeedShopAsync();
+
+        // All orders are also told apart by the half their amount falls in.
+        await Semantic.SaveAsync(new Entity
+        {
+            Id = "order",
+            AttributeFields =
+            [
+                new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "status", Kind = ValueKind.Text }, new() { Id = "amount", Kind = ValueKind.Number },
+            ],
+            RelationFields = [new() { Id = "customer", Target = "customer" }],
+            KeyFields = ["id"],
+            UniversalPopulation = new()
+            {
+                SegmentFields =
+                [
+                    new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") },
+                    Worked("half", CallFixture.Apply("ntile", CallFixture.Field("amount"), CallFixture.Value(ValueKind.Integer, "2"))),
+                ],
+                AttributeFields = [new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+            },
+        });
+        const string halves =
+            """
+            {
+              "root": {
+                "id": "customers", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }],
+                "children": [
+                  { "scope": "related", "through": "orders", "node": {
+                    "id": "halves", "kind": "aggregate", "source": { "universalOf": "order" },
+                    "segments": [{ "id": "half", "segment": "half" }],
+                    "attributes": [{ "id": "orders", "attribute": "order-count" }],
+                    "children": [{ "scope": "parentMembers", "node": {
+                      "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }] } }] } }
+                ]
+              }
+            }
+            """;
+        var customers = await PageAsync(halves);
+        var ada = Row(customers, "Ada", "name");
+
+        // Ada has orders of 10, 20, and 20. The members at hand are her orders, so they are halves of two and one:
+        // among everyone's five orders, only the first of hers would be of the first half.
+        var ofAda = await OpenAsync(halves, "halves", [ada]);
+        Assert.True(ofAda.IsRead, ofAda.Failure?.Message);
+        Assert.Equal<object?[]>([[1L, 2L], [2L, 1L]], Shown(ofAda, "half", "orders"));
+
+        // The second half is the later of her two orders of 20, and Grace's one order is the first half of hers.
+        var second = await OpenAsync(halves, "orders", [ada, RowAt(ofAda, 1)]);
+        Assert.True(second.IsRead, second.Failure?.Message);
+        Assert.Equal(new object?[] { 103L }, second.Rows.Select(row => row.Identity["id"]));
+        Assert.Equal<object?[]>([[1L, 1L]], Shown(await OpenAsync(halves, "halves", [Row(customers, "Grace", "name")]), "half", "orders"));
+    }
+
+    /// <summary>
+    /// The quarters of all calls by duration, each opening into its calls, into the hot leads
+    /// among them, and into thirds of the calls of the row, which open into their calls in turn.
+    /// </summary>
+    private const string QuartersOpened =
+        """
+        {
+          "root": {
+            "id": "quarters", "kind": "aggregate", "source": { "universalOf": "call" },
+            "segments": [{ "id": "quarter", "segment": "quartile" }],
+            "attributes": [{ "id": "calls", "attribute": "total-calls" }],
+            "children": [
+              { "scope": "parentMembers", "node": {
+                "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }] } },
+              { "scope": "parentMembers", "node": {
+                "id": "hot", "kind": "members", "source": { "population": "hot-leads" }, "fields": [{ "id": "id", "path": "id" }] } },
+              { "scope": "parentMembers", "node": {
+                "id": "thirds", "kind": "aggregate", "source": { "universalOf": "call" },
+                "segments": [{ "id": "third", "segment": "third" }],
+                "attributes": [{ "id": "calls", "attribute": "total-calls" }],
+                "calculations": [
+                  { "id": "of-quarter", "measure": { "attribute": "total-calls", "scope": "parent" } },
+                  { "id": "of-all", "measure": { "attribute": "total-calls", "scope": "total" } }
+                ],
+                "children": [{ "scope": "parentMembers", "node": {
+                  "id": "calls-of-third", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }] } }] } }
+            ]
+          }
+        }
+        """;
+
+    [Fact]
+    public async Task ARowThatARankTellsApartOpensIntoItsMembersAndIntoRanksAmongThem()
+    {
+        var data = await SeedAsync();
+        await Semantic.SaveAsync(CallFixture.Call(RankedCalls));
+        var quarters = await PageAsync(QuartersOpened);
+        Assert.Equal<object?[]>([[1L, 3L], [2L, 3L], [3L, 2L], [4L, 2L]], Shown(quarters, "quarter", "calls"));
+        var second = RowAt(quarters, 1);
+
+        // The second quarter of all calls is calls 4, 5, and 6.
+        Assert.Equal(new object?[] { 4L, 5L, 6L }, Of(await OpenAsync(QuartersOpened, "calls", [second]), "id"));
+
+        // The rank is the one the row above gave, among all calls, whatever the node below asks: all three are hot
+        // leads, where among the hot leads alone only call 4 would be of the second quarter. The first quarter holds one.
+        var hot = await OpenAsync(QuartersOpened, "hot", [second]);
+        Assert.True(hot.IsRead, hot.Failure?.Message);
+        Assert.Equal(new object?[] { 4L, 5L, 6L }, Of(hot, "id"));
+        Assert.Equal(new object?[] { 1L }, Of(await OpenAsync(QuartersOpened, "hot", [RowAt(quarters, 0)]), "id"));
+
+        // A node below ranks among the members of its row: the three calls of the quarter are a third each. What it
+        // sets them against is counted where it is said to be: the row above has three calls, and there are ten in all.
+        var thirds = await OpenAsync(QuartersOpened, "thirds", [second]);
+        Assert.True(thirds.IsRead, thirds.Failure?.Message);
+        Assert.Equal<object?[]>([[1L, 1L, 3L, 10L], [2L, 1L, 3L, 10L], [3L, 1L, 3L, 10L]], Shown(thirds, "third", "calls", "of-quarter", "of-all"));
+
+        // And its rows open in turn: the last third of the second quarter is call 6.
+        var ofLastThird = await OpenAsync(QuartersOpened, "calls-of-third", [second, RowAt(thirds, 2)]);
+        Assert.True(ofLastThird.IsRead, ofLastThird.Failure?.Message);
+        Assert.Equal(new object?[] { 6L }, Of(ofLastThird, "id"));
+
+        // A row that is none of the node's is not opened: there is no ninth quarter, and no fifth third of the second.
+        Assert.Equal(
+            QueryPageFailureCode.PathNotFound, (await OpenAsync(QuartersOpened, "calls", [Row("quarters", "quartile", 9L)])).Failure?.Code);
+        Assert.Equal(
+            QueryPageFailureCode.PathNotFound,
+            (await OpenAsync(QuartersOpened, "calls-of-third", [second, Row("thirds", "third", 5L)])).Failure?.Code);
+
+        // What the engine is asked: the calls are ranked first, and grouped, or narrowed to a row, from there.
+        AssertStatement("calls-by-quarter", await StatementAsync(data, QuartersOpened));
+        AssertStatement("hot-leads-under-quarter", await StatementAsync(data, QuartersOpened, null, "hot", second));
+        AssertStatement("thirds-under-quarter", await StatementAsync(data, QuartersOpened, null, "thirds", second));
+    }
+
     // What is asked of the database
 
     /// <summary>

@@ -109,6 +109,19 @@ public sealed class EntityFormulaTests
     }
 
     [Fact]
+    public void AFieldOfOneThingIsNoRankAmongTheMembersOfAPopulation()
+    {
+        Assert.Equal(
+            "The expression of field 'tenth' of entity 'line' ranks each one among the members of a population, and a field of " +
+            "one thing is the same whichever population the thing is asked in. Say it as a segment of a population instead.",
+            Refusal([Worked("tenth", ValueKind.Integer, Apply("decile", Field("quantity")))]));
+        Assert.Equal(
+            "The expression of field 'is-large' of entity 'line' ranks each one among the members of a population, and a field " +
+            "of one thing is the same whichever population the thing is asked in. Say it as a segment of a population instead.",
+            Refusal([Worked("is-large", ValueKind.Boolean, Apply("equals", Apply("quartile", Field("quantity")), Value(ValueKind.Integer, "4")))]));
+    }
+
+    [Fact]
     public void NothingIsWorkedOutFromItself()
     {
         Assert.Equal(

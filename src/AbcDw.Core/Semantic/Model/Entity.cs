@@ -69,6 +69,15 @@ public sealed class Entity
     public string? RepresentationField { get; init; }
 
     /// <summary>
+    /// The IDs of the fields in the order they are shown in, which runs across the three
+    /// kinds: a relation field can stand between two attribute fields. It is for showing
+    /// only, and nothing is read by it. A field it leaves out comes after those it lists:
+    /// attribute fields first, then relation fields, then population fields, each as its own
+    /// list has them. Null when the fields are shown that way throughout.
+    /// </summary>
+    public IReadOnlyList<string>? FieldOrder { get; init; }
+
+    /// <summary>
     /// What the entity says of its universal population, the population of every one of its
     /// things: segments and attributes that each population of the entity has too. Null when
     /// it says nothing, which leaves the universal population there, with no fields.
@@ -91,6 +100,7 @@ public sealed class Entity
         PopulationFields = PopulationFields,
         KeyFields = KeyFields,
         RepresentationField = RepresentationField,
+        FieldOrder = FieldOrder,
         UniversalPopulation = universalPopulation,
     };
 
@@ -100,7 +110,8 @@ public sealed class Entity
     /// field breaks a rule of its own, two fields have the same ID, there is no key field, a
     /// key field is listed twice, is no field of the entity, holds a list, a map, or JSON, is
     /// worked out by an expression, or leads to a population, the representation field is no
-    /// attribute field of the entity or holds a list, a map, or JSON, or what it says of its
+    /// attribute field of the entity or holds a list, a map, or JSON, the field order lists
+    /// a field twice or something that is no field of the entity, or what it says of its
     /// universal population breaks a rule of
     /// <see cref="Semantic.UniversalPopulation.Check"/>. Whether what the fields lead to
     /// exists is not checked here: that takes the other entities and the populations.
@@ -196,6 +207,7 @@ public sealed class Entity
             }
         }
 
+        DefinitionRules.CheckFieldOrder(of, FieldOrder, ids);
         UniversalPopulation?.Check(Id);
     }
 

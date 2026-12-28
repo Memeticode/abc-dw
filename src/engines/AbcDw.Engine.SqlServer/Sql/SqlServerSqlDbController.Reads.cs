@@ -30,6 +30,9 @@ public sealed partial class SqlServerSqlDbController
     protected override bool IsNumberOutOfRange(Exception exception) =>
         exception is SqlException error && error.Errors.Cast<SqlError>().Any(each => each.Number == 8115);
 
+    protected override string DatePartSql(SqlReadDatePartOf part, string date) =>
+        $"{(part is SqlReadDatePartOf.Year ? "YEAR" : "MONTH")}({date})";
+
     // SQL Server numbers rows only in an order, and takes one that says nothing.
     protected override string NoOrderSql => "(ORDER BY (SELECT NULL))";
 

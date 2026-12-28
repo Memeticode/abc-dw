@@ -20,6 +20,11 @@ namespace AbcDw.Semantic;
 /// One value that is already of all the members is as far as it goes: nothing is added up
 /// twice. Every other function gives something of the level it was given.
 /// </para>
+/// <para>
+/// A function that ranks the members, such as <c>decile</c>, gives a value for each member
+/// that takes all of them to tell. What it gives, and whatever is worked out from that, is
+/// marked so (<see cref="ExpressionResult.RanksMembers"/>), and nothing is made one of it.
+/// </para>
 /// </remarks>
 public sealed class ExpressionFunction
 {
@@ -51,7 +56,49 @@ public sealed class ExpressionFunction
 
     /// <summary>What the function gives when it is applied to arguments that give these.</summary>
     /// <exception cref="ArgumentException">The function does not take these arguments.</exception>
-    public ExpressionResult Gives(IReadOnlyList<ExpressionResult> arguments) => _gives(this, arguments);
+    public ExpressionResult Gives(IReadOnlyList<ExpressionResult> arguments)
+    {
+        var ranks = arguments.Any(argument => argument.RanksMembers);
+        if (ranks && IsOfMany)
+        {
+            throw Refusal(
+                this,
+                "was given the rank of each member among the others, and nothing is made one of that. A rank is what a " +
+                "segment tells the members apart by.");
+        }
+
+        // What is worked out from a rank takes the members to tell too.
+        var gives = _gives(this, arguments);
+        return ranks && !gives.RanksMembers
+            ? new() { Level = gives.Level, Kind = gives.Kind, Entity = gives.Entity, Forms = gives.Forms, RanksMembers = true }
+            : gives;
+    }
+
+    /// <summary>The most groups <c>ntile</c> puts the members in.</summary>
+    public const int MaxGroups = 1000;
+
+    /// <summary>
+    /// How many groups a function that ranks the members puts them in: ten
+    /// for <c>decile</c>, four for <c>quartile</c>, and the number <c>ntile</c> states. Null
+    /// for any other function, and for an <c>ntile</c> that states no such number.
+    /// </summary>
+    public static int? GroupsOf(FunctionExpression applied)
+    {
+        ArgumentNullException.ThrowIfNull(applied);
+        return applied.Function switch
+        {
+            "decile" => 10,
+            "quartile" => 4,
+            "ntile" when applied.Arguments is [_, ValueExpression { Kind: ValueKind.Integer } stated] => GroupsOf(stated.Text),
+            _ => null,
+        };
+    }
+
+    private static int? GroupsOf(string? stated) =>
+        int.TryParse(stated, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var groups)
+        && groups is >= 2 and <= MaxGroups
+            ? groups
+            : null;
 
     /// <summary>Every function there is.</summary>
     public static IReadOnlyList<ExpressionFunction> All { get; } =
@@ -75,6 +122,8 @@ public sealed class ExpressionFunction
         new("multiply", "Two or more numbers multiplied.", false, (f, a) => Calculate(f, a, exactlyTwo: false, mayHaveAFraction: false)),
         new("divide", "The first number divided by the second: nothing when the second is zero or nothing.", false,
             (f, a) => Calculate(f, a, exactlyTwo: true, mayHaveAFraction: true)),
+        new("year", "The year of a date, such as 2026.", false, PartOfDate),
+        new("month", "The month of a date, from 1 for January to 12 for December.", false, PartOfDate),
         new("count", "How many members there are, or how many values a list or a map holds.", true, Count),
         new("sum", "What the numbers of a list or a map, or a number each member has, come to added up.", true,
             (f, a) => Aggregate(f, a, numbers: true)),
@@ -83,6 +132,14 @@ public sealed class ExpressionFunction
             (f, a) => Aggregate(f, a, numbers: false)),
         new("maximum", "The largest or latest of the values of a list or a map, or of a value each member has.", true,
             (f, a) => Aggregate(f, a, numbers: false)),
+        new("ntile",
+            "Which of so many groups of equal size a member falls in when the members are put in the order of a number " +
+            "or a date each has: 1 for the smallest. The number of groups is stated, as in ntile(amount, 5). For a segment.",
+            false, (f, a) => Rank(f, a, groups: null)),
+        new("decile", "Which tenth of the members a member falls in by a number or a date each has: 1 for the smallest, 10 for the largest. For a segment.",
+            false, (f, a) => Rank(f, a, groups: 10)),
+        new("quartile", "Which quarter of the members a member falls in by a number or a date each has: 1 for the smallest, 4 for the largest. For a segment.",
+            false, (f, a) => Rank(f, a, groups: 4)),
     ];
 
     /// <summary>The function with an ID, or null when there is none.</summary>
@@ -226,6 +283,67 @@ public sealed class ExpressionFunction
             : throw Refusal(
                 function,
                 $"counts the members when it is given nothing, or the values of a list or a map, and was given {many.InWords}.");
+    }
+
+    /// <summary>A part of a date is a whole number of the level the date is at.</summary>
+    private static ExpressionResult PartOfDate(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments)
+    {
+        if (arguments.Count != 1)
+        {
+            throw Refusal(function, $"takes one date, and was given {arguments.Count}.");
+        }
+
+        var date = arguments[0];
+        return date.IsOneValue && date.Kind is ValueKind.Date or ValueKind.DateTime
+            ? new() { Level = date.Level, Kind = ValueKind.Integer }
+            : throw Refusal(function, $"takes a date, with or without a time of day, and was given {date.InWords}.");
+    }
+
+    /// <summary>
+    /// The rank of each member among the members: which of so many groups of equal size it
+    /// falls in when they are put in the order of a value each has. It is a whole number for
+    /// each member, which takes all of them to tell.
+    /// </summary>
+    /// <param name="groups">How many groups the function itself says, or null when it takes the number as its second argument.</param>
+    private static ExpressionResult Rank(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments, int? groups)
+    {
+        if (arguments.Count != (groups is null ? 2 : 1))
+        {
+            throw Refusal(
+                function,
+                groups is null
+                    ? $"takes a value each member has and the number of groups, and was given {arguments.Count}."
+                    : $"takes one value each member has, and was given {arguments.Count}.");
+        }
+
+        var value = arguments[0];
+        if (!value.IsOneValue || !(IsNumber(value.Kind) || value.Kind is ValueKind.Date or ValueKind.DateTime))
+        {
+            throw Refusal(function, $"puts the members in the order of a number or a date, and was given {value.InWords}.");
+        }
+
+        if (value.RanksMembers)
+        {
+            throw Refusal(function, "was given the rank of each member among the others, and takes a value each member has by itself.");
+        }
+
+        if (value.Level is not ExpressionLevel.Member)
+        {
+            throw Refusal(
+                function,
+                value.Level is ExpressionLevel.Set
+                    ? "was given one value that is of all the members together, and takes a value each member has."
+                    : "was given a stated value, which is the same for every member and puts none before another.");
+        }
+
+        if (groups is null && GroupsOf(arguments[1].Kind is ValueKind.Integer ? arguments[1].Stated : null) is null)
+        {
+            throw Refusal(
+                function,
+                $"takes the number of groups as a whole number from 2 to {MaxGroups} that is written out, as in ntile(amount, 5).");
+        }
+
+        return new() { Level = ExpressionLevel.Member, Kind = ValueKind.Integer, RanksMembers = true };
     }
 
     private static ExpressionResult Aggregate(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments, bool numbers)

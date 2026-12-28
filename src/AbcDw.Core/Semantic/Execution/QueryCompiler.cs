@@ -133,9 +133,9 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         foreach (var output in node.Outputs)
         {
             SqlReadExpression read;
-            if (output.Value is PlannedColumn && output.Kind != ValueKind.JSON)
+            if (output.Value is { } value && IsRead(value) && output.Kind != ValueKind.JSON)
             {
-                read = source.Said(output.Value);
+                read = source.Said(value);
             }
             else if (isGrouped && output.Measure is { } measure)
             {
@@ -148,18 +148,19 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             else
             {
                 throw new NotSupportedException(
-                    $"Output '{output.Id}' of node '{node.Id}' is worked out by an expression of its own, or holds JSON. Such an output " +
-                    "is not read yet: a plain field, a measure, and a division of two measures are.");
+                    $"Output '{output.Id}' of node '{node.Id}' is worked out by an expression that is not read yet, or holds JSON. A " +
+                    "field, a part of a date, a rank, a measure, and a division of two measures are read.");
             }
 
             shown.Add((output.Id, outputs.Count, output.Kind));
             outputs.Add(read);
         }
 
-        if (isGrouped && node.Identity.Any(part => part.Expression is not PlannedColumn))
+        if (isGrouped && node.Identity.Any(part => !IsRead(part.Expression)))
         {
             throw new NotSupportedException(
-                $"A segment of node '{node.Id}' is worked out by an expression of its own. Such a segment is not read yet: one that is a field is.");
+                $"A segment of node '{node.Id}' is worked out by an expression that is not read yet. One that is a field, a part of " +
+                "a date, or a rank is read.");
         }
 
         var identity = new List<(string Component, int Place, ValueKind Kind)>();
@@ -205,7 +206,10 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 .Concat(node.Outputs.Select(output => output.Shown).OfType<PlannedExpression>())
                 .Concat(measures
                     .Where(measure => measure.IsPerRow)
-                    .SelectMany(measure => measure.Members.Predicates.Select(predicate => predicate.Condition).Append(measure.Argument))
+                    .SelectMany(measure => measure.Members.Predicates
+                        .Where(predicate => !ofTheNode.Contains((predicate.Origin, predicate.Reference)))
+                        .Select(predicate => predicate.Condition)
+                        .Append(measure.Argument))
                     .OfType<PlannedExpression>()));
         var checks = node.KeyChecks.Where(check => check.Proof == KeyProof.CheckedAtExecution).ToArray();
         var above = RowsAbove(node);
@@ -315,6 +319,55 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         _ => new SqlReadLogic(SqlReadLogicOperator.And, conditions),
     };
 
+    /// <summary>
+    /// Whether an expression about one member is one a read gives as a value of its own: a
+    /// field, a part of a date, or a rank, of such. A condition is not, and neither is a calculation yet.
+    /// </summary>
+    private static bool IsRead(PlannedExpression expression) => expression switch
+    {
+        PlannedColumn => true,
+        PlannedFunction { Function: "year" or "month", Arguments: [var date] } => IsRead(date),
+        PlannedRank rank => IsRead(rank.Value),
+        _ => false,
+    };
+
+    /// <summary>The ranks a set of expressions asks for. What a rank is worked out from is not looked into: it holds no rank.</summary>
+    private static List<PlannedRank> RanksIn(IEnumerable<PlannedExpression> expressions)
+    {
+        var found = new List<PlannedRank>();
+        void Walk(PlannedExpression expression)
+        {
+            switch (expression)
+            {
+                case PlannedRank rank:
+                    found.Add(rank);
+                    break;
+                case PlannedFunction function:
+                    foreach (var argument in function.Arguments)
+                    {
+                        Walk(argument);
+                    }
+
+                    break;
+            }
+        }
+
+        foreach (var expression in expressions)
+        {
+            Walk(expression);
+        }
+
+        return found;
+    }
+
+    /// <summary>Everything that narrows a membership, each by what states it: its conditions, the rows it is within, and the row it starts from.</summary>
+    private static HashSet<string> NarrowedBy(PlannedMembership members) =>
+    [
+        .. members.Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}"),
+        .. members.Rows.Select(row => $"row {row.Node}"),
+        .. members.Start is { } start ? new[] { $"start {start.Node} {start.Through}" } : [],
+    ];
+
     /// <summary>What tells one membership from another: every condition by where it comes from, and the rows it is within.</summary>
     private static string MembersOf(PlannedMembership members) =>
         string.Join("\n", members.Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}").Append(WithinOf(members)));
@@ -407,6 +460,13 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 case PlannedFunction { Function: "is-empty", Arguments: [var asked] }:
                     return new SqlReadIsNothing(Said(asked));
 
+                case PlannedFunction { Function: "year" or "month", Arguments: [var date] } part:
+                    return new SqlReadDatePart(part.Function is "year" ? SqlReadDatePartOf.Year : SqlReadDatePartOf.Month, Said(date));
+
+                // A rank is read from the rows that are ranked, which Rows makes the source of whatever asks for it.
+                case PlannedRank rank:
+                    return new SqlReadRank(node.Source.Alias, Tile(rank));
+
                 case PlannedFunction function:
                     throw new NotSupportedException($"Function '{function.Function}' is not read yet.");
 
@@ -424,28 +484,101 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             Said(expression),
             compiler.Above(parameter));
 
+        /// <summary>The rank a read gives rows for a planned rank: by what, and in how many groups.</summary>
+        private SqlReadTile Tile(PlannedRank rank) => new(Said(rank.Value), rank.Groups);
+
         /// <summary>
         /// The rows of a membership: every condition it has, whatever states it, the rows
         /// above it is within, and the row it starts from, with the joins those and whatever
         /// else is worked out from the rows need.
         /// </summary>
+        /// <remarks>
+        /// Where something asked of the rows is a rank, the members it is among are read
+        /// first, each with its rank, and the rows are taken from those. What those members
+        /// met already is not asked again, and what is left is asked of the ranked rows: the
+        /// rank itself among it, where the rows are within a row a rank tells apart. A rank
+        /// among members that an earlier rank narrowed is read the same way, one inside the other.
+        /// </remarks>
         public SqlReadRows Rows(PlannedMembership members, IEnumerable<PlannedExpression> alsoUsed)
         {
-            var conditions = members.Predicates.Select(predicate => Said(predicate.Condition)).ToList();
-            var used = members.Predicates.Select(predicate => predicate.Condition).Concat(alsoUsed).ToList();
-            foreach (var value in members.Rows.SelectMany(row => row.Values))
+            var worked = alsoUsed.ToList();
+            var within = members.Rows.SelectMany(row => row.Values).ToList();
+            if (within.FirstOrDefault(value => !IsRead(value.Expression)) is { } notYet)
+            {
+                throw new NotSupportedException(
+                    $"Node '{node.Id}' is read within a row that '{notYet.Component}' tells apart, which is worked out by an " +
+                    "expression that is not read yet. One that is a field, a part of a date, or a rank is read.");
+            }
+
+            // The ranks that are asked of these rows, and the members that are ranked first: the
+            // widest any of them is among, which everything narrower is within.
+            var among = RanksIn(within.Select(value => value.Expression).Concat(worked))
+                .Select(rank => rank.Among)
+                .MaxBy(each => NarrowedBy(each).Count);
+            var metAlready = among is null ? [] : NarrowedBy(among);
+            if (!metAlready.IsSubsetOf(NarrowedBy(members)))
+            {
+                throw new NotSupportedException(
+                    $"Node '{node.Id}' asks for a rank among members that its own rows are not all among. That is not read yet.");
+            }
+
+            var conditions = new List<SqlReadExpression>();
+            var used = new List<PlannedExpression>(worked);
+            foreach (var predicate in members.Predicates.Where(predicate => !metAlready.Contains($"{predicate.Origin} {predicate.Reference}")))
+            {
+                conditions.Add(Said(predicate.Condition));
+                used.Add(predicate.Condition);
+            }
+
+            foreach (var value in members.Rows.Where(row => !metAlready.Contains($"row {row.Node}")).SelectMany(row => row.Values))
             {
                 conditions.Add(Is(value.Expression, value.Parameter));
                 used.Add(value.Expression);
             }
 
-            if (members.Start is { } start)
+            if (members.Start is { } start && !metAlready.Contains($"start {start.Node} {start.Through}"))
             {
                 conditions.Add(From(start));
                 used.Add(start.Column);
             }
 
-            return new(new(node.Source.Relation, node.Source.Alias), JoinsFor(used), All(conditions));
+            var joins = JoinsFor(used);
+            var relation = new SqlReadSource(node.Source.Relation, node.Source.Alias);
+            if (among is not null)
+            {
+                // Every rank that is still asked for is one of the ranks of those members: one
+                // among others would be of rows that are not read here.
+                var ranks = RanksIn(used);
+                if (ranks.FirstOrDefault(rank => MembersOf(rank.Among) != MembersOf(among)) is { } other)
+                {
+                    throw new NotSupportedException(
+                        $"Node '{node.Id}' asks for the rank node '{other.Node}' gives its members beside a rank among other " +
+                        "members. That is not read yet.");
+                }
+
+                // Members with the same value are put in the order of their key.
+                var key = node.Source.Key
+                    .Select(part => new PlannedColumn
+                    {
+                        Kind = part.Kind,
+                        Alias = node.Source.Alias,
+                        Column = part.Column,
+                        DataKind = part.DataKind,
+                        Path = part.Field,
+                        IsNullable = false,
+                    })
+                    .ToArray();
+                relation = relation with
+                {
+                    Ranked = new(
+                        Rows(among, ranks.Select(rank => rank.Value).Concat(key)),
+                        ColumnsOfTheSource(used, joins),
+                        ranks.Select(Tile).Distinct().ToArray(),
+                        key.Select(column => Column(column.Alias, column.Column)).ToArray()),
+                };
+            }
+
+            return new(relation, joins.Select(Joined).ToArray(), All(conditions));
         }
 
         /// <summary>The condition that a member is what a row of another entity leads to through one field.</summary>
@@ -476,8 +609,12 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 compiler.Column(StartAlias, of.Relation, start.ParentColumn!.Value, isNullable: true));
         }
 
-        /// <summary>The joins a set of expressions needs: those the expressions name, and those on the way to them.</summary>
-        private IReadOnlyList<SqlReadJoin> JoinsFor(IEnumerable<PlannedExpression> used)
+        /// <summary>
+        /// The joins a set of expressions needs: those the expressions name, and those on the
+        /// way to them. What a rank is worked out from is joined where the rows are ranked,
+        /// and not where the rank is read.
+        /// </summary>
+        private IReadOnlyList<PlannedJoin> JoinsFor(IEnumerable<PlannedExpression> used)
         {
             var named = new HashSet<string>(StringComparer.Ordinal);
             void Walk(PlannedExpression expression)
@@ -507,13 +644,49 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 grown = node.Source.Joins.Any(join => named.Contains(join.Alias) && named.Add(join.FromAlias));
             }
 
-            return node.Source.Joins
-                .Where(join => named.Contains(join.Alias))
-                .Select(join => new SqlReadJoin(
-                    new(join.Relation, join.Alias),
-                    new SqlReadComparison(
-                        SqlReadComparisonOperator.Equal, Column(join.Alias, join.KeyColumn), Column(join.FromAlias, join.FromColumn))))
-                .ToArray();
+            return node.Source.Joins.Where(join => named.Contains(join.Alias)).ToArray();
+        }
+
+        private SqlReadJoin Joined(PlannedJoin join) => new(
+            new(join.Relation, join.Alias),
+            new SqlReadComparison(
+                SqlReadComparisonOperator.Equal, Column(join.Alias, join.KeyColumn), Column(join.FromAlias, join.FromColumn)));
+
+        /// <summary>
+        /// The columns of the node's own relation that a set of expressions and joins names,
+        /// in the order of their names: what rows that are ranked first have to hand on.
+        /// </summary>
+        private IReadOnlyList<SqlColumnName> ColumnsOfTheSource(IEnumerable<PlannedExpression> used, IReadOnlyList<PlannedJoin> joins)
+        {
+            var names = new SortedSet<string>(StringComparer.Ordinal);
+            void Walk(PlannedExpression expression)
+            {
+                switch (expression)
+                {
+                    case PlannedColumn column when column.Alias == node.Source.Alias:
+                        names.Add(column.Column.Name);
+                        break;
+                    case PlannedFunction function:
+                        foreach (var argument in function.Arguments)
+                        {
+                            Walk(argument);
+                        }
+
+                        break;
+                }
+            }
+
+            foreach (var expression in used)
+            {
+                Walk(expression);
+            }
+
+            foreach (var join in joins.Where(join => join.FromAlias == node.Source.Alias))
+            {
+                names.Add(join.FromColumn.Name);
+            }
+
+            return names.Select(name => new SqlColumnName(name)).ToArray();
         }
     }
 

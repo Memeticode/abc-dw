@@ -37,6 +37,10 @@ public sealed partial class PostgresSqlDbController
     protected override bool IsNumberOutOfRange(Exception exception) =>
         exception is PostgresException { SqlState: PostgresErrorCodes.NumericValueOutOfRange };
 
+    // PostgreSQL gives a part of a date as a numeric, which is taken as the integer it is.
+    protected override string DatePartSql(SqlReadDatePartOf part, string date) =>
+        $"CAST(EXTRACT({(part is SqlReadDatePartOf.Year ? "YEAR" : "MONTH")} FROM {date}) AS integer)";
+
     // character(n), which PostgreSQL calls bpchar: text filled with blanks.
     protected override bool IsFixedWidthText(string typeName) => typeName == "bpchar";
 

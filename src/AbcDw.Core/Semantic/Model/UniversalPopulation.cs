@@ -40,6 +40,14 @@ public sealed class UniversalPopulation
     /// <summary>What is known as a value about the things of the entity together, and about the members of each of its populations.</summary>
     public IReadOnlyList<PopulationAttributeField> AttributeFields { get; init; } = [];
 
+    /// <summary>
+    /// The IDs of the fields in the order they are shown in, which runs across segments and
+    /// attributes. It is for showing only. A field it leaves out comes after those it lists:
+    /// segments first, then attributes, each as its own list has them. Null when the fields
+    /// are shown that way throughout.
+    /// </summary>
+    public IReadOnlyList<string>? FieldOrder { get; init; }
+
     /// <summary>Whether it says nothing at all, which is the same as the entity not stating it.</summary>
     public bool IsEmpty => Name is null && Description is null && SegmentFields.Count == 0 && AttributeFields.Count == 0;
 
@@ -47,7 +55,8 @@ public sealed class UniversalPopulation
     /// <param name="entityId">The ID of the entity it is part of, which messages name.</param>
     /// <exception cref="ArgumentException">
     /// The name or the description breaks a rule of <see cref="DefinitionRules"/>, a field
-    /// breaks a rule of its own, or two fields have the same ID. Whether the expressions hold
+    /// breaks a rule of its own, two fields have the same ID, or the field order lists a field
+    /// twice or something that is no field of it. Whether the expressions hold
     /// together is told against the model, by <see cref="SemanticModel.Check"/>.
     /// </exception>
     public void Check(string entityId)
@@ -68,6 +77,8 @@ public sealed class UniversalPopulation
             field.Check(population);
             CheckIsNew(ids, field.Id, entityId);
         }
+
+        DefinitionRules.CheckFieldOrder(population.InWords, FieldOrder, ids);
     }
 
     private static void CheckIsNew(HashSet<string> ids, string id, string entityId)

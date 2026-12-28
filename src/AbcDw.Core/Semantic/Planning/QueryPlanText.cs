@@ -39,6 +39,8 @@ internal static class QueryPlanText
         PlannedColumn column => $"{column.Alias}.{column.Column.Name}",
         PlannedConstant constant => $":{constant.Parameter}",
         PlannedFunction function => $"{function.Function}({string.Join(", ", function.Arguments.Select(Said))})",
+        PlannedRank rank =>
+            $"{rank.Function}({Said(rank.Value)}{(rank.Function is "ntile" ? $", {rank.Groups}" : "")}) among the members of {rank.Node}",
         _ => "?",
     };
 

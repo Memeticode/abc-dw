@@ -25,12 +25,13 @@ test('entities and populations are defined in forms and drawn in the graph the f
   await form.getByLabel('ID', { exact: true }).fill('customer')
   await form.getByLabel(/^Name\s*Optional$/).fill('Customer')
   await form.getByLabel(/^Description\s*Optional$/).fill('Someone who buys from us.')
-  await form.getByLabel('ID of attribute field 1').fill('customer-number')
-  await form.getByLabel('Kind of attribute field 1').selectOption({ label: 'Integer' })
-  await expect(form.getByLabel('Attribute field 1 is part of the key')).toBeChecked()
-  await form.getByRole('button', { name: 'Add attribute field' }).click()
-  await form.getByLabel('ID of attribute field 2').fill('tags')
-  await form.getByLabel('Form of attribute field 2').selectOption({ label: 'List' })
+  await form.getByLabel('ID of entity field 1').fill('customer-number')
+  await expect(form.getByLabel('Type of entity field 1')).toHaveValue('attribute')
+  await form.getByLabel('Kind of entity field 1').selectOption({ label: 'Integer' })
+  await expect(form.getByLabel('Entity field 1 is part of the key')).toBeChecked()
+  await form.getByRole('button', { name: 'Add field' }).click()
+  await form.getByLabel('ID of entity field 2').fill('tags')
+  await form.getByLabel('Form of entity field 2').selectOption({ label: 'List' })
   await form.getByLabel('Why').fill('First cut of sales.')
   await form.getByRole('button', { name: 'Define entity' }).click()
 
@@ -50,20 +51,22 @@ test('entities and populations are defined in forms and drawn in the graph the f
   form = page.getByRole('dialog', { name: 'New entity' })
   await form.getByLabel('ID', { exact: true }).fill('sales-order')
   await form.getByLabel(/^Name\s*Optional$/).fill('Sales Order')
-  await form.getByLabel('ID of attribute field 1').fill('order-number')
+  await form.getByLabel('ID of entity field 1').fill('order-number')
   for (const [index, id, kind] of [
     [2, 'status', 'Text'],
     [3, 'amount', 'Number'],
   ] as const) {
-    await form.getByRole('button', { name: 'Add attribute field' }).click()
-    await form.getByLabel(`ID of attribute field ${index}`).fill(id)
-    await form.getByLabel(`Kind of attribute field ${index}`).selectOption({ label: kind })
+    await form.getByRole('button', { name: 'Add field' }).click()
+    await form.getByLabel(`ID of entity field ${index}`).fill(id)
+    await form.getByLabel(`Kind of entity field ${index}`).selectOption({ label: kind })
   }
-  await form.getByRole('button', { name: 'Add relation field' }).click()
-  await form.getByLabel('ID of relation field 1').fill('customer')
+  // A field of another type is a row of the same list, which chooses its type.
+  await form.getByRole('button', { name: 'Add field' }).click()
+  await form.getByLabel('ID of entity field 4').fill('customer')
+  await form.getByLabel('Type of entity field 4').selectOption({ label: 'Relation' })
   await form.getByRole('button', { name: 'Define entity' }).click()
   await expect(form.getByRole('alert')).toContainText("'' cannot be the ID of the entity that field 'customer' of entity 'sales-order' leads to.")
-  await form.getByLabel('Entity that relation field 1 leads to').selectOption({ label: 'Customer' })
+  await form.getByLabel('Entity that entity field 4 leads to').selectOption({ label: 'Customer' })
   await form.getByRole('button', { name: 'Define entity' }).click()
   await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order$/)
   await expect(fields.locator('tbody tr').last()).toHaveText(
@@ -110,20 +113,32 @@ test('entities and populations are defined in forms and drawn in the graph the f
   await page.getByRole('button', { name: 'Change', exact: true }).click()
   form = page.getByRole('dialog', { name: 'Change entity customer' })
   await expect(form.getByLabel('ID', { exact: true })).toBeDisabled()
-  await expect(form.getByLabel('ID of attribute field 2')).toHaveValue('tags')
-  await form.getByRole('button', { name: 'Add population field' }).click()
-  await form.getByLabel('ID of population field 1').fill('orders')
-  await form.getByLabel('Population that population field 1 leads to').selectOption({ label: 'Open Sales Orders' })
+  await expect(form.getByLabel('ID of entity field 2')).toHaveValue('tags')
+  await form.getByRole('button', { name: 'Add field' }).click()
+  await form.getByLabel('ID of entity field 3').fill('orders')
+  await form.getByLabel('Type of entity field 3').selectOption({ label: 'Population' })
+  await form.getByLabel('Population that entity field 3 leads to').selectOption({ label: 'Open Sales Orders' })
   // Only one relation field leads back, so it is chosen.
-  await expect(form.getByLabel('Relation field that leads back to population field 1')).toHaveValue('customer')
+  await expect(form.getByLabel('Relation field that leads back to entity field 3')).toHaveValue('customer')
+  // A field is moved up and down among the others, whatever their types: it now stands between the two values.
+  await expect(form.getByRole('button', { name: 'Move entity field 3 down' })).toBeDisabled()
+  await expect(form.getByRole('button', { name: 'Move entity field 1 up' })).toBeDisabled()
+  await form.getByRole('button', { name: 'Move entity field 3 up' }).click()
+  await expect(form.getByLabel('ID of entity field 2')).toHaveValue('orders')
+  await expect(form.getByLabel('ID of entity field 3')).toHaveValue('tags')
   await form.getByRole('button', { name: 'Save changes' }).click()
-  await expect(fields.locator('tbody tr').last()).toHaveText(
+  await expect(fields.locator('tbody tr')).toHaveText([
+    /customer-number\s*none\s*Attribute\s*Integer/,
     /orders\s*none\s*Population\s*Open Sales Orders\s*linked to the dataset of Sales Order, which is not named yet\s*each led back by its\s*customer/,
-  )
+    /tags\s*none\s*Attribute\s*List of text/,
+  ])
 
-  // What was saved is the definitions, with each expression as its tree.
+  // What was saved is the definitions, with each expression as its tree. The fields are kept by their type, with
+  // the order across the types beside them where it is not one type after the other.
   const layer = await (await request.get('/api/semantic')).json()
   expect(layer.entities.map((each: { id: string }) => each.id)).toEqual(['customer', 'sales-order'])
+  expect(layer.entities[0].fieldOrder).toEqual(['customer-number', 'orders', 'tags'])
+  expect(layer.entities[1].fieldOrder).toBeUndefined()
   expect(layer.entities[0].keyFields).toEqual(['customer-number'])
   expect(layer.entities[0].attributeFields[1]).toEqual({ id: 'tags', kind: 'text', forms: ['list'] })
   expect(layer.populations[0].condition).toEqual({
@@ -166,8 +181,8 @@ test('entities and populations are defined in forms and drawn in the graph the f
   await expect(box('Sales Order').locator('.er-mark')).toHaveText(['K'])
   await expect(box('Customer').locator('.er-column')).toHaveCount(0)
   await page.getByRole('button', { name: 'Show the fields', exact: true }).click()
-  await expect(box('Customer').locator('.er-column')).toHaveText(['customer-number', 'tags', 'orders'])
-  await expect(box('Customer').locator('.er-type')).toHaveText(['Integer', 'List of text', '⇉ Open Sales Orders'])
+  await expect(box('Customer').locator('.er-column')).toHaveText(['customer-number', 'orders', 'tags'])
+  await expect(box('Customer').locator('.er-type')).toHaveText(['Integer', '⇉ Open Sales Orders', 'List of text'])
   await drawing.getByRole('button', { name: 'Hide the fields of Sales Order' }).click()
   await page.reload()
   await expect(box('Customer').locator('.er-column')).toHaveCount(3)
@@ -190,7 +205,7 @@ test('entities and populations are defined in forms and drawn in the graph the f
   // Taken apart in the order that leaves nothing naming what goes.
   await page.getByRole('button', { name: 'Change', exact: true }).click()
   form = page.getByRole('dialog', { name: 'Change entity customer' })
-  await form.getByRole('button', { name: 'Remove population field 1' }).click()
+  await form.getByRole('button', { name: 'Remove entity field 2' }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(fields.locator('tbody tr')).toHaveCount(2)
   await list.getByRole('link', { name: 'Open Sales Orders' }).click()

@@ -5470,7 +5470,7 @@ a.list-pane-heading.active .tree-toggle {
   padding: 16px 20px;
 }
 
-/* What a tab of data says of where its rows come from, over the rows. */
+/* What a tab of data says of what it does not show yet, over the rows. */
 .tab-note.data-note {
   margin-bottom: 10px;
   font-size: 13px;
@@ -5895,4 +5895,119 @@ a.list-pane-heading.active .tree-toggle {
 /* A choice that follows the tables of fields in the form of a definition keeps a little room from them. */
 .field-drafts + .field.after-drafts {
   margin-top: 14px;
+}
+
+/* What a population says of its members together, each field with its value, over the members themselves. */
+.population-values {
+  flex: none;
+  padding: 14px 20px 0;
+}
+
+.population-values-of {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+
+.population-values-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.population-values figure {
+  min-width: 120px;
+  margin: 0;
+  padding: 8px 14px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.population-values figcaption {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.population-value {
+  margin: 2px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.population-values .note {
+  margin: 10px 0 0;
+}
+
+/* The members follow the values directly where no filter is offered between them, and keep a little room. */
+.population-values + .table-wrap {
+  margin-top: 12px;
+}
+
+/* A segment among the values: the choice of one of its values, which narrows the members shown under them. */
+.population-segment {
+  display: grid;
+  align-content: space-between;
+  gap: 4px;
+  min-width: 150px;
+  padding: 8px 14px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.population-segment.chosen {
+  border-color: var(--accent);
+}
+
+.population-segment label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.population-segment select {
+  min-width: 120px;
+}
+
+/* A box wider still, for the form of an entity, whose table of fields has many columns. */
+.dialog.wide.wider {
+  width: min(1080px, calc(100vw - 32px));
+}
+
+/* In the form of an entity each field chooses its type, and starts with the arrows that move it up and down. */
+.field-drafts th.for-move {
+  width: 50px;
+}
+
+.field-drafts td.move {
+  white-space: nowrap;
+}
+
+.field-drafts td.move .icon-button {
+  width: 21px;
+  padding-inline: 0;
+}
+
+.field-drafts td.move .icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.field-drafts th.for-type {
+  width: 112px;
+}
+
+.field-drafts th.for-holds {
+  width: 232px;
+}
+
+.field-drafts th.for-holds.wide {
+  width: 340px;
+}
+
+/* Two choices that together say what a field holds, side by side in its cell. */
+.field-drafts td .pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
 }

@@ -579,6 +579,104 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
         await Assert.ThrowsAsync<NotSupportedException>(() => ReadAsync(new SqlRead { From = new(words, "t0"), Outputs = [Count()] }));
     }
 
+    // A part of a date, and rows that are ranked
+
+    [Fact]
+    public async Task RowsAreRankedBeforeAnythingElseIsAskedOfThemAndAPartOfADateIsAWholeNumber()
+    {
+        // Marks under codes that differ in capitals, with a column that is named as a rank would be.
+        var marks = await MakeAsync("marks", "code varchar(10) NOT NULL PRIMARY KEY, w0 int, day date");
+        await InsertAsync(
+            marks,
+            ["code", "w0", "day"],
+            ["a", 1, new DateOnly(2025, 12, 31)],
+            ["B", 1, new DateOnly(2026, 1, 15)],
+            ["c", 1, new DateOnly(2026, 1, 20)],
+            ["D", 1, null],
+            ["e", null, new DateOnly(2026, 2, 1)]);
+        var code = Column("t0", "code", SqlDataKind.String) with { IsNullable = false };
+        var points = Column("t0", "w0", SqlDataKind.Int32);
+        var day = Column("t0", "day", SqlDataKind.Date);
+        var half = new SqlReadTile(points, 2);
+        var rank = new SqlReadRank("t0", half);
+        SqlReadSource Ranked(SqlReadExpression? among = null) => new(marks, "t0")
+        {
+            Ranked = new(new(new(marks, "t0"), [], among), [new("code"), new("day"), new("w0")], [half], [code]),
+        };
+        var read = new SqlRead
+        {
+            From = Ranked(),
+            Outputs = [code, rank, points, new SqlReadDatePart(SqlReadDatePartOf.Year, day), new SqlReadDatePart(SqlReadDatePartOf.Month, day)],
+            OrderBy = [new(1), new(0)],
+        };
+
+        var page = await ReadAsync(read);
+
+        // Two halves of the four marks that have points. All have the same, so they are put in the order of what
+        // tells them apart, character for character on either engine: capitals first. The mark with no points has
+        // no rank and takes no place among the others. A year and a month are whole numbers, and nothing where
+        // there is no date.
+        Assert.Equal<object?[]>(
+            [["B", 1L, 1, 2026, 1], ["D", 1L, 1, null, null], ["a", 2L, 1, 2025, 12], ["c", 2L, 1, 2026, 1], ["e", null, null, 2026, 2]],
+            page.Rows.Select(row => row.ToArray()));
+
+        // The rank is asked about as any value is, once the rows have it: in a condition, and as what rows are grouped by.
+        var second = await ReadAsync(
+            read with { Where = Compare(SqlReadComparisonOperator.Equal, rank, Named("rank", SqlDataKind.Int64)) },
+            values: new SqlReadValue("rank", SqlDataKind.Int64, 2L));
+        Assert.Equal(new object?[] { "a", "c" }, second.Rows.Select(row => row[0]));
+        var counted = await ReadAsync(new SqlRead { From = Ranked(), GroupBy = [rank], Outputs = [rank, Count()], OrderBy = [new(0)] });
+        Assert.Equal<object?[]>([[1L, 2L], [2L, 2L], [null, 1L]], counted.Rows.Select(row => row.ToArray()));
+        var byMonth = new SqlReadDatePart(SqlReadDatePartOf.Month, day);
+        var months = await ReadAsync(new SqlRead { From = new(marks, "t0"), GroupBy = [byMonth], Outputs = [byMonth, Count()], OrderBy = [new(0)] });
+        Assert.Equal<object?[]>([[1, 2L], [2, 1L], [12, 1L], [null, 1L]], months.Rows.Select(row => row.ToArray()));
+
+        // The rows that are ranked are narrowed first: among the marks that have a day, B and a are the first half.
+        var dated = await ReadAsync(read with { From = Ranked(new SqlReadLogic(SqlReadLogicOperator.Not, [new SqlReadIsNothing(day)])) });
+        Assert.Equal<object?[]>([["B", 1L], ["a", 1L], ["c", 2L], ["e", null]], dated.Rows.Select(row => new[] { row[0], row[1] }));
+
+        // The rank is read under a name no column of the rows has, and is written plainly where nothing can be missing.
+        var statement = await Controller.QueryAsync(new GetReadStatementQuery(new ReadQuery { Read = read, Limit = 10, RunAs = AbcDwRoles.ConsumerReads }));
+        Assert.Contains(" AS ww0", statement.Sql);
+        Assert.Contains("NTILE(2) OVER (PARTITION BY CASE WHEN", statement.Sql);
+        var byCode = new SqlReadTile(Column("t0", "w0", SqlDataKind.Int32) with { IsNullable = false }, 2);
+        var plain = await Controller.QueryAsync(new GetReadStatementQuery(new ReadQuery
+        {
+            Read = new SqlRead
+            {
+                From = new(marks, "t0") { Ranked = new(new(new(marks, "t0"), [], null), [], [byCode], [code]) },
+                Outputs = [new SqlReadRank("t0", byCode)],
+            },
+            Limit = 10,
+            RunAs = AbcDwRoles.ConsumerReads,
+        }));
+        Assert.Contains(" NTILE(2) OVER (ORDER BY ", plain.Sql);
+        Assert.DoesNotContain("PARTITION", plain.Sql);
+        Assert.Contains(" AS w0", plain.Sql);
+
+        // What cannot be written is refused before anything is asked: a rank of rows that are not ranked or are not
+        // given it, rows ranked under another name, a rank by text or in one group, and a part of what is no date.
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(read with { From = new(marks, "t0") }));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => ReadAsync(read with { Outputs = [new SqlReadRank("t0", new SqlReadTile(points, 3))] }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(read with
+        {
+            From = new(marks, "t0") { Ranked = new(new(new(marks, "t1"), [], null), [], [half], [code]) },
+        }));
+        await Assert.ThrowsAsync<NotSupportedException>(() => ReadAsync(new SqlRead
+        {
+            From = new(marks, "t0") { Ranked = new(new(new(marks, "t0"), [], null), [], [new SqlReadTile(code, 2)], [code]) },
+            Outputs = [new SqlReadRank("t0", new SqlReadTile(code, 2))],
+        }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(new SqlRead
+        {
+            From = new(marks, "t0") { Ranked = new(new(new(marks, "t0"), [], null), [], [new SqlReadTile(points, 1)], [code]) },
+            Outputs = [new SqlReadRank("t0", new SqlReadTile(points, 1))],
+        }));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => ReadAsync(new SqlRead { From = new(marks, "t0"), Outputs = [new SqlReadDatePart(SqlReadDatePartOf.Year, points)] }));
+    }
+
     // What has to be there, and what a row leads to
 
     [Fact]

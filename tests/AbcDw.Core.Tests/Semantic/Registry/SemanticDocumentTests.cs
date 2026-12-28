@@ -417,6 +417,7 @@ public sealed class SemanticDocumentTests
             ],
             KeyFields = ["number"],
             RepresentationField = "number",
+            FieldOrder = ["number", "amount", "quantity"],
         };
 
         // Saved as its tree, and for a person as the line it is written as, which is read back the same.
@@ -424,6 +425,8 @@ public sealed class SemanticDocumentTests
         var forReading = SemanticDocument.WriteForReading(line);
         Assert.Contains("\"function\": \"multiply\"", saved);
         Assert.Contains("\"representationField\": \"number\"", saved);
+        Assert.Contains("\"fieldOrder\": [", saved);
+        Assert.Equal(["number", "amount", "quantity"], SemanticDocument.ReadEntity(saved).FieldOrder);
         Assert.Contains("\"expression\": \"multiply(quantity, unit-price)\"", forReading);
         Assert.Equal(saved, SemanticDocument.Write(SemanticDocument.ReadEntity(saved)));
         Assert.Equal(saved, SemanticDocument.Write(SemanticDocument.ReadEntity(forReading)));
@@ -432,6 +435,7 @@ public sealed class SemanticDocumentTests
         var plain = SemanticDocument.Write(SalesOrder);
         Assert.DoesNotContain("expression", plain);
         Assert.DoesNotContain("representationField", plain);
+        Assert.DoesNotContain("fieldOrder", plain);
     }
 
     [Fact]

@@ -9,6 +9,8 @@ interface DialogProps {
   placement?: 'center' | 'side'
   /** A wider box, for content such as SQL. */
   wide?: boolean
+  /** A box wider still, for a form with a table of many columns. */
+  wider?: boolean
   children: ReactNode
 }
 
@@ -18,7 +20,7 @@ interface DialogProps {
  * `dialog-body` and `dialog-footer`. A field of the content that has `autoFocus` has the
  * keyboard when the dialog opens; without one, the close button has it.
  */
-export function Dialog({ title, onClose, placement = 'center', wide = false, children }: DialogProps) {
+export function Dialog({ title, onClose, placement = 'center', wide = false, wider = false, children }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
 
@@ -38,7 +40,7 @@ export function Dialog({ title, onClose, placement = 'center', wide = false, chi
   return (
     <dialog
       ref={dialog}
-      className={`dialog ${placement}${wide ? ' wide' : ''}`}
+      className={`dialog ${placement}${wide ? ' wide' : ''}${wider ? ' wider' : ''}`}
       aria-labelledby={titleId}
       onClose={onClose}
     >

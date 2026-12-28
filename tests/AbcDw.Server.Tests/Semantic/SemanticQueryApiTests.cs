@@ -84,6 +84,82 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task ASegmentIsDefinedByAPartOfADateOrARankAndAQueryTellsTheMembersApartByIt()
+    {
+        await using var own = await StartAsync();
+
+        // The functions there are say what each does, the new ones among them.
+        var functions = (await ReadAsync(await own.Client.GetAsync("/api/semantic/functions"), HttpStatusCode.OK)).AsArray();
+        Assert.Superset(
+            new HashSet<string> { "year", "month", "ntile", "decile", "quartile" },
+            functions.Select(function => function!["id"]!.GetValue<string>()).ToHashSet());
+
+        // All calls are told apart by the year they were placed in and by the quarter their duration falls in.
+        var layer = await ReadAsync(await own.Client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK);
+        var call = layer["entities"]!.AsArray().Single(entity => entity!["id"]!.GetValue<string>() == "call")!.DeepClone().AsObject();
+        JsonObject Segment(string id, string expression) => new() { ["id"] = id, ["kind"] = "integer", ["expression"] = expression };
+        var segments = call["universalPopulation"]!["segmentFields"]!.AsArray();
+        segments.Add(Segment("placed-in", "year(placed-on)"));
+        segments.Add(Segment("duration-quarter", "quartile(duration)"));
+        segments.Add(Segment("duration-third", "ntile(duration, 3)"));
+        await ReadAsync(await own.Client.PutAsJsonAsync("/api/semantic/entities/call", new { definition = call }), HttpStatusCode.OK);
+
+        JsonObject By(string segment, string source = "call") => new()
+        {
+            ["root"] = new JsonObject
+            {
+                ["id"] = "groups",
+                ["kind"] = "aggregate",
+                ["source"] = source == "call" ? new JsonObject { ["universalOf"] = "call" } : new JsonObject { ["population"] = source },
+                ["segments"] = new JsonArray(new JsonObject { ["id"] = "group", ["segment"] = segment }),
+                ["attributes"] = new JsonArray(new JsonObject { ["id"] = "calls", ["attribute"] = "total-calls" }),
+            },
+        };
+
+        // Ten calls with durations of 10 to 100: quarters of three, three, two, and two, thirds of four, three, and three.
+        var quarters = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = By("duration-quarter") }), HttpStatusCode.OK);
+        Assert.Equal(["1", "2", "3", "4"], Of(quarters, "group"));
+        Assert.Equal(["3", "3", "2", "2"], Of(quarters, "calls"));
+        Assert.Equal("integer", quarters["columns"]![0]!["kind"]!.GetValue<string>());
+        var thirds = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = By("duration-third") }), HttpStatusCode.OK);
+        Assert.Equal(["4", "3", "3"], Of(thirds, "calls"));
+
+        // The hot leads have the segment from all calls, and are ranked among themselves: one to a quarter.
+        var ofHotLeads = await ReadAsync(
+            await own.Client.PostAsJsonAsync(Path, new { query = By("duration-quarter", "hot-leads") }), HttpStatusCode.OK);
+        Assert.Equal(["1", "1", "1", "1"], Of(ofHotLeads, "calls"));
+        var years = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = By("placed-in") }), HttpStatusCode.OK);
+        Assert.Equal(["2026"], Of(years, "group"));
+        Assert.Equal(["10"], Of(years, "calls"));
+
+        // A rank is for a segment: it is no field of one call, no condition of a population, and no filter of a query.
+        var asAField = call.DeepClone().AsObject();
+        asAField["attributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "tenth", ["kind"] = "integer", ["expression"] = "decile(duration)" });
+        var noField = await ReadAsync(
+            await own.Client.PutAsJsonAsync("/api/semantic/entities/call", new { definition = asAField }), HttpStatusCode.BadRequest);
+        Assert.StartsWith(
+            "The expression of field 'tenth' of entity 'call' ranks each one among the members of a population",
+            noField["detail"]!.GetValue<string>());
+        var noCondition = await ReadAsync(
+            await own.Client.PutAsJsonAsync(
+                "/api/semantic/populations/long-calls",
+                new { definition = new { id = "long-calls", comprisedOf = "call", condition = "equals(decile(duration), 10)" } }),
+            HttpStatusCode.BadRequest);
+        Assert.StartsWith(
+            "The condition of population 'long-calls' ranks each member among the others", noCondition["detail"]!.GetValue<string>());
+        var noFilter = await ReadAsync(
+            await own.Client.PostAsJsonAsync(Path, new { query = Calls("equals(quartile(duration), 4)") }), HttpStatusCode.BadRequest);
+        Assert.Equal("InvalidQuery", noFilter["code"]!.GetValue<string>());
+        Assert.Contains("ranks each member among the others", noFilter["errors"]![0]!["message"]!.GetValue<string>());
+
+        // A filter asks a part of a date as it stands.
+        var inMarch = await ReadAsync(
+            await own.Client.PostAsJsonAsync(Path, new { query = Calls("and(equals(month(placed-on), 3), less-than(duration, 25))") }),
+            HttpStatusCode.OK);
+        Assert.Equal(["2", "1"], Of(inMarch, "id"));
+    }
+
+    [Fact]
     public async Task ARequestThatIsWrongIsRefusedAndSaysWhatIsWrong()
     {
         await using var own = await StartAsync();

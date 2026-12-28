@@ -7,6 +7,7 @@ import type { Filter, Sort } from '../../api/references'
 import {
   allLabelOf,
   askQueryPage,
+  isNoSuchRow,
   labelOf,
   semanticKeys,
   type Entity,
@@ -20,8 +21,10 @@ import { ArrowDownIcon, ArrowUpIcon } from '../../components/icons'
 import { Pager } from '../../components/Pager'
 import { FilterBar } from '../referenceData/FilterBar'
 import { isNumeric } from '../referenceData/values'
-import { datasetText, valueText } from './mapping'
-import { columnsOf, memberQuery } from './memberQuery'
+import type { SaidField } from './fieldOrder'
+import { valueText } from './mapping'
+import { columnsOf, filterOf, memberNode, under, type PickedSegment } from './memberQuery'
+import { PopulationValues, type Choice } from './PopulationValues'
 
 /** The kind of column that holds values of a kind, which says how they are compared and set in a cell. */
 const columnKinds: Record<ValueKind, DataKind> = {
@@ -55,32 +58,56 @@ function reasonsOf(error: unknown): string[] {
  * that leads to another entity shows what stands for the thing it leads to, where that entity
  * names a representation field, and is ordered and filtered by that.
  *
+ * Over the members stands what the population says of them, each population field in its
+ * place: the two levels of the same definition. An attribute has one value for all of them. A
+ * segment offers its values to choose among, and works as a filter: with a value chosen, the
+ * members shown are those that have it, and the attributes are worked out over those. Both
+ * levels follow the filters that are set and the values that are chosen.
+ *
+ * A segment that ranks, such as a decile, ranks each member among the members of the
+ * population: neither a filter nor another value that is chosen moves a member's rank.
+ *
  * @param entity The entity the members are things of.
  * @param source The population whose members are shown.
  * @param called What the members are called together, by which they are counted.
+ * @param fields What the population says of its members: its own segments and attributes, and those it has from its entity, in their order.
  */
 export function MembersTab({
   entity,
   layer,
   source,
   called,
+  fields,
 }: {
   entity: Entity
   layer: SemanticLayer
   source: PopulationRef
   called: string | undefined
+  fields: SaidField[]
 }) {
   const mapping = layer.entityMappings.find((each) => each.entity === entity.id)
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort | null>(null)
   const [filters, setFilters] = useState<Filter[]>([])
+  const [chosen, setChosen] = useState<Record<string, Choice>>({})
+
+  // The values of segments that are chosen, for the segments the population has now.
+  const segments = fields.flatMap((field) => (field.type === 'segment' && chosen[field.id] !== undefined ? [field] : []))
+  const picked: PickedSegment[] = segments.map((field) => ({ segment: field.id, value: chosen[field.id].value }))
+  const choose = (segment: string, choice: Choice | null) => {
+    setChosen((was) => {
+      const { [segment]: _, ...others } = was
+      return choice === null ? others : { ...others, [segment]: choice }
+    })
+    setPage(0)
+  }
 
   const columns = columnsOf(entity, layer)
-  const query = memberQuery(source, columns, filters, sort)
+  const asked = under(source, picked, memberNode(source, columns, filters, sort))
   const members = useQuery({
-    queryKey: semanticKeys.members(source, query, page * pageSize, pageSize),
-    queryFn: () => askQueryPage(query, page * pageSize, pageSize),
+    queryKey: semanticKeys.members(source, asked, page * pageSize, pageSize),
+    queryFn: () => askQueryPage(asked, page * pageSize, pageSize),
     enabled: mapping !== undefined && columns.length > 0,
     // The page on screen stays while the next one is read, so the table does not flicker.
     placeholderData: keepPreviousData,
@@ -104,8 +131,9 @@ export function MembersTab({
   }
 
   // There is nothing to choose among in none or one, so the filters are offered once there are
-  // more. Filters that are set stay in sight whatever they leave, so that they can be taken away.
-  const offerFilters = filters.length > 0 || (total !== undefined && total > 1)
+  // more. Filters that are set stay in sight whatever they leave, so that they can be taken away,
+  // and so do the filters while a value of a segment is chosen, which may leave one of many.
+  const offerFilters = filters.length > 0 || picked.length > 0 || (total !== undefined && total > 1)
   const filterable = columns.map((column) => ({ name: column.id, dataKind: columnKinds[column.compared?.kind ?? 'json'] }))
 
   const toggleSort = (field: string) => {
@@ -126,15 +154,19 @@ export function MembersTab({
   }
   const worked = entity.attributeFields.some((field) => field.expression !== undefined)
 
+  // What the values over the members are of, in words: all of them, or those the segments and the filters leave.
+  const withValues = segments.map((field) => `${labelOf(field)} ${chosen[field.id].label}`)
+  const of =
+    withValues.length > 0
+      ? `Of those with ${withValues.join(', ')}${filters.length > 0 ? ', that meet the filters' : ''}`
+      : filters.length > 0
+        ? 'Of those that meet the filters'
+        : `Of ${'population' in source ? '' : 'all '}${called ?? 'of them'}`
+
   return (
     <div className="tab-content">
-      <p className="tab-note data-note muted">
-        {'population' in source ? 'Its members' : `Each ${labelOf(entity)}`}, read from{' '}
-        <span className="mono">{datasetText(mapping.core.dataset)}</span> as a report over it would show them, in the
-        order of the key, or of the field whose heading is chosen. A field that leads to another entity shows what stands
-        for the thing it leads to, where that entity names a representation field, and its key otherwise.
-        {worked && ' A field that a formula works out is not shown here yet.'}
-      </p>
+      <PopulationValues source={source} fields={fields} filter={filterOf(columns, filters)} chosen={chosen} onChoose={choose} of={of} />
+      {worked && <p className="tab-note data-note muted">A field that a formula works out is not shown here yet.</p>}
 
       {offerFilters && (
         <div className="toolbar">
@@ -151,6 +183,13 @@ export function MembersTab({
 
       {members.isPending ? (
         <Loading label="Reading the data…" />
+      ) : members.isError && isNoSuchRow(members.error) ? (
+        // Each value that was chosen is one some member has, and no member has them all together.
+        <EmptyState title="None has those values together">
+          <button type="button" className="button" onClick={() => setChosen({})}>
+            Show all
+          </button>
+        </EmptyState>
       ) : members.isError ? (
         <div className="pad">
           <div className="note error" role="alert">

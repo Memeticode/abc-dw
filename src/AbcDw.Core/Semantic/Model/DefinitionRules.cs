@@ -135,4 +135,34 @@ public static class DefinitionRules
             throw new ArgumentException($"The description of {of} holds a null character, which cannot be kept.");
         }
     }
+
+    /// <summary>Checks the order the fields of a definition are shown in.</summary>
+    /// <param name="of">What has the fields, as messages say it, such as <c>entity 'sales_order'</c>.</param>
+    /// <param name="order">The IDs in the order they are shown in, or null for none.</param>
+    /// <param name="fields">The IDs of the fields there are.</param>
+    /// <exception cref="ArgumentException">
+    /// The order lists a field more than once, or something that is no field. It need not
+    /// list every field: one it leaves out comes after those it lists.
+    /// </exception>
+    internal static void CheckFieldOrder(string of, IReadOnlyList<string>? order, IReadOnlySet<string> fields)
+    {
+        if (order is null)
+        {
+            return;
+        }
+
+        var listed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in order)
+        {
+            if (!fields.Contains(id))
+            {
+                throw new ArgumentException($"The field order of {of} lists '{id}', which is no field of it.");
+            }
+
+            if (!listed.Add(id))
+            {
+                throw new ArgumentException($"The field order of {of} lists field '{id}' more than once.");
+            }
+        }
+    }
 }

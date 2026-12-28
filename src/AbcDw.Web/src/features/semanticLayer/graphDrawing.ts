@@ -1,4 +1,5 @@
 import { allLabelOf, labelOf, type Entity, type SemanticLayer } from '../../api/semantic'
+import { entityFieldsOf, saidFieldsOf } from './fieldOrder'
 import { allOfThem } from './inherited'
 import { layOutLayers, type GraphLayout } from '../../components/layeredLayout'
 import { entityPath, heldWord, kindHeldWord, kindWord, populationPath } from './words'
@@ -137,17 +138,13 @@ function contentOf(entity: Entity, layer: SemanticLayer, isOpen: boolean): Conte
     to: null,
     says: `${says}${keys.has(id) ? ', part of the key' : ''}`,
   })
-  const fields: GraphRow[] = [
-    ...entity.attributeFields.map((each) =>
-      field(each.id, kindHeldWord(each.kind, each.forms), `${each.id}: ${kindHeldWord(each.kind, each.forms)}`),
-    ),
-    ...entity.relationFields.map((each) =>
-      field(each.id, `→ ${entityLabel(each.target)}`, `${each.id} leads to one of ${entityLabel(each.target)}`),
-    ),
-    ...entity.populationFields.map((each) =>
-      field(each.id, `⇉ ${populationLabel(each.target)}`, `${each.id} leads to many: ${populationLabel(each.target)}`),
-    ),
-  ]
+  const fields: GraphRow[] = entityFieldsOf(entity).map((each) =>
+    each.type === 'attribute'
+      ? field(each.id, kindHeldWord(each.kind, each.forms), `${each.id}: ${kindHeldWord(each.kind, each.forms)}`)
+      : each.type === 'relation'
+        ? field(each.id, `→ ${entityLabel(each.target)}`, `${each.id} leads to one of ${entityLabel(each.target)}`)
+        : field(each.id, `⇉ ${populationLabel(each.target)}`, `${each.id} leads to many: ${populationLabel(each.target)}`),
+  )
 
   // What is said of all of them together. Its fields have IDs of their own, which one of them
   // can share with a field of each thing, so their rows are told apart from those.
@@ -162,24 +159,21 @@ function contentOf(entity: Entity, layer: SemanticLayer, isOpen: boolean): Conte
     says: `${says}${expression === undefined ? '' : `, worked out as ${expression}`}`,
   })
   const said = entity.universalPopulation
-  const fieldsOfAll: GraphRow[] = [
-    ...(said?.segmentFields ?? []).map((each) =>
-      ofAll(
-        each.id,
-        each.target !== undefined ? `→ ${entityLabel(each.target)}` : kindWord(each.kind ?? 'text'),
-        `${each.id}: what they and every population of them are told apart by`,
-        each.expression,
-      ),
-    ),
-    ...(said?.attributeFields ?? []).map((each) =>
-      ofAll(
-        each.id,
-        kindHeldWord(each.kind, each.forms),
-        `${each.id}: said of them together, and of every population of them`,
-        each.expression,
-      ),
-    ),
-  ]
+  const fieldsOfAll: GraphRow[] = saidFieldsOf(said).map((each) =>
+    each.type === 'segment'
+      ? ofAll(
+          each.id,
+          each.target !== undefined ? `→ ${entityLabel(each.target)}` : kindWord(each.kind ?? 'text'),
+          `${each.id}: what they and every population of them are told apart by`,
+          each.expression,
+        )
+      : ofAll(
+          each.id,
+          kindHeldWord(each.kind, each.forms),
+          `${each.id}: said of them together, and of every population of them`,
+          each.expression,
+        ),
+  )
   const caption: GraphRow = {
     key: 'caption:all',
     is: 'caption',

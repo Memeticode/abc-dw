@@ -310,6 +310,119 @@ public sealed class ExpressionTests
             Refusal(SalesOrder, Apply("add", Field("amount"), Apply("count"))));
     }
 
+    // A part of a date
+
+    [Fact]
+    public void APartOfADateIsAWholeNumberOfTheLevelTheDateIsAt()
+    {
+        (ExpressionLevel? Level, ValueKind? Kind, bool Ranks) Of(Expression expression)
+        {
+            var result = Model.ResultOf(SalesOrder, expression);
+            return (result.Level, result.Kind, result.RanksMembers);
+        }
+
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Integer, false), Of(Apply("year", Field("ordered-on"))));
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Integer, false), Of(Apply("month", Field("ordered-on"))));
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Integer, false), Of(Apply("year", Apply("maximum", Field("ordered-on")))));
+        Assert.Equal((null, ValueKind.Integer, false), Of(Apply("month", Value(ValueKind.Date, "2026-03-01"))));
+        Assert.Equal((null, ValueKind.Integer, false), Of(Apply("year", Value(ValueKind.DateTime, "2026-03-01T14:30:00"))));
+
+        // It is compared as any whole number is.
+        Assert.Equal(
+            (ExpressionLevel.Member, ValueKind.Boolean, false),
+            Of(Apply("equals", Apply("year", Field("ordered-on")), Value(ValueKind.Integer, "2026"))));
+
+        Assert.Equal("The function 'year' takes one date, and was given 2.", Refusal(SalesOrder, Apply("year", Field("ordered-on"), Field("ordered-on"))));
+        Assert.Equal("The function 'month' takes one date, and was given 0.", Refusal(SalesOrder, Apply("month")));
+        Assert.Equal(
+            "The function 'year' takes a date, with or without a time of day, and was given Number.",
+            Refusal(SalesOrder, Apply("year", Field("amount"))));
+        Assert.Equal(
+            "The function 'month' takes a date, with or without a time of day, and was given Text.",
+            Refusal(SalesOrder, Apply("month", Value(ValueKind.Text, "2026-03-01"))));
+    }
+
+    // A rank among the members
+
+    [Fact]
+    public void ARankIsAWholeNumberForEachMemberThatTakesTheOthersToTell()
+    {
+        (ExpressionLevel? Level, ValueKind? Kind, bool Ranks) Of(Expression expression)
+        {
+            var result = Model.ResultOf(SalesOrder, expression);
+            return (result.Level, result.Kind, result.RanksMembers);
+        }
+
+        var tenth = Apply("decile", Field("amount"));
+
+        // By a number or a date each member has, in tenths, in quarters, or in a number of groups that is written out.
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Integer, true), Of(tenth));
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Integer, true), Of(Apply("quartile", Field("ordered-on"))));
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Integer, true), Of(Apply("ntile", Field("lines"), Value(ValueKind.Integer, "5"))));
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Integer, true), Of(Apply("ntile", Apply("year", Field("ordered-on")), Value(ValueKind.Integer, "2"))));
+        Assert.Equal(
+            [10, 4, 5],
+            new[] { tenth, Apply("quartile", Field("amount")), Apply("ntile", Field("amount"), Value(ValueKind.Integer, "5")) }
+                .Select(ExpressionFunction.GroupsOf));
+        Assert.Null(ExpressionFunction.GroupsOf(Apply("sum", Field("amount"))));
+        Assert.Null(ExpressionFunction.GroupsOf(Apply("ntile", Field("amount"), Field("lines"))));
+
+        // Whatever is worked out from a rank takes the others to tell too, and a field by itself does not.
+        Assert.Equal((ExpressionLevel.Member, ValueKind.Boolean, true), Of(Apply("equals", tenth, Value(ValueKind.Integer, "10"))));
+        Assert.Equal(
+            (ExpressionLevel.Member, ValueKind.Boolean, true),
+            Of(Apply("and", Apply("equals", Field("status"), Value(ValueKind.Text, "open")), Apply("greater-than", tenth, Value(ValueKind.Integer, "5")))));
+        Assert.False(Model.ResultOf(SalesOrder, Field("amount")).RanksMembers);
+        Assert.Equal("5", Model.ResultOf(SalesOrder, Value(ValueKind.Integer, "5")).Stated);
+        Assert.Null(Model.ResultOf(SalesOrder, Field("lines")).Stated);
+    }
+
+    [Fact]
+    public void ARankTakesOneValueEachMemberHasByItselfAndNothingIsMadeOneOfIt()
+    {
+        var tenth = Apply("decile", Field("amount"));
+
+        Assert.Equal("The function 'decile' takes one value each member has, and was given 2.", Refusal(SalesOrder, Apply("decile", Field("amount"), Field("lines"))));
+        Assert.Equal(
+            "The function 'ntile' takes a value each member has and the number of groups, and was given 1.",
+            Refusal(SalesOrder, Apply("ntile", Field("amount"))));
+        Assert.Equal(
+            "The function 'quartile' puts the members in the order of a number or a date, and was given Text.",
+            Refusal(SalesOrder, Apply("quartile", Field("status"))));
+        Assert.Equal(
+            "The function 'decile' puts the members in the order of a number or a date, and was given List of Number.",
+            Refusal(SalesOrder, Apply("decile", Field("amounts"))));
+        Assert.Equal(
+            "The function 'decile' puts the members in the order of a number or a date, and was given Boolean.",
+            Refusal(SalesOrder, Apply("decile", Field("is-returned"))));
+        Assert.Equal(
+            "The function 'decile' was given one value that is of all the members together, and takes a value each member has.",
+            Refusal(SalesOrder, Apply("decile", Apply("sum", Field("amount")))));
+        Assert.Equal(
+            "The function 'decile' was given a stated value, which is the same for every member and puts none before another.",
+            Refusal(SalesOrder, Apply("decile", Value(ValueKind.Integer, "5"))));
+        Assert.Equal(
+            "The function 'quartile' was given the rank of each member among the others, and takes a value each member has by itself.",
+            Refusal(SalesOrder, Apply("quartile", tenth)));
+
+        // The number of groups is written out: it is the same for every member.
+        const string groups = "The function 'ntile' takes the number of groups as a whole number from 2 to 1000 that is written out, as in ntile(amount, 5).";
+        Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Integer, "1"))));
+        Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Integer, "1001"))));
+        Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Integer, "-4"))));
+        Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Number, "2.5"))));
+        Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Field("lines"))));
+        Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Apply("count"))));
+        Model.ResultOf(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Integer, "2")));
+        Model.ResultOf(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Integer, "1000")));
+
+        // Nothing is made one of a rank: it is what the members are told apart by.
+        const string noneOfIt = " was given the rank of each member among the others, and nothing is made one of that. A rank is what a segment tells the members apart by.";
+        Assert.Equal("The function 'sum'" + noneOfIt, Refusal(SalesOrder, Apply("sum", tenth)));
+        Assert.Equal("The function 'maximum'" + noneOfIt, Refusal(SalesOrder, Apply("maximum", Apply("quartile", Field("amount")))));
+        Assert.Equal("The function 'average'" + noneOfIt, Refusal(SalesOrder, Apply("average", Apply("ntile", Field("amount"), Value(ValueKind.Integer, "3")))));
+    }
+
     [Fact]
     public void AFunctionOfManyGivenWhatEachMemberHasMakesOneValueForAllOfThem()
     {
@@ -464,7 +577,8 @@ public sealed class ExpressionTests
             [
                 "equals", "not-equals", "less-than", "less-than-or-equals", "greater-than", "greater-than-or-equals",
                 "contains", "starts-with", "is-empty",
-                "and", "or", "not", "add", "subtract", "multiply", "divide", "count", "sum", "average", "minimum", "maximum",
+                "and", "or", "not", "add", "subtract", "multiply", "divide", "year", "month",
+                "count", "sum", "average", "minimum", "maximum", "ntile", "decile", "quartile",
             ],
             ExpressionFunction.All.Select(function => function.Id));
         Assert.Equal(

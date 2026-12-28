@@ -113,6 +113,10 @@ internal static class SemanticAgentTools
             ("representationField", Text(
                 "The ID of the attribute field that stands for one of them where it is shown to people, such as the name of a " +
                 "customer in place of its number. One plain value. Left out, nothing stands for one but its key.")),
+            ("fieldOrder", Texts(
+                "The IDs of the fields in the order they are shown in, across the three kinds: a relation field can stand " +
+                "between two attribute fields. Only fields of the entity, each once. A field left out comes after those " +
+                "listed. Left out altogether, attribute fields come first, then relation fields, then population fields.")),
         ],
         "id",
         "keyFields");
@@ -130,7 +134,11 @@ internal static class SemanticAgentTools
                         .. Named,
                         ("kind", OneOf("The kind of value a member has for the segment, when it is a plain value. Not json.", Kinds)),
                         ("target", Text("The ID of the entity a member has one of, when it is no plain value. Give this or kind, not both.")),
-                        ("expression", Expression("What a member has for the segment, from the fields of the entity. Left out, it is read from a mapping.")),
+                        ("expression", Expression(
+                            "What a member has for the segment, from the fields of the entity: status, customer.country, a part of a " +
+                            "date as year(ordered-on) or month(ordered-on), or the rank of the member among the members that are " +
+                            "asked, as decile(amount), quartile(amount), or ntile(amount, 5). A rank is for a segment alone. Left " +
+                            "out, it is read from a mapping.")),
                         ("values", Texts("The values the segment has, when they are known beforehand, each once.")),
                     ],
                     "id"),

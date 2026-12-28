@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, ApiError } from './client'
 
 // The semantic layer endpoints of the API, with the shapes they take and return. An expression
 // is asked for and sent as a line of text, such as `sum(amount)`, never as its tree.
@@ -52,6 +52,12 @@ export interface Entity extends Named {
   /** The ID of the attribute field that stands for one of them where it is shown, such as the name of a customer. */
   representationField?: string
   /**
+   * The IDs of the fields in the order they are shown in, which runs across attribute,
+   * relation, and population fields. A field it leaves out comes after those it lists. Left
+   * out, attribute fields come first, then relation fields, then population fields.
+   */
+  fieldOrder?: string[]
+  /**
    * What the entity says of all its things together. Left out when it says nothing. When an
    * entity is saved, leaving it out keeps what is kept of it, and stating it puts it in its place.
    */
@@ -69,6 +75,8 @@ export interface UniversalPopulation {
   description?: string
   segmentFields: PopulationSegmentField[]
   attributeFields: PopulationAttributeField[]
+  /** The IDs of the fields in the order they are shown in, across segments and attributes. Left out, segments come first. */
+  fieldOrder?: string[]
 }
 
 /** Something the members of a population are told apart by: a value, or a thing of an entity. */
@@ -194,6 +202,22 @@ export interface QueryPage {
   total?: number
 }
 
+/** A row of a page as another page is asked under it: its node, and what tells it apart, as the page that held it gave it. */
+export interface QueryRowKey {
+  node: string
+  identity: Record<string, SemanticValue>
+}
+
+/**
+ * What is asked of the data: a query, and where it is not the root that is read, the node
+ * that is, with the rows above it that it is read under, from the root down.
+ */
+export interface AskedQuery {
+  query: unknown
+  node?: string
+  ancestors?: QueryRowKey[]
+}
+
 /** A function an expression can apply. */
 export interface ExpressionFunction {
   id: string
@@ -210,6 +234,8 @@ export const semanticKeys = {
   history: (of: HistoryOf, id: string) => ['semantic', 'history', of, id] as const,
   members: (source: PopulationRef, query: unknown, offset: number, limit: number) =>
     ['semantic', 'members', source, query, offset, limit] as const,
+  said: (source: PopulationRef, query: unknown) => ['semantic', 'said', source, query] as const,
+  choices: (source: PopulationRef, segment: string) => ['semantic', 'choices', source, segment] as const,
   values: (population: string, at: string[]) => ['semantic', 'values', population, ...at] as const,
   segmentValues: (population: string, segment: string) => ['semantic', 'segment-values', population, segment] as const,
 }
@@ -272,11 +298,20 @@ export const getSemanticHistory = (of: HistoryOf, id: string) =>
   api.get<SemanticRevision[]>(`${historyPaths[of](id)}?expressions=text`)
 
 /**
- * A page of the answer to a query, read from the data as whoever asks may see it, with how
- * many rows there are in all. The query travels with the request.
+ * A page of the answer to a query, read from the data as whoever asks may see it. The query
+ * travels with the request, with the node that is read and the rows it is read under where
+ * that is not the root.
+ *
+ * @param total Whether the page also says how many rows there are in all, which a list that is paged shows.
  */
-export const askQueryPage = (query: unknown, offset: number, limit: number) =>
-  api.post<QueryPage>('/semantic/queries/pages', { query, offset, limit, total: true })
+export const askQueryPage = (asked: AskedQuery, offset: number, limit: number, total = true) =>
+  api.post<QueryPage>('/semantic/queries/pages', { ...asked, offset, limit, total })
+
+/**
+ * Whether an error says that a row a page was asked under is no row of its node: no member
+ * has the values that were chosen together. It is how the data stands, and no fault.
+ */
+export const isNoSuchRow = (error: unknown) => error instanceof ApiError && error.code === 'PathNotFound'
 
 /**
  * What a population says of its members at the segment values given, each written

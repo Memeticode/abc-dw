@@ -183,6 +183,51 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task AnEntityKeepsTheOrderItsFieldsAreShownInAcrossTheirTypes()
+    {
+        await using var own = await StartApiOverSetUpDatabaseAsync();
+        object Order(string[]? order, string[]? orderOfAll = null) => new
+        {
+            id = "sales-order",
+            attributeFields = new object[] { new { id = "order-number", kind = "integer" }, new { id = "status", kind = "text" } },
+            relationFields = new object[] { new { id = "customer", target = "customer" } },
+            keyFields = new[] { "order-number" },
+            fieldOrder = order,
+            universalPopulation = new
+            {
+                segmentFields = new object[] { new { id = "status", kind = "text", expression = "status" } },
+                attributeFields = new object[] { new { id = "order-count", kind = "integer", expression = "count()" } },
+                fieldOrder = orderOfAll,
+            },
+        };
+        await ReadAsync(await PutAsync(own, "/entities/customer", Customer), HttpStatusCode.OK);
+
+        // A relation can stand between two values, and a count before a segment.
+        await ReadAsync(
+            await PutAsync(own, "/entities/sales-order", Order(["order-number", "customer", "status"], ["order-count", "status"])),
+            HttpStatusCode.OK);
+        var kept = (await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["entities"]![1]!;
+        Assert.Equal(["order-number", "customer", "status"], kept["fieldOrder"]!.AsArray().Select(id => id!.GetValue<string>()));
+        Assert.Equal(["order-count", "status"], kept["universalPopulation"]!["fieldOrder"]!.AsArray().Select(id => id!.GetValue<string>()));
+        Assert.Equal(["order-number", "status"], Ids(kept["attributeFields"]));
+
+        // It names fields there are, each once.
+        var noSuchField = await ReadAsync(await PutAsync(own, "/entities/sales-order", Order(["status", "amount"])), HttpStatusCode.BadRequest);
+        Assert.Equal("The field order of entity 'sales-order' lists 'amount', which is no field of it.", noSuchField["detail"]!.GetValue<string>());
+        var twice = await ReadAsync(
+            await PutAsync(own, "/entities/sales-order", Order(null, ["status", "status"])), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "The field order of the universal population of entity 'sales-order' lists field 'status' more than once.",
+            twice["detail"]!.GetValue<string>());
+
+        // Left out, it is taken away, and the fields stand one type after the other again.
+        await ReadAsync(await PutAsync(own, "/entities/sales-order", Order(null)), HttpStatusCode.OK);
+        kept = (await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["entities"]![1]!;
+        Assert.Null(kept["fieldOrder"]);
+        Assert.Null(kept["universalPopulation"]!["fieldOrder"]);
+    }
+
+    [Fact]
     public async Task AFieldOfAnEntityCanBeWorkedOutByAFormulaAndOneCanStandForTheEntity()
     {
         await using var own = await StartApiOverSetUpDatabaseAsync();

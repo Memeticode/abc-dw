@@ -834,6 +834,15 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
             return false;
         }
 
+        if (result.RanksMembers)
+        {
+            Fail(
+                QueryErrorCode.InvalidFilter, where, node,
+                $"{what} ranks each member among the others, and it is what says which members there are. A rank is asked " +
+                "for as a segment, which a node tells its members apart by.");
+            return false;
+        }
+
         return true;
     }
 }

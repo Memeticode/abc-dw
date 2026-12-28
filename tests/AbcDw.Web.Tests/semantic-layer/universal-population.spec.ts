@@ -133,15 +133,15 @@ test('an entity is headed by what all its things are called, and its populations
 
   // A field can be worked out by a formula from the others, in place of being read from a column, and
   // one field can stand for a customer where it is shown. A formula that does not hold is refused in words.
-  await form.getByRole('button', { name: 'Add attribute field' }).click()
-  await form.getByLabel('ID of attribute field 2').fill('tier')
-  await form.getByLabel('Kind of attribute field 2').selectOption({ label: 'Integer' })
-  await form.getByLabel('Formula of attribute field 2').fill('add(customer-number, "one")')
+  await form.getByRole('button', { name: 'Add field' }).click()
+  await form.getByLabel('ID of entity field 2').fill('tier')
+  await form.getByLabel('Kind of entity field 2').selectOption({ label: 'Integer' })
+  await form.getByLabel('Formula of entity field 2').fill('add(customer-number, "one")')
   await expect(form.getByText('Worked out by its formula')).toBeVisible()
   await form.getByLabel(/^Representation field/).selectOption('customer-number')
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(form.getByRole('alert')).toContainText("The function 'add' takes numbers, and was given Text.")
-  await form.getByLabel('Formula of attribute field 2').fill('add(customer-number, 1000)')
+  await form.getByLabel('Formula of entity field 2').fill('add(customer-number, 1000)')
   await form.getByText('How a formula is written').click()
   await expect(form.getByText('What two or more numbers come to added up.')).toBeVisible()
   await form.getByRole('button', { name: 'Save changes' }).click()
@@ -153,15 +153,67 @@ test('an entity is headed by what all its things are called, and its populations
   ])
   await expect(list.locator('.tree-link')).toHaveText(['Customers', 'Sales Orders', 'Open Sales Orders'])
 
+  // A population field is added in a form of its own: a count, which is said of all of them. An ID that is none is
+  // refused in the server's words, and the form stays open with them.
+  await page.getByRole('button', { name: 'Add a population field' }).click()
+  const field = page.getByRole('dialog', { name: 'New population field of Customers' })
+  await expect(field.getByLabel('What it says')).toHaveValue('count')
+  await expect(field.getByText(/Its formula is\s*count\(\)/)).toBeVisible()
+  await field.getByLabel('ID', { exact: true }).fill('Customer Count')
+  await field.getByRole('button', { name: 'Add field' }).click()
+  await expect(field.getByRole('alert')).toContainText('Customer Count')
+  await field.getByLabel('ID', { exact: true }).fill('customer-count')
+  await field.getByLabel(/^Name\s*Optional$/).fill('Number of customers')
+  await field.getByLabel('Why').fill('To count them.')
+  await field.getByRole('button', { name: 'Add field' }).click()
+  const populationFields = page.getByRole('table', { name: 'Population fields' })
+  await expect(populationFields.locator('tbody tr')).toHaveText([
+    /customer-count\s*Number of customers\s*Attribute\s*Integer\s*formula\s*count\(\)/,
+  ])
+
+  // It is kept with the entity, as what it says of all its things, beside everything else the entity says.
+  const kept = (await (await request.get('/api/semantic?expressions=text')).json()).entities.find(
+    (each: { id: string }) => each.id === 'customer',
+  )
+  expect(kept.universalPopulation).toEqual({
+    name: 'Customers',
+    segmentFields: [],
+    attributeFields: [{ id: 'customer-count', name: 'Number of customers', kind: 'integer', forms: [], expression: 'count()' }],
+  })
+  expect(kept.attributeFields.map((each: { id: string }) => each.id)).toEqual(['customer-number', 'tier'])
+  expect(kept.representationField).toBe('customer-number')
+  const changes = await (await request.get('/api/semantic/entities/customer/history')).json()
+  expect(changes[0].comment).toBe('To count them.')
+
+  // And it is taken away again where it is declared.
+  await page.getByRole('button', { name: 'Remove population field customer-count' }).click()
+  const taking = page.getByRole('dialog', { name: 'Remove population field customer-count' })
+  await taking.getByRole('button', { name: 'Remove field' }).click()
+  await expect(page.getByText('Nothing is said of all of them yet.')).toBeVisible()
+
   // Changing an entity in the form keeps what it says of all of them, also when the name is taken away.
   await list.getByRole('link', { name: 'Sales Orders', exact: true }).click()
   await page.getByRole('button', { name: 'Change', exact: true }).click()
   form = page.getByRole('dialog', { name: 'Change entity sales-order' })
   await expect(form.getByLabel(/^Name of all of them/)).toHaveValue('Sales Orders')
   await form.getByLabel(/^Name of all of them/).fill('')
+  // The form holds what is said of all of them too, each field with its type, and takes another: a segment,
+  // which tells them apart by what its formula says each one has, here the customer it leads to.
+  await expect(form.getByLabel('ID of population field 1')).toHaveValue('status')
+  await expect(form.getByLabel('Type of population field 1')).toHaveValue('segment')
+  await expect(form.getByLabel('Formula of population field 3')).toHaveValue('sum(amount)')
+  await form.getByRole('button', { name: 'Add population field' }).click()
+  await form.getByLabel('ID of population field 4').fill('by-customer')
+  await form.getByLabel('Type of population field 4').selectOption({ label: 'Segment' })
+  await form.getByLabel('What population field 4 tells apart by').selectOption({ label: 'An entity' })
+  await form.getByLabel('Entity of population field 4').selectOption({ label: 'Customer' })
+  await form.getByLabel('Formula of population field 4').fill('customer')
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('heading', { name: 'Sales Order', exact: true })).toBeVisible()
-  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveCount(3)
+  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveCount(4)
+  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr').last()).toHaveText(
+    /by-customer\s*none\s*Segment\s*Customer\s*formula\s*customer/,
+  )
 
   const layer = await (await request.get('/api/semantic?expressions=text')).json()
   const named = Object.fromEntries(
@@ -173,11 +225,16 @@ test('an entity is headed by what all its things are called, and its populations
   expect(customer.attributeFields[1]).toEqual({ id: 'tier', kind: 'integer', forms: [], expression: 'add(customer-number, 1000)' })
   expect(named['sales-order']).toMatchObject({
     description: 'Every order a customer placed.',
-    segmentFields: [{ id: 'status', expression: 'status' }],
+    segmentFields: [
+      { id: 'status', expression: 'status' },
+      { id: 'by-customer', target: 'customer', expression: 'customer' },
+    ],
     attributeFields: [
       { id: 'order-count', expression: 'count()' },
       { id: 'total-amount', expression: 'sum(amount)' },
     ],
   })
   expect(named['sales-order'].name).toBeUndefined()
+  // The new segment stands after the attributes, so the order across the types is kept beside the fields.
+  expect(named['sales-order'].fieldOrder).toEqual(['status', 'order-count', 'total-amount', 'by-customer'])
 })

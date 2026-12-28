@@ -90,6 +90,31 @@ public sealed class EntityTests
     }
 
     [Fact]
+    public void TheOrderOfItsFieldsRunsAcrossTheirKindsAndListsOnlyItsFieldsEachOnce()
+    {
+        Entity InOrder(params string[] order) => new()
+        {
+            Id = "customer",
+            AttributeFields = [AttributeField("customer_number", ValueKind.Integer), AttributeField("name")],
+            RelationFields = [RelationField("account_manager", "employee")],
+            PopulationFields = [new() { Id = "orders", Target = "sales-orders", Relation = "customer" }],
+            KeyFields = ["customer_number"],
+            FieldOrder = order,
+        };
+
+        // A field that leads somewhere can stand between two values, and a field can be left out.
+        InOrder("customer_number", "account_manager", "orders", "name").Check();
+        InOrder("name").Check();
+        InOrder().Check();
+        Assert.Equal(
+            "The field order of entity 'customer' lists 'title', which is no field of it.",
+            Refusal(InOrder("name", "title")));
+        Assert.Equal(
+            "The field order of entity 'customer' lists field 'name' more than once.",
+            Refusal(InOrder("name", "orders", "name")));
+    }
+
+    [Fact]
     public void AnEntityThatFollowsTheRulesPasses()
     {
         var order = SalesOrder(name: "Sales Order", description: "An order a customer placed.");

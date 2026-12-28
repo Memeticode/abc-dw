@@ -92,6 +92,11 @@ public abstract partial class SqlDbController
     /// <summary>Whether an exception is the database saying a number it worked out does not fit its type.</summary>
     protected abstract bool IsNumberOutOfRange(Exception exception);
 
+    /// <summary>A part of a date as a 32-bit integer: its year, or its month from 1 to 12.</summary>
+    /// <param name="part">Which part.</param>
+    /// <param name="date">The date, with or without a time of day, as it is written.</param>
+    protected abstract string DatePartSql(SqlReadDatePartOf part, string date);
+
     private static bool IsNumber(SqlDataKind kind) =>
         SqlReadAggregate.IsExact(kind) || kind is SqlDataKind.Float32 or SqlDataKind.Float64;
 
@@ -186,9 +191,9 @@ public abstract partial class SqlDbController
         // The names the relations of a read are read under. Rows that are read beside the
         // read, for a check or for a value worked out once, have names of their own: those
         // are the ones that hold while they are written.
-        static HashSet<string> AliasesOf(SqlReadSource from, IEnumerable<SqlReadJoin> joined)
+        static Dictionary<string, SqlReadSource> AliasesOf(SqlReadSource from, IEnumerable<SqlReadJoin> joined)
         {
-            var named = new HashSet<string>(StringComparer.Ordinal);
+            var named = new Dictionary<string, SqlReadSource>(StringComparer.Ordinal);
             foreach (var source in joined.Select(join => join.To).Prepend(from))
             {
                 if (!ReadAlias().IsMatch(source.Alias))
@@ -196,7 +201,7 @@ public abstract partial class SqlDbController
                     throw new ArgumentException($"'{source.Alias}' is no name to read a relation under: it is small letters and digits, a letter first.");
                 }
 
-                if (!named.Add(source.Alias))
+                if (!named.TryAdd(source.Alias, source))
                 {
                     throw new ArgumentException($"The read names two relations '{source.Alias}'. Each has a name of its own.");
                 }
@@ -206,7 +211,78 @@ public abstract partial class SqlDbController
         }
 
         var aliases = AliasesOf(read.From, read.Joins);
-        string Named(SqlReadSource source) => $"{Quote(source.Relation)} AS {source.Alias}";
+
+        // Whether a row can have nothing for what an expression gives, as far as the read tells.
+        static bool MayBeNothing(SqlReadExpression expression) => expression switch
+        {
+            SqlReadColumn column => column.IsNullable,
+            SqlReadDatePart part => MayBeNothing(part.Of),
+            SqlReadRank rank => MayBeNothing(rank.Tile.Of),
+            _ => true,
+        };
+
+        // The names the ranks of ranked rows are read under, which no column read from those rows has.
+        static IReadOnlyList<string> RankNames(SqlReadRanked ranked)
+        {
+            for (var prefix = "w"; ; prefix += "w")
+            {
+                var names = ranked.Ranks.Select((_, at) => $"{prefix}{at.ToString(CultureInfo.InvariantCulture)}").ToList();
+                if (!ranked.Columns.Any(column => names.Contains(column.Name, StringComparer.OrdinalIgnoreCase)))
+                {
+                    return names;
+                }
+            }
+        }
+
+        // A relation under the name it is read by. One whose rows are ranked is read from those
+        // rows: the columns of it that are named, and each rank beside them.
+        string Named(SqlReadSource source)
+        {
+            if (source.Ranked is not { } ranked)
+            {
+                return $"{Quote(source.Relation)} AS {source.Alias}";
+            }
+
+            if (ranked.Rows.From.Relation != source.Relation || ranked.Rows.From.Alias != source.Alias)
+            {
+                throw new ArgumentException($"The rows of '{source.Alias}' that are ranked are of another relation, or read under another name.");
+            }
+
+            if (ranked.Ranks.Count == 0)
+            {
+                throw new ArgumentException($"The rows of '{source.Alias}' are said to be ranked, and are given no rank.");
+            }
+
+            var names = RankNames(ranked);
+            var rows = Rows(ranked.Rows, () => string.Join(
+                ",\n       ",
+                ranked.Columns.Select(column => $"{source.Alias}.{Quote(column)}")
+                    .Concat(ranked.Ranks.Select((tile, at) => $"{TileSql(tile, ranked.Ties)} AS {names[at]}"))));
+            return $"(\n{Indented(rows)}\n) AS {source.Alias}";
+        }
+
+        // Which of so many groups a row falls in. Rows with the same value keep one order, that
+        // of what tells them apart. A row with nothing to be ranked by has no rank, and is kept
+        // apart from the others so that it takes no place among them.
+        string TileSql(SqlReadTile tile, IReadOnlyList<SqlReadColumn> ties)
+        {
+            if (!IsNumber(tile.Of.Kind) && tile.Of.Kind is not (SqlDataKind.Date or SqlDataKind.DateTime))
+            {
+                throw new NotSupportedException($"A read does not rank rows by a value of kind {tile.Of.Kind}: by a number or a date.");
+            }
+
+            if (tile.Groups < 2)
+            {
+                throw new ArgumentException($"A rank puts rows in two groups at least, and is asked for {tile.Groups}.");
+            }
+
+            var value = Value(tile.Of);
+            var order = string.Join(", ", ties.Where(tie => !tie.Equals(tile.Of)).Select(tie => Grouping(tie)).Prepend(value));
+            var groups = tile.Groups.ToString(CultureInfo.InvariantCulture);
+            return MayBeNothing(tile.Of)
+                ? $"CASE WHEN {value} IS NOT NULL THEN NTILE({groups}) OVER (PARTITION BY CASE WHEN {value} IS NULL THEN 1 ELSE 0 END ORDER BY {order}) END"
+                : $"NTILE({groups}) OVER (ORDER BY {order})";
+        }
 
         string Column(SqlReadColumn column)
         {
@@ -220,10 +296,30 @@ public abstract partial class SqlDbController
             switch (expression)
             {
                 case SqlReadColumn column:
-                    return aliases.Contains(column.Alias)
+                    return aliases.ContainsKey(column.Alias)
                         ? Column(column)
                         : throw new ArgumentException(
                             $"The read names column '{column.Column.Name}' of '{column.Alias}', which it does not read.");
+
+                case SqlReadDatePart part:
+                    return part.Of.Kind is SqlDataKind.Date or SqlDataKind.DateTime
+                        ? DatePartSql(part.Part, Value(part.Of))
+                        : throw new ArgumentException($"A value of kind {part.Of.Kind} has no year and no month: a date has.");
+
+                case SqlReadRank rank:
+                    // A rank is read from the rows that are ranked, under the name it has there.
+                    if (aliases.TryGetValue(rank.Alias, out var of) && of.Ranked is { } among)
+                    {
+                        for (var at = 0; at < among.Ranks.Count; at++)
+                        {
+                            if (among.Ranks[at] == rank.Tile)
+                            {
+                                return $"{rank.Alias}.{RankNames(among)[at]}";
+                            }
+                        }
+                    }
+
+                    throw new ArgumentException($"The read names a rank of '{rank.Alias}', whose rows are not given that rank.");
 
                 case SqlReadParameter parameter:
                     return names.TryGetValue(parameter.Name, out var numbered)
@@ -232,7 +328,8 @@ public abstract partial class SqlDbController
 
                 default:
                     throw new NotSupportedException(
-                        "A read takes a column or a value there: a condition is no value, and an aggregate is an output of a grouped read.");
+                        "A read takes a column, a value, a part of a date, or a rank there: a condition is no value, and an " +
+                        "aggregate is an output of a grouped read.");
             }
         }
 
@@ -494,8 +591,8 @@ public abstract partial class SqlDbController
 
             outputs = read.Outputs.Select(Grouped).ToList();
             canBeNothing = at => read.Outputs[at] is not (SqlReadAggregate { Function: SqlReadAggregateFunction.Count }
-                or SqlReadOnce { Aggregate.Function: SqlReadAggregateFunction.Count }
-                or SqlReadColumn { IsNullable: false });
+                or SqlReadOnce { Aggregate.Function: SqlReadAggregateFunction.Count })
+                && MayBeNothing(read.Outputs[at]);
 
             // Text the database does not itself compare exactly is grouped by what it is
             // compared as. Every row of a group then has the same text, and the group is
@@ -524,7 +621,7 @@ public abstract partial class SqlDbController
         else
         {
             outputs = read.Outputs.Select(Value).ToList();
-            canBeNothing = at => read.Outputs[at] is not SqlReadColumn { IsNullable: false };
+            canBeNothing = at => MayBeNothing(read.Outputs[at]);
         }
 
         // Text is ordered character for character whatever the database compares it as: the
@@ -567,8 +664,15 @@ public abstract partial class SqlDbController
         return new SqlReadStatement(sql, values, query.KeyChecks.Count, query.RowsRequired.Count, kinds, query.RunAs, query.CountsRows);
     }
 
-    /// <summary>A piece of a statement that was written over several lines, on one.</summary>
-    private static string OnOneLine(string sql) => string.Join(' ', sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    /// <summary>
+    /// A piece of a statement that was written over several lines, on one. A bracket that stood
+    /// at the end or the start of a line keeps no space inside it: no value is written into a
+    /// statement, and no name it quotes holds a bracket.
+    /// </summary>
+    private static string OnOneLine(string sql) =>
+        string.Join(' ', sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Replace("( ", "(", StringComparison.Ordinal)
+            .Replace(" )", ")", StringComparison.Ordinal);
 
     /// <summary>A piece of a statement set four spaces in, line for line.</summary>
     private static string Indented(string sql) => "    " + sql.Replace("\n", "\n    ", StringComparison.Ordinal);

@@ -33,6 +33,7 @@ public sealed class QueryBindingTests
         PlannedColumn column => $"{column.Alias}.{column.Column.Name}",
         PlannedConstant constant => $":{constant.Parameter}",
         PlannedFunction function => $"{function.Function}({string.Join(", ", function.Arguments.Select(Said))})",
+        PlannedRank rank => $"{rank.Function}({Said(rank.Value)}) in {rank.Groups} among {rank.Node}",
         _ => "",
     };
 
@@ -122,6 +123,87 @@ public sealed class QueryBindingTests
             [new PlannedSort("status", null, QuerySortDirection.Descending, false), new PlannedSort(null, "id", QuerySortDirection.Ascending, true)],
             hidden.Sorts);
         Assert.Contains("contact_key", hidden.Source.Columns.Select(column => column.Name));
+    }
+
+    [Fact]
+    public void ASegmentThatRanksIsBoundWithTheMembersOfTheNodeThatAsksForIt()
+    {
+        var ofAll = new UniversalPopulation
+        {
+            SegmentFields =
+            [
+                .. CallFixture.OfAllCalls.SegmentFields,
+                new() { Id = "tenth", Kind = ValueKind.Integer, Expression = CallFixture.Apply("decile", CallFixture.Field("duration")) },
+                new() { Id = "fifth", Kind = ValueKind.Integer, Expression = CallFixture.Apply("ntile", CallFixture.Field("duration"), CallFixture.Value(ValueKind.Integer, "5")) },
+                new() { Id = "placed-in", Kind = ValueKind.Integer, Expression = CallFixture.Apply("year", CallFixture.Field("placed-on")) },
+            ],
+            AttributeFields = CallFixture.OfAllCalls.AttributeFields,
+        };
+        var plan = Bound(
+            """
+            {
+              "root": {
+                "id": "tenths", "kind": "aggregate", "source": { "population": "hot-leads" },
+                "filter": "greater-than(duration, 20)",
+                "segments": [{ "id": "tenth", "segment": "tenth" }, { "id": "year", "segment": "placed-in" }],
+                "attributes": [{ "id": "calls", "attribute": "total-calls" }],
+                "children": [{ "scope": "parentMembers", "node": {
+                  "id": "fifths", "kind": "aggregate", "source": { "universalOf": "call" },
+                  "filter": "equals(status, \"hot\")",
+                  "segments": [{ "id": "fifth", "segment": "fifth" }],
+                  "attributes": [{ "id": "calls", "attribute": "total-calls" }] } }]
+              }
+            }
+            """,
+            Layer(CallFixture.CallModel(ofAll, CallFixture.HotLeads())));
+        var tenths = plan.Root;
+        var fifths = Child(tenths, "fifths");
+
+        // A rank is among the members of the node that asks for it: everything that narrows them, and no row of its own.
+        var tenth = Assert.IsType<PlannedRank>(tenths.Identity[0].Expression);
+        Assert.Equal(
+            ("decile", "t0.seconds", 10, "tenths", ValueKind.Integer),
+            (tenth.Function, Said(tenth.Value), tenth.Groups, tenth.Node, tenth.Kind));
+        Assert.Same(tenths.Members, tenth.Among);
+        Assert.Equal(
+            ["Population hot-leads: equals(t0.outcome, :c)", "NodeFilter tenths: greater-than(t0.seconds, :c)"], Conditions(tenth.Among));
+        Assert.Same(tenth, Output(tenths, "tenth").Value);
+
+        // A part of a date is a whole number worked out for each member, and takes no other member to tell.
+        var year = Assert.IsType<PlannedFunction>(tenths.Identity[1].Expression);
+        Assert.Equal(("year(t0.made_on)", ValueKind.Integer), (Said(year), year.Kind));
+
+        // The node below is read within a row of the node above, whose rank is still the one that node gave: among
+        // its members, as the node below finds them, and none of what the node below adds.
+        var within = Assert.Single(fifths.Members.Rows);
+        Assert.Equal(
+            ["tenths: decile(t0.seconds) in 10 among tenths is :tenths.tenth, year(t0.made_on) is :tenths.placed-in"], Rows(fifths.Members));
+        var above = Assert.IsType<PlannedRank>(within.Values[0].Expression);
+        Assert.Equal(
+            ["Population hot-leads: equals(t0.outcome, :c)", "NodeFilter tenths: greater-than(t0.seconds, :c)"], Conditions(above.Among));
+        Assert.Empty(above.Among.Rows);
+
+        // Its own rank is among its own members: those of the row above, and its own filter.
+        var fifth = Assert.IsType<PlannedRank>(fifths.Identity[0].Expression);
+        Assert.Equal(("ntile", 5, "fifths"), (fifth.Function, fifth.Groups, fifth.Node));
+        Assert.Same(fifths.Members, fifth.Among);
+        Assert.Equal(
+            [
+                "Population hot-leads: equals(t0.outcome, :c)",
+                "NodeFilter tenths: greater-than(t0.seconds, :c)",
+                "NodeFilter fifths: equals(t0.outcome, :c)",
+            ],
+            Conditions(fifth.Among));
+
+        // The plan says it in words.
+        var text = plan.ToText();
+        Assert.Contains("tenth = decile(t0.seconds) among the members of tenths, Integer, may be empty, as :tenths.tenth below, shown as tenth", text);
+        Assert.Contains("placed-in = year(t0.made_on), Integer, may be empty, as :tenths.placed-in below, shown as year", text);
+        Assert.Contains("fifth = ntile(t0.seconds, 5) among the members of fifths, Integer, may be empty", text);
+        Assert.Contains(
+            "is within the row of tenths: tenth = decile(t0.seconds) among the members of tenths is :tenths.tenth, or both are nothing, " +
+            "placed-in = year(t0.made_on) is :tenths.placed-in, or both are nothing",
+            text);
     }
 
     [Fact]

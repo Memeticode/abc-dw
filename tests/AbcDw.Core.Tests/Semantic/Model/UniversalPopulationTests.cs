@@ -75,6 +75,26 @@ public sealed class UniversalPopulationTests
     }
 
     [Fact]
+    public void TheOrderOfItsFieldsRunsAcrossSegmentsAndAttributes()
+    {
+        UniversalPopulation InOrder(params string[] order) => new()
+        {
+            SegmentFields = [new() { Id = "status", Kind = ValueKind.Text }],
+            AttributeFields = [new() { Id = "total-calls", Kind = ValueKind.Integer }],
+            FieldOrder = order,
+        };
+
+        Call(InOrder("total-calls", "status")).Check();
+        Call(InOrder("total-calls")).Check();
+        Assert.Equal(
+            "The field order of the universal population of entity 'call' lists 'duration', which is no field of it.",
+            Refusal(InOrder("status", "duration")));
+        Assert.Equal(
+            "The field order of the universal population of entity 'call' lists field 'status' more than once.",
+            Refusal(InOrder("status", "status")));
+    }
+
+    [Fact]
     public void ItsNameAndItsDescriptionFollowTheRulesOfEveryDefinition()
     {
         Assert.Equal(
@@ -106,5 +126,6 @@ public sealed class UniversalPopulationTests
         Assert.Same(call.RelationFields, with.RelationFields);
         Assert.Same(call.PopulationFields, with.PopulationFields);
         Assert.Same(call.KeyFields, with.KeyFields);
+        Assert.Same(call.FieldOrder, with.FieldOrder);
     }
 }

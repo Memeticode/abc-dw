@@ -14,6 +14,7 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PencilIcon, TrashIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
 import { PopulationData } from './DataTabs'
+import { saidFieldsOf } from './fieldOrder'
 import { fieldsOf } from './inherited'
 import { datasetText } from './mapping'
 import { MembersTab } from './MembersTab'
@@ -176,6 +177,7 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
                 segments={segments}
                 attributes={attributes}
                 relations={population.relationFields}
+                first={saidFieldsOf(entity?.universalPopulation).map((field) => field.id)}
                 layer={layer}
                 reads={mapping ?? 'none'}
                 inheritedFrom={inheritedFrom}
@@ -188,7 +190,18 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
         (entity === undefined ? (
           <EmptyState title="Its entity is not there">Nothing is called {population.comprisedOf}.</EmptyState>
         ) : (
-          <MembersTab entity={entity} layer={layer} source={{ population: population.id }} called={labelOf(population)} />
+          <MembersTab
+            entity={entity}
+            layer={layer}
+            source={{ population: population.id }}
+            called={labelOf(population)}
+            // What it has from its entity first, in the order the entity names, and then its own.
+            fields={[
+              ...saidFieldsOf(entity.universalPopulation),
+              ...population.segmentFields.map((field) => ({ type: 'segment' as const, ...field })),
+              ...population.attributeFields.map((field) => ({ type: 'attribute' as const, ...field })),
+            ]}
+          />
         ))}
       {tab === 'data' && <PopulationData population={population} layer={layer} />}
       {tab === 'history' && <SemanticHistory of="population" id={population.id} />}

@@ -109,11 +109,11 @@ test('an entity and a population say where they are read from in their one form,
   let form = page.getByRole('dialog', { name: 'Change entity sales-order' })
   const datasetOf = async (label: string) =>
     (await form.getByLabel('Dataset', { exact: true }).locator('option', { hasText: label }).getAttribute('value'))!
-  await expect(form.getByLabel('Column of attribute field 2')).toBeDisabled()
+  await expect(form.getByLabel('Column of entity field 2')).toBeDisabled()
   await form.getByLabel('Dataset', { exact: true }).selectOption(await datasetOf('shop · sales_orders ('))
-  await expect(form.getByLabel('Column of attribute field 2')).toHaveValue('status')
-  await expect(form.getByLabel('Column of attribute field 3')).toHaveValue('amount')
-  await expect(form.getByLabel('Column of attribute field 1')).toHaveValue('')
+  await expect(form.getByLabel('Column of entity field 2')).toHaveValue('status')
+  await expect(form.getByLabel('Column of entity field 3')).toHaveValue('amount')
+  await expect(form.getByLabel('Column of entity field 1')).toHaveValue('')
   await expect(form.getByText('A list or a map is not read yet')).toBeVisible()
   // A relation is read from the column that holds the key of what it leads to, which links it to that entity's dataset.
   await expect(form.getByText(', the dataset of Customer')).toBeVisible()
@@ -121,11 +121,11 @@ test('an entity and a population say where they are read from in their one form,
   // What does not hold together is refused in the server's words: every key field is read, and a column holds what its field is.
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(form.getByRole('alert')).toContainText("does not read key field 'order-number'")
-  await form.getByLabel('Column of attribute field 1').selectOption('order_id')
-  await form.getByLabel('Column of relation field 1').selectOption('status')
+  await form.getByLabel('Column of entity field 1').selectOption('order_id')
+  await form.getByLabel('Column of entity field 5').selectOption('status')
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(form.getByRole('alert')).toContainText("'customer'")
-  await form.getByLabel('Column of relation field 1').selectOption('customer_id')
+  await form.getByLabel('Column of entity field 5').selectOption('customer_id')
   await form.getByLabel('Why').fill('The orders as the shop keeps them.')
   await form.getByRole('button', { name: 'Save changes' }).click()
 
@@ -227,6 +227,11 @@ test('an entity and a population say where they are read from in their one form,
     /B-3\s*open\s*250\s*Bolt/,
   ])
   await expect(page.getByText('1–3 of 3 Sales Orders')).toBeVisible()
+  // Over them stands what the population says of them together: a field that a formula works out with
+  // its value, and one that is read from a dataset without one here.
+  const fieldValues = page.getByRole('group', { name: 'Population fields' })
+  await expect(fieldValues.getByText('Of Sales Orders')).toBeVisible()
+  await expect(fieldValues.locator('figure')).toHaveText([/order-count\s*—/, /total-amount\s*—/, /largest\s*250/])
   await populationViews.getByRole('link', { name: 'Definition' }).click()
   await expect(page.getByText('None yet.')).toBeVisible()
   await page.getByRole('button', { name: 'Change', exact: true }).click()
@@ -310,9 +315,173 @@ test('an entity and a population say where they are read from in their one form,
     ],
     relationFields: [{ id: 'customer', target: 'customer' }],
     keyFields: ['order-number'],
-    universalPopulation: { name: 'Orders' },
+    universalPopulation: {
+      name: 'Orders',
+      attributeFields: [
+        { id: 'how-many', name: 'Number of orders', kind: 'integer', expression: 'count()' },
+        { id: 'worth', kind: 'number', expression: 'sum(amount)' },
+      ],
+    },
   })
   await page.goto('/semantic-layer/entities/sales-order')
   await expect(page.getByRole('heading', { name: 'Orders', exact: true })).toBeVisible()
   await expect(page.getByText('1–3 of 3 Orders')).toBeVisible()
+
+  // What the entity says of all of them stands over them with its values: the two levels of one definition.
+  // Both follow the filters that are set.
+  await expect(fieldValues.getByText('Of all Orders')).toBeVisible()
+  await expect(fieldValues.locator('figure')).toHaveText([/Number of orders\s*3/, /worth\s*400\.5/])
+  await filter.getByLabel('Column to filter on').selectOption('status')
+  await filter.getByLabel('How to compare').selectOption({ label: 'is' })
+  await filter.getByLabel('Value to compare with').fill('open')
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expect(page.getByText('1–2 of 2 Orders')).toBeVisible()
+  await expect(fieldValues.getByText('Of those that meet the filters')).toBeVisible()
+  await expect(fieldValues.locator('figure')).toHaveText([/Number of orders\s*2/, /worth\s*350/])
+  // The population of them has the same fields, over its own members, before its own.
+  await page.goto('/semantic-layer/populations/sales-orders')
+  await expect(fieldValues.locator('figure')).toHaveText([
+    /Number of orders\s*3/,
+    /worth\s*400\.5/,
+    /order-count\s*—/,
+    /total-amount\s*—/,
+    /largest\s*250/,
+  ])
+
+  // The fields are shown in the order the entity names for them, which its form sets: a field is moved up and
+  // down there, across the types. What it says of all of them is ordered the same way.
+  await page.goto('/semantic-layer/entities/sales-order?tab=definition')
+  await page.getByRole('button', { name: 'Change', exact: true }).click()
+  form = page.getByRole('dialog', { name: 'Change entity sales-order' })
+  await expect(form.getByLabel('ID of entity field 5')).toHaveValue('customer')
+  for (const place of [5, 4, 3]) {
+    await form.getByRole('button', { name: `Move entity field ${place} up` }).click()
+  }
+  await expect(form.getByLabel('ID of entity field 2')).toHaveValue('customer')
+  await expect(form.getByLabel('Type of entity field 2')).toHaveValue('relation')
+  await expect(form.getByLabel('Column of entity field 2')).toHaveValue('customer_id')
+  await expect(form.getByLabel('ID of population field 1')).toHaveValue('how-many')
+  await form.getByRole('button', { name: 'Move population field 1 down' }).click()
+  await expect(form.getByLabel('ID of population field 1')).toHaveValue('worth')
+  await form.getByLabel('Why').fill('The customer beside the number.')
+  await form.getByRole('button', { name: 'Save changes' }).click()
+  const firstCells = (name: string) => page.getByRole('table', { name }).locator('tbody tr td:first-child')
+  await expect(firstCells('Entity fields')).toHaveText([/order-number/, /customer/, /status/, /amount/, /tags/])
+  await expect(firstCells('Population fields')).toHaveText([/worth/, /how-many/])
+  const ordered = (await (await request.get('/api/semantic?expressions=text')).json()).entities.find(
+    (each: { id: string }) => each.id === 'sales-order',
+  )
+  expect(ordered.fieldOrder).toEqual(['order-number', 'customer', 'status', 'amount', 'tags'])
+  // Fields of one type keep their order in the list of that type, which needs no order beside it.
+  expect(ordered.universalPopulation.attributeFields.map((each: { id: string }) => each.id)).toEqual(['worth', 'how-many'])
+  expect(ordered.universalPopulation.fieldOrder).toBeUndefined()
+  expect(ordered.attributeFields.map((each: { id: string }) => each.id)).toEqual(['order-number', 'status', 'amount', 'tags'])
+
+  // The columns of its things follow that order, and so do the values over them.
+  await views.getByRole('link', { name: 'Entities' }).click()
+  await expect(page.getByRole('table', { name: 'The Orders' }).locator('thead th')).toHaveText([
+    /order-number\s*key/,
+    /customer\s*name/,
+    'status',
+    'amount',
+  ])
+  await expect(fieldValues.locator('figure')).toHaveText([/worth\s*400\.5/, /Number of orders\s*3/])
+
+  // A population field that tells them apart is added in the small form by what it says and the field it is of,
+  // and the form writes the formula: here the quarter an order falls in by its amount. It ranks each order among
+  // the others, and a query tells the orders apart by it.
+  await views.getByRole('link', { name: 'Definition' }).click()
+  await page.getByRole('button', { name: 'Add a population field' }).click()
+  const added = page.getByRole('dialog', { name: 'New population field of Orders' })
+  await added.getByLabel('ID', { exact: true }).fill('amount-quartile')
+  await expect(added.getByLabel('Field', { exact: true })).toHaveCount(0)
+  await added.getByLabel('What it says').selectOption({ label: 'Quartile of a field' })
+  await expect(added.getByLabel('Field', { exact: true })).toHaveValue('amount')
+  await expect(added.getByText(/Its formula is\s*quartile\(amount\)/)).toBeVisible()
+  await expect(added.getByRole('option', { name: 'Year of a date' })).toBeDisabled()
+  await added.getByRole('button', { name: 'Add field' }).click()
+  await expect(firstCells('Population fields')).toHaveText([/worth/, /how-many/, /amount-quartile/])
+  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr').last()).toHaveText(
+    /amount-quartile\s*none\s*Segment\s*Integer\s*formula\s*quartile\(amount\)/,
+  )
+  const quarters = await request.post('/api/semantic/queries/pages', {
+    data: {
+      query: {
+        root: {
+          id: 'quarters',
+          kind: 'aggregate',
+          source: { universalOf: 'sales-order' },
+          segments: [{ id: 'quarter', segment: 'amount-quartile' }],
+          attributes: [
+            { id: 'orders', attribute: 'how-many' },
+            { id: 'worth', attribute: 'worth' },
+          ],
+        },
+      },
+    },
+  })
+  expect(quarters.status(), await quarters.text()).toBe(200)
+  // Three orders: the smallest is the first quarter, and so on. A page writes a number as it is, digit for digit.
+  const rows = (await quarters.json()).rows as { values: Record<string, string> }[]
+  expect(rows.map((row) => [row.values.quarter, row.values.orders, row.values.worth])).toEqual([
+    ['1', '1', '50.5'],
+    ['2', '1', '100'],
+    ['3', '1', '250'],
+  ])
+
+  // On the Entities view a segment stands among the values of the population as the choice of one of its values,
+  // and works as a filter: with a value chosen, the orders shown are those that have it, and the values over them
+  // are worked out over those.
+  await views.getByRole('link', { name: 'Entities' }).click()
+  const orders = page.getByRole('table', { name: 'The Orders' })
+  const quarter = fieldValues.getByLabel('amount-quartile')
+  await expect(quarter.locator('option')).toHaveText(['All', '1', '2', '3'])
+  await expect(orders.locator('tbody tr')).toHaveCount(3)
+  await quarter.selectOption({ label: '2' })
+  await expect(fieldValues.getByText('Of those with amount-quartile 2')).toBeVisible()
+  await expect(orders.locator('tbody tr')).toHaveText([/A-1\s*Zenith\s*open\s*100/])
+  await expect(fieldValues.locator('figure')).toHaveText([/worth\s*100/, /Number of orders\s*1/])
+  await expect(page.getByText('1–1 of 1 Orders')).toBeVisible()
+
+  // An order is ranked among all the orders, whatever is filtered: with only the open ones shown, the second
+  // quarter is still the order of 100, and the first holds none of them, since its order is shipped.
+  await filter.getByLabel('Column to filter on').selectOption('status')
+  await filter.getByLabel('How to compare').selectOption({ label: 'is' })
+  await filter.getByLabel('Value to compare with').fill('open')
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expect(fieldValues.getByText('Of those with amount-quartile 2, that meet the filters')).toBeVisible()
+  await expect(orders.locator('tbody tr')).toHaveText([/A-1\s*Zenith\s*open\s*100/])
+  await expect(quarter.locator('option')).toHaveText(['All', '1', '2', '3'])
+  await quarter.selectOption({ label: '1' })
+  await expect(page.getByRole('heading', { name: 'None meets the filters' })).toBeVisible()
+  await page.getByRole('button', { name: 'Clear the filters' }).click()
+  await expect(orders.locator('tbody tr')).toHaveText([/A-2\s*Zenith\s*shipped\s*50\.5/])
+  await fieldValues.getByRole('button', { name: 'Show all' }).click()
+  await expect(orders.locator('tbody tr')).toHaveCount(3)
+  await expect(fieldValues.getByText('Of all Orders')).toBeVisible()
+
+  // A second segment, told apart by a field as it stands. Values of two segments are chosen together, and where no
+  // order has both, that is said: the shipped order is of the first quarter, not the third.
+  await views.getByRole('link', { name: 'Definition' }).click()
+  await page.getByRole('button', { name: 'Add a population field' }).click()
+  await added.getByLabel('ID', { exact: true }).fill('by-status')
+  await added.getByLabel('What it says').selectOption({ label: 'A field' })
+  await added.getByLabel('Field', { exact: true }).selectOption('status')
+  await expect(added.getByText(/Its formula is\s*status\./)).toBeVisible()
+  await added.getByRole('button', { name: 'Add field' }).click()
+  await expect(firstCells('Population fields')).toHaveText([/worth/, /how-many/, /amount-quartile/, /by-status/])
+  await views.getByRole('link', { name: 'Entities' }).click()
+  const status = fieldValues.getByLabel('by-status')
+  await expect(status.locator('option')).toHaveText(['All', 'open', 'shipped'])
+  await status.selectOption({ label: 'shipped' })
+  await expect(orders.locator('tbody tr')).toHaveText([/A-2\s*Zenith\s*shipped\s*50\.5/])
+  await expect(fieldValues.locator('figure')).toHaveText([/worth\s*50\.5/, /Number of orders\s*1/])
+  await quarter.selectOption({ label: '3' })
+  await expect(fieldValues.getByText('Of those with amount-quartile 3, by-status shipped')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'None has those values together' })).toBeVisible()
+  await expect(fieldValues.locator('figure')).toHaveText([/worth\s*none/, /Number of orders\s*none/])
+  await page.getByRole('main').getByRole('button', { name: 'Show all' }).last().click()
+  await expect(orders.locator('tbody tr')).toHaveCount(3)
+  await expect(quarter).toHaveValue('')
+  await expect(status).toHaveValue('')
 })

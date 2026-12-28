@@ -157,7 +157,7 @@ public sealed class SemanticModel
                         $"'{value.Text}' does not read as a value of kind {value.Kind}. Write {ValueText.WritingOf(value.Kind)}.");
                 }
 
-                return new() { Kind = value.Kind };
+                return new() { Kind = value.Kind, Stated = value.Text };
 
             case FunctionExpression applied:
                 var function = ExpressionFunction.Find(applied.Function)
@@ -337,6 +337,7 @@ public sealed class SemanticModel
         {
             foreach (var field in segments)
             {
+                // A segment may rank the members: it is where it is settled which members there are.
                 ReadsOf(about, FieldOf(population, field.Id), field.Expression, result =>
                 {
                     var fits = field.Kind is { } kind ? Fits(kind, [], result) : result.Entity == field.Target && result.Forms.Count == 0;
@@ -391,6 +392,14 @@ public sealed class SemanticModel
                             $"Field '{field.Id}' of entity '{entity.Id}' is {holds} for each one, and its expression gives " +
                             $"{InWords(result)}.");
                     }
+
+                    if (result.RanksMembers)
+                    {
+                        throw new ArgumentException(
+                            $"The expression of field '{field.Id}' of entity '{entity.Id}' ranks each one among the members of a " +
+                            "population, and a field of one thing is the same whichever population the thing is asked in. " +
+                            "Say it as a segment of a population instead.");
+                    }
                 });
                 stated.Add(what);
             }
@@ -417,6 +426,13 @@ public sealed class SemanticModel
                     throw new ArgumentException(
                         $"The condition of population '{population.Id}' must be true or false for each member, and its " +
                         $"expression gives {InWords(result)}.");
+                }
+
+                if (result.RanksMembers)
+                {
+                    throw new ArgumentException(
+                        $"The condition of population '{population.Id}' ranks each member among the others, and it is the " +
+                        "condition that says which members there are. A rank is what a segment tells the members apart by.");
                 }
             });
             stated.Add(condition);

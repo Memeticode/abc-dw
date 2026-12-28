@@ -1,5 +1,6 @@
 import type { Filter, Sort } from '../../api/references'
-import type { Entity, PopulationRef, SemanticLayer, ValueKind } from '../../api/semantic'
+import type { AskedQuery, Entity, PopulationRef, SemanticLayer, SemanticValue, ValueKind } from '../../api/semantic'
+import { entityFieldsOf } from './fieldOrder'
 
 // The members of a population as a query of the semantic layer: which fields of their entity
 // a row shows, and how the filters and the order a person chose are said in it. The page of
@@ -24,33 +25,34 @@ export interface MemberColumn {
 
 /**
  * The columns of the members of an entity: every field its dataset holds a column for that a
- * query can read, in the order its mapping has them. A field that a formula works out, one
+ * query can read, in the order the entity names for its fields. A field that a formula works out, one
  * that holds a list or a map, and one that holds JSON are left out: a query does not read
  * those yet.
  */
 export function columnsOf(entity: Entity, layer: SemanticLayer): MemberColumn[] {
   const mapping = layer.entityMappings.find((each) => each.entity === entity.id)
   const keys = new Set(entity.keyFields)
+  const read = new Set(mapping?.core.fields.map((each) => each.field))
   const columns: MemberColumn[] = []
-  for (const { field } of mapping?.core.fields ?? []) {
-    const attribute = entity.attributeFields.find((each) => each.id === field)
-    if (attribute !== undefined) {
-      if (attribute.forms.length === 0 && attribute.kind !== 'json' && attribute.expression === undefined) {
-        columns.push({ id: field, isKey: keys.has(field), kind: attribute.kind, compared: { path: field, kind: attribute.kind } })
+  for (const each of entityFieldsOf(entity)) {
+    const field = each.id
+    if (!read.has(field) || each.type === 'population') continue
+    if (each.type === 'attribute') {
+      if (each.forms.length === 0 && each.kind !== 'json' && each.expression === undefined) {
+        columns.push({ id: field, isKey: keys.has(field), kind: each.kind, compared: { path: field, kind: each.kind } })
       }
 
       continue
     }
 
-    const relation = entity.relationFields.find((each) => each.id === field)
-    const target = layer.entities.find((each) => each.id === relation?.target)
+    const target = layer.entities.find((other) => other.id === each.target)
     if (target === undefined) continue
 
     // What tells the thing apart, and what stands for it, when its entity names a field for that and reads it.
-    const read = new Set(layer.entityMappings.find((each) => each.entity === target.id)?.core.fields.map((each) => each.field))
+    const readThere = new Set(layer.entityMappings.find((other) => other.entity === target.id)?.core.fields.map((other) => other.field))
     const plain = (id: string | undefined) =>
       target.attributeFields.find(
-        (each) => each.id === id && each.forms.length === 0 && each.kind !== 'json' && each.expression === undefined && read.has(each.id),
+        (other) => other.id === id && other.forms.length === 0 && other.kind !== 'json' && other.expression === undefined && readThere.has(other.id),
       )
     const key = target.keyFields.length === 1 ? plain(target.keyFields[0]) : undefined
     const shown = plain(target.representationField)
@@ -118,25 +120,86 @@ function conditionOf(filter: Filter, column: MemberColumn): string | null {
   }
 }
 
-/**
- * The query that asks for the members of a population: a row for each, with the columns
- * given, narrowed by the filters and in the order chosen. Left to itself, the order is that
- * of the key, which the query engine adds to whatever order is asked.
- */
-export function memberQuery(source: PopulationRef, columns: MemberColumn[], filters: Filter[], sort: Sort | null) {
+/** The filters a person set as one condition of a formula, which a member meets or does not. Nothing where none is set. */
+export function filterOf(columns: MemberColumn[], filters: Filter[]): string | undefined {
   const conditions = filters.flatMap((filter) => {
     const column = columns.find((each) => each.id === filter.column)
     const condition = column === undefined ? null : conditionOf(filter, column)
     return condition === null ? [] : [condition]
   })
+  return conditions.length === 0 ? undefined : conditions.length === 1 ? conditions[0] : `and(${conditions.join(', ')})`
+}
+
+/**
+ * The node that asks for the members of a population: a row for each, with the columns
+ * given, narrowed by the filters and in the order chosen. Left to itself, the order is that
+ * of the key, which the query engine adds to whatever order is asked.
+ */
+export function memberNode(source: PopulationRef, columns: MemberColumn[], filters: Filter[], sort: Sort | null) {
+  const filter = filterOf(columns, filters)
   return {
-    root: {
-      id: 'members',
-      kind: 'members',
-      source,
-      fields: columns.map((column) => ({ id: column.id, path: column.id })),
-      ...(conditions.length === 0 ? {} : { filter: conditions.length === 1 ? conditions[0] : `and(${conditions.join(', ')})` }),
-      ...(sort === null ? {} : { sorts: [{ output: sort.column, direction: sort.descending ? 'descending' : 'ascending' }] }),
-    },
+    id: 'members',
+    kind: 'members',
+    source,
+    fields: columns.map((column) => ({ id: column.id, path: column.id })),
+    ...(filter === undefined ? {} : { filter }),
+    ...(sort === null ? {} : { sorts: [{ output: sort.column, direction: sort.descending ? 'descending' : 'ascending' }] }),
   }
+}
+
+/**
+ * The node that asks what a population says of its members together: one row, with the
+ * value of each attribute given, worked out over the members that meet the filters, or over
+ * all of them when none is set.
+ */
+export function saidNode(source: PopulationRef, attributes: string[], filter: string | undefined) {
+  return {
+    id: 'said',
+    kind: 'aggregate',
+    source,
+    attributes: attributes.map((id) => ({ id, attribute: id })),
+    ...(filter === undefined ? {} : { filter }),
+  }
+}
+
+/** A value of a segment that was chosen: the segment, and the value as the page that listed it gave it. */
+export interface PickedSegment {
+  segment: string
+  value: SemanticValue
+}
+
+/**
+ * A node as it is asked of a population, of all its members or of those that have the
+ * values of segments that were chosen.
+ *
+ * With nothing chosen, the node is the query. With values chosen, the node hangs under one
+ * that tells the members of the population apart by those segments, and is read under the row
+ * of the values chosen, as a report reads the rows a row opens into. So a segment that ranks,
+ * ranks among the members of the population: what the node itself filters narrows the
+ * members of that row, and moves no rank. Where no member has the values chosen together,
+ * there is no such row, and the page says so.
+ */
+export function under(source: PopulationRef, picked: PickedSegment[], node: { id: string }): AskedQuery {
+  if (picked.length === 0) {
+    return { query: { root: node } }
+  }
+
+  return {
+    query: {
+      root: {
+        id: 'chosen',
+        kind: 'aggregate',
+        source,
+        segments: picked.map((each) => ({ id: each.segment, segment: each.segment })),
+        children: [{ scope: 'parentMembers', node }],
+      },
+    },
+    node: node.id,
+    ancestors: [{ node: 'chosen', identity: Object.fromEntries(picked.map((each) => [each.segment, each.value])) }],
+  }
+}
+
+/** The query that asks for the values a segment has among the members of a population, each once, in their order. */
+export function segmentValuesQuery(source: PopulationRef, segment: string): AskedQuery {
+  return { query: { root: { id: 'values', kind: 'aggregate', source, segments: [{ id: 'value', segment }] } } }
 }

@@ -426,7 +426,11 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
 
         /// <summary>Finds every field of an expression about one member, and holds each value it states as a parameter.</summary>
-        public PlannedExpression? Bind(Expression expression, string where, string what)
+        /// <param name="ranked">
+        /// For the expression of a segment: the node that tells its members apart by it, whose
+        /// members a rank is among. Null for anything else, where the description lets no rank stand.
+        /// </param>
+        public PlannedExpression? Bind(Expression expression, string where, string what, Ranked? ranked = null)
         {
             switch (expression)
             {
@@ -466,16 +470,54 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                         return null;
                     }
 
-                    var arguments = applied.Arguments.Select(argument => Bind(argument, where, what)).ToArray();
+                    if (applied.Function is "ntile" or "decile" or "quartile")
+                    {
+                        if (ranked is null || ExpressionFunction.GroupsOf(applied) is not { } groups)
+                        {
+                            binder.Tell(
+                                BindingDiagnosticCode.UnsupportedExpression, where, node, what,
+                                $"{char.ToUpperInvariant(what[0])}{what[1..]} ranks the members where no node says which members " +
+                                "there are. A rank is read as a segment a node tells its members apart by.");
+                            return null;
+                        }
+
+                        // What the members are put in the order of is something each has by itself, and the
+                        // members are those of the node, found in this node's source.
+                        var value = Bind(applied.Arguments[0], where, what);
+                        var among = ranked.Members();
+                        return value is null || among is null
+                            ? null
+                            : new PlannedRank
+                            {
+                                Kind = ValueKind.Integer,
+                                Function = applied.Function,
+                                Value = value,
+                                Groups = groups,
+                                Node = ranked.Node,
+                                Among = among,
+                            };
+                    }
+
+                    var arguments = applied.Arguments.Select(argument => Bind(argument, where, what, ranked)).ToArray();
                     return arguments.Any(argument => argument is null)
                         ? null
-                        : new PlannedFunction { Kind = ValueKind.Boolean, Function = applied.Function, Arguments = arguments! };
+                        : new PlannedFunction
+                        {
+                            Kind = applied.Function is "year" or "month" ? ValueKind.Integer : ValueKind.Boolean,
+                            Function = applied.Function,
+                            Arguments = arguments!,
+                        };
 
                 default:
                     throw new InvalidOperationException("An expression is a field, a value, or a function.");
             }
         }
     }
+
+    /// <summary>The node whose members a rank is among, with the way to those members as the node at hand reads them.</summary>
+    /// <param name="Node">The ID of the node that tells its members apart by the segment.</param>
+    /// <param name="Members">Gives its members, found in the source of the node at hand, or null when they cannot be. Asked for only where a rank is met.</param>
+    private sealed record Ranked(string Node, Func<PlannedMembership?> Members);
 
     // What stands for a thing
 
@@ -649,7 +691,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 {
                     var where = $"{path}.segments[{at}].segment";
                     // A segment that is a thing is one its expression reaches by a way of fields.
-                    output = BindSegment(asked, segment.Segment, scope, where, id) is { } value
+                    output = BindSegment(asked, segment.Segment, scope, where, id, () => members) is { } value
                         ? Represented(
                             new() { Id = column.Id, Kind = value.Kind, Entity = value.Entity, IsNullable = column.Nullable, Value = value },
                             (asked.FindSegment(segment.Segment)!.Field.Expression as FieldExpression)?.Path,
@@ -752,7 +794,10 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     }
 
     /// <summary>What gives a segment for each member: the expression of the segment, as the population that has it declares it.</summary>
-    private PlannedExpression? BindSegment(ResolvedPopulation of, string segment, Scope scope, string where, string node)
+    /// <param name="node">The node that tells its members apart by the segment: the node at hand, or one above it whose row it is within.</param>
+    /// <param name="members">Gives the members of that node, as the node at hand reads them: a segment that ranks, ranks among those.</param>
+    private PlannedExpression? BindSegment(
+        ResolvedPopulation of, string segment, Scope scope, string where, string node, Func<PlannedMembership?> members)
     {
         var found = of.FindSegment(segment)!;
         var reference = $"segment '{segment}' of {found.DeclaredBy.InWords}";
@@ -766,7 +811,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             return null;
         }
 
-        return scope.Bind(expression, where, reference);
+        return scope.Bind(expression, where, reference, new Ranked(node, members));
     }
 
     /// <summary>
@@ -948,10 +993,26 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             else
             {
                 var asked = _model.ResolvePopulation(above.Source);
+
+                // A segment of the row above that ranks, ranks among the members of the node above, which
+                // are found in this node's source the once they are needed.
+                PlannedMembership? ofAbove = null;
+                var isSought = false;
+                PlannedMembership? MembersAbove()
+                {
+                    if (!isSought)
+                    {
+                        isSought = true;
+                        ofAbove = BindMembers(above.Members, scope, abovePath, row.Node, out _);
+                    }
+
+                    return ofAbove;
+                }
+
                 for (var at = 0; at < row.Segments.Count; at++)
                 {
                     var segment = row.Segments[at];
-                    if (BindSegment(asked, segment, scope, $"{abovePath}.segments[{at}].segment", row.Node) is { } value)
+                    if (BindSegment(asked, segment, scope, $"{abovePath}.segments[{at}].segment", row.Node, MembersAbove) is { } value)
                     {
                         values.Add(new(segment, value, $"{row.Node}.{segment}"));
                     }

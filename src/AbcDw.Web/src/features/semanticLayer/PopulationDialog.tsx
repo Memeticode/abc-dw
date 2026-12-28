@@ -238,8 +238,8 @@ export function PopulationDialog({
           />
 
           <SegmentDrafts drafts={draft.segments} onChange={(segments) => set({ segments })} entities={entities} reading={reading} />
-          <AttributeDrafts drafts={draft.attributes} onChange={(attributes) => set({ attributes })} of="population" reading={reading} />
-          <RelationDrafts drafts={draft.relations} onChange={(relations) => set({ relations })} of="population" entities={entities} />
+          <AttributeDrafts drafts={draft.attributes} onChange={(attributes) => set({ attributes })} reading={reading} />
+          <RelationDrafts drafts={draft.relations} onChange={(relations) => set({ relations })} entities={entities} />
 
           {inherited.length > 0 && (
             <MappingTable

@@ -155,6 +155,55 @@ public sealed class PopulationExpressionTests
         With(new() { Id = "size", Kind = ValueKind.Number, Expression = Apply("sum", Field("amounts")) }).Check();
     }
 
+    [Fact]
+    public void ASegmentCanBeAPartOfADateOrTheRankOfEachMemberAndNothingElseOfAPopulationCanRank()
+    {
+        static SemanticModel With(PopulationSegmentField segment) => Model(SalesOrders(segmentFields: [segment]));
+        var tenth = Apply("decile", Field("amount"));
+
+        // A segment is where it is settled which members there are, so there a member has a rank among them.
+        With(new() { Id = "amount-decile", Kind = ValueKind.Integer, Expression = tenth }).Check();
+        With(new() { Id = "amount-fifth", Kind = ValueKind.Integer, Expression = Apply("ntile", Field("amount"), Value(ValueKind.Integer, "5")) }).Check();
+        With(new() { Id = "ordered-in", Kind = ValueKind.Integer, Expression = Apply("year", Field("ordered-on")) }).Check();
+        With(new() { Id = "month", Kind = ValueKind.Number, Expression = Apply("month", Field("ordered-on")) }).Check();
+        With(new() { Id = "is-top", Kind = ValueKind.Boolean, Expression = Apply("equals", tenth, Value(ValueKind.Integer, "10")) }).Check();
+        Assert.Equal(
+            "Field 'amount-decile' of population 'sales-orders' is Text for each member, and its expression gives Integer for each member.",
+            Refusal(With(new() { Id = "amount-decile", Kind = ValueKind.Text, Expression = tenth })));
+        Assert.Equal(
+            "The expression of field 'fifth' of population 'sales-orders' cannot be read. The function 'ntile' takes the number of " +
+            "groups as a whole number from 2 to 1000 that is written out, as in ntile(amount, 5).",
+            Refusal(With(new() { Id = "fifth", Kind = ValueKind.Integer, Expression = Apply("ntile", Field("amount"), Field("lines")) })));
+
+        // The condition says which members there are, so it cannot rank them, and nothing is said of all of them from a rank.
+        Assert.Equal(
+            "The condition of population 'sales-orders' ranks each member among the others, and it is the condition that says " +
+            "which members there are. A rank is what a segment tells the members apart by.",
+            Refusal(Model(SalesOrders(condition: Apply("equals", tenth, Value(ValueKind.Integer, "10"))))));
+        Assert.Equal(
+            "The expression of field 'total-amount' of population 'sales-orders' cannot be read. The function 'sum' was given the " +
+            "rank of each member among the others, and nothing is made one of that. A rank is what a segment tells the members apart by.",
+            Refusal(Model(SalesOrders(total: Apply("sum", tenth)))));
+
+        // What all the things of an entity are told apart by ranks the members of whichever population has it.
+        new SemanticModel
+        {
+            Entities =
+            [
+                Customer(),
+                new()
+                {
+                    Id = SalesOrder.Id,
+                    AttributeFields = SalesOrder.AttributeFields,
+                    RelationFields = SalesOrder.RelationFields,
+                    KeyFields = SalesOrder.KeyFields,
+                    UniversalPopulation = new() { SegmentFields = [new() { Id = "amount-decile", Kind = ValueKind.Integer, Expression = tenth }] },
+                },
+            ],
+            Populations = [SalesOrders()],
+        }.Check();
+    }
+
     // The attributes
 
     [Fact]

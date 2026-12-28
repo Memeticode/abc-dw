@@ -31,6 +31,24 @@ public sealed class ExpressionResult
     /// <summary>The forms the value or the thing is held in, the outermost first. None for one.</summary>
     public IReadOnlyList<ValueForm> Forms { get; init; } = [];
 
+    /// <summary>
+    /// Whether it ranks the members: what it gives for one takes the others to tell, such as
+    /// the tenth a member falls in by its amount, or anything worked out from that.
+    /// </summary>
+    /// <remarks>
+    /// A rank holds only where it is settled which members there are, which is where a
+    /// population tells its members apart: in a segment. It is no field of one thing, no
+    /// condition that says who the members are, and nothing is made one of it.
+    /// </remarks>
+    public bool RanksMembers { get; init; }
+
+    /// <summary>
+    /// The value as it is written, when the expression is a value that is stated. Null for
+    /// everything else: a function that asks for something written out, such as a number of
+    /// groups, tells by it.
+    /// </summary>
+    public string? Stated { get; init; }
+
     /// <summary>Whether it gives one plain value that can be looked into: no list, no map, no thing, and no JSON.</summary>
     public bool IsOneValue => Kind is not null and not ValueKind.JSON && Forms.Count == 0;
 

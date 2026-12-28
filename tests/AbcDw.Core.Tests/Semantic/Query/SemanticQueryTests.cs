@@ -570,6 +570,15 @@ public sealed class SemanticQueryTests
         Assert.Equal([(QueryErrorCode.InvalidFilter, "$.root.filter", "calls")], With("equals(state, 5)"));
         Assert.Equal([(QueryErrorCode.InvalidFilter, "$.root.filter", "calls")], With("longer-than(duration, 5)"));
 
+        // A filter says which members there are, so it does not rank them. A part of a date it asks as it stands.
+        Assert.Equal([(QueryErrorCode.InvalidFilter, "$.root.filter", "calls")], With("equals(decile(duration), 10)"));
+        Described(OfCalls(""" "filter": "equals(year(placed-on), 2026)", "attributes": [{ "id": "n", "attribute": "total-calls" }] """), QueryFixtures.Calls);
+        Assert.Equal(
+            "The filter of node 'calls' ranks each member among the others, and it is what says which members there are. A rank " +
+            "is asked for as a segment, which a node tells its members apart by.",
+            QueryFixtures.Parse(OfCalls(""" "filter": "equals(decile(duration), 10)", "attributes": [{ "id": "n", "attribute": "total-calls" }] """))
+                .Describe(QueryFixtures.Calls).Errors[0].Message);
+
         var message = QueryFixtures.Parse(OfCalls(""" "filter": "duration", "attributes": [{ "id": "n", "attribute": "total-calls" }] """))
             .Describe(QueryFixtures.Calls).Errors[0].Message;
         Assert.Equal(

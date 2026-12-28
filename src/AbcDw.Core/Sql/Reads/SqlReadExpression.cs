@@ -2,7 +2,8 @@ namespace AbcDw;
 
 /// <summary>
 /// A piece of a <see cref="ReadQuery"/> that gives a value for each row: a column, a value
-/// sent with the query, a comparison, or a combination of conditions.
+/// sent with the query, a comparison, a combination of conditions, a part of a date, or the
+/// rank of the row among the rows that are read.
 /// </summary>
 /// <remarks>The set is closed, and holds what the reads that exist need and nothing more.</remarks>
 public abstract record SqlReadExpression
@@ -93,6 +94,38 @@ public sealed record SqlReadTextSearch(SqlReadExpression Text, string Sought, bo
 public sealed record SqlReadIsNothing(SqlReadExpression Value) : SqlReadExpression
 {
     public override SqlDataKind Kind => SqlDataKind.Boolean;
+}
+
+/// <summary>A part of a date, as a whole number: its year, or its month from 1 to 12. Nothing where the date is nothing.</summary>
+/// <param name="Part">Which part.</param>
+/// <param name="Of">The date, with or without a time of day.</param>
+public sealed record SqlReadDatePart(SqlReadDatePartOf Part, SqlReadExpression Of) : SqlReadExpression
+{
+    public override SqlDataKind Kind => SqlDataKind.Int32;
+}
+
+/// <summary>A part of a date a <see cref="SqlReadDatePart"/> gives.</summary>
+public enum SqlReadDatePartOf
+{
+    Year,
+    Month,
+}
+
+/// <summary>
+/// A rank given to each of the rows a read ranks: which of so many groups of equal size the
+/// row falls in when the rows are put in the order of a value, the smallest first. It is one
+/// of <see cref="SqlReadRanked.Ranks"/>, and is read by a <see cref="SqlReadRank"/>.
+/// </summary>
+/// <param name="Of">What the rows are put in the order of: a number or a date. A row that has nothing there has no rank, and takes no place among those that have.</param>
+/// <param name="Groups">How many groups, two at least. The first groups are the larger by one where the rows do not divide evenly.</param>
+public sealed record SqlReadTile(SqlReadExpression Of, int Groups);
+
+/// <summary>The rank a row was given among the rows its relation is read from: a whole number from 1, or nothing.</summary>
+/// <param name="Alias">The alias of the relation, whose rows are <see cref="SqlReadSource.Ranked"/>.</param>
+/// <param name="Tile">Which of the ranks those rows are given.</param>
+public sealed record SqlReadRank(string Alias, SqlReadTile Tile) : SqlReadExpression
+{
+    public override SqlDataKind Kind => SqlDataKind.Int64;
 }
 
 /// <summary>How two values are compared. Text is compared character for character, and is larger where it goes on.</summary>
@@ -196,6 +229,25 @@ public enum SqlReadAggregateFunction
 /// <param name="Joins">What is joined to it. A join keeps every row.</param>
 /// <param name="Where">The condition a row meets, or null when every row does.</param>
 public sealed record SqlReadRows(SqlReadSource From, IReadOnlyList<SqlReadJoin> Joins, SqlReadExpression? Where);
+
+/// <summary>
+/// Rows of a relation that are ranked before anything else is asked of them: the rows that
+/// meet a condition are each given their ranks among those rows, and what reads the relation
+/// under its alias reads these rows, with their ranks, in place of every row of the relation.
+/// </summary>
+/// <param name="Rows">
+/// The rows that are ranked: of the same relation under the same alias, with what is joined
+/// for the ranks to be worked out, and the condition a row meets to be among them. The
+/// relation there can itself be ranked, for a rank among rows that an earlier rank narrowed.
+/// </param>
+/// <param name="Columns">The columns of the relation that what reads these rows names. No other column of it can be read from them.</param>
+/// <param name="Ranks">The ranks each row is given, each once.</param>
+/// <param name="Ties">
+/// What puts rows with the same value in one order, so that a rank is the same each time it
+/// is asked: columns of the relation that tell its rows apart.
+/// </param>
+public sealed record SqlReadRanked(
+    SqlReadRows Rows, IReadOnlyList<SqlColumnName> Columns, IReadOnlyList<SqlReadTile> Ranks, IReadOnlyList<SqlReadColumn> Ties);
 
 /// <summary>
 /// One value worked out once for all the rows of a grouped read, from rows of its own: a

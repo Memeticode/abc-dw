@@ -8,6 +8,8 @@ import {
   type PopulationSegmentField,
   type SemanticLayer,
 } from '../../api/semantic'
+import { TrashIcon } from '../../components/icons'
+import { inOrder } from './fieldOrder'
 import { FieldTable, type FieldRow } from './FieldTable'
 import type { Had } from './inherited'
 import { entityPath, formsWord, kindHeldWord, kindWord } from './words'
@@ -31,7 +33,8 @@ const joined = (parts: ReactNode[]) =>
 
 /**
  * The fields of a population: its segments, its attributes, and the things it says of all its
- * members, in that order.
+ * members, in that order, but for the fields an entity says of all its things, which come
+ * first and in the order the entity names for them.
  *
  * @param reads Where its fields can be read from: its mapping when it has one, `none` when it
  * has no dataset yet, and `never` for what an entity says of all its things, which has no
@@ -42,18 +45,24 @@ export function PopulationFieldsTable({
   segments,
   attributes,
   relations = [],
+  first,
   layer,
   reads,
   inheritedFrom,
+  onRemove,
 }: {
   label: string
   segments: Had<PopulationSegmentField>[]
   attributes: Had<PopulationAttributeField>[]
   relations?: PopulationRelationField[]
+  /** The IDs of the fields that come first, in their order: those an entity says of all its things. */
+  first?: string[]
   layer: SemanticLayer
   reads: PopulationMapping | 'none' | 'never'
   /** What a field that is inherited says after its ID. */
   inheritedFrom?: ReactNode
+  /** Takes a field away, where the fields are shown by what declares them: a field that is inherited is taken away there. */
+  onRemove?: (id: string) => void
 }) {
   const mapping = typeof reads === 'string' ? undefined : reads
   const segmentOf = new Map((mapping?.segments ?? []).map((each) => [each.field, each]))
@@ -67,7 +76,7 @@ export function PopulationFieldsTable({
   /** What stands where a field has neither a formula nor a column. */
   const nothing = reads === 'never' ? 'no formula yet' : reads === 'none' ? 'no formula, and no dataset yet' : 'no formula, and not read'
 
-  const rows: FieldRow[] = [
+  const byType: FieldRow[] = [
     ...segments.map(({ field, isInherited }) => {
       const read = segmentOf.get(field.id)
       const from = [
@@ -126,6 +135,36 @@ export function PopulationFieldsTable({
       ],
     })),
   ]
+  const rows = inOrder(byType, first)
 
-  return <FieldTable label={label} headings={['Type', 'Holds', 'From']} rows={rows} />
+  if (onRemove === undefined) {
+    return <FieldTable label={label} headings={['Type', 'Holds', 'From']} rows={rows} />
+  }
+
+  // The way to take a field away stands at the end of its row, for the fields that are declared here.
+  const inherited = new Set([...segments, ...attributes].filter((each) => each.isInherited).map((each) => each.field.id))
+  return (
+    <FieldTable
+      label={label}
+      headings={['Type', 'Holds', 'From', '']}
+      rows={rows.map((row) => ({
+        ...row,
+        cells: [
+          ...row.cells,
+          inherited.has(row.id) ? null : (
+            <button
+              key="remove"
+              type="button"
+              className="icon-button for-change"
+              aria-label={`Remove population field ${row.id}`}
+              title="Remove it"
+              onClick={() => onRemove(row.id)}
+            >
+              <TrashIcon />
+            </button>
+          ),
+        ],
+      }))}
+    />
+  )
 }
