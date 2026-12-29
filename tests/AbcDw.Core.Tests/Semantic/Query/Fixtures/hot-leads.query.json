@@ -3,7 +3,24 @@
     "id": "hot-leads",
     "kind": "members",
     "source": {
-      "population": "hot-leads"
+      "universalOf": "call"
+    },
+    "filter": {
+      "piece": "function",
+      "function": "equals",
+      "arguments": [
+        {
+          "piece": "field",
+          "path": [
+            "status"
+          ]
+        },
+        {
+          "piece": "value",
+          "kind": "text",
+          "text": "hot"
+        }
+      ]
     },
     "fields": [
       {

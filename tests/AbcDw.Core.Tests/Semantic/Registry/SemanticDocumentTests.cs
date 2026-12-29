@@ -18,19 +18,37 @@ public sealed class SemanticDocumentTests
             new() { Id = "tracking", Kind = ValueKind.JSON },
         ],
         RelationFields = [new() { Id = "customer", Target = "customer" }],
-        PopulationFields = [new() { Id = "lines", Target = "sales-order-lines", Relation = "order" }],
+        PopulationFields = [new() { Id = "lines", Target = "sales-order-line", Relation = "order" }],
         KeyFields = ["order-number"],
     };
 
-    private static readonly Population OpenSalesOrders = new()
+    /// <summary>The customer, with every order of theirs and the open ones among them.</summary>
+    private static readonly Entity Customer = new()
     {
-        Id = "open-sales-orders",
-        ComprisedOf = "sales-order",
-        Condition = new FunctionExpression
-        {
-            Function = "equals",
-            Arguments = [new FieldExpression { Path = ["status"] }, new ValueExpression { Kind = ValueKind.Text, Text = "open" }],
-        },
+        Id = "customer",
+        AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.Text }],
+        PopulationFields =
+        [
+            new() { Id = "orders", Target = "sales-order", Relation = "customer" },
+            new()
+            {
+                Id = "open-orders",
+                Name = "Open Orders",
+                Target = "sales-order",
+                Relation = "customer",
+                Filter = new FunctionExpression
+                {
+                    Function = "equals",
+                    Arguments = [new FieldExpression { Path = ["status"] }, new ValueExpression { Kind = ValueKind.Text, Text = "open" }],
+                },
+            },
+        ],
+        KeyFields = ["customer-number"],
+    };
+
+    /// <summary>The sales order, saying something of all sales orders together.</summary>
+    private static readonly Entity SalesOrderWithAll = SalesOrder.With(new UniversalPopulation
+    {
         SegmentFields =
         [
             new() { Id = "status", Kind = ValueKind.Text, Values = ["open", "shipped"] },
@@ -49,8 +67,7 @@ public sealed class SemanticDocumentTests
                 },
             },
         ],
-        RelationFields = [new() { Id = "top-customers", Target = "customer", Forms = [ValueForm.List] }],
-    };
+    });
 
     [Fact]
     public void AnEntityIsWrittenAsWhatItStatesAndNothingWorkedOutFromThat()
@@ -99,69 +116,90 @@ public sealed class SemanticDocumentTests
     public void ReadingWhatWasWrittenGivesTheSameDefinition()
     {
         var entity = SemanticDocument.ReadEntity(SemanticDocument.Write(SalesOrder));
-        var population = SemanticDocument.ReadPopulation(SemanticDocument.Write(OpenSalesOrders));
+        var customer = SemanticDocument.ReadEntity(SemanticDocument.Write(Customer));
+        var withAll = SemanticDocument.ReadEntity(SemanticDocument.Write(SalesOrderWithAll));
 
         Assert.Equal(SemanticDocument.Write(SalesOrder), SemanticDocument.Write(entity));
-        Assert.Equal(SemanticDocument.Write(OpenSalesOrders), SemanticDocument.Write(population));
+        Assert.Equal(SemanticDocument.Write(Customer), SemanticDocument.Write(customer));
+        Assert.Equal(SemanticDocument.Write(SalesOrderWithAll), SemanticDocument.Write(withAll));
 
         Assert.Equal("Sales Order", entity.Label);
         Assert.Equal("An order a customer placed.\nOne for each order number.", entity.Description);
         Assert.Equal([ValueForm.List], entity.AttributeFields[1].Forms);
         Assert.Equal(ValueKind.JSON, entity.AttributeFields[2].Kind);
-        Assert.Equal(("lines", "sales-order-lines", "order"), (entity.PopulationFields[0].Id, entity.PopulationFields[0].Target, entity.PopulationFields[0].Relation));
+        Assert.Equal(("lines", "sales-order-line", "order"), (entity.PopulationFields[0].Id, entity.PopulationFields[0].Target, entity.PopulationFields[0].Relation));
+        Assert.Null(entity.PopulationFields[0].Filter);
 
-        Assert.Equal(["open", "shipped"], population.SegmentFields[0].Values);
-        Assert.Null(population.SegmentFields[0].Target);
-        Assert.Equal("customer", population.SegmentFields[1].Target);
-        Assert.Equal([ValueForm.List], population.RelationFields[0].Forms);
+        Assert.Equal(("open-orders", "Open Orders", "sales-order"), (customer.PopulationFields[1].Id, customer.PopulationFields[1].Name, customer.PopulationFields[1].Target));
+        Assert.NotNull(customer.PopulationFields[1].Filter);
+
+        var ofAll = withAll.UniversalPopulation!;
+        Assert.Equal(["open", "shipped"], ofAll.SegmentFields[0].Values);
+        Assert.Null(ofAll.SegmentFields[0].Target);
+        Assert.Equal("customer", ofAll.SegmentFields[1].Target);
+    }
+
+    [Fact]
+    public void AFieldThatLeadsToAllTheThingsIsWrittenWithNoFilter()
+    {
+        var text = SemanticDocument.Write(Customer);
+
+        Assert.Contains(
+            """
+              "populationFields": [
+                {
+                  "id": "orders",
+                  "target": "sales-order",
+                  "relation": "customer"
+                },
+                {
+                  "id": "open-orders",
+                  "name": "Open Orders",
+                  "target": "sales-order",
+                  "relation": "customer",
+                  "filter": {
+                    "piece": "function",
+                    "function": "equals",
+            """,
+            text);
     }
 
     [Fact]
     public void AnExpressionIsWrittenWithTheKindOfEachOfItsPieces()
     {
-        var text = SemanticDocument.Write(OpenSalesOrders);
-        var population = SemanticDocument.ReadPopulation(text);
+        var text = SemanticDocument.Write(Customer);
+        var customer = SemanticDocument.ReadEntity(text);
+        var withAll = SemanticDocument.ReadEntity(SemanticDocument.Write(SalesOrderWithAll));
 
         Assert.Contains("\"piece\": \"function\"", text);
         Assert.Contains("\"piece\": \"field\"", text);
         Assert.Contains("\"piece\": \"value\"", text);
 
-        var condition = Assert.IsType<FunctionExpression>(population.Condition);
-        Assert.Equal("equals", condition.Function);
-        Assert.Equal(["status"], Assert.IsType<FieldExpression>(condition.Arguments[0]).Path);
-        var open = Assert.IsType<ValueExpression>(condition.Arguments[1]);
+        var filter = Assert.IsType<FunctionExpression>(customer.PopulationFields[1].Filter);
+        Assert.Equal("equals", filter.Function);
+        Assert.Equal(["status"], Assert.IsType<FieldExpression>(filter.Arguments[0]).Path);
+        var open = Assert.IsType<ValueExpression>(filter.Arguments[1]);
         Assert.Equal((ValueKind.Text, "open"), (open.Kind, open.Text));
-        var total = Assert.IsType<FunctionExpression>(population.AttributeFields[0].Expression);
+        var total = Assert.IsType<FunctionExpression>(withAll.UniversalPopulation!.AttributeFields[0].Expression);
         Assert.Equal("sum", Assert.IsType<FunctionExpression>(total.Arguments[0]).Function);
-        Assert.IsType<FieldExpression>(population.SegmentFields[1].Expression);
+        Assert.IsType<FieldExpression>(withAll.UniversalPopulation.SegmentFields[1].Expression);
     }
 
     [Fact]
-    public void TheMappingsAreWrittenAndReadWithTheirDatasetsAndColumns()
+    public void TheMappingOfAnEntityIsWrittenAndReadWithItsDatasetAndColumns()
     {
-        var ofEntity = new EntityMapping
+        var mapping = new EntityMapping
         {
             Entity = "sales-order",
             Core = new() { Dataset = new("warehouse", "sales_orders"), Fields = [new("order-number", new("order_id")), new("customer", new("customer_id"))] },
         };
-        var ofPopulation = new PopulationAggregateDatasetMapping
-        {
-            Population = "open-sales-orders",
-            Dataset = new("warehouse", "sales_orders_cube"),
-            Segments = [new("status", new("status"), All: "ALL"), new("customer", new("customer_id"))],
-            Attributes = [new("total-amount", new("total_amount"))],
-        };
 
-        var entity = SemanticDocument.ReadEntityMapping(SemanticDocument.Write(ofEntity));
-        var population = SemanticDocument.ReadPopulationMapping(SemanticDocument.Write(ofPopulation));
+        var read = SemanticDocument.ReadEntityMapping(SemanticDocument.Write(mapping));
 
-        Assert.Equal("sales-order", entity.Entity);
-        Assert.Equal(new SqlObjectName("warehouse", "sales_orders"), entity.Core.Dataset);
-        Assert.Equal([new FieldColumn("order-number", new("order_id")), new FieldColumn("customer", new("customer_id"))], entity.Core.Fields);
-        Assert.Equal(new SqlObjectName("warehouse", "sales_orders_cube"), population.Dataset);
-        Assert.Equal([new SegmentColumn("status", new("status"), "ALL"), new SegmentColumn("customer", new("customer_id"))], population.Segments);
-        Assert.Equal([new AttributeColumn("total-amount", new("total_amount"))], population.Attributes);
-        Assert.Equal(SemanticDocument.Write(ofPopulation), SemanticDocument.Write(population));
+        Assert.Equal("sales-order", read.Entity);
+        Assert.Equal(new SqlObjectName("warehouse", "sales_orders"), read.Core.Dataset);
+        Assert.Equal([new FieldColumn("order-number", new("order_id")), new FieldColumn("customer", new("customer_id"))], read.Core.Fields);
+        Assert.Equal(SemanticDocument.Write(mapping), SemanticDocument.Write(read));
     }
 
     [Fact]
@@ -175,44 +213,66 @@ public sealed class SemanticDocumentTests
         Assert.StartsWith("The text is not an entity.", Refusal("""{ "id": "customer", "keyFields": [], "attributeFields": [{ "id": "a", "kind": "money" }] }"""));
         Assert.StartsWith("The text is not an entity.", Refusal("""{ "id": "customer", "keyFields": [], "attributeFields": [{ "id": "a", "kind": 0 }] }"""));
         Assert.Equal("The text is not an entity: it says nothing.", Refusal("null"));
+
+        // An expression is made of the three kinds of piece, and of nothing else.
         Assert.StartsWith(
-            "The text is not a population.",
-            Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulation(
-                """{ "id": "p", "comprisedOf": "e", "condition": { "piece": "sql", "text": "1 = 1" } }""")).Message);
+            "The text is not an entity.",
+            Refusal(
+                """
+                {
+                  "id": "customer", "keyFields": [],
+                  "populationFields": [{ "id": "open-orders", "target": "sales-order", "relation": "customer", "filter": { "piece": "sql", "text": "1 = 1" } }]
+                }
+                """));
+
+        // A population that was named and had a condition is no entity. There is no such thing to read it as.
+        Assert.StartsWith(
+            "The text is not an entity.",
+            Refusal("""{ "id": "open-sales-orders", "comprisedOf": "sales-order", "condition": "equals(status, \"open\")" }"""));
     }
 
     [Fact]
     public void ForAPersonAnExpressionIsWrittenAsALineOfTextAndReadFromEither()
     {
-        var forReading = SemanticDocument.WriteForReading(OpenSalesOrders);
+        var forReading = SemanticDocument.WriteForReading(Customer);
+        var ofAllForReading = SemanticDocument.WriteForReading(SalesOrderWithAll);
 
-        Assert.Contains("""  "condition": "equals(status, \"open\")",""", forReading);
-        Assert.Contains("      \"expression\": \"customer\"", forReading);
-        Assert.Contains("      \"expression\": \"sum(sum(amounts))\"", forReading);
+        Assert.Contains("      \"filter\": \"equals(status, \\\"open\\\")\"", forReading);
+        Assert.Contains("        \"expression\": \"customer\"", ofAllForReading);
+        Assert.Contains("        \"expression\": \"sum(sum(amounts))\"", ofAllForReading);
         Assert.DoesNotContain("piece", forReading);
+        Assert.DoesNotContain("piece", ofAllForReading);
 
         // What is read from the lines is the same definition, and is saved as the trees.
-        Assert.Equal(SemanticDocument.Write(OpenSalesOrders), SemanticDocument.Write(SemanticDocument.ReadPopulation(forReading)));
-        Assert.Contains("\"piece\": \"function\"", SemanticDocument.Write(OpenSalesOrders));
+        Assert.Equal(SemanticDocument.Write(Customer), SemanticDocument.Write(SemanticDocument.ReadEntity(forReading)));
+        Assert.Equal(SemanticDocument.Write(SalesOrderWithAll), SemanticDocument.Write(SemanticDocument.ReadEntity(ofAllForReading)));
+        Assert.Contains("\"piece\": \"function\"", SemanticDocument.Write(Customer));
 
         // A line may stand beside a tree in the same definition.
-        var mixed = SemanticDocument.ReadPopulation(
+        var mixed = SemanticDocument.ReadEntity(
             """
             {
-              "id": "open-sales-orders", "comprisedOf": "sales-order",
-              "condition": "equals(status, \"open\")",
-              "attributeFields": [{ "id": "orders", "kind": "integer", "expression": { "piece": "function", "function": "count" } }]
+              "id": "customer", "keyFields": ["customer-number"],
+              "populationFields": [{ "id": "open-orders", "target": "sales-order", "relation": "customer", "filter": "equals(status, \"open\")" }],
+              "universalPopulation": {
+                "attributeFields": [{ "id": "customers", "kind": "integer", "expression": { "piece": "function", "function": "count" } }]
+              }
             }
             """);
-        Assert.Equal("equals", Assert.IsType<FunctionExpression>(mixed.Condition).Function);
-        Assert.Equal("count", Assert.IsType<FunctionExpression>(mixed.AttributeFields[0].Expression).Function);
+        Assert.Equal("equals", Assert.IsType<FunctionExpression>(mixed.PopulationFields[0].Filter).Function);
+        Assert.Equal("count", Assert.IsType<FunctionExpression>(mixed.UniversalPopulation!.AttributeFields[0].Expression).Function);
     }
 
     [Fact]
     public void ALineThatIsNoExpressionIsRefusedInItsOwnWords()
     {
-        var refusal = Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulation(
-            """{ "id": "p", "comprisedOf": "e", "condition": "equals(status, " }"""));
+        var refusal = Assert.Throws<ArgumentException>(() => SemanticDocument.ReadEntity(
+            """
+            {
+              "id": "customer", "keyFields": ["customer-number"],
+              "populationFields": [{ "id": "open-orders", "target": "sales-order", "relation": "customer", "filter": "equals(status, " }]
+            }
+            """));
 
         Assert.Equal(
             "'equals(status, ' is not an expression. A field, a value or a function is missing at the end. (At character 16.)",
@@ -345,7 +405,7 @@ public sealed class SemanticDocumentTests
             "universal population that says nothing.",
             Refusal("""{ "id": "call", "keyFields": ["id"], "universalPopulation": null }"""));
 
-        // It has no condition, and no fields that lead to things: those are a named population's.
+        // It has no condition, no fields that lead to things, and no ID of its own: it is every thing of the entity.
         Assert.StartsWith(
             "The text is not an entity.",
             Refusal("""{ "id": "call", "keyFields": ["id"], "universalPopulation": { "condition": "equals(status, \"hot\")" } }"""));
@@ -439,37 +499,39 @@ public sealed class SemanticDocumentTests
     }
 
     [Fact]
-    public void AReferenceToAPopulationIsWrittenAsTheOneWayItNamesIt()
+    public void AReferenceToAPopulationIsWrittenByTheEntityWhoseThingsItHolds()
     {
         Assert.Equal("{\n  \"universalOf\": \"call\"\n}", SemanticDocument.Write(PopulationRef.Universal("call")));
-        Assert.Equal("{\n  \"population\": \"hot-leads\"\n}", SemanticDocument.Write(PopulationRef.Named("hot-leads")));
 
         Assert.Equal(PopulationRef.Universal("call"), SemanticDocument.ReadPopulationRef("""{ "universalOf": "call" }"""));
-        Assert.Equal(PopulationRef.Named("hot-leads"), SemanticDocument.ReadPopulationRef("""{ "population": "hot-leads" }"""));
         Assert.Equal(
-            PopulationRef.Named("hot-leads"), SemanticDocument.ReadPopulationRef(SemanticDocument.Write(PopulationRef.Named("hot-leads"))));
+            PopulationRef.Universal("call"), SemanticDocument.ReadPopulationRef(SemanticDocument.Write(PopulationRef.Universal("call"))));
     }
 
     [Fact]
-    public void ATextThatNamesNoPopulationOrTwoIsNoReference()
+    public void ATextThatNamesNoEntityIsNoReference()
     {
         string Refusal(string text) => Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulationRef(text)).Message;
         const string not = "The text is not a reference to a population. ";
-        const string shape = """It is written as {"universalOf": "the ID of an entity"} or as {"population": "the ID of a population"}.""";
+        const string shape = """It is written as {"universalOf": "the ID of an entity"}.""";
 
         Assert.Equal(not + "A reference to a population names nothing. " + shape, Refusal("{}"));
         Assert.Equal(
-            not + "A reference to a population names both the universal population of entity 'call' and population " +
-            "'hot-leads', and says one of the two. " + shape,
-            Refusal("""{ "universalOf": "call", "population": "hot-leads" }"""));
-        Assert.Equal(
-            not + "A reference to a population says universalOf or population, and not 'entity'. " + shape,
+            not + "A reference to a population says universalOf, and not 'entity'. " + shape,
             Refusal("""{ "entity": "call" }"""));
+
+        // A population that had a name of its own is named by no reference.
+        Assert.Equal(
+            not + "A reference to a population says universalOf, and not 'population'. " + shape,
+            Refusal("""{ "population": "hot-leads" }"""));
+        Assert.Equal(
+            not + "A reference to a population says universalOf, and not 'population'. " + shape,
+            Refusal("""{ "universalOf": "call", "population": "hot-leads" }"""));
         Assert.Equal(
             not + "A reference to a population says universalOf once, with an ID as text. " + shape, Refusal("""{ "universalOf": 7 }"""));
         Assert.Equal(
-            not + "A reference to a population says population once, with an ID as text. " + shape,
-            Refusal("""{ "population": "hot-leads", "population": "cold-leads" }"""));
+            not + "A reference to a population says universalOf once, with an ID as text. " + shape,
+            Refusal("""{ "universalOf": "call", "universalOf": "person" }"""));
         Assert.Equal(not + "A reference to a population is not written that way. " + shape, Refusal("\"hot-leads\""));
         Assert.Equal("The text is not a reference to a population: it says nothing.", Refusal("null"));
     }

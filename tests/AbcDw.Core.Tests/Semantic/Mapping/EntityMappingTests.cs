@@ -33,7 +33,7 @@ public sealed class EntityMappingTests
                     new() { Id = "customer", Target = "customer" },
                     new() { Id = "first-line", Target = "sales-order-line" },
                 ],
-                PopulationFields = [new() { Id = "lines", Target = "sales-order-lines", Relation = "order" }],
+                PopulationFields = [new() { Id = "lines", Target = "sales-order-line", Relation = "order" }],
                 KeyFields = ["order-number"],
             },
             new()
@@ -44,7 +44,6 @@ public sealed class EntityMappingTests
                 KeyFields = ["order", "line-number"],
             },
         ],
-        Populations = [new() { Id = "sales-order-lines", ComprisedOf = "sales-order-line" }],
     };
 
     private static EntityMapping Mapping(string entity = "sales-order", SqlObjectName? dataset = null, params FieldColumn[] fields) => new()

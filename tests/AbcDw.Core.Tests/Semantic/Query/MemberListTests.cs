@@ -45,7 +45,6 @@ public sealed class MemberListTests
                 },
                 spending.Entities[1],
             ],
-            Populations = spending.Populations,
         };
         model.Check();
         return SpendingLayer(
@@ -93,10 +92,8 @@ public sealed class MemberListTests
         var unmapped = MemberList.Of(Shop(Mapped("order", "warehouse", "fact_sale", ("status", "state_code"))), PopulationRef.Universal("order"))!;
         Assert.Equal(["id", "status"], unmapped.Fields.Select(field => field.Id));
 
-        // A population the model does not have has no members to list.
-        Assert.Null(MemberList.Of(Shop(), PopulationRef.Named("regulars")));
+        // An entity the model does not have has no members to list.
         Assert.Null(MemberList.Of(Shop(), PopulationRef.Universal("supplier")));
-        Assert.NotNull(MemberList.Of(Shop(), PopulationRef.Named("buyers")));
     }
 
     [Fact]
@@ -106,7 +103,7 @@ public sealed class MemberListTests
         QuerySort[] sorts = [new("spend", QuerySortDirection.Descending)];
 
         // By itself it is one node of members, with a column for each field under the field's own ID.
-        var plain = MemberList.Of(Shop(), PopulationRef.Named("buyers"), filter, sorts)!;
+        var plain = MemberList.Of(Shop(), Customers, filter, sorts)!;
         Assert.Equal(
             """
             {
@@ -114,7 +111,7 @@ public sealed class MemberListTests
                 "id": "members",
                 "kind": "members",
                 "source": {
-                  "population": "buyers"
+                  "universalOf": "customer"
                 },
                 "filter": "greater-than(spend, 10)",
                 "fields": [

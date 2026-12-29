@@ -30,7 +30,7 @@ LEFT JOIN (
         SELECT count(*) AS m0
         FROM "reference"."contact" AS t0
             LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref"
-        WHERE t0."outcome" = @p1 AND j1."nation" = @p0
+        WHERE j1."nation" = @p0 AND t0."outcome" = @p1
     ) AS p1
 ) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
 ORDER BY r.n

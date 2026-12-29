@@ -7,8 +7,8 @@ using Xunit;
 namespace AbcDw.Server.Tests;
 
 /// <summary>
-/// The members of a population as AbcDw lists them by itself, asked through the API: one
-/// request that says the population and nothing of its fields, answered with a page of every
+/// The things of an entity as AbcDw lists them by itself, asked through the API: one
+/// request that says the entity and nothing of its fields, answered with a page of every
 /// field that can be read, and with the fields that cannot, each with why. Each test runs an
 /// API over a database of its own, with the customers and the orders the core's tests keep.
 /// </summary>
@@ -37,10 +37,10 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
         return (own, database);
     }
 
-    /// <summary>What is asked of the members of a population, with how many there are in all.</summary>
-    private static JsonObject Asked(string source, Action<JsonObject>? more = null, bool isPopulation = false)
+    /// <summary>What is asked of the things of an entity, with how many there are in all.</summary>
+    private static JsonObject Asked(string entity, Action<JsonObject>? more = null)
     {
-        var asked = new JsonObject { ["source"] = new JsonObject { [isPopulation ? "population" : "universalOf"] = source }, ["total"] = true };
+        var asked = new JsonObject { ["source"] = new JsonObject { ["universalOf"] = entity }, ["total"] = true };
         more?.Invoke(asked);
         return asked;
     }
@@ -54,7 +54,7 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
         page["leftOut"]!.AsArray().Select(left => (left!["field"]!.GetValue<string>(), left["code"]!.GetValue<string>())).ToArray();
 
     [Fact]
-    public async Task TheMembersOfAPopulationAreListedInOneRequestWithEveryFieldThatCanBeRead()
+    public async Task TheThingsOfAnEntityAreListedInOneRequestWithEveryFieldThatCanBeRead()
     {
         var (own, database) = await StartShopAsync();
         await using var disposal = own;
@@ -108,8 +108,8 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["Grace"], Of(second, "name"));
         Assert.Equal((3L, true), (second["total"]!.GetValue<long>(), second["hasMore"]!.GetValue<bool>()));
 
-        // The members of a named population are listed the same way: the buyers are the customers that spent more than ten.
-        Assert.Equal(["Ada"], Of(await ListAsync(Asked("buyers", isPopulation: true)), "name"));
+        // Some of them are listed with a filter: the buyers are the customers that spent more than ten.
+        Assert.Equal(["Ada"], Of(await ListAsync(Asked("customer", asked => asked["filter"] = "greater-than(spend, 10)")), "name"));
 
         // With the value of a segment chosen, the members are those that have it. The customers are put in quarters by
         // what they spent among all customers: Grace in the first, Ada in the second, and Edsger, who spent nothing, in none.
@@ -183,14 +183,17 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("NotBound", narrowed["code"]!.GetValue<string>());
         Assert.Contains("$.root.filter", narrowed["diagnostics"]!.AsArray().Select(each => each!["path"]!.GetValue<string>()));
 
-        // A population or an entity there is not.
-        var noPopulation = await RefusedAsync(Asked("regulars", isPopulation: true), HttpStatusCode.NotFound);
-        Assert.Equal("The semantic layer has no population 'regulars'.", noPopulation["detail"]!.GetValue<string>());
+        // An entity there is not, and a population named by an ID of its own, which there is no longer.
         var noEntity = await RefusedAsync(Asked("supplier"), HttpStatusCode.NotFound);
         Assert.Equal("The semantic layer has no entity 'supplier'.", noEntity["detail"]!.GetValue<string>());
+        var named = await RefusedAsync(new { source = new { population = "buyers" } }, HttpStatusCode.BadRequest);
+        Assert.Equal("What is asked of the members is not written as a query writes it.", named["detail"]!.GetValue<string>());
+        Assert.Equal(
+            [("InvalidSource", "$.source.population")],
+            named["errors"]!.AsArray().Select(error => (error!["code"]!.GetValue<string>(), error["path"]!.GetValue<string>())));
 
         // What a request does not take: which fields are shown is not for it to say.
-        const string shape = "The members of a population are asked for with 'source'";
+        const string shape = "The things of an entity are asked for with 'source'";
         Assert.StartsWith(shape, (await RefusedAsync(new { total = true }, HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
         Assert.StartsWith(
             shape,

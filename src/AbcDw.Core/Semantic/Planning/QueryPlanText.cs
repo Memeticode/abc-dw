@@ -93,14 +93,9 @@ internal static class QueryPlanText
                 CountsOnce(indent + 1, related.KeyChecks);
                 Line(indent + 1, "members");
                 Line(indent + 2, $"leads back to the row by {related.Relation}: {Said(related.Back)} is {Said(related.Owner)}");
-                if (related.Predicates.Count == 0)
-                {
-                    Line(indent + 2, $"is of population {related.Population}, which has no condition");
-                }
-
                 foreach (var predicate in related.Predicates)
                 {
-                    Line(indent + 2, $"is of population {predicate.Reference}: {Said(predicate.Condition)}");
+                    Line(indent + 2, $"meets the filter of field {predicate.Reference}: {Said(predicate.Condition)}");
                 }
 
                 Line(indent + 1, "gives");
@@ -227,11 +222,12 @@ internal static class QueryPlanText
         {
             Line($"{predicate.Origin switch
             {
-                PredicateOrigin.Population => "is of population",
-                PredicateOrigin.Restriction => "meets restriction",
-                PredicateOrigin.Filter => "meets filter",
-                _ => "meets the filter of node",
-            }} {predicate.Reference}: {Said(predicate.Condition)}");
+                PredicateOrigin.Field => $"meets the filter of field {predicate.Reference}",
+                PredicateOrigin.Restriction => $"meets restriction {predicate.Reference}",
+                PredicateOrigin.Filter => $"meets filter {predicate.Reference}",
+                PredicateOrigin.NodeFilter => $"meets the filter of node {predicate.Reference}",
+                _ => "meets the filter of the measure",
+            }}: {Said(predicate.Condition)}");
         }
 
         foreach (var row in members.Rows)

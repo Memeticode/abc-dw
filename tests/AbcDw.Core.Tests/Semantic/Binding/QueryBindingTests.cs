@@ -152,7 +152,7 @@ public sealed class QueryBindingTests
             """
             {
               "root": {
-                "id": "tenths", "kind": "aggregate", "source": { "population": "hot-leads" },
+                "id": "tenths", "kind": "aggregate", "source": { "universalOf": "call" },
                 "filter": "greater-than(duration, 20)",
                 "segments": [{ "id": "tenth", "segment": "tenth" }, { "id": "year", "segment": "placed-in" }],
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }],
@@ -164,7 +164,7 @@ public sealed class QueryBindingTests
               }
             }
             """,
-            Layer(CallFixture.CallModel(ofAll, CallFixture.HotLeads())));
+            Layer(CallFixture.CallModel(ofAll)));
         var tenths = plan.Root;
         var fifths = Child(tenths, "fifths");
 
@@ -174,8 +174,7 @@ public sealed class QueryBindingTests
             ("decile", "t0.seconds", 10, "tenths", ValueKind.Integer),
             (tenth.Function, Said(tenth.Value), tenth.Groups, tenth.Node, tenth.Kind));
         Assert.Same(tenths.Members, tenth.Among);
-        Assert.Equal(
-            ["Population hot-leads: equals(t0.outcome, :c)", "NodeFilter tenths: greater-than(t0.seconds, :c)"], Conditions(tenth.Among));
+        Assert.Equal(["NodeFilter tenths: greater-than(t0.seconds, :c)"], Conditions(tenth.Among));
         Assert.Same(tenth, Output(tenths, "tenth").Value);
 
         // A part of a date is a whole number worked out for each member, and takes no other member to tell.
@@ -188,8 +187,7 @@ public sealed class QueryBindingTests
         Assert.Equal(
             ["tenths: decile(t0.seconds) in 10 among tenths is :tenths.tenth, year(t0.made_on) is :tenths.placed-in"], Rows(fifths.Members));
         var above = Assert.IsType<PlannedRank>(within.Values[0].Expression);
-        Assert.Equal(
-            ["Population hot-leads: equals(t0.outcome, :c)", "NodeFilter tenths: greater-than(t0.seconds, :c)"], Conditions(above.Among));
+        Assert.Equal(["NodeFilter tenths: greater-than(t0.seconds, :c)"], Conditions(above.Among));
         Assert.Empty(above.Among.Rows);
 
         // Its own rank is among its own members: those of the row above, and its own filter.
@@ -197,11 +195,7 @@ public sealed class QueryBindingTests
         Assert.Equal(("ntile", 5, "fifths"), (fifth.Function, fifth.Groups, fifth.Node));
         Assert.Same(fifths.Members, fifth.Among);
         Assert.Equal(
-            [
-                "Population hot-leads: equals(t0.outcome, :c)",
-                "NodeFilter tenths: greater-than(t0.seconds, :c)",
-                "NodeFilter fifths: equals(t0.outcome, :c)",
-            ],
+            ["NodeFilter tenths: greater-than(t0.seconds, :c)", "NodeFilter fifths: equals(t0.outcome, :c)"],
             Conditions(fifth.Among));
 
         // The plan says it in words.
@@ -216,7 +210,7 @@ public sealed class QueryBindingTests
     }
 
     [Fact]
-    public void AnInheritedAttributeIsWorkedOutByTheExpressionAllCallsDeclareOverTheMembersAsked()
+    public void AMeasureIsWorkedOutByTheExpressionAllCallsDeclareOverTheMembersItsFilterLetsIn()
     {
         var states = Child(Bound(QueryFixtures.Read("calls-by-country.query.json")).Root, "states");
         var hot = Output(states, "hot").Measure!;
@@ -225,8 +219,8 @@ public sealed class QueryBindingTests
         Assert.Equal((PopulationRef.Universal("call"), "total-calls", "count", null, ValueKind.Integer),
             (hot.DeclaredBy, hot.Attribute, hot.Aggregate, hot.Argument, hot.Kind));
 
-        // Whose rows it counts: the hot leads, by the condition the model states once, of this state of this country.
-        Assert.Equal(["Population hot-leads: equals(t0.outcome, :c2)"], Predicates(hot.Members));
+        // Whose rows it counts: the hot leads, by the filter the measure states, of this state of this country.
+        Assert.Equal(["Measure equals(status, \"hot\"): equals(t0.outcome, :c2)"], Predicates(hot.Members));
         Assert.Equal(["countries: j1.nation is :countries.country"], Rows(hot.Members));
         Assert.True(hot.IsPerRow);
     }
@@ -238,7 +232,7 @@ public sealed class QueryBindingTests
 
         // The rate: the hot leads of the row over the calls of the row.
         var rate = Output(states, "hot-rate").Divide!;
-        Assert.Equal(["Population hot-leads: equals(t0.outcome, :c3)"], Predicates(rate[0].Members));
+        Assert.Equal(["Measure equals(status, \"hot\"): equals(t0.outcome, :c3)"], Predicates(rate[0].Members));
         Assert.Empty(Predicates(rate[1].Members));
         Assert.All(rate, part => Assert.True(part.IsPerRow));
 
@@ -387,7 +381,8 @@ public sealed class QueryBindingTests
             """
             {
               "root": {
-                "id": "calls", "kind": "members", "source": { "population": "hot-leads" }, "fields": [{ "id": "status", "path": "status" }],
+                "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "filter": "equals(status, \"hot\")",
+                "fields": [{ "id": "status", "path": "status" }],
                 "children": [{ "scope": "parentMembers", "node": {
                     "id": "of-the-call", "kind": "aggregate", "source": { "universalOf": "call" },
                     "calculations": [
@@ -407,7 +402,7 @@ public sealed class QueryBindingTests
         // A total has no row above it, not even the one member: it is of every hot lead, and so the same under each of them.
         var all = Output(ofTheCall, "all").Measure!;
         Assert.Empty(Rows(all.Members));
-        Assert.Equal(["Population hot-leads: equals(t0.outcome, :c)"], Conditions(all.Members));
+        Assert.Equal(["NodeFilter calls: equals(t0.outcome, :c)"], Conditions(all.Members));
         Assert.Empty(ofTheCall.Identity);
         Assert.Equal(new PlannedAncestor("calls", []).Node, Assert.Single(ofTheCall.Ancestors).Node);
         Assert.Equal(new PlannedAncestorValue("id", "calls.id", ValueKind.Integer, false), Assert.Single(ofTheCall.Ancestors[0].Identity));
@@ -425,7 +420,7 @@ public sealed class QueryBindingTests
                 "children": [
                   { "scope": "parentMembers", "node": { "id": "long", "kind": "members", "source": { "universalOf": "call" },
                       "filter": "greater-than(duration, 60)", "fields": [{ "id": "duration", "path": "duration" }] } },
-                  { "scope": "parentMembers", "node": { "id": "hot", "kind": "aggregate", "source": { "population": "hot-leads" },
+                  { "scope": "parentMembers", "node": { "id": "short", "kind": "aggregate", "source": { "universalOf": "call" },
                       "filter": "less-than(duration, 10)", "attributes": [{ "id": "calls", "attribute": "total-calls" }] } }
                 ]
               }
@@ -433,8 +428,7 @@ public sealed class QueryBindingTests
             """).Root;
 
         Assert.Equal(["NodeFilter long: greater-than(t0.seconds, :c0)"], Predicates(Child(countries, "long").Members));
-        Assert.Equal(
-            ["Population hot-leads: equals(t0.outcome, :c1)", "NodeFilter hot: less-than(t0.seconds, :c2)"], Predicates(Child(countries, "hot").Members));
+        Assert.Equal(["NodeFilter short: less-than(t0.seconds, :c1)"], Predicates(Child(countries, "short").Members));
     }
 
     // From one entity to another
@@ -457,8 +451,8 @@ public sealed class QueryBindingTests
             {
               "root": {
                 "id": "customers", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }],
-                "children": [{ "scope": "related", "through": "orders", "node": {
-                    "id": "open", "kind": "aggregate", "source": { "population": "open-orders" },
+                "children": [{ "scope": "related", "through": "open-orders", "node": {
+                    "id": "open", "kind": "aggregate", "source": { "universalOf": "order" },
                     "segments": [{ "id": "status", "segment": "status" }],
                     "calculations": [{ "id": "share", "divide": [{ "attribute": "total-amount", "scope": "current" }, { "attribute": "total-amount", "scope": "total" }] }] } }]
               }
@@ -467,20 +461,22 @@ public sealed class QueryBindingTests
             Shop, ShopCatalog).Root;
         var open = Child(customers, "open");
 
-        // The orders of the customer: those whose customer is the row above, whatever population is asked of them.
+        // The open orders of the customer: those whose customer is the row above, that the filter of the field lets in.
         var start = open.Members.Start!;
-        Assert.Equal(("customers", "orders", true, "t0.account_ref"), (start.Node, start.Through, start.IsToMany, Said(start.Column)));
+        Assert.Equal(("customers", "open-orders", true, "t0.account_ref"), (start.Node, start.Through, start.IsToMany, Said(start.Column)));
         Assert.Equal(["customers.id"], start.Parameters);
-        Assert.Equal(["Population open-orders: equals(t0.state_code, :c)"], Conditions(open.Members));
+        Assert.Equal(["Field customer.open-orders: equals(t0.state_code, :c)"], Conditions(open.Members));
         Assert.Equal(new PlannedAncestorValue("id", "customers.id", ValueKind.Integer, false), Assert.Single(Assert.Single(open.Ancestors).Identity));
 
-        // A total stays with the orders of that customer: it keeps where they start, and drops the status alone.
+        // A total stays with the open orders of that customer: it keeps where they start and the filter of the field, and
+        // drops the status alone.
         var share = Output(open, "share").Divide!;
         Assert.All(share, part =>
         {
             Assert.Equal("t0.account_ref", Said(part.Members.Start!.Column));
             Assert.Equal(("sum", "t0.net"), (part.Aggregate, Said(part.Argument)));
             Assert.Empty(part.Members.Rows);
+            Assert.Equal(["Field customer.open-orders: equals(t0.state_code, :c)"], Conditions(part.Members));
         });
         Assert.Equal([true, false], share.Select(part => part.IsPerRow));
     }
@@ -709,25 +705,25 @@ public sealed class QueryBindingTests
     {
         var query = QueryFixtures.Parse(QueryFixtures.Read("hot-leads.query.json"));
         var plan = query.Bind(Layer(), Catalog()).Plan!;
-        var coldLeads = CallFixture.CallModel(
-            CallFixture.OfAllCalls,
-            new Population
-            {
-                Id = "hot-leads", ComprisedOf = "call",
-                Condition = CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "cold")),
-            });
-        var redefined = query.Bind(Layer(coldLeads), Catalog()).Plan!;
+        var counted = CallFixture.CallModel(new UniversalPopulation
+        {
+            Name = CallFixture.OfAllCalls.Name,
+            SegmentFields = CallFixture.OfAllCalls.SegmentFields,
+            AttributeFields = [new() { Id = "total-calls", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+        });
+        var redefined = query.Bind(Layer(counted), Catalog()).Plan!;
 
+        // Which calls are hot is said by the query itself, so the plan is made from the entities, their mappings, and the relations.
         Assert.Equal(
-            ["entity call", "entity person", "mapping call", "mapping person", "population hot-leads", "relation crm.party", "relation warehouse.fact_contact"],
+            ["entity call", "entity person", "mapping call", "mapping person", "relation crm.party", "relation warehouse.fact_contact"],
             plan.Dependencies.Select(dependency => $"{dependency.Kind} {dependency.Id}"));
         Assert.Equal(
             "callee_ref Int32, contact_key Int64, outcome String",
             plan.Dependencies.Single(dependency => dependency.Id == "warehouse.fact_contact").Signature);
 
-        // Another condition of the hot leads is another signature of that population, and of nothing else.
+        // Something else said of all calls is another signature of their entity, and of nothing else.
         Assert.Equal(
-            ["population hot-leads"],
+            ["entity call"],
             plan.Dependencies.Zip(redefined.Dependencies).Where(pair => pair.First != pair.Second).Select(pair => $"{pair.First.Kind} {pair.First.Id}"));
     }
 
@@ -762,7 +758,7 @@ public sealed class QueryBindingTests
         var all = Related(customers, "orders");
         Assert.Equal(
             ("orders", "customer", "order", new SqlObjectName("warehouse", "fact_sale"), "r1"),
-            (all.Population, all.Relation, all.Source.Entity, all.Source.Relation, all.Source.Alias));
+            (all.Through, all.Relation, all.Source.Entity, all.Source.Relation, all.Source.Alias));
         Assert.Equal(new PlannedKeyColumn("id", new("sale_key"), ValueKind.Integer, SqlDataKind.Int64), Assert.Single(all.Source.Key));
         Assert.Equal(["account_ref", "net", "sale_key"], all.Source.Columns.Select(column => column.Name));
 
@@ -771,13 +767,13 @@ public sealed class QueryBindingTests
         Assert.Equal(("customer", ValueKind.Integer, SqlDataKind.Int32, true), (all.Back.Entity, all.Back.Kind, all.Back.DataKind, all.Back.IsNullable));
         Assert.False(all.Owner.IsNullable);
 
-        // Every order is of the population the field leads to, which states no condition. The open ones meet theirs,
-        // in the same relation read a second time: the two are kept apart.
+        // The first field leads to every order of the customer, and states no filter. The open ones meet the filter of
+        // their field, in the same relation read a second time: the two are kept apart.
         Assert.Empty(all.Predicates);
         var open = Related(customers, "open-orders");
         Assert.Equal((new SqlObjectName("warehouse", "fact_sale"), "r2", "r2.account_ref", "t0.account_no"), (open.Source.Relation, open.Source.Alias, Said(open.Back), Said(open.Owner)));
         Assert.Equal(
-            ["Population open-orders: equals(r2.state_code, :c0)"],
+            ["Field customer.open-orders: equals(r2.state_code, :c0)"],
             open.Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}: {Said(predicate.Condition)}"));
         Assert.Equal(["account_ref", "net", "sale_key", "state_code"], open.Source.Columns.Select(column => column.Name));
 
@@ -819,40 +815,6 @@ public sealed class QueryBindingTests
     }
 
     [Fact]
-    public void AnAttributeThePopulationDeclaresItselfIsWorkedOutAsOneItInheritsIs()
-    {
-        // The open orders say for themselves what they come to at most, beside what all orders say.
-        var model = new SemanticModel
-        {
-            Entities = QueryFixtures.Spending.Entities,
-            Populations =
-            [
-                .. QueryFixtures.Spending.Populations.Where(population => population.Id != "open-orders"),
-                new()
-                {
-                    Id = "open-orders",
-                    ComprisedOf = "order",
-                    Condition = CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "open")),
-                    AttributeFields = [new() { Id = "largest-open", Kind = ValueKind.Number, Expression = CallFixture.Apply("maximum", CallFixture.Field("amount")) }],
-                },
-            ],
-        };
-        model.Check();
-
-        var plan = Spending(
-            OfCustomers(""" "fields": [{ "id": "largest", "path": "open-orders.largest-open" }, { "id": "open", "path": "open-orders.order-count" }] """), model);
-        var open = Related(plan.Root, "open-orders");
-
-        // Each is worked out over the same open orders, and says which population declares it.
-        Assert.Equal(
-            [("largest-open", "maximum(r1.net)", PopulationRef.Named("open-orders")), ("order-count", "count()", PopulationRef.Universal("order"))],
-            open.Measures.Select(measure => (measure.Attribute, Said(measure), measure.DeclaredBy)));
-        Assert.Equal(["maximum(r1.net) of r1", "count() of r1"], plan.Root.Outputs.Select(output => Said(output.Value)));
-        Assert.Contains("population open-orders", plan.Dependencies.Select(dependency => $"{dependency.Kind} {dependency.Id}"));
-        Assert.Contains("maximum(r1.net) Number, which is attribute 'largest-open' of population 'open-orders': nothing for a row", plan.ToText());
-    }
-
-    [Fact]
     public void ItIsAConditionOnTheRowsWhereverOneIsStated()
     {
         var context = new QueryContext
@@ -869,41 +831,40 @@ public sealed class QueryBindingTests
         var buyers = Spending(
             OfCustomers(
                 """
-                "filter": "greater-than(open-orders.total-amount, 5)",
+                "filter": "and(greater-than(spend, 10), greater-than(open-orders.total-amount, 5))",
                 "fields": [{ "id": "name", "path": "name" }, { "id": "spend", "path": "spend" }],
                 "sorts": [{ "output": "spend", "direction": "descending" }]
-                """,
-                source: """{ "population": "buyers" }"""),
+                """),
             context: context).Root;
 
-        // The condition of a named population of customers, what the application requires, what the person filtered,
-        // and the node's own filter each compare what a customer has of its orders, as they would a column.
+        // What the application requires, what the person filtered, and the node's own filter each compare what a
+        // customer has of its orders, as they would a column.
         Assert.Equal(
             [
-                "Population buyers: greater-than(sum(r1.net) of r1, :c)",
                 "Restriction without: equals(count() of r1, :c)",
                 "Filter recent: greater-than-or-equals(year(maximum(r1.booked) of r1), :c)",
-                "NodeFilter customers: greater-than(sum(r2.net) of r2, :c)",
+                "NodeFilter customers: and(greater-than(sum(r1.net) of r1, :c), greater-than(sum(r2.net) of r2, :c))",
             ],
             Conditions(buyers.Members));
 
         // One read of a customer's orders serves everything that is asked of them, shown or compared.
         Assert.Equal(["orders as r1", "open-orders as r2"], buyers.Source.Related.Select(related => $"{related.Through} as {related.Alias}"));
-        Assert.Equal(["sum(r1.net)", "count()", "maximum(r1.booked)"], Related(buyers, "orders").Measures.Select(Said));
+        Assert.Equal(["count()", "maximum(r1.booked)", "sum(r1.net)"], Related(buyers, "orders").Measures.Select(Said));
+        var both = (PlannedFunction)buyers.Members.Predicates[2].Condition;
         Assert.Same(
             ((PlannedRelatedValue)Output(buyers, "spend").Value!).Measure,
-            ((PlannedRelatedValue)((PlannedFunction)buyers.Members.Predicates[0].Condition).Arguments[0]).Measure);
+            ((PlannedRelatedValue)((PlannedFunction)both.Arguments[0]).Arguments[0]).Measure);
 
-        // None of it narrows the orders: they meet the condition of their own population and nothing else.
+        // None of it narrows the orders: they meet the filter of the field that leads to them and nothing else.
         Assert.Empty(Related(buyers, "orders").Predicates);
-        Assert.Equal([PredicateOrigin.Population], Related(buyers, "open-orders").Predicates.Select(predicate => predicate.Origin));
+        Assert.Equal([PredicateOrigin.Field], Related(buyers, "open-orders").Predicates.Select(predicate => predicate.Origin));
 
         // The rows are ordered by it as by anything a row shows, and then by the key.
         Assert.Equal(
             [new PlannedSort("spend", null, QuerySortDirection.Descending, false), new PlannedSort(null, "id", QuerySortDirection.Ascending, true)],
             buyers.Sorts);
 
-        // A measure counts among the customers of a named population by the same condition.
+        // A measure counts among the customers its own filter lets in, by the same comparison.
         var counted = Spending(
             """
             {
@@ -911,13 +872,14 @@ public sealed class QueryBindingTests
                 "id": "all", "kind": "aggregate", "source": { "universalOf": "customer" },
                 "calculations": [
                   { "id": "customers", "measure": { "attribute": "customer-count", "scope": "current" } },
-                  { "id": "buyers", "measure": { "attribute": "customer-count", "scope": "current", "population": "buyers" } }
+                  { "id": "buyers", "measure": { "attribute": "customer-count", "scope": "current", "filter": "greater-than(spend, 10)" } }
                 ]
               }
             }
             """).Root;
         Assert.Empty(Predicates(Output(counted, "customers").Measure!.Members));
-        Assert.Equal(["Population buyers: greater-than(sum(r1.net) of r1, :c)"], Conditions(Output(counted, "buyers").Measure!.Members));
+        Assert.Equal(
+            ["Measure greater-than(spend, 10): greater-than(sum(r1.net) of r1, :c)"], Conditions(Output(counted, "buyers").Measure!.Members));
         Assert.Equal(["sum(r1.net)"], Related(counted, "orders").Measures.Select(Said));
     }
 
@@ -988,7 +950,6 @@ public sealed class QueryBindingTests
                 }),
                 spending.Entities[1],
             ],
-            Populations = spending.Populations,
         };
         model.Check();
 
@@ -1032,10 +993,10 @@ public sealed class QueryBindingTests
             ],
             customers.Outputs.Select(output => (Said(output.Value), output.Kind, output.IsNullable)));
 
-        // The orders of a period are a population of their own: its condition says the period, both ends of it, and
-        // each day is a value held apart from the plan.
+        // The orders of a period are what a field of their own leads to: its filter says the period, both ends of it,
+        // and each day is a value held apart from the plan.
         Assert.Equal(
-            ["Population march-orders: and(greater-than-or-equals(r2.booked, :c0), less-than(r2.booked, :c1))"],
+            ["Field customer.march-orders: and(greater-than-or-equals(r2.booked, :c0), less-than(r2.booked, :c1))"],
             Related(customers, "march-orders").Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}: {Said(predicate.Condition)}"));
         Assert.Equal(
             [new PlannedConstantValue("c0", ValueKind.Date, "2026-03-01"), new PlannedConstantValue("c1", ValueKind.Date, "2026-04-01")], plan.Constants);
@@ -1155,7 +1116,7 @@ public sealed class QueryBindingTests
     }
 
     [Fact]
-    public void APlanThatReadsWhatAPopulationSaysIsMadeFromThatPopulationItsEntityAndItsMapping()
+    public void APlanThatReadsWhatIsSaidOfTheThingsAFieldLeadsToIsMadeFromBothEntitiesAndTheirMappings()
     {
         var query = QueryFixtures.Parse(QueryFixtures.Read("customer-orders.query.json"));
         IReadOnlyList<PlanDependency> MadeFrom(SemanticLayer layer, BindingCatalog? catalog = null) =>
@@ -1168,34 +1129,47 @@ public sealed class QueryBindingTests
             return Named(plan.Zip(other).Where(pair => pair.First != pair.Second).Select(pair => pair.First));
         }
 
-        // The customers, and everything their orders are read from: the entity of the orders, which declares what is
-        // worked out, its mapping, each population a field leads to, and the columns that are read of both relations.
+        // The customers, whose entity says which orders each field leads to, and everything their orders are read from:
+        // the entity of the orders, which declares what is worked out, its mapping, and the columns that are read of
+        // both relations.
         var made = MadeFrom(SpendingLayer());
         Assert.Equal(
-            [
-                "entity customer", "entity order", "mapping customer", "mapping order", "population open-orders", "population orders",
-                "relation crm.account", "relation warehouse.fact_sale",
-            ],
+            ["entity customer", "entity order", "mapping customer", "mapping order", "relation crm.account", "relation warehouse.fact_sale"],
             Named(made));
         Assert.Equal("account_no Int32, title String", made.Single(dependency => dependency.Id == "crm.account").Signature);
         Assert.Equal(
             "account_ref Int32, net Decimal, sale_key Int64, state_code String", made.Single(dependency => dependency.Id == "warehouse.fact_sale").Signature);
 
-        // Other members of a population a field leads to: another signature of that population, and of nothing of the customers.
+        // Other orders that a field leads to: another signature of the entity that has the field, and of nothing of the orders.
+        var customer = QueryFixtures.Spending.Entities[0];
         var shipped = new SemanticModel
         {
-            Entities = QueryFixtures.Spending.Entities,
-            Populations =
+            Entities =
             [
-                .. QueryFixtures.Spending.Populations.Where(population => population.Id != "open-orders"),
                 new()
                 {
-                    Id = "open-orders", ComprisedOf = "order",
-                    Condition = CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "shipped")),
+                    Id = customer.Id,
+                    AttributeFields = customer.AttributeFields,
+                    PopulationFields =
+                    [
+                        .. customer.PopulationFields.Select(field => field.Id != "open-orders"
+                            ? field
+                            : new()
+                            {
+                                Id = field.Id,
+                                Target = field.Target,
+                                Relation = field.Relation,
+                                Filter = CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "shipped")),
+                            }),
+                    ],
+                    KeyFields = customer.KeyFields,
+                    UniversalPopulation = customer.UniversalPopulation,
                 },
+                QueryFixtures.Spending.Entities[1],
             ],
         };
-        Assert.Equal(["population open-orders"], Changed(MadeFrom(SpendingLayer(shipped))));
+        shipped.Check();
+        Assert.Equal(["entity customer"], Changed(MadeFrom(SpendingLayer(shipped))));
 
         // The orders read from another column: another mapping of the orders, and other columns of their relation.
         var gross = Relation(
@@ -1246,7 +1220,7 @@ public sealed class QueryBindingTests
         // same thing one level in, under a name that says where it stands.
         var orders = Related(customers, "orders");
         var lines = Assert.Single(orders.Source.Related);
-        Assert.Equal(("r1", "r1r1", "lines", "lines", "order"), (orders.Alias, lines.Alias, lines.Through, lines.Population, lines.Relation));
+        Assert.Equal(("r1", "r1r1", "lines", "order"), (orders.Alias, lines.Alias, lines.Through, lines.Relation));
         Assert.Equal(("line", new SqlObjectName("staging", "sale_item"), "r1r1"), (lines.Source.Entity, lines.Source.Relation, lines.Source.Alias));
         Assert.Empty(lines.Source.Related);
 
@@ -1279,13 +1253,13 @@ public sealed class QueryBindingTests
             Assert.IsType<PlannedRelatedValue>(Output(customers, "worth").Value).Measure,
             Assert.IsType<PlannedRelatedValue>(Output(customers, "direct").Value).Measure);
 
-        // The large orders are orders by a condition on what an order has of its lines. They are read a second time
+        // The large orders are orders by a filter on what an order has of its lines. They are read a second time
         // under their own name, with the lines beside them for the condition alone.
         var large = Related(customers, "large-orders");
         var counted = Assert.Single(large.Source.Related);
         Assert.Equal(("r2", "r2r1", "r2r1.sale_ref", "r2.sale_key"), (large.Alias, counted.Alias, Said(counted.Back), Said(counted.Owner)));
         Assert.Equal(
-            ["Population large-orders: greater-than(count() of r2r1, :c0)"],
+            ["Field customer.large-orders: greater-than(count() of r2r1, :c0)"],
             large.Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}: {Said(predicate.Condition)}"));
         Assert.Equal(["count()"], counted.Measures.Select(Said));
         Assert.Equal(["count()", "sum(r2.net)"], large.Measures.Select(Said));
@@ -1384,11 +1358,11 @@ public sealed class QueryBindingTests
             return Named(plan.Zip(other).Where(pair => pair.First != pair.Second).Select(pair => pair.First));
         }
 
-        // The customers, their orders, and the lines of the orders: every entity, mapping, population, and relation on the way down.
+        // The customers, their orders, and the lines of the orders: every entity, mapping, and relation on the way down.
         Assert.Equal(
             [
-                "entity customer", "entity line", "entity order", "mapping customer", "mapping line", "mapping order", "population large-orders",
-                "population lines", "population orders", "relation crm.account", "relation staging.sale_item", "relation warehouse.fact_sale",
+                "entity customer", "entity line", "entity order", "mapping customer", "mapping line", "mapping order",
+                "relation crm.account", "relation staging.sale_item", "relation warehouse.fact_sale",
             ],
             Named(MadeFrom(LinesLayer())));
 
@@ -1402,18 +1376,27 @@ public sealed class QueryBindingTests
             ["mapping line", "relation staging.sale_item"],
             Changed(MadeFrom(LinesLayer(null, CustomerMapping, LinedOrderMapping, remapped), LinesCatalog(Accounts, Sales, other))));
 
-        // Other lines: only those with a value. The population two levels down has another signature.
+        // What all lines come to worked out another way: the entity two levels down has another signature.
         var lines = QueryFixtures.Lines;
+        var line = lines.Entities[2];
         var valued = new SemanticModel
         {
-            Entities = lines.Entities,
-            Populations =
+            Entities =
             [
-                .. lines.Populations.Where(population => population.Id != "lines"),
-                new() { Id = "lines", ComprisedOf = "line", Condition = CallFixture.Apply("not", CallFixture.Apply("is-empty", CallFixture.Field("value"))) },
+                lines.Entities[0],
+                lines.Entities[1],
+                line.With(new UniversalPopulation
+                {
+                    Name = line.UniversalPopulation!.Name,
+                    AttributeFields =
+                    [
+                        line.UniversalPopulation.AttributeFields[0],
+                        new() { Id = "total-value", Kind = ValueKind.Number, Expression = CallFixture.Apply("maximum", CallFixture.Field("value")) },
+                    ],
+                }),
             ],
         };
         valued.Check();
-        Assert.Equal(["population lines"], Changed(MadeFrom(LinesLayer(valued))));
+        Assert.Equal(["entity line"], Changed(MadeFrom(LinesLayer(valued))));
     }
 }

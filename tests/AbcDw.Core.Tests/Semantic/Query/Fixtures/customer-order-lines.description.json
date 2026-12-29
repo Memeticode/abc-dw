@@ -13,11 +13,6 @@
     "identity": [],
     "members": {
       "entity": "customer",
-      "populations": [
-        {
-          "universalOf": "customer"
-        }
-      ],
       "context": [],
       "filters": [],
       "within": []
@@ -37,11 +32,6 @@
           "workedOut": true,
           "members": {
             "entity": "customer",
-            "populations": [
-              {
-                "universalOf": "customer"
-              }
-            ],
             "context": [],
             "filters": [],
             "within": []
@@ -62,11 +52,6 @@
           "workedOut": true,
           "members": {
             "entity": "customer",
-            "populations": [
-              {
-                "universalOf": "customer"
-              }
-            ],
             "context": [],
             "filters": [],
             "within": []
@@ -87,11 +72,6 @@
           "workedOut": true,
           "members": {
             "entity": "customer",
-            "populations": [
-              {
-                "universalOf": "customer"
-              }
-            ],
             "context": [],
             "filters": [],
             "within": []
@@ -112,11 +92,6 @@
           "workedOut": true,
           "members": {
             "entity": "customer",
-            "populations": [
-              {
-                "universalOf": "customer"
-              }
-            ],
             "context": [],
             "filters": [],
             "within": []
@@ -137,11 +112,6 @@
           "workedOut": true,
           "members": {
             "entity": "customer",
-            "populations": [
-              {
-                "universalOf": "customer"
-              }
-            ],
             "context": [],
             "filters": [],
             "within": []
@@ -173,11 +143,6 @@
           ],
           "members": {
             "entity": "customer",
-            "populations": [
-              {
-                "universalOf": "customer"
-              }
-            ],
             "context": [],
             "filters": [],
             "within": []
@@ -198,7 +163,6 @@
               "path": "purchases",
               "related": {
                 "through": "orders",
-                "population": "orders",
                 "attribute": "order-count",
                 "declaredBy": {
                   "universalOf": "order"
@@ -210,11 +174,6 @@
                     "node": "customers",
                     "through": "orders"
                   },
-                  "populations": [
-                    {
-                      "population": "orders"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": []
@@ -229,7 +188,6 @@
               "path": "spend",
               "related": {
                 "through": "orders",
-                "population": "orders",
                 "attribute": "total-amount",
                 "declaredBy": {
                   "universalOf": "order"
@@ -241,11 +199,6 @@
                     "node": "customers",
                     "through": "orders"
                   },
-                  "populations": [
-                    {
-                      "population": "orders"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": []
@@ -260,7 +213,6 @@
               "path": "worth",
               "related": {
                 "through": "orders",
-                "population": "orders",
                 "attribute": "total-worth",
                 "declaredBy": {
                   "universalOf": "order"
@@ -272,11 +224,6 @@
                     "node": "customers",
                     "through": "orders"
                   },
-                  "populations": [
-                    {
-                      "population": "orders"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": []
@@ -291,7 +238,6 @@
               "path": "orders.total-worth",
               "related": {
                 "through": "orders",
-                "population": "orders",
                 "attribute": "total-worth",
                 "declaredBy": {
                   "universalOf": "order"
@@ -303,11 +249,6 @@
                     "node": "customers",
                     "through": "orders"
                   },
-                  "populations": [
-                    {
-                      "population": "orders"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": []
@@ -322,7 +263,6 @@
               "path": "orders.most-lines",
               "related": {
                 "through": "orders",
-                "population": "orders",
                 "attribute": "most-lines",
                 "declaredBy": {
                   "universalOf": "order"
@@ -334,11 +274,6 @@
                     "node": "customers",
                     "through": "orders"
                   },
-                  "populations": [
-                    {
-                      "population": "orders"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": []
@@ -353,7 +288,6 @@
               "path": "orders.average-lines",
               "related": {
                 "through": "orders",
-                "population": "orders",
                 "attribute": "average-lines",
                 "declaredBy": {
                   "universalOf": "order"
@@ -365,11 +299,6 @@
                     "node": "customers",
                     "through": "orders"
                   },
-                  "populations": [
-                    {
-                      "population": "orders"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": []
@@ -384,7 +313,6 @@
               "path": "large-orders.order-count",
               "related": {
                 "through": "large-orders",
-                "population": "large-orders",
                 "attribute": "order-count",
                 "declaredBy": {
                   "universalOf": "order"
@@ -396,11 +324,6 @@
                     "node": "customers",
                     "through": "large-orders"
                   },
-                  "populations": [
-                    {
-                      "population": "large-orders"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": []
@@ -415,7 +338,6 @@
               "path": "large-orders.total-amount",
               "related": {
                 "through": "large-orders",
-                "population": "large-orders",
                 "attribute": "total-amount",
                 "declaredBy": {
                   "universalOf": "order"
@@ -427,11 +349,6 @@
                     "node": "customers",
                     "through": "large-orders"
                   },
-                  "populations": [
-                    {
-                      "population": "large-orders"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": []

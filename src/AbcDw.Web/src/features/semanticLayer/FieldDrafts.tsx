@@ -1,21 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ValueKind } from '../../api/semantic'
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, TrashIcon } from '../../components/icons'
-import {
-  anEntity,
-  blankAttribute,
-  blankEntityField,
-  blankRelation,
-  blankSaid,
-  blankSegment,
-  type AttributeDraft,
-  type EntityFieldDraft,
-  type EntityFieldType,
-  type RelationDraft,
-  type SaidDraft,
-  type SaidFieldType,
-  type SegmentDraft,
-} from './drafts'
+import { anEntity, blankEntityField, blankSaid, type EntityFieldDraft, type EntityFieldType, type SaidDraft, type SaidFieldType } from './drafts'
 import { ColumnChoice } from './MappingFields'
 import { formsOf, formsWord, kindWord, offeredForms, valueKinds } from './words'
 
@@ -24,7 +10,7 @@ import { formsOf, formsWord, kindWord, offeredForms, valueKinds } from './words'
 // field. A field says what it is and where it comes from in the same row: the column of the
 // dataset it is read from, or the formula that works it out. The form of an entity has one
 // table for its fields and one for what it says of all its things, where each row chooses
-// its type and can be moved up and down. The form of a population has a table for each type.
+// its type and can be moved up and down.
 
 /** The dataset a form reads from: its columns, and whether one is chosen at all. */
 export interface Reading {
@@ -46,7 +32,7 @@ function Column({ what, value, reading, onChoose }: { what: string; value: strin
   )
 }
 
-/** Something to choose in a list: an entity, a population, or a field. */
+/** Something to choose in a list: an entity or a field. */
 export interface Choice {
   id: string
   label: string
@@ -210,13 +196,28 @@ function Description({ draft, what, span, update }: { draft: Draft; what: string
   )
 }
 
-function Expression({ value, what, placeholder, span, onChange }: { value: string; what: string; placeholder: string; span: number; onChange: (value: string) => void }) {
+function Expression({
+  value,
+  what,
+  placeholder,
+  span,
+  onChange,
+  label = 'Formula',
+}: {
+  value: string
+  what: string
+  placeholder: string
+  span: number
+  onChange: (value: string) => void
+  /** What the formula is of the field: the formula that works it out, or the filter that says which things it leads to. */
+  label?: 'Formula' | 'Filter'
+}) {
   return (
-    <Line label="Formula" span={span}>
+    <Line label={label} span={span}>
       <input
         type="text"
         className="mono"
-        aria-label={`Formula of ${what}`}
+        aria-label={`${label} of ${what}`}
         placeholder={placeholder}
         value={value}
         autoComplete="off"
@@ -296,14 +297,15 @@ const entityFieldTypes: { type: EntityFieldType; label: string }[] = [
  * chooses its type, and the rest of it follows from that. An attribute holds a kind of value
  * and is read from a column or worked out by a formula. A relation leads to one thing of an
  * entity and is read from the column that holds its key, which links it to the dataset of that
- * entity. A population leads to many, each of which leads back through a relation field of
- * its own, and has no column: it is linked to the dataset of those members.
+ * entity. A population leads to many things of an entity, each of which leads back through a
+ * relation field of its own, and has no column: it is linked to the dataset of that entity. A
+ * filter says which of them it leads to, and left empty it leads to all of them.
  */
 export function EntityFieldDrafts({
   drafts,
   onChange,
   entities,
-  populations,
+  entitiesTogether,
   relationsOf,
   reading,
   linkedTo,
@@ -311,25 +313,25 @@ export function EntityFieldDrafts({
 }: {
   drafts: EntityFieldDraft[]
   onChange: (drafts: EntityFieldDraft[]) => void
-  /** The entities a relation field can lead to. */
+  /** The entities a relation field leads to one of, each by what one of its things is called. */
   entities: Choice[]
-  /** The populations a population field can lead to. */
-  populations: Choice[]
-  /** The relation fields that lead back from the members of a population to the entity. */
-  relationsOf: (population: string) => Choice[]
+  /** The same entities for a population field, which leads to many: each by what all its things are called together. */
+  entitiesTogether: Choice[]
+  /** The relation fields of an entity that lead back to the entity of the form. */
+  relationsOf: (entity: string) => Choice[]
   /** The dataset the fields are read from. */
   reading: Reading
   /** The dataset of the entity a relation field leads to, in words. */
   linkedTo: (entity: string) => ReactNode
-  /** The dataset of the members of a population, and how they lead back through a relation field, in words. */
-  linkedBack: (population: string, relation: string) => ReactNode
+  /** The dataset of the entity a population field leads to, and how its things lead back through a relation field, in words. */
+  linkedBack: (entity: string, relation: string) => ReactNode
 }) {
   const { update, remove, move } = changing(drafts, onChange)
   const span = 7
   return (
     <Drafts
       legend="Entity fields"
-      hint="What is known of each one. An attribute is a value, read from a column of the dataset or worked out by a formula. A relation leads to one thing of an entity, such as the customer of an order: its column holds the key of that thing. A population leads to many, such as the orders of a customer. Tick Key for what tells one from another: a key field is read from a column. The arrows move a field up and down."
+      hint="What is known of each one. An attribute is a value, read from a column of the dataset or worked out by a formula. A relation leads to one thing of an entity, such as the customer of an order: its column holds the key of that thing. A population leads to many things of an entity, such as the orders of a customer, or with a filter to some of them, such as the open orders. Tick Key for what tells one from another: a key field is read from a column. The arrows move a field up and down."
       none="It has no field yet."
       addLabel="Add field"
       onAdd={() => onChange([...drafts, blankEntityField()])}
@@ -372,8 +374,12 @@ export function EntityFieldDrafts({
                 <select
                   aria-label={`Type of ${what}`}
                   value={draft.type}
-                  // What a field leads to is an entity for one type and a population for the other, so it is chosen again.
-                  onChange={(event) => change({ type: event.target.value as EntityFieldType, target: '', relation: '' })}
+                  onChange={(event) => {
+                    // What it leads to stays. For many, the relation field that leads back is the one there is when there is one.
+                    const type = event.target.value as EntityFieldType
+                    const back = type === 'population' ? relationsOf(draft.target) : []
+                    change({ type, relation: back.length === 1 ? back[0].id : '' })
+                  }}
                 >
                   {entityFieldTypes.map((each) => (
                     <option key={each.type} value={each.type}>
@@ -392,10 +398,10 @@ export function EntityFieldDrafts({
                   <Chooser label={`Entity that ${what} leads to`} value={draft.target} choices={entities} none="Choose an entity…" onChoose={(target) => change({ target })} />
                 ) : (
                   <Chooser
-                    label={`Population that ${what} leads to`}
+                    label={`Entity whose things ${what} leads to`}
                     value={draft.target}
-                    choices={populations}
-                    none="Choose a population…"
+                    choices={entitiesTogether}
+                    none="Choose an entity…"
                     onChoose={(target) => {
                       // When only one relation field leads back, that is the one.
                       const back = relationsOf(target)
@@ -450,6 +456,16 @@ export function EntityFieldDrafts({
                 {linkedBack(draft.target, draft.relation)}
               </Note>
             )}
+            {draft.type === 'population' && (
+              <Expression
+                label="Filter"
+                value={draft.filter}
+                what={what}
+                placeholder={'Which of them it leads to, such as equals(status, "open"). Left empty, it leads to all of them.'}
+                span={span}
+                onChange={(filter) => change({ filter })}
+              />
+            )}
             <Description draft={draft} what={what} span={span} update={change} />
           </tbody>
         )
@@ -467,8 +483,8 @@ const saidFieldTypes: { type: SaidFieldType; label: string }[] = [
  * What an entity says of all its things together, of both types in one table, in the order it
  * is shown in. A segment is what they are told apart by: a field of each one, or a formula
  * over its fields. An attribute is a value worked out over them, such as how many there are.
- * Every population of the entity has these fields too. They have no column: an entity has no
- * dataset that holds them worked out.
+ * Each is worked out over whichever of them are asked: all, those of a row, or those a filter
+ * lets in. They have no column: a formula works each out.
  */
 export function SaidDrafts({
   drafts,
@@ -487,7 +503,7 @@ export function SaidDrafts({
   return (
     <Drafts
       legend="Population fields"
-      hint="What is said of all of them together, and of every population of them. A segment is what they are told apart by, such as the status of an order: its formula says what each one has for it, which can be a part of a date or where it ranks among the others, as decile(amount) does. An attribute is a value worked out over them, such as count() or sum(amount)."
+      hint="What is said of all of them together. A segment is what they are told apart by, such as the status of an order: its formula says what each one has for it, which can be a part of a date or where it ranks among the others, as decile(amount) does. An attribute is a value worked out over them, such as count() or sum(amount)."
       none="Nothing is said of all of them yet."
       addLabel="Add population field"
       onAdd={() => onChange([...drafts, blankSaid()])}
@@ -587,251 +603,6 @@ export function SaidDrafts({
               </Line>
             )}
             <Description draft={draft} what={what} span={span} update={change} />
-          </tbody>
-        )
-      })}
-    </Drafts>
-  )
-}
-
-/**
- * The fields of a population that hold values: what is said of all the members together. Each
- * says the formula that works it out, or the column of the dataset that holds it worked out.
- */
-export function AttributeDrafts({
-  drafts,
-  onChange,
-  reading,
-}: {
-  drafts: AttributeDraft[]
-  onChange: (drafts: AttributeDraft[]) => void
-  /** The dataset the fields are read from. */
-  reading: Reading
-}) {
-  const { update, remove } = changing(drafts, onChange)
-  return (
-    <Drafts
-      legend="Attribute fields"
-      hint="What is said of all the members together, such as how many there are. A formula says how it is worked out, and one without is read from a column of the dataset."
-      none="Nothing is said of all the members yet."
-      addLabel="Add attribute field"
-      onAdd={() => onChange([...drafts, blankAttribute()])}
-      head={
-        <>
-          <th scope="col" className="for-kind">
-            Kind
-          </th>
-          <th scope="col" className="for-kind">
-            Form
-          </th>
-          <th scope="col" className="for-column">
-            Column
-          </th>
-        </>
-      }
-    >
-      {drafts.map((draft, index) => {
-        const what = `attribute field ${index + 1}`
-        // A field has one source: what a formula works out is not read from a column too.
-        const notRead =
-          draft.expression.trim() !== '' ? 'Worked out by its formula' : draft.forms !== '' ? 'A list or a map is not read yet' : null
-        return (
-          <tbody key={draft.draftId}>
-            <tr>
-              <Naming draft={draft} what={what} update={update(draft.draftId)} />
-              <td>
-                <KindChoice kind={draft.kind} kinds={valueKinds} what={what} onChoose={(kind) => update(draft.draftId)({ kind })} />
-              </td>
-              <td>
-                <FormsChoice forms={draft.forms} what={what} onChoose={(forms) => update(draft.draftId)({ forms })} />
-              </td>
-              <td>
-                {notRead === null ? (
-                  <Column what={what} value={draft.column} reading={reading} onChoose={(column) => update(draft.draftId)({ column })} />
-                ) : (
-                  <span className="muted">{notRead}</span>
-                )}
-              </td>
-              <Remove what={what} onRemove={remove(draft.draftId)} />
-            </tr>
-            <Expression
-              value={draft.expression}
-              what={what}
-              placeholder="How it is worked out, such as sum(amount). Left empty, it is read from a column."
-              span={5}
-              onChange={(expression) => update(draft.draftId)({ expression })}
-            />
-            <Description draft={draft} what={what} span={5} update={update(draft.draftId)} />
-          </tbody>
-        )
-      })}
-    </Drafts>
-  )
-}
-
-/** The fields of a population that lead to things of an entity, said of all the members together, with the form they are held in. */
-export function RelationDrafts({
-  drafts,
-  onChange,
-  entities,
-}: {
-  drafts: RelationDraft[]
-  onChange: (drafts: RelationDraft[]) => void
-  /** The entities a field can lead to. */
-  entities: Choice[]
-}) {
-  const { update, remove } = changing(drafts, onChange)
-  return (
-    <Drafts
-      legend="Relation fields"
-      hint="Things of an entity that are said of all the members together, such as the top customers."
-      none="No things are said of all the members yet."
-      addLabel="Add relation field"
-      onAdd={() => onChange([...drafts, blankRelation()])}
-      head={
-        <>
-          <th scope="col" className="for-target">
-            Leads to
-          </th>
-          <th scope="col" className="for-kind">
-            Form
-          </th>
-        </>
-      }
-    >
-      {drafts.map((draft, index) => {
-        const what = `relation field ${index + 1}`
-        return (
-          <tbody key={draft.draftId}>
-            <tr>
-              <Naming draft={draft} what={what} update={update(draft.draftId)} />
-              <td>
-                <Chooser
-                  label={`Entity that ${what} leads to`}
-                  value={draft.target}
-                  choices={entities}
-                  onChoose={(target) => update(draft.draftId)({ target })}
-                />
-              </td>
-              <td>
-                <FormsChoice forms={draft.forms} what={what} onChoose={(forms) => update(draft.draftId)({ forms })} />
-              </td>
-              <Remove what={what} onRemove={remove(draft.draftId)} />
-            </tr>
-            <Description draft={draft} what={what} span={4} update={update(draft.draftId)} />
-          </tbody>
-        )
-      })}
-    </Drafts>
-  )
-}
-
-/** The fields the members of a population are told apart by. */
-export function SegmentDrafts({
-  drafts,
-  onChange,
-  entities,
-  reading,
-}: {
-  drafts: SegmentDraft[]
-  onChange: (drafts: SegmentDraft[]) => void
-  /** The entities whose things members can be told apart by. */
-  entities: Choice[]
-  /** The dataset that holds what the population says worked out. */
-  reading: Reading
-}) {
-  const { update, remove } = changing(drafts, onChange)
-  // Nothing can be told apart by JSON, which is never looked into.
-  const kinds = valueKinds.filter((kind) => kind !== 'json')
-  return (
-    <Drafts
-      legend="Segment fields"
-      hint="What the members are told apart by, such as the status of an order or its customer. What is said of all the members can then be asked for one value of it."
-      none="The members are not told apart by anything yet."
-      addLabel="Add segment field"
-      onAdd={() => onChange([...drafts, blankSegment()])}
-      head={
-        <>
-          <th scope="col" className="for-kind">
-            Told apart by
-          </th>
-          <th scope="col" className="for-target">
-            Entity
-          </th>
-          <th scope="col" className="for-column">
-            Column
-          </th>
-        </>
-      }
-    >
-      {drafts.map((draft, index) => {
-        const what = `segment field ${index + 1}`
-        return (
-          <tbody key={draft.draftId}>
-            <tr>
-              <Naming draft={draft} what={what} update={update(draft.draftId)} />
-              <td>
-                <select
-                  aria-label={`What ${what} tells apart by`}
-                  value={draft.holds}
-                  onChange={(event) => update(draft.draftId)({ holds: event.target.value as SegmentDraft['holds'] })}
-                >
-                  {kinds.map((kind) => (
-                    <option key={kind} value={kind}>
-                      {kindWord(kind)}
-                    </option>
-                  ))}
-                  <option value={anEntity}>An entity</option>
-                </select>
-              </td>
-              <td>
-                {draft.holds === anEntity && (
-                  <Chooser
-                    label={`Entity of ${what}`}
-                    value={draft.target}
-                    choices={entities}
-                    onChoose={(target) => update(draft.draftId)({ target })}
-                  />
-                )}
-              </td>
-              <td>
-                <Column what={what} value={draft.column} reading={reading} onChoose={(column) => update(draft.draftId)({ column })} />
-              </td>
-              <Remove what={what} onRemove={remove(draft.draftId)} />
-            </tr>
-            <Expression
-              value={draft.expression}
-              what={what}
-              placeholder="What a member has for it, such as status, customer.country, year(ordered-on), or decile(amount). Optional."
-              span={5}
-              onChange={(expression) => update(draft.draftId)({ expression })}
-            />
-            {draft.column !== '' && (
-              <Line label="All members" span={5}>
-                <input
-                  type="text"
-                  aria-label={`What marks all members in ${what}`}
-                  placeholder="What the column holds in a row about all members. Left empty, an empty column."
-                  value={draft.all}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) => update(draft.draftId)({ all: event.target.value })}
-                />
-              </Line>
-            )}
-            {draft.holds !== anEntity && (
-              <Line label="Values" span={5}>
-                <textarea
-                  rows={2}
-                  aria-label={`Values of ${what}`}
-                  placeholder="The values there are, one on each line. Optional."
-                  value={draft.values}
-                  spellCheck={false}
-                  onChange={(event) => update(draft.draftId)({ values: event.target.value })}
-                />
-              </Line>
-            )}
-            <Description draft={draft} what={what} span={5} update={update(draft.draftId)} />
           </tbody>
         )
       })}

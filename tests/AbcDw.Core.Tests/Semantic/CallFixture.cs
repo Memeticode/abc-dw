@@ -4,8 +4,9 @@ namespace AbcDw.Core.Tests.Semantic;
 
 /// <summary>
 /// A small model of calls made to people: a call has a status and a duration and leads to the
-/// person who was called, all calls are cut by the country and the state of that person and
-/// are counted, and the hot leads are the calls whose status is hot.
+/// person who was called, and all calls are cut by the country and the state of that person
+/// and are counted. The hot leads are the calls whose status is hot, which is a condition
+/// that is written where they are meant.
 /// </summary>
 internal static class CallFixture
 {
@@ -65,28 +66,19 @@ internal static class CallFixture
         UniversalPopulation = ofAll,
     };
 
-    /// <summary>The calls whose status is hot, with whatever fields of their own are given.</summary>
-    public static Population HotLeads(
-        IReadOnlyList<PopulationSegmentField>? segmentFields = null,
-        IReadOnlyList<PopulationAttributeField>? attributeFields = null,
-        IReadOnlyList<PopulationRelationField>? relationFields = null) => new()
-    {
-        Id = "hot-leads",
-        Name = "Hot Leads",
-        ComprisedOf = "call",
-        Condition = Apply("equals", Field("status"), Value(ValueKind.Text, "hot")),
-        SegmentFields = segmentFields ?? [],
-        AttributeFields = attributeFields ?? [],
-        RelationFields = relationFields ?? [],
-    };
+    /// <summary>
+    /// What says that a call is a hot lead: its status is hot. The hot leads are no population
+    /// of their own. They are asked for with this, as the filter of a node, of a measure, or
+    /// of a field that leads to them.
+    /// </summary>
+    public static FunctionExpression IsHot => Apply("equals", Field("status"), Value(ValueKind.Text, "hot"));
 
-    /// <summary>The people and the calls, with what is given to say of all calls, and the populations given.</summary>
-    public static SemanticModel CallModel(UniversalPopulation? ofAllCalls, params Population[] populations) => new()
-    {
-        Entities = [Person, Call(ofAllCalls)],
-        Populations = populations,
-    };
+    /// <summary><see cref="IsHot"/> as the line of text a query that is typed says it by, for a query written as JSON between quotes.</summary>
+    public const string IsHotText = """equals(status, \"hot\")""";
 
-    /// <summary>The model whole: the people, the calls with what is said of all calls, and the hot leads.</summary>
-    public static SemanticModel CallModel() => CallModel(OfAllCalls, HotLeads());
+    /// <summary>The people and the calls, with what is given to say of all calls.</summary>
+    public static SemanticModel CallModel(UniversalPopulation? ofAllCalls) => new() { Entities = [Person, Call(ofAllCalls)] };
+
+    /// <summary>The model whole: the people, and the calls with what is said of all calls.</summary>
+    public static SemanticModel CallModel() => CallModel(OfAllCalls);
 }

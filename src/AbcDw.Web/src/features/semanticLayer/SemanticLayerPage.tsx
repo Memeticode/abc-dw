@@ -8,8 +8,8 @@ import { FeatureHeader } from '../../shell/FeatureHeader'
 import { SemanticList } from './SemanticList'
 
 /**
- * The Semantic Layer feature: the entities with their populations on the left, and on the
- * right the graph of them all, or the one that is open. Until the database has the tables
+ * The Semantic Layer feature: the entities on the left, and on the right the graph of them
+ * all, or the one that is open. Until the database has the tables
  * that keep the semantic layer, the page says so in their place.
  */
 export function SemanticLayerPage() {
@@ -20,7 +20,7 @@ export function SemanticLayerPage() {
     <div className="feature">
       <FeatureHeader
         title="Semantic Layer"
-        summary="What the data is about, in the words of the business: the entities, the populations of them, and what is known and said of each."
+        summary="What the data is about, in the words of the business: the entities, what is known of each one, and what is said of all of them together."
       />
       {isNotSetUp(layer.error) ? (
         <DatabaseNotSetUp error={layer.error} />

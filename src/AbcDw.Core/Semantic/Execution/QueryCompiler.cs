@@ -102,8 +102,8 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
 
         // A measure of the row itself is one aggregate over the rows of a group. The rows that
         // count for it are the plan's: those of the node, which the read is narrowed to, and
-        // whatever more the measure asks, such as a named population, which is the condition
-        // of the aggregate. A measure over the row above or over all rows is an aggregate over
+        // whatever more the measure asks, which is its own filter, the condition of the
+        // aggregate. A measure over the row above or over all rows is an aggregate over
         // rows of its own, every condition of which the plan states: nothing is taken from
         // the rows of the node.
         var ofTheNode = node.Members.Predicates.Select(predicate => (predicate.Origin, predicate.Reference)).ToHashSet();
@@ -683,8 +683,8 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
 
         /// <summary>
         /// The members each row leads to through one field, joined to the rows as one row for
-        /// each row they lead back to: the rows of their relation that meet the condition of
-        /// their population, taken together by the column that names the row they belong to,
+        /// each row they lead back to: the rows of their relation that meet the filter of the
+        /// field, taken together by the column that names the row they belong to,
         /// with what is asked of them worked out for each. A row that leads to none keeps its
         /// place, and a member that names no row belongs to none.
         /// </summary>

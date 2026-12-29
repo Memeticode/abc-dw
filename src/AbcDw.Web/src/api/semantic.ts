@@ -34,12 +34,18 @@ export interface EntityRelationField extends Named {
   target: string
 }
 
-/** A field that leads to many: the other side of a relation field. */
+/**
+ * A field that leads to many things of another entity: the other side of a relation field.
+ * It leads to all that lead back, or to those of them its filter lets in, such as the open
+ * orders of a customer.
+ */
 export interface EntityPopulationField extends Named {
-  /** The ID of the population it leads to. */
+  /** The ID of the entity whose things it leads to. */
   target: string
-  /** The relation field of that population's entity that leads back. */
+  /** The relation field of that entity that leads back. */
   relation: string
+  /** Which of them it leads to, as a formula that is true or false for each. Left out, all of them. */
+  filter?: string
 }
 
 /** A kind of thing, such as a customer. */
@@ -65,9 +71,10 @@ export interface Entity extends Named {
 }
 
 /**
- * What an entity says of its universal population, the population of every one of its things:
- * what they are called together, and the segments and attributes that every population of the
- * entity has too.
+ * What an entity says of all its things together, which is its population: what they are
+ * called together, the segments they are told apart by, and the attributes that are worked
+ * out over them. Each is worked out over whichever of them are asked: all, those of a row, or
+ * those a filter lets in.
  */
 export interface UniversalPopulation {
   /** What all the things are called together, such as Sales Orders. */
@@ -79,7 +86,7 @@ export interface UniversalPopulation {
   fieldOrder?: string[]
 }
 
-/** Something the members of a population are told apart by: a value, or a thing of an entity. */
+/** Something the things of an entity are told apart by: a value, or a thing of another entity. */
 export interface PopulationSegmentField extends Named {
   kind?: ValueKind
   /** The ID of the entity whose things the members are told apart by, in place of a kind. */
@@ -89,28 +96,11 @@ export interface PopulationSegmentField extends Named {
   values: string[]
 }
 
-/** Something a population says of all its members together. */
+/** Something that is said of the things of an entity together, such as how many there are. */
 export interface PopulationAttributeField extends Named {
   kind: ValueKind
   forms: ValueForm[]
   expression?: string
-}
-
-/** Things of an entity that a population says of all its members together. */
-export interface PopulationRelationField extends Named {
-  target: string
-  forms: ValueForm[]
-}
-
-/** A set of the things of one entity, such as the open sales orders. */
-export interface Population extends Named {
-  /** The ID of the entity its members are things of. */
-  comprisedOf: string
-  /** Which of the entity's things are members. Left out, every one is. */
-  condition?: string
-  segmentFields: PopulationSegmentField[]
-  attributeFields: PopulationAttributeField[]
-  relationFields: PopulationRelationField[]
 }
 
 /** A table or view of the database, by its schema and its name. */
@@ -129,28 +119,10 @@ export interface EntityMapping {
   }
 }
 
-/**
- * Where what a population says of its members is read: a dataset that holds it worked out,
- * one row for each combination of segment values.
- */
-export interface PopulationMapping {
-  /** The ID of the population. */
-  population: string
-  dataset: DatasetName
-  /**
-   * The segments the dataset is cut by. `all` is what the column holds in a row that is about
-   * all members whatever the segment. Left out, the column is empty in such a row.
-   */
-  segments: { field: string; column: { name: string }; all?: string }[]
-  attributes: { field: string; column: { name: string } }[]
-}
-
 /** Everything the semantic layer holds. */
 export interface SemanticLayer {
   entities: Entity[]
-  populations: Population[]
   entityMappings: EntityMapping[]
-  populationMappings: PopulationMapping[]
 }
 
 /** One entry of the history of a definition or a mapping: what was done, and what it said from then on. */
@@ -167,8 +139,10 @@ export interface SemanticRevision {
 /** A value as the data holds it. A whole number and a number with a fraction come as text, so that none of it is lost. */
 export type SemanticValue = string | number | boolean | null
 
-/** Which population a query asks: every thing of an entity, or a population that was defined under an ID. */
-export type PopulationRef = { universalOf: string } | { population: string }
+/** Which population a query asks: every thing of an entity, by the ID of the entity. Some of them are asked for with a filter. */
+export interface PopulationRef {
+  universalOf: string
+}
 
 /** A column of a page of a query. */
 export interface QueryPageColumn {
@@ -203,8 +177,8 @@ export interface QueryPage {
 }
 
 /**
- * A column of the members of a population as AbcDw lists them by itself: what a page of a
- * query says of a column, and what the list knows of the field it shows.
+ * A column of the things of an entity as AbcDw lists them by itself: what a page of a query
+ * says of a column, and what the list knows of the field it shows.
  */
 export interface MemberListColumn extends QueryPageColumn {
   /** Whether it is one of the fields that tell one member from another. */
@@ -228,15 +202,15 @@ export interface MemberListLeftOut {
   physical?: string
 }
 
-/** A page of the members of a population as AbcDw lists them by itself: the rows, the columns it came to show, and the fields it left out. */
+/** A page of the things of an entity as AbcDw lists them by itself: the rows, the columns it came to show, and the fields it left out. */
 export interface MemberListPage extends Omit<QueryPage, 'columns'> {
   columns: MemberListColumn[]
   leftOut: MemberListLeftOut[]
 }
 
 /**
- * What is asked of the members of a population where AbcDw lists them by itself. Which
- * fields are shown is not said: every field of their entity that can be read is.
+ * What is asked of the things of an entity where AbcDw lists them by itself. Which fields
+ * are shown is not said: every field of the entity that can be read is.
  */
 export interface MemberListRequest {
   source: PopulationRef
@@ -272,7 +246,7 @@ export interface ExpressionFunction {
 }
 
 /** Which history is asked for: that of a definition, or that of its mapping. */
-export type HistoryOf = 'entity' | 'population' | 'entityMapping' | 'populationMapping'
+export type HistoryOf = 'entity' | 'entityMapping'
 
 export const semanticKeys = {
   layer: ['semantic'] as const,
@@ -281,8 +255,6 @@ export const semanticKeys = {
   members: (asked: MemberListRequest, offset: number, limit: number) => ['semantic', 'members', asked, offset, limit] as const,
   said: (source: PopulationRef, query: unknown) => ['semantic', 'said', source, query] as const,
   choices: (source: PopulationRef, segment: string) => ['semantic', 'choices', source, segment] as const,
-  values: (population: string, at: string[]) => ['semantic', 'values', population, ...at] as const,
-  segmentValues: (population: string, segment: string) => ['semantic', 'segment-values', population, segment] as const,
 }
 
 /** What something goes by: its name, or its ID when it has none. */
@@ -300,7 +272,6 @@ export const getSemanticLayer = () => api.get<SemanticLayer>('/semantic?expressi
 export const listExpressionFunctions = () => api.get<ExpressionFunction[]>('/semantic/functions')
 
 const entityPath = (id: string) => `/semantic/entities/${encodeURIComponent(id)}`
-const populationPath = (id: string) => `/semantic/populations/${encodeURIComponent(id)}`
 const why = (comment: string) => (comment.trim() === '' ? undefined : comment.trim())
 const whyInAddress = (comment: string) => (comment.trim() === '' ? '' : `?comment=${encodeURIComponent(comment.trim())}`)
 
@@ -312,27 +283,13 @@ const whyInAddress = (comment: string) => (comment.trim() === '' ? '' : `?commen
 export const saveEntity = (definition: Entity, mapping: EntityMapping | null, comment: string) =>
   api.put<unknown>(entityPath(definition.id), { definition, mapping, comment: why(comment) })
 
-/**
- * Registers a population, or gives the one with its ID another definition, together with
- * where what it says is read from, as one change: its mapping, or null when it is read from
- * no dataset.
- */
-export const savePopulation = (definition: Population, mapping: PopulationMapping | null, comment: string) =>
-  api.put<unknown>(populationPath(definition.id), { definition, mapping, comment: why(comment) })
-
 /** Removes an entity, and with it where it is read from. */
 export const removeEntity = (id: string, comment: string) =>
   api.delete<void>(`${entityPath(id)}?withMapping=true${whyInAddress(comment).replace('?', '&')}`)
 
-/** Removes a population, and with it where what it says is read from. */
-export const removePopulation = (id: string, comment: string) =>
-  api.delete<void>(`${populationPath(id)}?withMapping=true${whyInAddress(comment).replace('?', '&')}`)
-
 const historyPaths: Record<HistoryOf, (id: string) => string> = {
   entity: (id) => `${entityPath(id)}/history`,
-  population: (id) => `${populationPath(id)}/history`,
   entityMapping: (id) => `${entityPath(id)}/mapping/history`,
-  populationMapping: (id) => `${populationPath(id)}/mapping/history`,
 }
 
 /**
@@ -353,8 +310,8 @@ export const askQueryPage = (asked: AskedQuery, offset: number, limit: number, t
   api.post<QueryPage>('/semantic/queries/pages', { ...asked, offset, limit, total })
 
 /**
- * A page of the members of a population as AbcDw lists them by itself, with how many there
- * are in all. The server writes the query from the definition and reads it in the same
+ * A page of the things of an entity as AbcDw lists them by itself, with how many there are
+ * in all. The server writes the query from the definition and reads it in the same
  * request: every field of the entity that can be read is a column, and one that cannot is
  * named with why, so the list is asked for once.
  */
@@ -366,18 +323,3 @@ export const askMembersPage = (asked: MemberListRequest, offset: number, limit: 
  * has the values that were chosen together. It is how the data stands, and no fault.
  */
 export const isNoSuchRow = (error: unknown) => error instanceof ApiError && error.code === 'PathNotFound'
-
-/**
- * What a population says of its members at the segment values given, each written
- * `segment:value`. A segment that is left out stands for all members.
- */
-export const getPopulationValues = (population: string, at: string[]) =>
-  api.get<Record<string, SemanticValue>>(
-    `${populationPath(population)}/values${at.length === 0 ? '' : `?${at.map((pair) => `at=${encodeURIComponent(pair)}`).join('&')}`}`,
-  )
-
-/** The values a segment has in the data of a population. */
-export const getSegmentValues = (population: string, segment: string) =>
-  api.get<{ values: SemanticValue[]; total: number }>(
-    `${populationPath(population)}/segments/${encodeURIComponent(segment)}/values`,
-  )

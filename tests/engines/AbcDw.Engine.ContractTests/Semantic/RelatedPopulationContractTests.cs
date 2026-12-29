@@ -6,10 +6,11 @@ using Xunit;
 namespace AbcDw.Engine.ContractTests;
 
 /// <summary>
-/// What a population says of the members a row leads to, answered from a database: customers
-/// with how many orders each has and what they come to, read through the field that leads to
-/// its orders or through a field of the customer that is worked out as that way, and used as
-/// a value of the customer in conditions, in an order, and in a rank.
+/// What is said of all the things of an entity, over the ones a row leads to, answered from a
+/// database: customers with how many orders each has and what they come to, read through the
+/// field that leads to its orders, or to those of them a filter lets in, or through a field of
+/// the customer that is worked out as that way, and used as a value of the customer in
+/// conditions, in an order, and in a rank.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -49,7 +50,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
     /// The customer: its spend and its purchases are what its orders come to and how many
     /// there are, and its worth what the lines of its orders come to, each worked out as the
     /// way to what all its orders say. It leads to all its orders, to its open ones, to those
-    /// of March 2026, to the large ones, and to its tickets. All customers are told apart by
+    /// of March 2026, and to the large ones, each by a filter, and to its tickets. All customers are told apart by
     /// the quarter their spend falls in, by how many orders they made, and by the half their
     /// worth falls in, and say what the customers spent and are worth together.
     /// </summary>
@@ -66,11 +67,20 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         ],
         PopulationFields =
         [
-            new() { Id = "orders", Target = "orders", Relation = "customer" },
-            new() { Id = "open-orders", Target = "open-orders", Relation = "customer" },
-            new() { Id = "march-orders", Target = "march-orders", Relation = "customer" },
-            new() { Id = "large-orders", Target = "large-orders", Relation = "customer" },
-            new() { Id = "tickets", Target = "tickets", Relation = "customer" },
+            new() { Id = "orders", Target = "order", Relation = "customer" },
+            new() { Id = "open-orders", Target = "order", Relation = "customer", Filter = Apply("equals", Field("status"), Value(ValueKind.Text, "open")) },
+            new()
+            {
+                Id = "march-orders",
+                Target = "order",
+                Relation = "customer",
+                Filter = Apply(
+                    "and",
+                    Apply("greater-than-or-equals", Field("placed-on"), Value(ValueKind.Date, "2026-03-01")),
+                    Apply("less-than", Field("placed-on"), Value(ValueKind.Date, "2026-04-01"))),
+            },
+            new() { Id = "large-orders", Target = "order", Relation = "customer", Filter = Apply("greater-than", Field("line-count"), Value(ValueKind.Integer, "1")) },
+            new() { Id = "tickets", Target = "ticket", Relation = "customer" },
         ],
         KeyFields = ["id"],
         UniversalPopulation = new()
@@ -136,7 +146,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             new() { Id = "worth", Kind = ValueKind.Number, Expression = Field("lines", "total-value") },
         ],
         RelationFields = OrderAlone.RelationFields,
-        PopulationFields = [new() { Id = "lines", Target = "lines", Relation = "order" }],
+        PopulationFields = [new() { Id = "lines", Target = "line", Relation = "order" }],
         KeyFields = ["id"],
         UniversalPopulation = new()
         {
@@ -174,8 +184,6 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         },
     };
 
-    private static readonly Population Lines = new() { Id = "lines", ComprisedOf = "line" };
-
     private static readonly Entity Ticket = new()
     {
         Id = "ticket",
@@ -185,37 +193,20 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         UniversalPopulation = new() { AttributeFields = [new() { Id = "ticket-count", Kind = ValueKind.Integer, Expression = Apply("count") }] },
     };
 
-    private static readonly Population OpenOrders = new()
+    /// <summary>The customer as it is meant, but for the filter that says which of its orders are the open ones.</summary>
+    private static Entity CustomerWhoseOpenOrdersAre(Expression filter) => new()
     {
-        Id = "open-orders",
-        ComprisedOf = "order",
-        Condition = Apply("equals", Field("status"), Value(ValueKind.Text, "open")),
+        Id = Customer.Id,
+        AttributeFields = Customer.AttributeFields,
+        PopulationFields =
+        [
+            .. Customer.PopulationFields.Select(field => field.Id != "open-orders"
+                ? field
+                : new EntityPopulationField { Id = field.Id, Target = field.Target, Relation = field.Relation, Filter = filter }),
+        ],
+        KeyFields = Customer.KeyFields,
+        UniversalPopulation = Customer.UniversalPopulation,
     };
-
-    /// <summary>What a customer leads to: every order, the open ones, those placed in March 2026, those of more than one line, and every ticket.</summary>
-    private static readonly Population[] LedTo =
-    [
-        new() { Id = "orders", ComprisedOf = "order" },
-        OpenOrders,
-        new()
-        {
-            Id = "march-orders",
-            ComprisedOf = "order",
-            Condition = Apply(
-                "and",
-                Apply("greater-than-or-equals", Field("placed-on"), Value(ValueKind.Date, "2026-03-01")),
-                Apply("less-than", Field("placed-on"), Value(ValueKind.Date, "2026-04-01"))),
-        },
-        new() { Id = "large-orders", ComprisedOf = "order", Condition = Apply("greater-than", Field("line-count"), Value(ValueKind.Integer, "1")) },
-        new() { Id = "tickets", ComprisedOf = "ticket" },
-    ];
-
-    /// <summary>The customers that spent more than ten, and those with no order: each by what a customer has of its orders.</summary>
-    private static readonly Population[] OfCustomers =
-    [
-        new() { Id = "buyers", ComprisedOf = "customer", Condition = Apply("greater-than", Field("spend"), Value(ValueKind.Integer, "10")) },
-        new() { Id = "idle", ComprisedOf = "customer", Condition = Apply("equals", Field("purchases"), Value(ValueKind.Integer, "0")) },
-    ];
 
     /// <summary>
     /// Puts the definitions back as they are meant, whatever a test before left of them. A
@@ -238,19 +229,9 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         }
 
         await Semantic.SaveAsync(Line);
-        await Semantic.SaveAsync(Lines);
         await Semantic.SaveAsync(Order);
         await Semantic.SaveAsync(Ticket);
-        foreach (var population in LedTo)
-        {
-            await Semantic.SaveAsync(population);
-        }
-
         await Semantic.SaveAsync(Customer);
-        foreach (var population in OfCustomers)
-        {
-            await Semantic.SaveAsync(population);
-        }
     }
 
     // The data
@@ -352,8 +333,8 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
     }
 
     /// <summary>A query of the customers, each a row, with the fields given.</summary>
-    private static string Customers(string fields, string rest = "", string source = """{ "universalOf": "customer" }""") =>
-        $$"""{ "root": { "id": "customers", "kind": "members", "source": {{source}}, "fields": [{{fields}}]{{rest}} } }""";
+    private static string Customers(string fields, string rest = "") =>
+        $$"""{ "root": { "id": "customers", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{{fields}}]{{rest}} } }""";
 
     /// <summary>The name of a customer, how many orders it has, and what they come to.</summary>
     private const string WithSpend = """{ "id": "name", "path": "name" }, { "id": "orders", "path": "purchases" }, { "id": "spend", "path": "spend" }""";
@@ -463,7 +444,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         var page = await PageAsync(Customers(fields));
 
         // The earliest and the latest day, the average to ten places as any exact division has them, and March alone,
-        // which is the orders of a population of its own. An order with no day has neither a first nor a last.
+        // which is the orders a field of its own leads to. An order with no day has neither a first nor a last.
         Assert.True(page.IsRead, page.Failure?.Message);
         Assert.Equal<object?[]>(
             [
@@ -539,12 +520,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.Equal<object?[]>([["Edsger", 0L, null]], Shown(none, "name", "orders", "spend"));
         Assert.Equal(new object?[] { "Edsger" }, Of(await PageAsync(Customers(WithSpend, """, "filter": "is-empty(spend)" """)), "name"));
 
-        // A named population of customers whose condition is the same gives the same customers.
-        Assert.Equal<object?[]>(
-            [["Ada", 3L, 50.00m]], Shown(await PageAsync(Customers(WithSpend, source: """{ "population": "buyers" }""")), "name", "orders", "spend"));
-        Assert.Equal(new object?[] { "Edsger" }, Of(await PageAsync(Customers(WithSpend, source: """{ "population": "idle" }""")), "name"));
-
-        // And a measure counts among them: one buyer and one idle customer of three.
+        // And a measure counts among those its own filter lets in: one that spent more than ten and one with no order, of three.
         var counted = await PageAsync(
             """
             {
@@ -552,8 +528,8 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
                 "id": "all", "kind": "aggregate", "source": { "universalOf": "customer" },
                 "calculations": [
                   { "id": "customers", "measure": { "attribute": "customer-count", "scope": "current" } },
-                  { "id": "buyers", "measure": { "attribute": "customer-count", "scope": "current", "population": "buyers" } },
-                  { "id": "idle", "measure": { "attribute": "customer-count", "scope": "current", "population": "idle" } }
+                  { "id": "buyers", "measure": { "attribute": "customer-count", "scope": "current", "filter": "greater-than(spend, 10)" } },
+                  { "id": "idle", "measure": { "attribute": "customer-count", "scope": "current", "filter": "equals(purchases, 0)" } }
                 ]
               }
             }
@@ -803,12 +779,11 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             KeyFields = ["id"],
             UniversalPopulation = new() { AttributeFields = [new() { Id = "visit-count", Kind = ValueKind.Integer, Expression = Apply("count") }] },
         });
-        await Semantic.SaveAsync(new Population { Id = "visits", ComprisedOf = "visit" });
         await Semantic.SaveAsync(new Entity
         {
             Id = "member",
             AttributeFields = member.AttributeFields,
-            PopulationFields = [new() { Id = "visits", Target = "visits", Relation = "member" }],
+            PopulationFields = [new() { Id = "visits", Target = "visit", Relation = "member" }],
             KeyFields = ["code"],
         });
 
@@ -869,13 +844,10 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.Equal<object?[]>([["Ada", 2L, 50.00m], ["Grace", 1L, 5.00m], ["Edsger", 0L, null]], Shown(customers, "name", "open", "spend"));
         Assert.Equal(new object?[] { 10.00m, 20.00m }, Of(await OpenAsync(query, "open", [ada], version: customers.Version), "amount"));
 
-        // The open orders become the shipped ones: the definition of the customers is as it was, and what a customer
-        // has of its open orders is not. A page asked under a row of the earlier state is refused, and the customers
-        // are read again for what holds now.
-        await Semantic.SaveAsync(new Population
-        {
-            Id = "open-orders", ComprisedOf = "order", Condition = Apply("equals", Field("status"), Value(ValueKind.Text, "shipped")),
-        });
+        // The open orders become the shipped ones: the field of the customer says another filter, and what a customer
+        // has of its open orders is other orders. A page asked under a row of the earlier state is refused, and the
+        // customers are read again for what holds now.
+        await Semantic.SaveAsync(CustomerWhoseOpenOrdersAre(Apply("equals", Field("status"), Value(ValueKind.Text, "shipped"))));
         Assert.Equal(QueryPageFailureCode.StaleRequest, (await OpenAsync(query, "open", [ada], version: customers.Version)).Failure?.Code);
         var redefined = await PageAsync(query);
         Assert.NotEqual(customers.Version, redefined.Version);
@@ -1028,7 +1000,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             """{ "root": { "id": "orders", "kind": "aggregate", "source": { "universalOf": "order" }, "attributes": [{ "id": "total", "attribute": "total-amount" }] } }""");
         Assert.Equal(new object?[] { 62.00m }, Of(orders, "total"));
 
-        // Of the customers a condition leaves, whatever states it: a filter of the node, a population that is named,
+        // Of the customers a condition leaves, whatever states it: a filter of the node, a filter of a measure,
         // what the application requires, and what the person filtered. Each customer still has all of its orders.
         Assert.Equal<object?[]>(
             [[1L, 50.00m, 50m, 3L]], Shown(await PageAsync(AllCustomers(figures + """, "filter": "greater-than(spend, 10)" """)), "customers", "spend", "average", "most"));
@@ -1037,9 +1009,9 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         var named = await PageAsync(AllCustomers(
             """
             "calculations": [
-              { "id": "buyers", "measure": { "attribute": "total-spend", "scope": "current", "population": "buyers" } },
-              { "id": "idle", "measure": { "attribute": "total-spend", "scope": "current", "population": "idle" } },
-              { "id": "share", "divide": [{ "attribute": "total-spend", "scope": "current", "population": "buyers" }, { "attribute": "total-spend", "scope": "current" }] }
+              { "id": "buyers", "measure": { "attribute": "total-spend", "scope": "current", "filter": "greater-than(spend, 10)" } },
+              { "id": "idle", "measure": { "attribute": "total-spend", "scope": "current", "filter": "equals(purchases, 0)" } },
+              { "id": "share", "divide": [{ "attribute": "total-spend", "scope": "current", "filter": "greater-than(spend, 10)" }, { "attribute": "total-spend", "scope": "current" }] }
             ]
             """));
         Assert.True(named.IsRead, named.Failure?.Message);
@@ -1175,7 +1147,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
                   { "id": "orders", "attribute": "order-count" }, { "id": "worth", "attribute": "total-worth" }, { "id": "most", "attribute": "most-lines" },
                   { "id": "average", "attribute": "average-lines" }
                 ],
-                "calculations": [{ "id": "large", "measure": { "attribute": "order-count", "scope": "current", "population": "large-orders" } }]
+                "calculations": [{ "id": "large", "measure": { "attribute": "order-count", "scope": "current", "filter": "greater-than(line-count, 1)" } }]
               }
             }
             """);
@@ -1223,12 +1195,20 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.Equal<object?[]>([["Ada", 29.50m, 2L], ["Grace", 5.25m, 0L], ["Edsger", null, 0L]], Shown(customers, "name", "worth", "large"));
         Assert.Equal(new object?[] { 10.50m, 19.00m, null }, Of(await OpenAsync(query, "orders", [ada], version: customers.Version), "worth"));
 
-        // The lines become those of more than one piece: nothing of the customers or the orders is defined otherwise,
-        // and what a customer is worth is. A page asked under a row of the earlier state is refused, and the
+        // The lines an order leads to become those of more than one piece: nothing of the customers is defined
+        // otherwise, and what a customer is worth is. A page asked under a row of the earlier state is refused, and the
         // customers are read again for what holds now: two levels down is still part of what a page was read from.
-        await Semantic.SaveAsync(new Population
+        await Semantic.SaveAsync(new Entity
         {
-            Id = "lines", ComprisedOf = "line", Condition = Apply("greater-than", Field("quantity"), Value(ValueKind.Integer, "1")),
+            Id = Order.Id,
+            AttributeFields = Order.AttributeFields,
+            RelationFields = Order.RelationFields,
+            PopulationFields =
+            [
+                new() { Id = "lines", Target = "line", Relation = "order", Filter = Apply("greater-than", Field("quantity"), Value(ValueKind.Integer, "1")) },
+            ],
+            KeyFields = Order.KeyFields,
+            UniversalPopulation = Order.UniversalPopulation,
         });
         Assert.Equal(QueryPageFailureCode.StaleRequest, (await OpenAsync(query, "orders", [ada], version: customers.Version)).Failure?.Code);
         var redefined = await PageAsync(query);
@@ -1237,17 +1217,16 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.Equal(new object?[] { 6.50m, 19.00m, null }, Of(await OpenAsync(query, "orders", [ada], version: redefined.Version), "worth"));
     }
 
-    // The list AbcDw makes of a population by itself
+    // The list AbcDw makes of the things of an entity by itself
 
     [Fact]
     public async Task TheCustomersAreListedByThemselvesWithEveryFieldThatCanBeRead()
     {
         await SeedAsync(lines: KeptLines());
         var customers = PopulationRef.Universal("customer");
-        async Task<MemberListPage> ListAsync(
-            Expression? filter = null, QuerySort[]? sorts = null, string[]? segments = null, object? chosen = null, PopulationRef? source = null) =>
+        async Task<MemberListPage> ListAsync(Expression? filter = null, QuerySort[]? sorts = null, string[]? segments = null, object? chosen = null) =>
             await Semantic.ExecuteAsync(
-                MemberList.Of(await Semantic.GetAsync(), source ?? customers, filter, sorts, segments)!,
+                MemberList.Of(await Semantic.GetAsync(), customers, filter, sorts, segments)!,
                 null,
                 new()
                 {
@@ -1270,11 +1249,11 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             Shown(list.Page, "id", "name", "spend", "purchases", "worth"));
         Assert.Equal(3, list.Page.Total);
 
-        // What a person chose is part of what is asked: a condition, an order, a named population, and the value of a
-        // segment, which is a row of the node above the list. A segment that ranks, ranks among all the customers.
+        // What a person chose is part of what is asked: a condition, an order, and the value of a segment, which is a
+        // row of the node above the list. A segment that ranks, ranks among all the customers.
         Assert.Equal(new object?[] { "Ada" }, Names(await ListAsync(Apply("greater-than", Field("worth"), Value(ValueKind.Integer, "10")))));
         Assert.Equal(new object?[] { "Grace", "Ada", "Edsger" }, Names(await ListAsync(sorts: [new("spend")])));
-        Assert.Equal(new object?[] { "Ada" }, Names(await ListAsync(source: PopulationRef.Named("buyers"))));
+        Assert.Equal(new object?[] { "Ada" }, Names(await ListAsync(Apply("greater-than", Field("spend"), Value(ValueKind.Integer, "10")))));
         Assert.Equal(new object?[] { "Ada" }, Names(await ListAsync(segments: ["spend-band"], chosen: 2L)));
         Assert.Equal(new object?[] { "Edsger" }, Names(await ListAsync(segments: ["spend-band"], chosen: null)));
         Assert.Empty((await ListAsync(Apply("equals", Field("name"), Value(ValueKind.Text, "Grace")), segments: ["spend-band"], chosen: 2L)).Page.Rows);

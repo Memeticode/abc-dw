@@ -31,7 +31,7 @@ public sealed class EntityTests
         AttributeFields = attributeFields
             ?? [AttributeField("order_number"), AttributeField("ordered_on", ValueKind.Date), AttributeField("status")],
         RelationFields = relationFields ?? [RelationField("customer", "customer")],
-        PopulationFields = populationFields ?? [PopulationField("lines", "sales_order_lines", "sales_order")],
+        PopulationFields = populationFields ?? [PopulationField("lines", "sales_order_line", "sales_order")],
         KeyFields = keyFields ?? ["order_number"],
     };
 
@@ -97,7 +97,7 @@ public sealed class EntityTests
             Id = "customer",
             AttributeFields = [AttributeField("customer_number", ValueKind.Integer), AttributeField("name")],
             RelationFields = [RelationField("account_manager", "employee")],
-            PopulationFields = [new() { Id = "orders", Target = "sales-orders", Relation = "customer" }],
+            PopulationFields = [new() { Id = "orders", Target = "sales-order", Relation = "customer" }],
             KeyFields = ["customer_number"],
             FieldOrder = order,
         };
@@ -147,7 +147,7 @@ public sealed class EntityTests
         Assert.Contains($"'Customer' {of}", Refusal(SalesOrder(relationFields: [RelationField("Customer", "customer")])));
         Assert.Contains(
             $"'order.lines' {of}",
-            Refusal(SalesOrder(populationFields: [PopulationField("order.lines", "sales_order_lines", "sales_order")])));
+            Refusal(SalesOrder(populationFields: [PopulationField("order.lines", "sales_order_line", "sales_order")])));
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public sealed class EntityTests
             "The description of field 'customer' of entity 'sales_order' has 2001 characters.",
             Refusal(SalesOrder(relationFields: [customer])));
 
-        var lines = new EntityPopulationField { Id = "lines", Target = "sales_order_lines", Relation = "sales_order", Name = "" };
+        var lines = new EntityPopulationField { Id = "lines", Target = "sales_order_line", Relation = "sales_order", Name = "" };
         Assert.StartsWith(
             "The name of field 'lines' of entity 'sales_order' says nothing.",
             Refusal(SalesOrder(populationFields: [lines])));
@@ -190,7 +190,7 @@ public sealed class EntityTests
             Refusal(SalesOrder(relationFields: [RelationField("status", "order_status")])));
         Assert.Equal(
             twice + "'customer'.",
-            Refusal(SalesOrder(populationFields: [PopulationField("customer", "customers", "last_order")])));
+            Refusal(SalesOrder(populationFields: [PopulationField("customer", "customer", "last_order")])));
     }
 
     [Fact]
@@ -229,11 +229,11 @@ public sealed class EntityTests
             "'Customer' cannot be the ID of the entity that field 'customer' of entity 'sales_order' leads to",
             Refusal(SalesOrder(relationFields: [RelationField("customer", "Customer")])));
         Assert.Contains(
-            "'' cannot be the ID of the population that field 'lines' of entity 'sales_order' leads to",
+            "'' cannot be the ID of the entity that field 'lines' of entity 'sales_order' leads to",
             Refusal(SalesOrder(populationFields: [PopulationField("lines", "", "sales_order")])));
         Assert.Contains(
             "'Sales Order' cannot be the ID of the relation field that leads back to field 'lines' of entity 'sales_order'",
-            Refusal(SalesOrder(populationFields: [PopulationField("lines", "sales_order_lines", "Sales Order")])));
+            Refusal(SalesOrder(populationFields: [PopulationField("lines", "sales_order_line", "Sales Order")])));
     }
 
     [Fact]

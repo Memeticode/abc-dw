@@ -100,8 +100,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
     /// <summary>
     /// The definitions whose expressions are being found in the data now, from the outermost
-    /// in: what a population says of its members, and the condition of a population, each in
-    /// the words a message names it by.
+    /// in: what a population says of its members, and the filter of a field that leads to
+    /// many things, each in the words a message names it by.
     /// </summary>
     private readonly List<string> _underWay = [];
 
@@ -302,7 +302,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     }
 
     /// <summary>
-    /// The members a row leads to through one field that leads to a population, as they are
+    /// The members a row leads to through one field that leads to many things, as they are
     /// found while a node is bound: their relation under names of its own, what sets them
     /// against the row, the conditions they meet, and what is worked out from them so far.
     /// </summary>
@@ -311,8 +311,6 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         public required string Alias { get; init; }
 
         public required EntityPopulationField Through { get; init; }
-
-        public required Population Population { get; init; }
 
         /// <summary>The relation of the members and what is joined to it, read under names that start with <see cref="Alias"/>.</summary>
         public required Scope Inner { get; init; }
@@ -331,7 +329,6 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         {
             Alias = Alias,
             Through = Through.Id,
-            Population = Population.Id,
             Relation = Through.Relation,
             Source = new()
             {
@@ -586,10 +583,10 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
 
         /// <summary>
-        /// The members a row leads to through a field that leads to a population, found in the
+        /// The members a row leads to through a field that leads to many things, found in the
         /// data once for the node however many things are asked of them: the relation their
         /// entity is mapped to, the key that keeps each from being counted twice, the column
-        /// by which a member names its row, and the condition of the population.
+        /// by which a member names its row, and the filter of the field.
         /// </summary>
         private RelatedInput? RelatedFor(EntityPopulationField many, string where)
         {
@@ -598,17 +595,16 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 return known;
             }
 
-            // A model that was checked has the population, and the entity it is comprised of.
-            if (binder._model.FindPopulation(many.Target) is not { } population || binder._model.FindEntity(population.ComprisedOf) is null)
+            // A model that was checked has the entity the field leads to.
+            if (binder._model.FindEntity(many.Target) is null)
             {
                 binder.Tell(
                     BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{many.Id}' of entity '{root.Entity.Id}'",
-                    $"Field '{many.Id}' of entity '{root.Entity.Id}' leads to population '{many.Target}', which the model does not have, " +
-                    "or which is comprised of an entity the model does not have.");
+                    $"Field '{many.Id}' of entity '{root.Entity.Id}' leads to entity '{many.Target}', which the model does not have.");
                 return null;
             }
 
-            if (binder.EntityOf(population.ComprisedOf, where, node) is not { } members)
+            if (binder.EntityOf(many.Target, where, node) is not { } members)
             {
                 return null;
             }
@@ -646,17 +642,17 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             var back = inner.Column([many.Relation], where);
             var owner = back is not null && root.Entity.KeyFields is [var only] ? Column([only], where) : null;
 
-            // Every member is of the population the field leads to, by the condition the model states for it once.
-            binder.Depend("population", population.Id, SemanticDocument.Write(population));
+            // The members are those the field leads to: of the things that lead back, the ones its filter lets in. The
+            // filter is stated with the field, in the definition of the row's entity, which the plan is made from already.
             var predicates = new List<PlannedPredicate>();
-            if (population.Condition is { } condition)
+            if (many.Filter is { } filter)
             {
-                // What a member meets is whatever its scope binds the condition to, also what a population says of the
+                // What a member meets is whatever its scope binds the filter to, also what a population says of the
                 // members that member leads to in turn.
-                var what = $"the condition of population '{population.Id}'";
-                if (binder.Following(what, where, node, () => inner.Bind(condition, where, what)) is { } met)
+                var what = FilterOf(root.Entity, many);
+                if (binder.Following(what, where, node, () => inner.Bind(filter, where, what)) is { } met)
                 {
-                    predicates.Add(new(PredicateOrigin.Population, population.Id, met));
+                    predicates.Add(new(PredicateOrigin.Field, $"{root.Entity.Id}.{many.Id}", met));
                 }
                 else
                 {
@@ -673,7 +669,6 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             {
                 Alias = input,
                 Through = many,
-                Population = population,
                 Inner = inner,
                 Key = key,
                 Owner = owner,
@@ -685,20 +680,20 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
 
         /// <summary>
-        /// One thing the population says of the members a row leads to, as a value of the
-        /// row: the attribute as the population has it, its own or inherited, worked out by
-        /// the one aggregate its expression is. The same attribute is worked out once,
-        /// however often and by whatever way it is asked.
+        /// One thing that is said of the members a row leads to, as a value of the row: the
+        /// attribute as the members' entity says it of all its things, worked out by the one
+        /// aggregate its expression is. The same attribute is worked out once, however often
+        /// and by whatever way it is asked.
         /// </summary>
         private PlannedRelatedValue? RelatedValue(RelatedInput input, string said, ValueKind? kindAs, string way, string where)
         {
-            var population = input.Population.Id;
-            if (binder._model.ResolvePopulation(PopulationRef.Named(population)).FindAttribute(said) is not { } found)
+            // A query that was described asks for an attribute the members' entity declares.
+            var population = binder._model.ResolvePopulation(PopulationRef.Universal(input.Inner.Root.Entity.Id));
+            if (population.FindAttribute(said) is not { } found)
             {
                 binder.Tell(
-                    BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{said}' of population '{population}'",
-                    $"The path '{way}' ends at field '{said}' of population '{population}', which leads to things. A query reads " +
-                    "a value that a population says of the members a row leads to, and no thing, yet.");
+                    BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{said}' of {population.Reference.InWords}",
+                    $"The path '{way}' ends at field '{said}', which {population.Reference.InWords} does not say of its members.");
                 return null;
             }
 
@@ -859,6 +854,9 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             }
         }
     }
+
+    /// <summary>The filter of a field that leads to many things, as a message names it.</summary>
+    private static string FilterOf(Entity entity, EntityPopulationField field) => $"the filter of field '{field.Id}' of entity '{entity.Id}'";
 
     /// <summary>The node whose members a rank is among, with the way to those members as the node at hand reads them.</summary>
     /// <param name="Node">The ID of the node that tells its members apart by the segment.</param>
@@ -1153,8 +1151,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             Tell(
                 BindingDiagnosticCode.SegmentNotWorkedOut, where, node, reference,
                 $"Segment '{segment}' of {found.DeclaredBy.InWords} has no expression, so nothing tells which value a member " +
-                "has for it. A dataset that is cut by it is asked through its mapping. Give the segment an expression for a " +
-                "query to group by it.");
+                "has for it. Give the segment an expression for a query to group by it.");
             return null;
         }
 
@@ -1169,12 +1166,25 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     {
         var declared = _model.ResolvePopulation(measure.DeclaredBy).FindAttribute(measure.Attribute)!.Field;
         var reference = $"attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}";
-        if (measure.DeclaredBy.Population is { } declaring)
+        var members = BindMembers(measure.Members, scope, where, node, out var isPerRow);
+
+        // What the measure itself asks of the members it counts is one more condition they meet, kept apart from
+        // those of the node. The same filter written twice names the same members.
+        if (measure.Filter is { } filter)
         {
-            Depend("population", declaring, SemanticDocument.Write(_model.FindPopulation(declaring)!));
+            const string asked = ".attribute";
+            var at = where.EndsWith(asked, StringComparison.Ordinal) ? $"{where[..^asked.Length]}.filter" : where;
+            var met = scope.Bind(filter, at, $"the filter of a measure of node '{node}'");
+            members = met is null || members is null
+                ? null
+                : new()
+                {
+                    Start = members.Start,
+                    Predicates = [.. members.Predicates, new(PredicateOrigin.Measure, ExpressionText.Write(filter), met)],
+                    Rows = members.Rows,
+                };
         }
 
-        var members = BindMembers(measure.Members, scope, where, node, out var isPerRow);
         if (AggregateOf(declared, measure.DeclaredBy, where, node) is not { } applied)
         {
             return null;
@@ -1220,9 +1230,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         {
             Tell(
                 BindingDiagnosticCode.AttributeNotWorkedOut, where, node, reference,
-                $"Attribute '{declared.Id}' of {declaredBy.InWords} has no expression: a mapped dataset holds it " +
-                "for the combinations of segment values it was worked out for, and a query does not add such rows up. Give " +
-                "the attribute an expression for a query to work it out, or ask the dataset through its mapping.");
+                $"Attribute '{declared.Id}' of {declaredBy.InWords} has no expression, so nothing says how it is worked out " +
+                "from the members. Give the attribute an expression for a query to work it out.");
             return null;
         }
 
@@ -1244,9 +1253,9 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     // Which rows count
 
     /// <summary>
-    /// Puts the members of the description back to what they name: each population to its
-    /// condition, each ID of the context and of a node to its condition, each row above to
-    /// the values that are asked for. Every one is applied: one that cannot be found is in
+    /// Puts the members of the description back to what they name: the field they are led to
+    /// by to its filter, each ID of the context and of a node to its condition, each row above
+    /// to the values that are asked for. Every one is applied: one that cannot be found is in
     /// the way, and is never passed over.
     /// </summary>
     /// <param name="isOfOwnRow">Whether the members are within a row of the node itself: they are then worked out for each of its rows.</param>
@@ -1255,13 +1264,28 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         var isWhole = true;
         isOfOwnRow = false;
         PlannedStart? start = null;
+        var predicates = new List<PlannedPredicate>();
         if (members.Start is { } from)
         {
             start = BindStart(from, scope, where, node);
             isWhole &= start is not null;
+
+            // What a row leads to through a field that leads to many things is what the filter of the field lets in.
+            var leading = _model.FindEntity(_described[from.Node].Description.Entity)!;
+            if (leading.PopulationFields.FirstOrDefault(each => each.Id == from.Through) is { Filter: { } filter } many)
+            {
+                var what = FilterOf(leading, many);
+                if (Following(what, where, node, () => scope.Bind(filter, where, what)) is { } met)
+                {
+                    predicates.Add(new(PredicateOrigin.Field, $"{leading.Id}.{many.Id}", met));
+                }
+                else
+                {
+                    isWhole = false;
+                }
+            }
         }
 
-        var predicates = new List<PlannedPredicate>();
         void Add(PredicateOrigin origin, string reference, Expression condition, string at, string what)
         {
             if (scope.Bind(condition, at, what) is { } bound)
@@ -1271,29 +1295,6 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             else
             {
                 isWhole = false;
-            }
-        }
-
-        foreach (var population in members.Populations)
-        {
-            if (population.Population is not { } named)
-            {
-                continue;
-            }
-
-            var defined = _model.FindPopulation(named)!;
-            Depend("population", named, SemanticDocument.Write(defined));
-            if (defined.Condition is { } condition)
-            {
-                var what = $"the condition of population '{named}'";
-                if (Following(what, where, node, () => scope.Bind(condition, where, what)) is { } met)
-                {
-                    predicates.Add(new(PredicateOrigin.Population, named, met));
-                }
-                else
-                {
-                    isWhole = false;
-                }
             }
         }
 

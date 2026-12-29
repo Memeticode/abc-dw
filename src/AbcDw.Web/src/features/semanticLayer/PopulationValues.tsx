@@ -35,9 +35,9 @@ const mostChoices = 200
 const choiceLabel = (value: SemanticValue | undefined) => (value === null || value === undefined ? '(none)' : valueText(value))
 
 /**
- * A segment of a population as the choice of one of its values: all the members, or those
- * that have the value chosen. The values are the ones the members of the population have,
- * asked of the data and listed in their order, with the members that have none as a value of
+ * A segment as the choice of one of its values: all the members, or those that have the
+ * value chosen. The values are the ones the things of the entity have, asked of the data
+ * and listed in their order, with the members that have none as a value of
  * their own. A segment with no formula has nothing that tells which value a member has, and
  * offers none.
  */
@@ -68,7 +68,7 @@ function SegmentChoice({
     label: choiceLabel(row.shown?.value ?? row.values.value),
   }))
   const why = !isWorked
-    ? 'It has no formula, so nothing tells which value each one has. A dataset that holds it is read under Data.'
+    ? 'It has no formula yet, so nothing tells which value each one has.'
     : values.isError
       ? [`Its values could not be read. ${errorText(values.error)}`, ...reasonsOf(values.error)].join(' ')
       : (field.description ?? field.expression)
@@ -101,14 +101,14 @@ function SegmentChoice({
 }
 
 /**
- * What a population says of its members, each field in the order the definition has them: the
+ * What an entity says of all its things, each field in the order the definition has them: the
  * level above the members themselves. An attribute stands with its one value for all of
  * them, worked out by a query of the semantic layer. A segment stands as the choice of one of
  * its values, which narrows the members that are shown, and with them what every attribute is
  * worked out over: the segments work as filters. A field that a formula works out has a
- * value. One without is read from a dataset that holds it worked out, and has none here.
+ * value. One without has nothing to be worked out from yet, and has none.
  *
- * @param fields The segments and attributes the population has, its own and those it has from its entity.
+ * @param fields The segments and attributes the entity says of all its things.
  * @param filter The condition the members shown meet, as a formula, or nothing when all are shown.
  * @param chosen The value chosen of each segment that has one chosen, by the ID of the segment.
  * @param of What the values are of, in words.
@@ -190,7 +190,7 @@ export function PopulationValues({
             <figure key={`attribute ${field.id}`} aria-label={labelOf(field)} title={field.description ?? field.expression}>
               <figcaption>{labelOf(field)}</figcaption>
               {!isWorked.has(field.id) ? (
-                <p className="population-value muted" title="It has no formula: it is read from a dataset that holds it worked out, under Data.">
+                <p className="population-value muted" title="It has no formula yet, so there is nothing to work it out from.">
                   —
                 </p>
               ) : said.isPending ? (

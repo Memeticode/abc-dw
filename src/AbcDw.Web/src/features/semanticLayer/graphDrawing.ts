@@ -1,14 +1,23 @@
 import { allLabelOf, labelOf, type Entity, type SemanticLayer } from '../../api/semantic'
 import { entityFieldsOf, saidFieldsOf } from './fieldOrder'
-import { allOfThem } from './inherited'
 import { layOutLayers, type GraphLayout } from '../../components/layeredLayout'
-import { entityPath, heldWord, kindHeldWord, kindWord, populationPath } from './words'
+import { entityPath, kindHeldWord, kindWord } from './words'
 
 // The semantic layer as a drawing: a box for each entity, headed by what all its things are
-// called together, with its populations inside it, and under them when the box is open the
-// fields of each thing and then what is said of all of them together, and a line for each
-// relation field to the entity it leads to. This works out what is in each box, where each box
-// goes, and how each line runs.
+// called together, with the fields of each thing when the box is open and then what is said
+// of all of them together, and a line for each relation field to the entity it leads to. This
+// works out what is in each box, where each box goes, and how each line runs.
+
+/**
+ * What heads the part of an entity that is about all its things: `All Sales Orders`, the name
+ * alone when it says all already, as `All Calls` does, and `All of them` while they have no
+ * name together.
+ */
+function allOfThem(entity: Entity): string {
+  const name = entity.universalPopulation?.name
+  if (name === undefined) return 'All of them'
+  return /^all\s/i.test(name) ? name : `All ${allLabelOf(entity)}`
+}
 
 /** How wide a letter of a name is, in the monospaced type the names are in. */
 const letterWidth = 7.3
@@ -17,31 +26,24 @@ const smallLetterWidth = 6.3
 export const headerHeight = 30
 export const rowHeight = 20
 export const padding = 10
-/** The room before a name for what marks it: whether a population is mapped, or a field is part of the key. */
+/** The room before a name for what marks it: that a field is part of the key. */
 export const markWidth = 16
-/** The room between the parts of an open box, such as its populations and its fields, where a rule is drawn. */
+/** The room between the parts of an open box, its fields and what is said of all of them, where a rule is drawn. */
 export const ruleGap = 7
 const longestName = 36
 
 export const shortened = (text: string, longest = longestName) =>
   text.length > longest ? `${text.slice(0, longest - 1)}…` : text
 
-/**
- * A row of a box: a population of the entity, one of its fields, or the words that head the
- * fields that are said of all its things together.
- */
+/** A row of a box: one of the entity's fields, or the words that head the fields that are said of all its things together. */
 export interface GraphRow {
   key: string
-  is: 'population' | 'field' | 'caption'
+  is: 'field' | 'caption'
   text: string
-  /** What stands at the end of the row: what a field holds or leads to. Nothing for a population. */
+  /** What stands at the end of the row: what a field holds or leads to. */
   note: string
   /** For a field, whether it is part of the key. */
   isKey: boolean
-  /** For a population, whether it has a mapping. */
-  isMapped: boolean
-  /** For a population, the address of its page. */
-  to: string | null
   /** What pointing at the row says. */
   says: string
 }
@@ -59,10 +61,7 @@ export interface GraphBox {
   /** Whether its fields are shown. */
   isOpen: boolean
   hasFields: boolean
-  /**
-   * Its populations, and after them when it is open the fields of each thing, and then what
-   * is said of all of them together under words that say so.
-   */
+  /** When it is open, the fields of each thing, and then what is said of all of them together under words that say so. */
   rows: GraphRow[]
   /** The rows that a rule is drawn over, which are the first of each part but the first part. */
   rules: number[]
@@ -85,8 +84,6 @@ export interface GraphLine {
   key: string
   from: GraphBox
   to: GraphBox
-  /** Whether it is a relation of a population, which is of all its members together, and not of each thing of an entity. */
-  isOfPopulation: boolean
   /** The ID of the field, and in brackets the fields of the other entity that lead back to the many, shortened when long. */
   label: string
   says: string
@@ -109,24 +106,12 @@ type Content = Omit<GraphBox, 'x' | 'y' | 'width' | 'height'>
 
 function contentOf(entity: Entity, layer: SemanticLayer, isOpen: boolean): Content {
   const entityLabel = (id: string) => labelOf(layer.entities.find((each) => each.id === id) ?? { id })
-  const populationLabel = (id: string) => labelOf(layer.populations.find((each) => each.id === id) ?? { id })
-  const mapped = new Set(layer.populationMappings.map((each) => each.population))
+  // What all the things of an entity are called together, which is what a field that leads to many of them leads to.
+  const manyLabel = (id: string) => {
+    const many = layer.entities.find((each) => each.id === id)
+    return many ? allLabelOf(many) : id
+  }
   const keys = new Set(entity.keyFields)
-
-  const populations: GraphRow[] = layer.populations
-    .filter((population) => population.comprisedOf === entity.id)
-    .map((population) => ({
-      key: `population:${population.id}`,
-      is: 'population',
-      text: labelOf(population),
-      note: '',
-      isKey: false,
-      isMapped: mapped.has(population.id),
-      to: populationPath(population.id),
-      says:
-        `Population ${population.id}, ${mapped.has(population.id) ? 'which is mapped' : 'which is not mapped yet'}` +
-        (population.description === undefined ? '' : `\n\n${population.description}`),
-    }))
 
   const field = (id: string, note: string, says: string): GraphRow => ({
     key: `field:${id}`,
@@ -134,8 +119,6 @@ function contentOf(entity: Entity, layer: SemanticLayer, isOpen: boolean): Conte
     text: id,
     note,
     isKey: keys.has(id),
-    isMapped: false,
-    to: null,
     says: `${says}${keys.has(id) ? ', part of the key' : ''}`,
   })
   const fields: GraphRow[] = entityFieldsOf(entity).map((each) =>
@@ -143,7 +126,11 @@ function contentOf(entity: Entity, layer: SemanticLayer, isOpen: boolean): Conte
       ? field(each.id, kindHeldWord(each.kind, each.forms), `${each.id}: ${kindHeldWord(each.kind, each.forms)}`)
       : each.type === 'relation'
         ? field(each.id, `→ ${entityLabel(each.target)}`, `${each.id} leads to one of ${entityLabel(each.target)}`)
-        : field(each.id, `⇉ ${populationLabel(each.target)}`, `${each.id} leads to many: ${populationLabel(each.target)}`),
+        : field(
+            each.id,
+            `⇉ ${manyLabel(each.target)}`,
+            `${each.id} leads to many: ${manyLabel(each.target)}${each.filter === undefined ? '' : `, where ${each.filter}`}`,
+          ),
   )
 
   // What is said of all of them together. Its fields have IDs of their own, which one of them
@@ -154,8 +141,6 @@ function contentOf(entity: Entity, layer: SemanticLayer, isOpen: boolean): Conte
     text: id,
     note,
     isKey: false,
-    isMapped: false,
-    to: null,
     says: `${says}${expression === undefined ? '' : `, worked out as ${expression}`}`,
   })
   const said = entity.universalPopulation
@@ -164,13 +149,13 @@ function contentOf(entity: Entity, layer: SemanticLayer, isOpen: boolean): Conte
       ? ofAll(
           each.id,
           each.target !== undefined ? `→ ${entityLabel(each.target)}` : kindWord(each.kind ?? 'text'),
-          `${each.id}: what they and every population of them are told apart by`,
+          `${each.id}: what they are told apart by`,
           each.expression,
         )
       : ofAll(
           each.id,
           kindHeldWord(each.kind, each.forms),
-          `${each.id}: said of them together, and of every population of them`,
+          `${each.id}: said of them together`,
           each.expression,
         ),
   )
@@ -180,15 +165,11 @@ function contentOf(entity: Entity, layer: SemanticLayer, isOpen: boolean): Conte
     text: allOfThem(entity),
     note: '',
     isKey: false,
-    isMapped: false,
-    to: null,
-    says: 'What is said of them together, which every population of them has too',
+    says: 'What is said of them together',
   }
 
-  // The parts of the box, each with a rule over it but the first. A box that is not open has its populations alone.
-  const parts = [populations, ...(isOpen ? [fields, fieldsOfAll.length === 0 ? [] : [caption, ...fieldsOfAll]] : [])].filter(
-    (part) => part.length > 0,
-  )
+  // The parts of the box, each with a rule over it but the first. A box that is not open has its heading alone.
+  const parts = (isOpen ? [fields, fieldsOfAll.length === 0 ? [] : [caption, ...fieldsOfAll]] : []).filter((part) => part.length > 0)
   const rules = parts.slice(0, -1).reduce<number[]>((starts, part) => [...starts, (starts.at(-1) ?? 0) + part.length], [])
 
   const isMapped = layer.entityMappings.some((each) => each.entity === entity.id)
@@ -299,32 +280,16 @@ export function drawSemanticLayer(layer: SemanticLayer, open: ReadonlySet<string
   const sizes = new Map(contents.map((content) => [content.key, sizeOf(content)]))
   const known = new Set(layer.entities.map((entity) => entity.id))
 
-  const leads = [
-    ...layer.entities.flatMap((entity) =>
-      entity.relationFields.map((field) => ({ from: entity.id, row: `field:${field.id}`, to: field.target, field, of: null })),
-    ),
-    ...layer.populations.flatMap((population) =>
-      population.relationFields.map((field) => ({
-        from: population.comprisedOf,
-        row: `population:${population.id}`,
-        to: field.target,
-        field,
-        of: population,
-      })),
-    ),
-  ].filter((lead) => known.has(lead.from) && known.has(lead.to))
+  const leads = layer.entities
+    .flatMap((entity) => entity.relationFields.map((field) => ({ from: entity.id, row: `field:${field.id}`, to: field.target, field })))
+    .filter((lead) => known.has(lead.from) && known.has(lead.to))
 
   // What is written on each line: the ID of the field, and in brackets the fields of the entity
   // led to that lead back to the many, which are the other side of the same relation.
   const labelled = leads.map((lead) => {
-    const back =
-      lead.of !== null
-        ? []
-        : (layer.entities.find((entity) => entity.id === lead.to)?.populationFields ?? []).filter(
-            (field) =>
-              field.relation === lead.field.id &&
-              layer.populations.find((population) => population.id === field.target)?.comprisedOf === lead.from,
-          )
+    const back = (layer.entities.find((entity) => entity.id === lead.to)?.populationFields ?? []).filter(
+      (field) => field.relation === lead.field.id && field.target === lead.from,
+    )
     return {
       ...lead,
       back,
@@ -354,18 +319,16 @@ export function drawSemanticLayer(layer: SemanticLayer, open: ReadonlySet<string
     const from = boxes.get(lead.from)!
     const to = boxes.get(lead.to)!
     const row = from.rows.findIndex((each) => each.key === lead.row)
-    const forms = 'forms' in lead.field ? lead.field.forms : []
     return {
       key: `${lead.from}/${lead.row}`,
       from,
       to,
-      isOfPopulation: lead.of !== null,
       label: lead.label,
       says:
-        lead.of !== null
-          ? `${labelOf(lead.of)} says of all its members: ${lead.field.id}, ${heldWord(to.one, forms)}`
-          : `${from.one}.${lead.field.id} leads to one of ${to.one}` +
-            lead.back.map((field) => `, and ${to.one}.${field.id} leads back to the many`).join(''),
+        `${from.one}.${lead.field.id} leads to one of ${to.one}` +
+        lead.back
+          .map((field) => `, and ${to.one}.${field.id} leads back to ${field.filter === undefined ? 'the many' : `those of the many where ${field.filter}`}`)
+          .join(''),
       ...courseOf(from, row < 0 ? null : row, to),
     }
   })

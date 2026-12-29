@@ -48,7 +48,6 @@ public abstract class ReportDateRangeContractTests(SqlEngineFixture engine) : Sq
         _database = await Engine.GetOwnDatabaseAsync(nameof(ReportDateRangeContractTests));
         await Semantic.SaveAsync(CallFixture.Person);
         await Semantic.SaveAsync(CallFixture.Call(CallFixture.OfAllCalls));
-        await Semantic.SaveAsync(CallFixture.HotLeads());
 
         var calls = new SqlObjectName("reference", Unique("contact"));
         var people = new SqlObjectName("reference", Unique("party"));

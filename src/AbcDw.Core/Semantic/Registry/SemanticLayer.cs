@@ -2,23 +2,20 @@ namespace AbcDw.Semantic;
 
 /// <summary>
 /// Everything the semantic layer holds at one moment: the model, and the mapping of each
-/// entity and of each population that has one.
+/// entity that has one.
 /// </summary>
 public sealed class SemanticLayer
 {
-    /// <summary>The entities and the populations.</summary>
+    /// <summary>The entities.</summary>
     public SemanticModel Model { get; init; } = new();
 
     /// <summary>The mappings of entities, at most one for each.</summary>
     public IReadOnlyList<EntityMapping> EntityMappings { get; init; } = [];
 
-    /// <summary>The mappings of populations, at most one for each.</summary>
-    public IReadOnlyList<PopulationAggregateDatasetMapping> PopulationMappings { get; init; } = [];
-
     /// <summary>Checks the model, and every mapping against it, as far as can be told without the database.</summary>
     /// <exception cref="ArgumentException">
     /// The model breaks a rule of <see cref="SemanticModel.Check"/>, a mapping breaks one of its
-    /// own, or an entity or a population has more than one mapping.
+    /// own, or an entity has more than one mapping.
     /// </exception>
     public void Check()
     {
@@ -28,19 +25,9 @@ public sealed class SemanticLayer
             mapping.Check(Model);
         }
 
-        foreach (var mapping in PopulationMappings)
-        {
-            mapping.Check(Model);
-        }
-
         if (EntityMappings.GroupBy(mapping => mapping.Entity).FirstOrDefault(group => group.Count() > 1) is { } entity)
         {
             throw new ArgumentException($"Entity '{entity.Key}' has more than one mapping.");
-        }
-
-        if (PopulationMappings.GroupBy(mapping => mapping.Population).FirstOrDefault(group => group.Count() > 1) is { } population)
-        {
-            throw new ArgumentException($"Population '{population.Key}' has more than one mapping.");
         }
     }
 }
@@ -51,14 +38,8 @@ public enum SemanticObjectKind
     /// <summary>An <see cref="Semantic.Entity"/>, by its ID.</summary>
     Entity,
 
-    /// <summary>A <see cref="Semantic.Population"/>, by its ID.</summary>
-    Population,
-
     /// <summary>The <see cref="Semantic.EntityMapping"/> of an entity, by the entity's ID.</summary>
     EntityMapping,
-
-    /// <summary>The <see cref="PopulationAggregateDatasetMapping"/> of a population, by the population's ID.</summary>
-    PopulationMapping,
 }
 
 /// <summary>What was done to an object of the semantic layer.</summary>

@@ -23,12 +23,13 @@ internal static class QueryFixtures
         return Assert.IsType<SemanticQuery>(read);
     }
 
-    /// <summary>The people and the calls, with what is said of all calls, and the hot leads.</summary>
+    /// <summary>The people and the calls, with what is said of all calls.</summary>
     public static SemanticModel Calls { get; } = CallFixture.CallModel();
 
     /// <summary>
     /// Customers and their orders: an order leads to its customer, a customer to the orders
-    /// that are its own, and all orders are cut by status, counted, and added up.
+    /// that are its own and to the open ones among them, and all orders are cut by status,
+    /// counted, and added up.
     /// </summary>
     public static SemanticModel Shop { get; } = new()
     {
@@ -38,7 +39,11 @@ internal static class QueryFixtures
             {
                 Id = "customer",
                 AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
-                PopulationFields = [new() { Id = "orders", Target = "orders", Relation = "customer" }],
+                PopulationFields =
+                [
+                    new() { Id = "orders", Target = "order", Relation = "customer" },
+                    new() { Id = "open-orders", Target = "order", Relation = "customer", Filter = IsOpen },
+                ],
                 KeyFields = ["id"],
             },
             new()
@@ -63,24 +68,26 @@ internal static class QueryFixtures
                 },
             },
         ],
-        Populations =
-        [
-            new() { Id = "orders", ComprisedOf = "order" },
-            new()
-            {
-                Id = "open-orders",
-                ComprisedOf = "order",
-                Condition = CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "open")),
-            },
-        ],
     };
+
+    /// <summary>What says that an order is open: its status is open.</summary>
+    public static FunctionExpression IsOpen => CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "open"));
+
+    /// <summary>What says that an order was placed in March 2026: on or after the first of March, and before the first of April.</summary>
+    public static FunctionExpression IsOfMarch => CallFixture.Apply(
+        "and",
+        CallFixture.Apply("greater-than-or-equals", CallFixture.Field("placed-on"), CallFixture.Value(ValueKind.Date, "2026-03-01")),
+        CallFixture.Apply("less-than", CallFixture.Field("placed-on"), CallFixture.Value(ValueKind.Date, "2026-04-01")));
+
+    /// <summary>What says that a customer is a buyer: it spent more than ten. As the line of text a query that is typed says it by.</summary>
+    public const string IsBuyerText = "greater-than(spend, 10)";
 
     /// <summary>
     /// Customers and their orders, and what each customer has of its own orders: how many
     /// there are and what they come to, read through the field that leads to all its orders,
     /// to its open ones, and to those of March 2026, or through a field of the customer that
     /// is worked out as such a way. Customers are told apart by the quarter their spend falls
-    /// in, and the buyers are the customers that spent more than ten.
+    /// in. The buyers are the customers that spent more than ten, which a query says with a filter.
     /// </summary>
     /// <param name="ofCustomer">More fields of a customer, beside its ID, its name, its spend, and its purchases.</param>
     /// <param name="ofOrder">More fields of an order, beside its ID, its status, its amount, and the day it was placed on.</param>
@@ -105,9 +112,9 @@ internal static class QueryFixtures
                 ],
                 PopulationFields =
                 [
-                    new() { Id = "orders", Target = "orders", Relation = "customer" },
-                    new() { Id = "open-orders", Target = "open-orders", Relation = "customer" },
-                    new() { Id = "march-orders", Target = "march-orders", Relation = "customer" },
+                    new() { Id = "orders", Target = "order", Relation = "customer" },
+                    new() { Id = "open-orders", Target = "order", Relation = "customer", Filter = IsOpen },
+                    new() { Id = "march-orders", Target = "order", Relation = "customer", Filter = IsOfMarch },
                 ],
                 KeyFields = ["id"],
                 UniversalPopulation = new()
@@ -146,31 +153,6 @@ internal static class QueryFixtures
                 },
             },
         ],
-        Populations =
-        [
-            new() { Id = "orders", ComprisedOf = "order" },
-            new()
-            {
-                Id = "open-orders",
-                ComprisedOf = "order",
-                Condition = CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "open")),
-            },
-            new()
-            {
-                Id = "march-orders",
-                ComprisedOf = "order",
-                Condition = CallFixture.Apply(
-                    "and",
-                    CallFixture.Apply("greater-than-or-equals", CallFixture.Field("placed-on"), CallFixture.Value(ValueKind.Date, "2026-03-01")),
-                    CallFixture.Apply("less-than", CallFixture.Field("placed-on"), CallFixture.Value(ValueKind.Date, "2026-04-01"))),
-            },
-            new()
-            {
-                Id = "buyers",
-                ComprisedOf = "customer",
-                Condition = CallFixture.Apply("greater-than", CallFixture.Field("spend"), CallFixture.Value(ValueKind.Integer, "10")),
-            },
-        ],
     };
 
     /// <summary><see cref="SpendingModel"/> with nothing added.</summary>
@@ -181,7 +163,8 @@ internal static class QueryFixtures
     /// the next. An order has of its lines how many there are and what they come to. All
     /// orders add that up again, and say the most and the average number of lines an order
     /// has, so a customer has all of it of its own orders. All customers add up what each
-    /// customer has of its orders. The large orders are those of more than one line.
+    /// customer has of its orders. The large orders of a customer are its orders of more than
+    /// one line.
     /// </summary>
     /// <remarks>
     /// What is made one of at one level is what the level below gave for each of its own
@@ -205,8 +188,12 @@ internal static class QueryFixtures
                 ],
                 PopulationFields =
                 [
-                    new() { Id = "orders", Target = "orders", Relation = "customer" },
-                    new() { Id = "large-orders", Target = "large-orders", Relation = "customer" },
+                    new() { Id = "orders", Target = "order", Relation = "customer" },
+                    new()
+                    {
+                        Id = "large-orders", Target = "order", Relation = "customer",
+                        Filter = CallFixture.Apply("greater-than", CallFixture.Field("line-count"), CallFixture.Value(ValueKind.Integer, "1")),
+                    },
                 ],
                 KeyFields = ["id"],
                 UniversalPopulation = new()
@@ -239,7 +226,7 @@ internal static class QueryFixtures
                     new() { Id = "worth", Kind = ValueKind.Number, Expression = CallFixture.Field("lines", "total-value") },
                 ],
                 RelationFields = [new() { Id = "customer", Target = "customer" }],
-                PopulationFields = [new() { Id = "lines", Target = "lines", Relation = "order" }],
+                PopulationFields = [new() { Id = "lines", Target = "line", Relation = "order" }],
                 KeyFields = ["id"],
                 UniversalPopulation = new()
                 {
@@ -275,17 +262,6 @@ internal static class QueryFixtures
                     ],
                 },
             },
-        ],
-        Populations =
-        [
-            new() { Id = "orders", ComprisedOf = "order" },
-            new()
-            {
-                Id = "large-orders",
-                ComprisedOf = "order",
-                Condition = CallFixture.Apply("greater-than", CallFixture.Field("line-count"), CallFixture.Value(ValueKind.Integer, "1")),
-            },
-            new() { Id = "lines", ComprisedOf = "line" },
         ],
     };
 

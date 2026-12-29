@@ -9,12 +9,12 @@ namespace AbcDw.Semantic;
 /// for the members under each value of a <see cref="PopulationSegmentField"/>. The field says
 /// what the value is, with its <see cref="Kind"/> and its <see cref="Forms"/>. A field with
 /// an <see cref="Expression"/> is worked out from what the members have. A field with none
-/// is read from a mapping, which is where anything too hard to say as an expression goes.
+/// is declared and has nothing to be worked out from yet, so no value is given for it.
 /// </remarks>
 public sealed class PopulationAttributeField
 {
     /// <summary>
-    /// A stable ID, by which queries, expressions, and mappings name the field. No other field
+    /// A stable ID, by which queries and expressions name the field. No other field
     /// of the population has it. It follows <see cref="DefinitionRules.IdPattern"/>.
     /// </summary>
     public required string Id { get; init; }
@@ -42,7 +42,7 @@ public sealed class PopulationAttributeField
 
     /// <summary>
     /// How the value is worked out from what the members have, such as the sum of their
-    /// amounts. Null when it is not worked out but read from a mapping.
+    /// amounts. Null when nothing works it out yet.
     /// </summary>
     /// <remarks>Whether it gives what the field says is told against the model, by <see cref="SemanticModel.Check"/>.</remarks>
     public Expression? Expression { get; init; }

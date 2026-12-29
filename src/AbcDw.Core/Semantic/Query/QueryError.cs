@@ -51,9 +51,6 @@ public static class QueryErrorCode
     /// <summary>A reference to a population names nothing, or is not written as one.</summary>
     public const string InvalidSource = "InvalidSource";
 
-    /// <summary>A reference to a population names both a universal population and a named one.</summary>
-    public const string AmbiguousSource = "AmbiguousSource";
-
     /// <summary>A calculation says neither a measure nor a division.</summary>
     public const string EmptyCalculation = "EmptyCalculation";
 
@@ -77,7 +74,7 @@ public static class QueryErrorCode
     /// <summary>A node is its own descendant.</summary>
     public const string CyclicQuery = "CyclicQuery";
 
-    /// <summary>The model has no such population, or no such entity to have a universal population.</summary>
+    /// <summary>The model has no such entity to have a universal population.</summary>
     public const string UnknownPopulation = "UnknownPopulation";
 
     /// <summary>A node asks for nothing to show.</summary>
@@ -101,7 +98,7 @@ public static class QueryErrorCode
     /// <summary>A filter or a condition is not true or false for each member.</summary>
     public const string FilterNotBoolean = "FilterNotBoolean";
 
-    /// <summary>A child asks a population of another entity than its row gives it members of.</summary>
+    /// <summary>A child asks the population of another entity than its row gives it members of.</summary>
     public const string IncompatibleChildSource = "IncompatibleChildSource";
 
     /// <summary>A child follows a field from a row that is not one member.</summary>
@@ -130,9 +127,6 @@ public static class QueryErrorCode
 
     /// <summary>A measure is over the row above, and that row is of another entity.</summary>
     public const string ParentScopeAcrossRelationship = "ParentScopeAcrossRelationship";
-
-    /// <summary>A measure names a population of another entity than the one the node asks about.</summary>
-    public const string IncompatibleMeasurePopulation = "IncompatibleMeasurePopulation";
 
     /// <summary>Two things in the context have the same ID.</summary>
     public const string DuplicateContextId = "DuplicateContextId";

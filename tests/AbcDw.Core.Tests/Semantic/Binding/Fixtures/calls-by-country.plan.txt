@@ -17,11 +17,11 @@ node countries: a row for each combination of segment values, at $.root
     hot: Integer =
       count() Integer, which is attribute 'total-calls' of the universal population of entity 'call', over the row itself: once for each row of the node, over
         starts from every row of the source
-        is of population hot-leads: equals(t0.outcome, :c0)
+        meets the filter of the measure: equals(t0.outcome, :c0)
     hot-rate: Number, may be empty = the first divided by the second, and nothing where the second is nothing or zero
       count() Integer, which is attribute 'total-calls' of the universal population of entity 'call', over the row itself: once for each row of the node, over
         starts from every row of the source
-        is of population hot-leads: equals(t0.outcome, :c1)
+        meets the filter of the measure: equals(t0.outcome, :c1)
       count() Integer, which is attribute 'total-calls' of the universal population of entity 'call', over the row itself: once for each row of the node, over
         starts from every row of the source
   ordered by
@@ -50,12 +50,12 @@ node countries: a row for each combination of segment values, at $.root
         hot: Integer =
           count() Integer, which is attribute 'total-calls' of the universal population of entity 'call', over the row itself: once for each row of the node, over
             starts from every row of the source
-            is of population hot-leads: equals(t0.outcome, :c2)
+            meets the filter of the measure: equals(t0.outcome, :c2)
             is within the row of countries: country = j1.nation is :countries.country, or both are nothing
         hot-rate: Number, may be empty = the first divided by the second, and nothing where the second is nothing or zero
           count() Integer, which is attribute 'total-calls' of the universal population of entity 'call', over the row itself: once for each row of the node, over
             starts from every row of the source
-            is of population hot-leads: equals(t0.outcome, :c3)
+            meets the filter of the measure: equals(t0.outcome, :c3)
             is within the row of countries: country = j1.nation is :countries.country, or both are nothing
           count() Integer, which is attribute 'total-calls' of the universal population of entity 'call', over the row itself: once for each row of the node, over
             starts from every row of the source
@@ -99,7 +99,6 @@ made from
   entity person: 3558e13b517126a1
   mapping call: 7cbe41c26c912e98
   mapping person: cc5e5ca10057ad17
-  population hot-leads: 83ec1b5047a601bd
   relation crm.party: full_name String, nation String, party_key Int32, region String
   relation warehouse.fact_contact: callee_ref Int32, contact_key Int64, outcome String
 parameters of stated values

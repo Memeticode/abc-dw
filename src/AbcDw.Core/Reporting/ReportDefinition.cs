@@ -65,7 +65,7 @@ public sealed class ReportDefinition
     public required ReportElement Root { get; init; }
 
     /// <summary>Checks the report, in itself and against a model, without reading any data.</summary>
-    /// <param name="model">The model whose entities, populations, and fields the queries of the report name.</param>
+    /// <param name="model">The model whose entities and fields the queries of the report name.</param>
     /// <returns>
     /// The description of each query, and everything that was found wrong with the report,
     /// each with a code that stays the same, where in the report it is, and why. A report

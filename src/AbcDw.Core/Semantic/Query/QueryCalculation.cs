@@ -28,17 +28,14 @@ public sealed class QueryCalculation
 }
 
 /// <summary>An attribute, with the members it is worked out over.</summary>
-/// <param name="Attribute">
-/// The ID of an attribute: of the population named here, when one is, and of the population
-/// the node asks otherwise.
-/// </param>
+/// <param name="Attribute">The ID of an attribute of the population the node asks.</param>
 /// <param name="Scope">Which members it is worked out over.</param>
-/// <param name="Population">
-/// The ID of a named population of the same entity, to count only its members among those of
-/// the scope: the hot leads among the calls of a row. It narrows and never widens. Null for
-/// all members of the scope.
+/// <param name="Filter">
+/// Which of the members of the scope it is worked out over: an expression about one member
+/// that is true or false, to count only those among them, as the hot calls among the calls of
+/// a row. It narrows and never widens. Null for all members of the scope.
 /// </param>
-public sealed record QueryMeasure(string Attribute, QueryMeasureScope Scope = QueryMeasureScope.Current, string? Population = null);
+public sealed record QueryMeasure(string Attribute, QueryMeasureScope Scope = QueryMeasureScope.Current, Expression? Filter = null);
 
 /// <summary>Which members a measure is worked out over.</summary>
 public enum QueryMeasureScope
@@ -54,7 +51,7 @@ public enum QueryMeasureScope
 
     /// <summary>
     /// The members of the row with every grouping taken away, of this node and of the rows
-    /// above it: everything that could have been in any row. Populations and filters stay.
+    /// above it: everything that could have been in any row. Filters stay.
     /// </summary>
     Total,
 }

@@ -27,7 +27,7 @@ public enum QueryChildScope
 {
     /// <summary>
     /// From the members of the row: those under its segment values, or the one member it is.
-    /// The child asks a population of the same entity, and narrows them by it.
+    /// The child asks the population of the same entity, and narrows them with its own filter.
     /// </summary>
     ParentMembers,
 

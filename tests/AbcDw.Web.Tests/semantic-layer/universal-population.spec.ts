@@ -1,12 +1,11 @@
 import { expect, test } from '../support/app.ts'
 
-// What an entity says of all its things together, its universal population: the entity is
-// headed by what they are called together, its page says what is known of each one and what
-// is said of all of them, and a population of them shows the fields it has from there.
+// What an entity says of all its things together: the entity is headed by what they are called
+// together, and its page says what is known of each one and what is said of all of them.
 
-const graphName = 'The entities of the semantic layer, their populations, and the relations between them'
+const graphName = 'The entities of the semantic layer, and the relations between them'
 
-test('an entity is headed by what all its things are called, and its populations show what they inherit', async ({
+test('an entity is headed by what all its things are called, and its page says what is said of all of them', async ({
   page,
   request,
 }) => {
@@ -41,21 +40,14 @@ test('an entity is headed by what all its things are called, and its populations
       ],
     },
   })
-  await put('/populations/open-sales-orders', {
-    id: 'open-sales-orders',
-    name: 'Open Sales Orders',
-    comprisedOf: 'sales-order',
-    condition: 'equals(status, "open")',
-    attributeFields: [{ id: 'largest-amount', kind: 'number', expression: 'maximum(amount)' }],
-  })
 
   // The list and the graph head an entity by what all its things are called together, and by
   // what one is called while they have no such name. The list finds it by either.
   await page.goto('/semantic-layer')
   const list = page.getByRole('complementary', { name: 'Semantic layer' })
-  await expect(list.locator('.tree-link')).toHaveText(['Customer', 'Sales Orders', 'Open Sales Orders'])
+  await expect(list.locator('.tree-link')).toHaveText(['Customer', 'Sales Orders'])
   await list.getByRole('searchbox').fill('sales orders')
-  await expect(list.locator('.tree-link')).toHaveText(['Sales Orders', 'Open Sales Orders'])
+  await expect(list.locator('.tree-link')).toHaveText(['Sales Orders'])
   await list.getByRole('searchbox').fill('')
 
   const drawing = page.getByRole('group', { name: graphName })
@@ -65,7 +57,6 @@ test('an entity is headed by what all its things are called, and its populations
   // An open box has the fields of each thing, and under words that say so what is said of all of them.
   await drawing.getByRole('button', { name: 'Show the fields of Sales Orders' }).click()
   await expect(box('Sales Orders').locator('.er-column')).toHaveText([
-    'Open Sales Orders',
     'order-number',
     'status',
     'amount',
@@ -85,7 +76,7 @@ test('an entity is headed by what all its things are called, and its populations
     'Integer',
     'Number',
   ])
-  await expect(box('Sales Orders').locator('.box-rule')).toHaveCount(2)
+  await expect(box('Sales Orders').locator('.box-rule')).toHaveCount(1)
   // The box holds all its rows, and the line still leaves from the relation field.
   const frame = box('Sales Orders').locator('.er-frame')
   const bottom = Number(await frame.getAttribute('y')) + Number(await frame.getAttribute('height'))
@@ -93,8 +84,8 @@ test('an entity is headed by what all its things are called, and its populations
   expect(lastRow).toBeLessThan(bottom)
   await expect(drawing.locator('.line-label')).toHaveText(['customer'])
 
-  // The page of the entity: headed by all of them, with what is known of each one, what is said
-  // of all of them together, and the populations of them.
+  // The page of the entity: headed by all of them, with what is known of each one, and what is said
+  // of all of them together.
   await list.getByRole('link', { name: 'Sales Orders', exact: true }).click()
   await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order$/)
   await expect(page.getByRole('heading', { name: 'Sales Orders', exact: true })).toBeVisible()
@@ -108,20 +99,6 @@ test('an entity is headed by what all its things are called, and its populations
     /order-count\s*Number of orders\s*Attribute\s*Integer\s*formula\s*count\(\)/,
     /total-amount\s*none\s*Attribute\s*Number\s*formula\s*sum\(amount\)/,
   ])
-  await expect(page.getByRole('table', { name: 'Populations' })).toContainText('Open Sales Orders')
-
-  // A population of them is said to be made of them, and has what is said of all of them
-  // before its own, each such field with where it comes from.
-  await list.getByRole('link', { name: 'Open Sales Orders' }).click()
-  await expect(page.getByText(/population:\s*open-sales-orders\s*· comprised of\s*Sales Orders/)).toBeVisible()
-  await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveText([
-    /status\s*from Sales Orders\s*none\s*Segment\s*Text\s*formula\s*status/,
-    /order-count\s*from Sales Orders\s*Number of orders\s*Attribute\s*Integer\s*formula\s*count\(\)/,
-    /total-amount\s*from Sales Orders\s*none\s*Attribute\s*Number\s*formula\s*sum\(amount\)/,
-    /largest-amount\s*none\s*Attribute\s*Number\s*formula\s*maximum\(amount\)/,
-  ])
-  await page.getByRole('table', { name: 'Population fields' }).getByRole('link', { name: 'Sales Orders' }).first().click()
-  await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order$/)
 
   // The form of an entity asks what all of them are called. An entity without that name gets one.
   await list.getByRole('link', { name: 'Customer', exact: true }).click()
@@ -151,7 +128,7 @@ test('an entity is headed by what all its things are called, and its populations
     /customer-number\s*representation\s*none\s*Attribute\s*Integer\s*no dataset yet/,
     /tier\s*none\s*Attribute\s*Integer\s*formula\s*add\(customer-number, 1000\)/,
   ])
-  await expect(list.locator('.tree-link')).toHaveText(['Customers', 'Sales Orders', 'Open Sales Orders'])
+  await expect(list.locator('.tree-link')).toHaveText(['Customers', 'Sales Orders'])
 
   // A population field is added in a form of its own: a count, which is said of all of them. An ID that is none is
   // refused in the server's words, and the form stays open with them.

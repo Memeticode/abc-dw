@@ -12,7 +12,7 @@ namespace AbcDw.Semantic;
 /// that row leads to.
 /// </para>
 /// <para>
-/// A query names entities, populations, and fields, never tables or columns, and holds no
+/// A query names entities and their fields, never tables or columns, and holds no
 /// SQL. <see cref="Describe"/> checks it against a model and tells what its answer will look
 /// like: the rows of each node, what tells one row from another, and each column with its
 /// kind. Nothing is read from a database for that, and a query that is described is not
@@ -30,7 +30,7 @@ public sealed class SemanticQuery
     public required QueryNode Root { get; init; }
 
     /// <summary>Checks the query against a model and describes its answer.</summary>
-    /// <param name="model">The model whose entities, populations, and fields the query names.</param>
+    /// <param name="model">The model whose entities and fields the query names.</param>
     /// <param name="context">What narrows the members from outside the query, or null when nothing does.</param>
     /// <returns>
     /// The description of every node, or everything that was found wrong with the query, each

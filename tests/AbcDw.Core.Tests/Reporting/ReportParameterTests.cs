@@ -74,7 +74,6 @@ public sealed class ReportParameterTests
                     UniversalPopulation = call.UniversalPopulation,
                 },
             ],
-            Populations = [CallFixture.HotLeads()],
         };
     }
 

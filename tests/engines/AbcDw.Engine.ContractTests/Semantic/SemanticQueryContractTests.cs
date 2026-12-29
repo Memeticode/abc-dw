@@ -31,7 +31,6 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         await base.InitializeAsync();
         await Semantic.SaveAsync(CallFixture.Person);
         await Semantic.SaveAsync(CallFixture.Call(CallFixture.OfAllCalls));
-        await Semantic.SaveAsync(CallFixture.HotLeads());
     }
 
     // The fixtures
@@ -211,7 +210,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             "since", "call",
             CallFixture.Apply("greater-than-or-equals", CallFixture.Field("placed-on"), CallFixture.Value(ValueKind.Date, "2026-03-05")));
 
-        // The restriction, the filter, and the condition of the population all hold for a row that is read.
+        // The restriction, the filter, and the filter of the node all hold for a row that is read.
         Assert.Equal(new object?[] { 1L, 4L, 5L }, Of(await PageAsync(hotLeads, new() { Restrictions = [inTheStates] }), "call-id"));
         Assert.Equal(new object?[] { 5L, 6L }, Of(await PageAsync(hotLeads, new() { Filters = [fromTheFifth] }), "call-id"));
         Assert.Equal(
@@ -261,7 +260,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "hot-leads", "kind": "members", "source": { "population": "hot-leads" },
+                "id": "hot-leads", "kind": "members", "source": { "universalOf": "call" }, "filter": "equals(status, \"hot\")",
                 "fields": [{ "id": "call-id", "path": "id" }, { "id": "status", "path": "status" }]
               }
             }
@@ -489,8 +488,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             "segments": [{ "id": "label", "segment": "country" }],
             "attributes": [{ "id": "calls", "attribute": "total-calls" }],
             "calculations": [
-              { "id": "hot", "measure": { "attribute": "total-calls", "scope": "current", "population": "hot-leads" } },
-              { "id": "hot-rate", "divide": [{ "attribute": "total-calls", "scope": "current", "population": "hot-leads" }, { "attribute": "total-calls", "scope": "current" }] }
+              { "id": "hot", "measure": { "attribute": "total-calls", "scope": "current", "filter": "equals(status, \"hot\")" } },
+              { "id": "hot-rate", "divide": [{ "attribute": "total-calls", "scope": "current", "filter": "equals(status, \"hot\")" }, { "attribute": "total-calls", "scope": "current" }] }
             ]{{rest}}
           }
         }
@@ -649,7 +648,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
                   { "id": "first", "attribute": "first-placed" }
                 ],
                 "calculations": [
-                  { "id": "hot-seconds", "measure": { "attribute": "total-duration", "scope": "current", "population": "hot-leads" } },
+                  { "id": "hot-seconds", "measure": { "attribute": "total-duration", "scope": "current", "filter": "equals(status, \"hot\")" } },
                   { "id": "seconds-a-call", "divide": [{ "attribute": "total-duration", "scope": "current" }, { "attribute": "total-calls", "scope": "current" }] }
                 ]
               }
@@ -692,8 +691,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
               { "id": "share-of-total", "divide": [{ "attribute": "total-calls", "scope": "current" }, { "attribute": "total-calls", "scope": "total" }] },
               { "id": "all", "measure": { "attribute": "total-calls", "scope": "total" } },
               { "id": "share-of-hot", "divide": [
-                  { "attribute": "total-calls", "scope": "current", "population": "hot-leads" },
-                  { "attribute": "total-calls", "scope": "total", "population": "hot-leads" }] }
+                  { "attribute": "total-calls", "scope": "current", "filter": "equals(status, \"hot\")" },
+                  { "attribute": "total-calls", "scope": "total", "filter": "equals(status, \"hot\")" }] }
             ]{{rest}}
           }
         }
@@ -710,8 +709,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
                 "id": "all", "kind": "aggregate", "source": { "universalOf": "call" },
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "length", "attribute": "average-duration" }],
                 "calculations": [
-                  { "id": "hot", "measure": { "attribute": "total-calls", "scope": "current", "population": "hot-leads" } },
-                  { "id": "hot-rate", "divide": [{ "attribute": "total-calls", "scope": "current", "population": "hot-leads" }, { "attribute": "total-calls", "scope": "current" }] }
+                  { "id": "hot", "measure": { "attribute": "total-calls", "scope": "current", "filter": "equals(status, \"hot\")" } },
+                  { "id": "hot-rate", "divide": [{ "attribute": "total-calls", "scope": "current", "filter": "equals(status, \"hot\")" }, { "attribute": "total-calls", "scope": "current" }] }
                 ]
               }
             }
@@ -803,7 +802,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
                 "segments": [{ "id": "label", "segment": "country" }],
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "length", "attribute": "average-duration" }],
                 "calculations": [
-                  { "id": "hot-length", "measure": { "attribute": "average-duration", "scope": "current", "population": "hot-leads" } },
+                  { "id": "hot-length", "measure": { "attribute": "average-duration", "scope": "current", "filter": "equals(status, \"hot\")" } },
                   { "id": "overall", "measure": { "attribute": "average-duration", "scope": "total" } },
                   { "id": "against-overall", "divide": [{ "attribute": "average-duration", "scope": "current" }, { "attribute": "average-duration", "scope": "total" }] }
                 ]
@@ -1064,12 +1063,11 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
                 ],
             },
         });
-        await Semantic.SaveAsync(new Population { Id = "orders", ComprisedOf = "order" });
         await Semantic.SaveAsync(new Entity
         {
             Id = "customer",
             AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
-            PopulationFields = [new() { Id = "orders", Target = "orders", Relation = "customer" }],
+            PopulationFields = [new() { Id = "orders", Target = "order", Relation = "customer" }],
             KeyFields = ["id"],
         });
 
@@ -1297,11 +1295,11 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         new() { Id = id, Kind = ValueKind.Integer, Expression = expression };
 
     /// <summary>The calls told apart by one segment, each row with its count and its average duration, opening into its calls.</summary>
-    private static string CallsBy(string segment, string source = """{ "universalOf": "call" }""", string rest = "") =>
+    private static string CallsBy(string segment, string rest = "") =>
         $$"""
         {
           "root": {
-            "id": "ranks", "kind": "aggregate", "source": {{source}},
+            "id": "ranks", "kind": "aggregate", "source": { "universalOf": "call" },
             "segments": [{ "id": "rank", "segment": "{{segment}}" }],
             "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "average", "attribute": "average-duration" }],
             "children": [{ "scope": "parentMembers", "node": {
@@ -1421,8 +1419,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         await SeedAsync();
         await Semantic.SaveAsync(CallFixture.Call(RankedCalls));
 
-        // The hot leads are calls 1, 4, 5, and 6, and have the segment from all calls: each is a quarter of the hot leads.
-        var ofHotLeads = await PageAsync(CallsBy("quartile", source: """{ "population": "hot-leads" }"""));
+        // The hot leads are calls 1, 4, 5, and 6, by the filter of the node: each is a quarter of the hot leads.
+        var ofHotLeads = await PageAsync(CallsBy("quartile", rest: """, "filter": "equals(status, \"hot\")" """));
         Assert.True(ofHotLeads.IsRead, ofHotLeads.Failure?.Message);
         Assert.Equal<object?[]>([[1L, 1L, 10m], [2L, 1L, 40m], [3L, 1L, 50m], [4L, 1L, 60m]], Shown(ofHotLeads, "rank", "calls", "average"));
 
@@ -1516,7 +1514,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
               { "scope": "parentMembers", "node": {
                 "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }] } },
               { "scope": "parentMembers", "node": {
-                "id": "hot", "kind": "members", "source": { "population": "hot-leads" }, "fields": [{ "id": "id", "path": "id" }] } },
+                "id": "hot", "kind": "members", "source": { "universalOf": "call" }, "filter": "equals(status, \"hot\")",
+                "fields": [{ "id": "id", "path": "id" }] } },
               { "scope": "parentMembers", "node": {
                 "id": "thirds", "kind": "aggregate", "source": { "universalOf": "call" },
                 "segments": [{ "id": "third", "segment": "third" }],
@@ -1589,7 +1588,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
 
         var hotLeads = await StatementAsync(data, Fixture("hot-leads.query.json"), restricted);
 
-        // The value the population states, and the one the application requires, are named and not written.
+        // The value the filter of the node states, and the one the application requires, are named and not written.
         Assert.DoesNotContain("'hot'", hotLeads);
         Assert.DoesNotContain("'US'", hotLeads);
         AssertStatement("hot-leads", hotLeads);

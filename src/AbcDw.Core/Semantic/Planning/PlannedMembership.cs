@@ -6,27 +6,28 @@ namespace AbcDw.Semantic;
 /// </summary>
 /// <remarks>
 /// It is the <see cref="QueryMembers"/> of the description with each ID put back to what it
-/// names: the condition of a population, of a restriction or a filter of the context, or of
-/// a node, and the values of the rows above as parameters. Nothing of the description is
-/// left out, whatever a measure is over: a total has no rows above it, and every condition.
+/// names: the filter of the field the members are led to by, the condition of a restriction
+/// or a filter of the context, the filter of a node, and the values of the rows above as
+/// parameters. Nothing of the description is left out, whatever a measure is over: a total
+/// has no rows above it, and every condition.
 /// </remarks>
 public sealed class PlannedMembership
 {
     /// <summary>The row of another entity the members start from, when they are what that row leads to. Null when they start from every row of the source.</summary>
     public PlannedStart? Start { get; init; }
 
-    /// <summary>The conditions, each with where it comes from. Populations first, then the context, then the filters of nodes.</summary>
+    /// <summary>The conditions, each with where it comes from: that of the field the members are led to by, then the context, then the filters of nodes, and last that of a measure.</summary>
     public required IReadOnlyList<PlannedPredicate> Predicates { get; init; }
 
     /// <summary>The rows above that the members are within, the outermost first, each with the values that are asked for as parameters.</summary>
     public required IReadOnlyList<PlannedRowConstraint> Rows { get; init; }
 }
 
-/// <summary>Where a condition comes from. The four are kept apart: nothing a query says takes the place of what the application requires.</summary>
+/// <summary>Where a condition comes from. They are kept apart: nothing a query says takes the place of what the application requires.</summary>
 public enum PredicateOrigin
 {
-    /// <summary>The condition of a named population, as the model defines it.</summary>
-    Population,
+    /// <summary>The filter of a field that leads to many things, which says which of them it leads to, as the model defines it.</summary>
+    Field,
 
     /// <summary>A restriction of the context, which the application requires and a query cannot lift.</summary>
     Restriction,
@@ -36,11 +37,14 @@ public enum PredicateOrigin
 
     /// <summary>The filter of a node of the query.</summary>
     NodeFilter,
+
+    /// <summary>The filter of a measure, which says which of the members it is over it counts.</summary>
+    Measure,
 }
 
 /// <summary>One condition the members meet.</summary>
 /// <param name="Origin">Where it comes from.</param>
-/// <param name="Reference">The ID of what states it: the population, the restriction or filter of the context, or the node.</param>
+/// <param name="Reference">What states it: the field, as its entity and its ID with a dot between, the ID of the restriction or filter of the context or of the node, or the filter of a measure as it is written.</param>
 /// <param name="Condition">The condition, with its fields found in the data.</param>
 public sealed record PlannedPredicate(PredicateOrigin Origin, string Reference, PlannedExpression Condition);
 
@@ -57,7 +61,7 @@ public sealed record PlannedRowValue(string Component, PlannedExpression Express
 
 /// <summary>
 /// The row of another entity that the members of a branch start from: they are what it leads
-/// to through one field. It holds whatever population the node asks.
+/// to through one field.
 /// </summary>
 public sealed class PlannedStart
 {

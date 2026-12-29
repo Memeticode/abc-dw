@@ -90,12 +90,12 @@ public sealed class QueryBindingDiagnosticTests
     [Fact]
     public void AFieldTheMappingLeavesOutIsInTheWayOfWhateverReadsIt()
     {
-        // The status is read by the condition of the hot leads, which the query never states itself.
+        // The status is read by the filter of the node, which says which calls are hot leads, and by nothing the node shows.
         var noStatus = Told(HotLeads, Layer(null, Mapped("call", "warehouse", "fact_contact", ("id", "contact_key"), ("person", "callee_ref")), PersonMapping));
 
         var told = Assert.Single(noStatus);
         Assert.Equal(
-            (BindingDiagnosticCode.FieldNotMapped, "$.root", "hot-leads", "field 'status' of entity 'call'"),
+            (BindingDiagnosticCode.FieldNotMapped, "$.root.filter", "hot-leads", "field 'status' of entity 'call'"),
             (told.Code, told.Path, told.Node, told.Reference));
         Assert.Equal(
             "Field 'status' of entity 'call' is not read from the entity's dataset. Add the field to the mapping of the entity.", told.Message);
@@ -109,7 +109,7 @@ public sealed class QueryBindingDiagnosticTests
         var gone = Told(HotLeads, catalog: Catalog(CallsWith(("contact_key", SqlDataKind.Int64, false), ("callee_ref", SqlDataKind.Int32, true)), People));
         var column = Assert.Single(gone);
         Assert.Equal(
-            (BindingDiagnosticCode.ColumnMissing, "$.root", "hot-leads", "field 'status' of entity 'call'"),
+            (BindingDiagnosticCode.ColumnMissing, "$.root.filter", "hot-leads", "field 'status' of entity 'call'"),
             (column.Code, column.Path, column.Node, column.Reference));
         Assert.Equal("warehouse.fact_contact.outcome", column.Physical);
 
@@ -176,7 +176,7 @@ public sealed class QueryBindingDiagnosticTests
     // What a query does not work out yet
 
     [Fact]
-    public void AFieldWithNoExpressionIsHeldByADatasetAndNotWorkedOut()
+    public void AFieldWithNoExpressionIsNotWorkedOut()
     {
         var model = CallFixture.CallModel(new UniversalPopulation
         {
@@ -203,9 +203,12 @@ public sealed class QueryBindingDiagnosticTests
             ],
             Briefly(told));
         Assert.Equal(
-            "Attribute 'target' of the universal population of entity 'call' has no expression: a mapped dataset holds it for the " +
-            "combinations of segment values it was worked out for, and a query does not add such rows up. Give the attribute an " +
-            "expression for a query to work it out, or ask the dataset through its mapping.",
+            "Segment 'channel' of the universal population of entity 'call' has no expression, so nothing tells which value a member " +
+            "has for it. Give the segment an expression for a query to group by it.",
+            told[0].Message);
+        Assert.Equal(
+            "Attribute 'target' of the universal population of entity 'call' has no expression, so nothing says how it is worked out " +
+            "from the members. Give the attribute an expression for a query to work it out.",
             told[1].Message);
     }
 
@@ -216,7 +219,7 @@ public sealed class QueryBindingDiagnosticTests
         {
             Id = "person",
             AttributeFields = CallFixture.Person.AttributeFields,
-            PopulationFields = [new() { Id = "hot-calls", Target = "hot-leads", Relation = "person" }],
+            PopulationFields = [new() { Id = "hot-calls", Target = "call", Relation = "person", Filter = CallFixture.IsHot }],
             KeyFields = ["id"],
         };
         var ofAll = new UniversalPopulation
@@ -232,7 +235,7 @@ public sealed class QueryBindingDiagnosticTests
                 },
             ],
         };
-        var layer = Layer(new SemanticModel { Entities = [person, CallFixture.Call(ofAll)], Populations = [CallFixture.HotLeads()] });
+        var layer = Layer(new SemanticModel { Entities = [person, CallFixture.Call(ofAll)] });
 
         // What each member has as a list, and something made of more than one aggregate.
         var ofCalls = Told(
@@ -256,8 +259,8 @@ public sealed class QueryBindingDiagnosticTests
             "map. A query cannot work that out from the data yet.",
             ofCalls[0].Message);
 
-        // What a population says of the things one member has is worked out: the hot calls to a person, shown and
-        // compared. What it says by something a query cannot work out is still told, where it is asked for.
+        // What is said of all calls is worked out over the things one member has: the hot calls to a person, shown
+        // and compared. What is said by something a query cannot work out is still told, where it is asked for.
         const string ofPeople =
             """
             {
@@ -312,15 +315,16 @@ public sealed class QueryBindingDiagnosticTests
             Layer(null, Mapped("call", "warehouse", "fact_contact", ("id", "contact_key"), ("person", "callee_ref")), PersonMapping),
             Catalog(Calls, Relation("crm", "party", CatalogRelationKind.SourceDataset, null, ("party_key", SqlDataKind.Int32, false), ("nation", SqlDataKind.String, true))));
 
-        // The status is not mapped, which the hot leads need in two nodes, and the state and the name of a person are gone.
-        // The state is told once, at the segment that needs it, though the calls under a state need it too.
+        // The status is not mapped, which the filters of the measures of the hot leads need in two nodes, and the state and
+        // the name of a person are gone. The state is told once, at the segment that needs it, though the calls under a
+        // state need it too.
         Assert.Equal(
             [
-                (BindingDiagnosticCode.FieldNotMapped, "$.root.calculations[0].measure.attribute", "countries"),
-                (BindingDiagnosticCode.FieldNotMapped, "$.root.calculations[1].divide[0].attribute", "countries"),
+                (BindingDiagnosticCode.FieldNotMapped, "$.root.calculations[0].measure.filter", "countries"),
+                (BindingDiagnosticCode.FieldNotMapped, "$.root.calculations[1].divide[0].filter", "countries"),
                 (BindingDiagnosticCode.ColumnMissing, "$.root.children[0].node.segments[0].segment", "states"),
-                (BindingDiagnosticCode.FieldNotMapped, "$.root.children[0].node.calculations[0].measure.attribute", "states"),
-                (BindingDiagnosticCode.FieldNotMapped, "$.root.children[0].node.calculations[1].divide[0].attribute", "states"),
+                (BindingDiagnosticCode.FieldNotMapped, "$.root.children[0].node.calculations[0].measure.filter", "states"),
+                (BindingDiagnosticCode.FieldNotMapped, "$.root.children[0].node.calculations[1].divide[0].filter", "states"),
                 (BindingDiagnosticCode.ColumnMissing, "$.root.children[0].node.children[0].node.fields[1].path", "calls"),
                 (BindingDiagnosticCode.FieldNotMapped, "$.root.children[0].node.children[0].node.fields[2].path", "calls"),
             ],
@@ -407,38 +411,25 @@ public sealed class QueryBindingDiagnosticTests
     }
 
     [Fact]
-    public void WhatAPopulationSaysByMoreThanOneAggregateOrOfThingsIsNotWorkedOutForARowEither()
+    public void WhatIsSaidByMoreThanOneAggregateOrByNoExpressionIsNotWorkedOutForARowEither()
     {
-        var model = new SemanticModel
-        {
-            Entities = QueryFixtures.Spending.Entities,
-            Populations =
+        var model = QueryFixtures.SpendingModel(
+            ofAllOrders:
             [
-                .. QueryFixtures.Spending.Populations.Where(population => population.Id != "orders"),
+                new() { Id = "target", Kind = ValueKind.Number },
                 new()
                 {
-                    Id = "orders",
-                    ComprisedOf = "order",
-                    AttributeFields =
-                    [
-                        new() { Id = "target", Kind = ValueKind.Number },
-                        new()
-                        {
-                            Id = "is-many", Kind = ValueKind.Boolean,
-                            Expression = CallFixture.Apply("greater-than", CallFixture.Apply("count"), CallFixture.Value(ValueKind.Integer, "100")),
-                        },
-                    ],
-                    RelationFields = [new() { Id = "largest", Target = "order" }],
+                    Id = "is-many", Kind = ValueKind.Boolean,
+                    Expression = CallFixture.Apply("greater-than", CallFixture.Apply("count"), CallFixture.Value(ValueKind.Integer, "100")),
                 },
-            ],
-        };
+            ]);
         model.Check();
 
         var told = ToldOfSpending(
             OfCustomers(
                 """
                 "fields": [
-                  { "id": "target", "path": "orders.target" }, { "id": "many", "path": "orders.is-many" }, { "id": "largest", "path": "orders.largest" },
+                  { "id": "target", "path": "orders.target" }, { "id": "many", "path": "open-orders.is-many" },
                   { "id": "count", "path": "orders.order-count" }
                 ]
                 """),
@@ -446,19 +437,14 @@ public sealed class QueryBindingDiagnosticTests
 
         Assert.Equal(
             [
-                (BindingDiagnosticCode.AttributeNotWorkedOut, "$.root.fields[0].path", "customers", "attribute 'target' of population 'orders'"),
-                (BindingDiagnosticCode.UnsupportedExpression, "$.root.fields[1].path", "customers", "attribute 'is-many' of population 'orders'"),
-                (BindingDiagnosticCode.UnsupportedExpression, "$.root.fields[2].path", "customers", "field 'largest' of population 'orders'"),
+                (BindingDiagnosticCode.AttributeNotWorkedOut, "$.root.fields[0].path", "customers", "attribute 'target' of the universal population of entity 'order'"),
+                (BindingDiagnosticCode.UnsupportedExpression, "$.root.fields[1].path", "customers", "attribute 'is-many' of the universal population of entity 'order'"),
             ],
             Briefly(told));
         Assert.Equal(
-            "Attribute 'is-many' of population 'orders' is worked out by something other than one count, sum, average, minimum, or " +
-            "maximum of one thing each member has. A query works out only those from the data yet.",
+            "Attribute 'is-many' of the universal population of entity 'order' is worked out by something other than one count, sum, " +
+            "average, minimum, or maximum of one thing each member has. A query works out only those from the data yet.",
             told[1].Message);
-        Assert.Equal(
-            "The path 'orders.largest' ends at field 'largest' of population 'orders', which leads to things. A query reads a value " +
-            "that a population says of the members a row leads to, and no thing, yet.",
-            told[2].Message);
     }
 
     [Fact]
@@ -490,7 +476,6 @@ public sealed class QueryBindingDiagnosticTests
                 }),
                 spending.Entities[1],
             ],
-            Populations = spending.Populations,
         };
         model.Check();
         var layer = SpendingLayer(model);
@@ -557,7 +542,7 @@ public sealed class QueryBindingDiagnosticTests
         {
             Id = "route",
             AttributeFields = [new() { Id = "from", Kind = ValueKind.Text }, new() { Id = "to", Kind = ValueKind.Text }],
-            PopulationFields = [new() { Id = "trips", Target = "trips", Relation = "route" }],
+            PopulationFields = [new() { Id = "trips", Target = "trip", Relation = "route" }],
             KeyFields = ["from", "to"],
         };
         var trip = new Entity
@@ -568,7 +553,7 @@ public sealed class QueryBindingDiagnosticTests
             KeyFields = ["id"],
             UniversalPopulation = new() { AttributeFields = [new() { Id = "trip-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }] },
         };
-        var model = new SemanticModel { Entities = [route, trip], Populations = [new() { Id = "trips", ComprisedOf = "trip" }] };
+        var model = new SemanticModel { Entities = [route, trip] };
         model.Check();
         var layer = Layer(
             model,
@@ -631,13 +616,9 @@ public sealed class QueryBindingDiagnosticTests
     [Fact]
     public void AFieldWorkedOutAsAWayThatCannotBeFollowedIsToldWithWhy()
     {
-        // A model that was never checked: the population the customers' orders are of is not there. The field is
+        // A model that was never checked: the entity the customers' orders are of is not there. The field is
         // described as what it is declared to be, and what it comes to is found out as it is looked for.
-        var model = new SemanticModel
-        {
-            Entities = QueryFixtures.Spending.Entities,
-            Populations = [.. QueryFixtures.Spending.Populations.Where(population => population.Id != "orders")],
-        };
+        var model = new SemanticModel { Entities = [QueryFixtures.Spending.Entities[0]] };
 
         var told = Assert.Single(ToldOfSpending(Field("spend"), SpendingLayer(model)));
 
@@ -647,7 +628,7 @@ public sealed class QueryBindingDiagnosticTests
         Assert.Equal(
             "The path 'spend' comes to 'orders.total-amount' once the expressions that work its fields out are followed, and that " +
             "cannot be read. The path 'orders.total-amount' cannot be followed: field 'orders' of entity 'customer' leads to " +
-            "population 'orders', which the model does not have.",
+            "entity 'order', which the model does not have.",
             told.Message);
     }
 
@@ -710,7 +691,8 @@ public sealed class QueryBindingDiagnosticTests
 
     /// <summary>
     /// The people of a firm: each names the one they report to, and leads to those who report
-    /// to them. Nothing that is saved is defined like the fields a test adds here.
+    /// to them, and to the leaders among those, by the filter that is given. Nothing that is
+    /// saved is defined like the fields a test adds here.
     /// </summary>
     private static (SemanticLayer Layer, BindingCatalog Catalog) Firm(
         IReadOnlyList<EntityAttributeField> ofEmployee, IReadOnlyList<PopulationAttributeField> ofAllEmployees, Expression? leaders = null)
@@ -726,8 +708,8 @@ public sealed class QueryBindingDiagnosticTests
                     RelationFields = [new() { Id = "manager", Target = "employee" }],
                     PopulationFields =
                     [
-                        new() { Id = "reports", Target = "staff", Relation = "manager" },
-                        new() { Id = "leading", Target = "leaders", Relation = "manager" },
+                        new() { Id = "reports", Target = "employee", Relation = "manager" },
+                        new() { Id = "leading", Target = "employee", Relation = "manager", Filter = leaders },
                     ],
                     KeyFields = ["id"],
                     UniversalPopulation = new()
@@ -736,7 +718,6 @@ public sealed class QueryBindingDiagnosticTests
                     },
                 },
             ],
-            Populations = [new() { Id = "staff", ComprisedOf = "employee" }, new() { Id = "leaders", ComprisedOf = "employee", Condition = leaders }],
         };
         return (
             Layer(model, Mapped("employee", "hr", "staff", ("id", "staff_no"), ("manager", "boss_no"))),
@@ -771,17 +752,18 @@ public sealed class QueryBindingDiagnosticTests
         var ofAll = Assert.Single(Told(OfEmployees(""" "attributes": [{ "id": "total", "attribute": "team-total" }] """, kind: "aggregate"), round, catalog));
         Assert.Equal((BindingDiagnosticCode.CircularDefinition, "$.root.attributes[0].attribute", itself), (ofAll.Code, ofAll.Path, ofAll.Message));
 
-        // The leaders are those who lead a leader: a condition that asks itself of the members each member leads to.
+        // The leaders someone leads are those who lead a leader: a filter that asks itself of the members each member leads to.
         var (leading, _) = Firm(
             [], [], CallFixture.Apply("greater-than", CallFixture.Field("leading", "head-count"), CallFixture.Value(ValueKind.Integer, "0")));
         Assert.StartsWith("Nothing can be worked out from itself: ", Assert.Throws<ArgumentException>(leading.Model.Check).Message);
-        var ofLeaders = Assert.Single(Told(OfEmployees(""" "fields": [{ "id": "id", "path": "id" }] """, source: """{ "population": "leaders" }"""), leading, catalog));
+        var ofLeaders = Assert.Single(Told(OfEmployees(""" "fields": [{ "id": "leading", "path": "leading.head-count" }] """), leading, catalog));
         Assert.Equal(
-            (BindingDiagnosticCode.CircularDefinition, "$.root", "people", "the condition of population 'leaders'"),
+            (BindingDiagnosticCode.CircularDefinition, "$.root.fields[0].path", "people", "the filter of field 'leading' of entity 'employee'"),
             (ofLeaders.Code, ofLeaders.Path, ofLeaders.Node, ofLeaders.Reference));
         Assert.Equal(
-            "The condition of population 'leaders' cannot be read. Nothing can be worked out from itself: the condition of population " +
-            "'leaders', which reads the condition of population 'leaders'. Change the expression of one of them.",
+            "The filter of field 'leading' of entity 'employee' cannot be read. Nothing can be worked out from itself: the filter of " +
+            "field 'leading' of entity 'employee', which reads the filter of field 'leading' of entity 'employee'. Change the " +
+            "expression of one of them.",
             ofLeaders.Message);
 
         // What ends is followed, also where every level is of the same entity: how many report to those who report to

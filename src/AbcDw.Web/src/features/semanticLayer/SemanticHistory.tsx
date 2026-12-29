@@ -122,18 +122,18 @@ function Entries({ of, id, never }: { of: HistoryOf; id: string; never: string }
 }
 
 /**
- * What was done to an entity or a population, and to its mapping: each time it was registered,
- * changed, or removed, the latest first, with who did it, when and why, and what it said from
- * then on, set against what it said before. An expression is shown as the line it is written as.
+ * What was done to an entity, and to its mapping: each time it was registered, changed, or
+ * removed, the latest first, with who did it, when and why, and what it said from then on,
+ * set against what it said before. An expression is shown as the line it is written as.
  */
-export function SemanticHistory({ of, id }: { of: 'entity' | 'population'; id: string }) {
+export function SemanticHistory({ id }: { id: string }) {
   return (
     <div className="tab-content scroll">
       <Section title="Definition">
-        <Entries of={of} id={id} never="It has no history yet." />
+        <Entries of="entity" id={id} never="It has no history yet." />
       </Section>
       <Section title="Mapping">
-        <Entries of={of === 'entity' ? 'entityMapping' : 'populationMapping'} id={id} never="It was never mapped." />
+        <Entries of="entityMapping" id={id} never="It was never mapped." />
       </Section>
     </div>
   )

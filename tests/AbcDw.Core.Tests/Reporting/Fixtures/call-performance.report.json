@@ -48,7 +48,23 @@
               "measure": {
                 "attribute": "total-calls",
                 "scope": "current",
-                "population": "hot-leads"
+                "filter": {
+                  "piece": "function",
+                  "function": "equals",
+                  "arguments": [
+                    {
+                      "piece": "field",
+                      "path": [
+                        "status"
+                      ]
+                    },
+                    {
+                      "piece": "value",
+                      "kind": "text",
+                      "text": "hot"
+                    }
+                  ]
+                }
               }
             },
             {
@@ -57,7 +73,23 @@
                 {
                   "attribute": "total-calls",
                   "scope": "current",
-                  "population": "hot-leads"
+                  "filter": {
+                    "piece": "function",
+                    "function": "equals",
+                    "arguments": [
+                      {
+                        "piece": "field",
+                        "path": [
+                          "status"
+                        ]
+                      },
+                      {
+                        "piece": "value",
+                        "kind": "text",
+                        "text": "hot"
+                      }
+                    ]
+                  }
                 },
                 {
                   "attribute": "total-calls",
@@ -93,7 +125,23 @@
                     "measure": {
                       "attribute": "total-calls",
                       "scope": "current",
-                      "population": "hot-leads"
+                      "filter": {
+                        "piece": "function",
+                        "function": "equals",
+                        "arguments": [
+                          {
+                            "piece": "field",
+                            "path": [
+                              "status"
+                            ]
+                          },
+                          {
+                            "piece": "value",
+                            "kind": "text",
+                            "text": "hot"
+                          }
+                        ]
+                      }
                     }
                   },
                   {
@@ -102,7 +150,23 @@
                       {
                         "attribute": "total-calls",
                         "scope": "current",
-                        "population": "hot-leads"
+                        "filter": {
+                          "piece": "function",
+                          "function": "equals",
+                          "arguments": [
+                            {
+                              "piece": "field",
+                              "path": [
+                                "status"
+                              ]
+                            },
+                            {
+                              "piece": "value",
+                              "kind": "text",
+                              "text": "hot"
+                            }
+                          ]
+                        }
                       },
                       {
                         "attribute": "total-calls",

@@ -5236,7 +5236,7 @@ a.list-pane-heading.active .tree-toggle {
   stroke-linejoin: round;
 }
 
-/* The name of an entity and the row of a population each lead to a page. */
+/* The name of an entity leads to its page. */
 .semantic-graph a {
   cursor: pointer;
   outline: none;
@@ -5244,30 +5244,14 @@ a.list-pane-heading.active .tree-toggle {
 }
 
 .semantic-graph a:hover .er-title,
-.semantic-graph a:focus-visible .er-title,
-.semantic-graph a:hover .er-column,
-.semantic-graph a:focus-visible .er-column {
+.semantic-graph a:focus-visible .er-title {
   fill: var(--accent);
 }
 
-.semantic-graph .row-reach {
-  fill: transparent;
-}
-
-.semantic-graph a:hover .row-reach,
-.semantic-graph a:focus-visible .row-reach {
-  fill: var(--accent-soft);
-}
-
-/* The rule between the populations of a box and its fields. */
+/* The rule between the fields of a box and what is said of all its things. */
 .semantic-graph .box-rule {
   stroke: var(--border);
   stroke-width: 1;
-}
-
-/* What a population says of all its members is a dashed line. */
-.semantic-graph .er-line.of-population .course {
-  stroke-dasharray: 5 4;
 }
 
 /* The name of the field a line stands for, on the line, readable over whatever passes under it. */
@@ -5291,7 +5275,7 @@ a.list-pane-heading.active .tree-toggle {
   align-items: center;
 }
 
-/* The two things that say which things are members of a population. */
+/* The dataset an entity is read from, and what it holds. */
 .values.members {
   margin: 0;
 }
@@ -5438,25 +5422,6 @@ a.list-pane-heading.active .tree-toggle {
   justify-items: start;
   max-width: 78ch;
   font-size: 13px;
-}
-
-/* The values of the segments to ask a population about, side by side, each under the segment's ID. */
-.segment-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 20px;
-}
-
-.segment-choice {
-  display: grid;
-  gap: 4px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.segment-choice select {
-  min-width: 160px;
-  font-weight: 400;
 }
 
 /* What is on screen while what was asked for next is being read. */
@@ -5902,7 +5867,7 @@ a.list-pane-heading.active .tree-toggle {
   margin-top: 14px;
 }
 
-/* What a population says of its members together, each field with its value, over the members themselves. */
+/* What an entity says of all its things together, each field with its value, over the things themselves. */
 .population-values {
   flex: none;
   padding: 14px 20px 0;

@@ -435,7 +435,7 @@ public static class SemanticQueryDocument
         private QueryMeasure? Measure(JsonElement element, string path, string? node, string what)
         {
             var label = $"A measure of {Lower(what)}";
-            if (Said(element, path, node, label, ["attribute", "scope", "population"]) is not { } measure)
+            if (Said(element, path, node, label, ["attribute", "scope", "filter"]) is not { } measure)
             {
                 return null;
             }
@@ -458,13 +458,13 @@ public static class SemanticQueryDocument
                     QueryMeasureScope.Current);
             }
 
-            return new(attribute, scope, Text(measure, "population", path, node, label, isRequired: false));
+            return new(attribute, scope, Expression(measure, "filter", path, node));
         }
 
-        /// <summary>A reference to a population: exactly one of the two ways to name one.</summary>
+        /// <summary>A reference to a population, by the entity whose things it holds.</summary>
         private PopulationRef? Source(JsonElement element, string path, string? node, string what)
         {
-            const string shape = "It is written as {\"universalOf\": \"the ID of an entity\"} or as {\"population\": \"the ID of a population\"}.";
+            const string shape = "It is written as {\"universalOf\": \"the ID of an entity\"}.";
             if (element.ValueKind is not JsonValueKind.Object)
             {
                 Fail(QueryErrorCode.InvalidSource, path, node, $"{what} does not name the population it asks as one is named. {shape}");
@@ -472,24 +472,22 @@ public static class SemanticQueryDocument
             }
 
             string? universalOf = null;
-            string? population = null;
             var isWrong = false;
             foreach (var member in element.EnumerateObject())
             {
-                if (member.Name is not ("universalOf" or "population") || member.Value.ValueKind is not JsonValueKind.String)
+                if (member.Name is not "universalOf" || member.Value.ValueKind is not JsonValueKind.String)
                 {
                     Fail(
                         QueryErrorCode.InvalidSource, $"{path}.{member.Name}", node,
-                        $"{what} names the population it asks with '{member.Name}', as something that is no reference to one. {shape}");
+                        $"{what} names the population it asks with '{member.Name}', as something that is no reference to one. {shape}" +
+                        (member.Name is "population"
+                            ? " A population is every thing of an entity: some of them are asked for with a filter."
+                            : ""));
                     isWrong = true;
-                }
-                else if (member.Name is "universalOf")
-                {
-                    universalOf = member.Value.GetString();
                 }
                 else
                 {
-                    population = member.Value.GetString();
+                    universalOf = member.Value.GetString();
                 }
             }
 
@@ -498,21 +496,13 @@ public static class SemanticQueryDocument
                 return null;
             }
 
-            if (universalOf is not null && population is not null)
-            {
-                Fail(
-                    QueryErrorCode.AmbiguousSource, path, node,
-                    $"{what} asks both the universal population of entity '{universalOf}' and population '{population}'. A node asks one population. {shape}");
-                return null;
-            }
-
-            if (universalOf is null && population is null)
+            if (universalOf is null)
             {
                 Fail(QueryErrorCode.InvalidSource, path, node, $"{what} names no population to ask. {shape}");
                 return null;
             }
 
-            return new() { UniversalOf = universalOf, Population = population };
+            return new() { UniversalOf = universalOf };
         }
 
         public IReadOnlyList<QueryCondition> Conditions(Dictionary<string, JsonElement> said, string list, string each)
@@ -669,11 +659,6 @@ public static class SemanticQueryDocument
             writer.WriteString("universalOf", entity);
         }
 
-        if (reference.Population is { } population)
-        {
-            writer.WriteString("population", population);
-        }
-
         writer.WriteEndObject();
     }
 
@@ -729,7 +714,7 @@ public static class SemanticQueryDocument
                     if (calculation.Measure is { } measure)
                     {
                         writer.WritePropertyName("measure");
-                        Write(writer, measure);
+                        Write(writer, measure, expressionsAsText);
                     }
 
                     if (calculation.Divide is { } parts)
@@ -737,7 +722,7 @@ public static class SemanticQueryDocument
                         writer.WriteStartArray("divide");
                         foreach (var part in parts)
                         {
-                            Write(writer, part);
+                            Write(writer, part, expressionsAsText);
                         }
 
                         writer.WriteEndArray();
@@ -767,14 +752,15 @@ public static class SemanticQueryDocument
         writer.WriteString("direction", Word(sort.Direction));
     }
 
-    private static void Write(Utf8JsonWriter writer, QueryMeasure measure)
+    private static void Write(Utf8JsonWriter writer, QueryMeasure measure, bool expressionsAsText)
     {
         writer.WriteStartObject();
         writer.WriteString("attribute", measure.Attribute);
         writer.WriteString("scope", Word(measure.Scope));
-        if (measure.Population is { } population)
+        if (measure.Filter is { } filter)
         {
-            writer.WriteString("population", population);
+            writer.WritePropertyName("filter");
+            SemanticDocument.WriteExpression(writer, filter, expressionsAsText);
         }
 
         writer.WriteEndObject();
@@ -823,7 +809,6 @@ public static class SemanticQueryDocument
             {
                 writer.WriteStartObject("related");
                 writer.WriteString("through", related.Through);
-                writer.WriteString("population", related.Population);
                 writer.WriteString("attribute", related.Attribute);
                 writer.WritePropertyName("declaredBy");
                 Write(writer, related.DeclaredBy);
@@ -893,7 +878,9 @@ public static class SemanticQueryDocument
         writer.WriteStartObject();
         writer.WriteString("attribute", measure.Attribute);
         writer.WriteString("scope", Word(measure.Scope));
-        Said(writer, "population", measure.Population);
+
+        // A description is for a person to read: the condition is the line it is written as.
+        Said(writer, "filter", measure.Filter is { } filter ? ExpressionText.Write(filter) : null);
         writer.WritePropertyName("declaredBy");
         Write(writer, measure.DeclaredBy);
         writer.WriteBoolean("workedOut", measure.IsWorkedOut);
@@ -914,13 +901,6 @@ public static class SemanticQueryDocument
             writer.WriteEndObject();
         }
 
-        writer.WriteStartArray("populations");
-        foreach (var population in members.Populations)
-        {
-            Write(writer, population);
-        }
-
-        writer.WriteEndArray();
         Texts(writer, "context", members.Context);
         Texts(writer, "filters", members.Filters);
         writer.WriteStartArray("within");

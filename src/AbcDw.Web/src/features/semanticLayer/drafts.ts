@@ -1,19 +1,11 @@
-import type {
-  DatasetName,
-  Entity,
-  EntityMapping,
-  Population,
-  PopulationMapping,
-  UniversalPopulation,
-  ValueKind,
-} from '../../api/semantic'
+import type { DatasetName, Entity, EntityMapping, UniversalPopulation, ValueKind } from '../../api/semantic'
 import { entityFieldsOf, orderToSave, saidFieldsOf } from './fieldOrder'
 import { formsKey, formsOf } from './words'
 
-// What the forms that define an entity and a population hold while they are being filled in,
-// and how that is made from a definition and its mapping and into the two. A form holds both:
-// what each field is, and the column of the dataset it is read from. Every field of a form
-// holds text: what is left empty is left out.
+// What the form that defines an entity holds while it is being filled in, and how that is
+// made from a definition and its mapping and into the two. The form holds both: what each
+// field is, and the column of the dataset it is read from. Every field of the form holds
+// text: what is left empty is left out.
 
 /** What every field of a definition has in a form. */
 interface FieldDraft {
@@ -46,10 +38,12 @@ export interface EntityFieldDraft extends FieldDraft {
    * when it is not read from one. That of a relation field holds the key of what it leads to.
    */
   column: string
-  /** What it leads to: for a relation field the ID of an entity, and for a population field that of a population. */
+  /** The ID of the entity it leads to: one thing of it for a relation field, and many for a population field. */
   target: string
-  /** For a population field, the relation field of the members that leads back. */
+  /** For a population field, the relation field of the things it leads to that leads back. */
   relation: string
+  /** For a population field, which of them it leads to, as a formula, or empty for all of them. */
+  filter: string
 }
 
 /** What stands in a segment's choice of kind for a thing of an entity. */
@@ -71,46 +65,6 @@ export interface SaidDraft extends FieldDraft {
   expression: string
   /** For a segment of values, the values there are, one on each line. */
   values: string
-}
-
-/** A field of a population that holds a value. */
-export interface AttributeDraft extends FieldDraft {
-  kind: ValueKind
-  /** The forms the values are held in, as `formsKey` writes them. */
-  forms: string
-  /** The formula that works it out, or empty when it is read from a column. */
-  expression: string
-  /** The column of the dataset it is read from, or empty when it is not read from one. */
-  column: string
-}
-
-/** A field of a population that leads to things of an entity. */
-export interface RelationDraft extends FieldDraft {
-  target: string
-  /** The forms the things are held in. */
-  forms: string
-}
-
-/** A field the members of a population are told apart by. */
-export interface SegmentDraft extends FieldDraft {
-  /** A kind of value, or `anEntity`. */
-  holds: ValueKind | typeof anEntity
-  /** The entity, when it holds a thing of one. */
-  target: string
-  expression: string
-  /** The values there are, one on each line. */
-  values: string
-  /** The column of the dataset that says which members a row is about, or empty when the dataset is not cut by it. */
-  column: string
-  /** What that column holds in a row that is about all members. Empty for an empty column. */
-  all: string
-}
-
-/** Where a field that a population has from its entity is read from the population's dataset. */
-export interface InheritedColumn {
-  column: string
-  /** For a segment, what the column holds in a row that is about all members. */
-  all: string
 }
 
 export interface EntityDraft {
@@ -137,21 +91,6 @@ export interface EntityDraft {
   keyOrder: string[]
 }
 
-export interface PopulationDraft {
-  id: string
-  name: string
-  description: string
-  comprisedOf: string
-  condition: string
-  segments: SegmentDraft[]
-  attributes: AttributeDraft[]
-  relations: RelationDraft[]
-  /** The dataset that holds what it says worked out, as `datasetText` writes it, or empty when it is read from none. */
-  dataset: string
-  /** Where the fields it has from its entity are read from that dataset, by their IDs. */
-  inherited: Record<string, InheritedColumn>
-}
-
 let lastDraftId = 0
 const nextDraftId = () => ++lastDraftId
 
@@ -167,11 +106,9 @@ export const blankEntityField = (): EntityFieldDraft => ({
   column: '',
   target: '',
   relation: '',
+  filter: '',
 })
 export const blankSaid = (): SaidDraft => ({ ...blank(), type: 'attribute', holds: 'integer', forms: '', target: '', expression: '', values: '' })
-export const blankAttribute = (): AttributeDraft => ({ ...blank(), kind: 'text', forms: '', expression: '', column: '' })
-export const blankRelation = (): RelationDraft => ({ ...blank(), target: '', forms: '' })
-export const blankSegment = (): SegmentDraft => ({ ...blank(), holds: 'text', target: '', expression: '', values: '', column: '', all: '' })
 
 const named = (field: { id: string; name?: string; description?: string }) => ({
   draftId: nextDraftId(),
@@ -226,7 +163,7 @@ export function draftOfEntity(entity?: Entity, mapping?: EntityMapping): EntityD
         ? { kind: field.kind, forms: formsKey(field.forms), expression: field.expression ?? '' }
         : field.type === 'relation'
           ? { target: field.target }
-          : { target: field.target, relation: field.relation }),
+          : { target: field.target, relation: field.relation, filter: field.filter ?? '' }),
     })),
     said: saidFieldsOf(entity.universalPopulation).map((field) => ({
       ...named(field),
@@ -286,7 +223,12 @@ export function entityOf(draft: EntityDraft): Entity {
       expression: said(field.expression),
     })),
     relationFields: relations.map((field) => ({ ...saidOf(field), target: field.target })),
-    populationFields: populations.map((field) => ({ ...saidOf(field), target: field.target, relation: field.relation })),
+    populationFields: populations.map((field) => ({
+      ...saidOf(field),
+      target: field.target,
+      relation: field.relation,
+      filter: said(field.filter),
+    })),
     // A sort keeps the order of those that compare the same, so the new ones stay in the order of the form.
     keyFields: [...ticked].sort((a, b) => placeOf(a) - placeOf(b)),
     representationField: said(draft.representation),
@@ -327,115 +269,5 @@ export function entityMappingOf(draft: EntityDraft, dataset: DatasetName | undef
   return {
     entity: draft.id.trim(),
     core: { dataset, fields: read.map((field) => ({ field: field.id.trim(), column: { name: field.column } })) },
-  }
-}
-
-/**
- * The form for a population: filled in from the one to change and from where what it says is
- * read, or empty for a new one, which is then of the entity it was started from when there is one.
- */
-export function draftOfPopulation(population?: Population, comprisedOf = '', mapping?: PopulationMapping): PopulationDraft {
-  if (population === undefined) {
-    return {
-      id: '',
-      name: '',
-      description: '',
-      comprisedOf,
-      condition: '',
-      segments: [],
-      attributes: [],
-      relations: [],
-      dataset: '',
-      inherited: {},
-    }
-  }
-
-  const segmentOf = new Map((mapping?.segments ?? []).map((each) => [each.field, each]))
-  const columnOf = new Map((mapping?.attributes ?? []).map((each) => [each.field, each.column.name]))
-  const own = new Set([...population.segmentFields, ...population.attributeFields].map((field) => field.id))
-  return {
-    ...named(population),
-    comprisedOf: population.comprisedOf,
-    condition: population.condition ?? '',
-    segments: population.segmentFields.map((field) => ({
-      ...named(field),
-      holds: field.kind ?? anEntity,
-      target: field.target ?? '',
-      expression: field.expression ?? '',
-      values: field.values.join('\n'),
-      column: segmentOf.get(field.id)?.column.name ?? '',
-      all: segmentOf.get(field.id)?.all ?? '',
-    })),
-    attributes: population.attributeFields.map((field) => ({
-      ...named(field),
-      kind: field.kind,
-      forms: formsKey(field.forms),
-      expression: field.expression ?? '',
-      column: columnOf.get(field.id) ?? '',
-    })),
-    relations: population.relationFields.map((field) => ({ ...named(field), target: field.target, forms: formsKey(field.forms) })),
-    dataset: mapping ? written(mapping.dataset) : '',
-    // What the mapping reads that is no field of the population's own is one it has from its entity.
-    inherited: Object.fromEntries([
-      ...(mapping?.segments ?? []).filter((each) => !own.has(each.field)).map((each) => [each.field, { column: each.column.name, all: each.all ?? '' }]),
-      ...(mapping?.attributes ?? []).filter((each) => !own.has(each.field)).map((each) => [each.field, { column: each.column.name, all: '' }]),
-    ]),
-  }
-}
-
-/**
- * Where what a population says is read from, as a form says it: the dataset, the column of
- * each segment it is cut by with what marks a row about all members, and the column of each
- * attribute that is read and not worked out. The fields the population has from its entity
- * come first, as they do wherever its fields are listed. Null when the form names no dataset.
- *
- * @param dataset The dataset the form names, or nothing when it names none.
- * @param inherited The IDs of the segments and of the attributes the population has from its entity.
- */
-export function populationMappingOf(
-  draft: PopulationDraft,
-  dataset: DatasetName | undefined,
-  inherited: { segments: string[]; attributes: string[] },
-): PopulationMapping | null {
-  if (dataset === undefined) return null
-  const marked = (all: string) => (all.trim() === '' ? undefined : all.trim())
-  const had = (ids: string[]) => ids.filter((id) => (draft.inherited[id]?.column ?? '') !== '')
-  return {
-    population: draft.id.trim(),
-    dataset,
-    segments: [
-      ...had(inherited.segments).map((id) => ({
-        field: id,
-        column: { name: draft.inherited[id].column },
-        all: marked(draft.inherited[id].all),
-      })),
-      ...draft.segments
-        .filter((field) => field.column !== '')
-        .map((field) => ({ field: field.id.trim(), column: { name: field.column }, all: marked(field.all) })),
-    ],
-    attributes: [
-      ...had(inherited.attributes).map((id) => ({ field: id, column: { name: draft.inherited[id].column } })),
-      ...draft.attributes
-        // A field has one source: one that is worked out is not read from a dataset too, and neither is a list or a map yet.
-        .filter((field) => field.column !== '' && field.expression.trim() === '' && field.forms === '')
-        .map((field) => ({ field: field.id.trim(), column: { name: field.column } })),
-    ],
-  }
-}
-
-/** The population a form says. */
-export function populationOf(draft: PopulationDraft): Population {
-  return {
-    ...saidOf(draft),
-    comprisedOf: draft.comprisedOf,
-    condition: said(draft.condition),
-    segmentFields: draft.segments.map(segmentOf),
-    attributeFields: draft.attributes.map((field) => ({
-      ...saidOf(field),
-      kind: field.kind,
-      forms: formsOf(field.forms),
-      expression: said(field.expression),
-    })),
-    relationFields: draft.relations.map((field) => ({ ...saidOf(field), target: field.target, forms: formsOf(field.forms) })),
   }
 }

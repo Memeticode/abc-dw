@@ -768,11 +768,11 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         var columns = holds["queries"]![0]!["description"]!["root"]!["columns"]!.AsArray();
         JsonNode Column(string id) => columns.Single(column => column!["id"]!.GetValue<string>() == id)!;
         Assert.Equal(
-            ("orders", "orders", "total-amount", "order"),
-            (Column("spend")["related"]!["through"]!.GetValue<string>(), Column("spend")["related"]!["population"]!.GetValue<string>(),
-                Column("spend")["related"]!["attribute"]!.GetValue<string>(), Column("spend")["related"]!["members"]!["entity"]!.GetValue<string>()));
+            ("orders", "total-amount", "order"),
+            (Column("spend")["related"]!["through"]!.GetValue<string>(), Column("spend")["related"]!["attribute"]!.GetValue<string>(),
+                Column("spend")["related"]!["members"]!["entity"]!.GetValue<string>()));
         Assert.Equal(("open-orders", false), (
-            Column("open-orders")["related"]!["population"]!.GetValue<string>(), Column("open-orders")["nullable"]!.GetValue<bool>()));
+            Column("open-orders")["related"]!["through"]!.GetValue<string>(), Column("open-orders")["nullable"]!.GetValue<bool>()));
 
         // The preview is the page of a definition that is not saved: a row for each customer, Edsger with no order and
         // nothing that his orders come to.

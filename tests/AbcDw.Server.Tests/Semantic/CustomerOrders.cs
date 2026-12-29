@@ -53,23 +53,15 @@ internal static class CustomerOrders
     };
 
     /// <summary>
-    /// Defines the customers, the orders, and the populations of both in the semantic layer of
-    /// a database. A customer leads to its orders and an order back to its customer, so the
-    /// customer is defined first without what it has of its orders, which comes last.
+    /// Defines the customers and the orders in the semantic layer of a database. A customer
+    /// leads to its orders and an order back to its customer, so the customer is defined first
+    /// without what it has of its orders, which comes last.
     /// </summary>
     public static async Task DefineAsync(TestApi own)
     {
         var model = QueryFixtures.Spending;
         var customer = model.FindEntity("customer")!;
         var semantic = new SemanticController(own.Sql);
-        async Task SavePopulationsOfAsync(string entity)
-        {
-            foreach (var population in model.Populations.Where(population => population.ComprisedOf == entity))
-            {
-                await semantic.SaveAsync(population);
-            }
-        }
-
         await semantic.SaveAsync(new Entity
         {
             Id = customer.Id,
@@ -77,9 +69,7 @@ internal static class CustomerOrders
             KeyFields = customer.KeyFields,
         });
         await semantic.SaveAsync(model.FindEntity("order")!);
-        await SavePopulationsOfAsync("order");
         await semantic.SaveAsync(customer);
-        await SavePopulationsOfAsync("customer");
     }
 
     /// <summary>

@@ -123,11 +123,10 @@ const said = (text: string) => (text.trim() === '' ? undefined : text.trim())
 
 /**
  * The form that adds a population field to an entity: something that is said of all its
- * things together, or that tells them apart, which every population of them has too, worked
- * out over its own members. What it says is chosen among a few, each of a field of the entity
- * where it takes one, and the form writes the formula. It is kept with the entity, as what the
- * entity says of its universal population, and the rest of the entity and where it is read
- * from stay as they are. Whether the field holds together with everything else is for the
+ * things together, or that tells them apart, worked out over whichever of them are asked. What
+ * it says is chosen among a few, each of a field of the entity where it takes one, and the
+ * form writes the formula. It is kept with the entity, as what the entity says of all its
+ * things, and the rest of the entity and where it is read from stay as they are. Whether the field holds together with everything else is for the
  * server to say, in its own words.
  */
 export function PopulationFieldDialog({
@@ -261,8 +260,7 @@ export function PopulationFieldDialog({
             </div>
           </div>
           <p className="field-hint after-row">
-            Lower-case letters, digits, underscores, and hyphens. No other population field of the entity, and no field
-            of a population of it, has the same ID.
+            Lower-case letters, digits, underscores, and hyphens. No other population field of the entity has the same ID.
           </p>
 
           <div className="field-row even">
@@ -304,10 +302,10 @@ export function PopulationFieldDialog({
           <p className="field-hint after-row">
             {kind.says} Its formula is <span className="mono">{formula}</span>.{' '}
             {kind.type === 'attribute'
-              ? `Said of all ${allLabelOf(entity)} it is of every one, and said of a population of them it is of its members.`
+              ? `It is worked out over whichever ${allLabelOf(entity)} are asked: all of them, those of a row, or those a filter lets in.`
               : ranks.has(kind.id)
-                ? `Each is ranked among those that are asked: all ${allLabelOf(entity)}, or the members of a population of them, after whatever filters them.`
-                : `Every population of ${allLabelOf(entity)} is told apart by it too.`}
+                ? `Each is ranked among those that are asked: all ${allLabelOf(entity)}, or those a filter leaves.`
+                : `${allLabelOf(entity)} are told apart by it wherever they are asked.`}
           </p>
 
           <div className="field">

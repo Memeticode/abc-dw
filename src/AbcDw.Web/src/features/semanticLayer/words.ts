@@ -1,11 +1,10 @@
 import type { ValueForm, ValueKind } from '../../api/semantic'
 
 // How the pages of the semantic layer say a kind of value and the forms values are held in,
-// and where each entity and population has its page.
+// and where each entity has its page.
 
 export const semanticPath = '/semantic-layer'
 export const entityPath = (id: string) => `${semanticPath}/entities/${encodeURIComponent(id)}`
-export const populationPath = (id: string) => `${semanticPath}/populations/${encodeURIComponent(id)}`
 
 /** The kinds of value, in the order they are offered. */
 export const valueKinds: ValueKind[] = ['text', 'integer', 'number', 'boolean', 'date', 'dateTime', 'json']

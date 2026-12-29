@@ -1,15 +1,21 @@
 namespace AbcDw.Semantic;
 
 /// <summary>
-/// The tables that keep the semantic layer, in the <see cref="Schema"/> schema: every entity,
-/// population, and mapping there is, as the text <see cref="SemanticDocument"/> writes, and
-/// every revision of each with who made it, when, and why. And how a row of each is written
-/// and read.
+/// The tables that keep the semantic layer, in the <see cref="Schema"/> schema: every entity
+/// and mapping there is, as the text <see cref="SemanticDocument"/> writes, and every revision
+/// of each with who made it, when, and why. And how a row of each is written and read.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A definition is kept whole, as text, and not column by column. So the tables keep their
 /// shape when a definition comes to say more, and a database that was set up before goes on
 /// holding what it held.
+/// </para>
+/// <para>
+/// A database that was set up while a population could be defined under an ID of its own may
+/// still hold rows of that kind, and of the mappings such populations had. They are of no
+/// kind the layer keeps, and are passed over when it is read: see <see cref="IsKept"/>.
+/// </para>
 /// </remarks>
 internal static class SemanticRegistry
 {
@@ -33,8 +39,8 @@ internal static class SemanticRegistry
     /// <summary>The tables, each after the ones its foreign keys refer to.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
     [
-        // What there is now: one row for each entity, population, and mapping, with the
-        // number of its latest revision. A row goes when its object is removed.
+        // What there is now: one row for each entity and each mapping, with the number of
+        // its latest revision. A row goes when its object is removed.
         new SqlTable
         {
             Name = Objects,
@@ -76,14 +82,15 @@ internal static class SemanticRegistry
     public static string WordOf(SemanticObjectKind kind) => kind switch
     {
         SemanticObjectKind.Entity => "entity",
-        SemanticObjectKind.Population => "population",
         SemanticObjectKind.EntityMapping => "entity_mapping",
-        SemanticObjectKind.PopulationMapping => "population_mapping",
         _ => throw new ArgumentException("There is no such kind of object in the semantic layer."),
     };
 
     private static SemanticObjectKind KindOf(string word) =>
         Enum.GetValues<SemanticObjectKind>().First(kind => WordOf(kind) == word);
+
+    /// <summary>Whether a row of the objects' table is of a kind the layer keeps. One of a kind that is kept no longer is no part of the layer.</summary>
+    public static bool IsKept(RegistryRow row) => Enum.GetValues<SemanticObjectKind>().Any(kind => WordOf(kind) == row.Text(Kind));
 
     /// <summary>The command that keeps an object as its latest revision says it, in place of what was kept of it.</summary>
     public static UpsertRowsCommand Keep(SemanticRevision revision) => new(

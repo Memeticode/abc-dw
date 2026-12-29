@@ -48,7 +48,7 @@ public static class BindingDiagnosticCode
     /// <summary>An expression says something a query cannot work out from the data yet.</summary>
     public const string UnsupportedExpression = "UnsupportedExpression";
 
-    /// <summary>An attribute has no expression: it is held by a mapped dataset cell by cell, and a query cannot work it out.</summary>
+    /// <summary>An attribute has no expression, so nothing says how it is worked out from the members.</summary>
     public const string AttributeNotWorkedOut = "AttributeNotWorkedOut";
 
     /// <summary>A segment has no expression to tell from each member which value it has.</summary>

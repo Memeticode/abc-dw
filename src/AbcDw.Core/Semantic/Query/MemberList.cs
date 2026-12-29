@@ -82,10 +82,7 @@ public sealed class MemberList
         ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(source);
         var model = layer.Model;
-        var entity = source.UniversalOf is { } all
-            ? model.FindEntity(all)
-            : source.Population is { } named && model.FindPopulation(named) is { } population ? model.FindEntity(population.ComprisedOf) : null;
-        if (entity is null)
+        if (source.UniversalOf is not { } all || model.FindEntity(all) is not { } entity)
         {
             return null;
         }

@@ -7,7 +7,7 @@ node hot-leads: a row for each member, at $.root
     crm.party has one row for each (party_key) and none empty: to be checked as the node is read
   members
     starts from every row of the source
-    is of population hot-leads: equals(t0.outcome, :c0)
+    meets the filter of node hot-leads: equals(t0.outcome, :c0)
   a row is told by
     id = t0.contact_key, Integer, as :hot-leads.id below, shown as call-id
   outputs
@@ -22,7 +22,6 @@ made from
   entity person: 3558e13b517126a1
   mapping call: 7cbe41c26c912e98
   mapping person: cc5e5ca10057ad17
-  population hot-leads: 83ec1b5047a601bd
   relation crm.party: full_name String, party_key Int32
   relation warehouse.fact_contact: callee_ref Int32, contact_key Int64, outcome String
 parameters of stated values

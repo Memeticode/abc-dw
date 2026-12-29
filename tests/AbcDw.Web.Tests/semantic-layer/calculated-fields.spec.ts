@@ -90,10 +90,6 @@ async function define(request: APIRequestContext, database: string) {
       ['customer', 'account_ref'],
     ]),
   })
-  await put(request, '/populations/orders', { definition: { id: 'orders', comprisedOf: 'order' } })
-  await put(request, '/populations/open-orders', {
-    definition: { id: 'open-orders', comprisedOf: 'order', condition: 'equals(status, "open")' },
-  })
   await put(request, '/entities/customer', {
     definition: {
       id: 'customer',
@@ -105,8 +101,8 @@ async function define(request: APIRequestContext, database: string) {
         { id: 'twice', kind: 'number', expression: 'add(spend, spend)' },
       ],
       populationFields: [
-        { id: 'orders', target: 'orders', relation: 'customer' },
-        { id: 'open-orders', target: 'open-orders', relation: 'customer' },
+        { id: 'orders', target: 'order', relation: 'customer' },
+        { id: 'open-orders', target: 'order', relation: 'customer', filter: 'equals(status, "open")' },
       ],
       keyFields: ['id'],
       universalPopulation: {
@@ -118,9 +114,6 @@ async function define(request: APIRequestContext, database: string) {
         ],
       },
     },
-  })
-  await put(request, '/populations/buyers', {
-    definition: { id: 'buyers', name: 'Buyers', comprisedOf: 'customer', condition: 'greater-than(spend, 10)' },
   })
 }
 
@@ -221,10 +214,11 @@ test('what a customer has of its orders is a field of the customer: shown, order
   // Nothing that was asked of the data was refused: the list, the values over it, and the values to choose among.
   expect([...listed, ...answered].filter((status) => status !== 200)).toEqual([])
 
-  // A population of customers that is defined by what they spent has those members, with the same fields.
-  await page.goto('/semantic-layer/populations/buyers')
-  await expectRows(page, 'The Buyers', [['1', 'Ada', '3', '50']])
-  await expect(page.getByText('1–1 of 1 Buyers')).toBeVisible()
+  // The definition says which of its orders each field leads to: all of them, or those its filter lets in.
+  await page.goto('/semantic-layer/entities/customer?tab=definition')
+  const fields = page.getByRole('table', { name: 'Entity fields' }).locator('tbody tr')
+  await expect(fields.nth(5)).toHaveText(/^\s*orders\s*none\s*Population\s*Orders\s*linked to/)
+  await expect(fields.nth(6)).toHaveText(/^\s*open-orders\s*none\s*Population\s*Orders\s*where\s*equals\(status, "open"\)\s*linked to/)
 
   // With the orders read from nowhere, what a customer has of them is not read, and is not shown as none: the
   // customers are listed with the fields their own dataset holds, and each field that is left out says why.

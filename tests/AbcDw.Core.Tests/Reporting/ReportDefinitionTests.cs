@@ -46,8 +46,7 @@ public sealed class ReportDefinitionTests
             Name = CallFixture.OfAllCalls.Name,
             SegmentFields = CallFixture.OfAllCalls.SegmentFields,
             AttributeFields = [.. CallFixture.OfAllCalls.AttributeFields, .. more],
-        },
-        CallFixture.HotLeads());
+        });
 
     // A report that holds
 
@@ -554,8 +553,7 @@ public sealed class ReportDefinitionTests
                 Name = CallFixture.OfAllCalls.Name,
                 SegmentFields = CallFixture.OfAllCalls.SegmentFields,
                 AttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
-            },
-            CallFixture.HotLeads());
+            });
 
         var report = Report();
         var description = report.Describe(renamed);
@@ -583,8 +581,7 @@ public sealed class ReportDefinitionTests
                 Name = CallFixture.OfAllCalls.Name,
                 SegmentFields = [CallFixture.OfAllCalls.SegmentFields[0]],
                 AttributeFields = CallFixture.OfAllCalls.AttributeFields,
-            },
-            CallFixture.HotLeads());
+            });
         var gone = Assert.Single(report.Describe(withoutStates).Errors);
         Assert.Equal(
             (QueryErrorCode.UnknownSegment, "$.queries[1].query.root.children[0].node.segments[0].segment", "geography", "states"),

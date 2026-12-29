@@ -8,7 +8,8 @@ namespace AbcDw.Semantic;
 /// A node is one of two kinds. A <see cref="MemberQueryNode"/> gives a row for each member,
 /// and an <see cref="AggregateQueryNode"/> a row for each combination of segment values.
 /// Which population is asked and which kind of rows is given are two separate things: the
-/// members of the hot leads and their count by state are asked of the same population.
+/// calls that are hot leads and their count by state are asked of the same population, the
+/// calls, with the same filter.
 /// </remarks>
 public abstract class QueryNode
 {
@@ -23,13 +24,13 @@ public abstract class QueryNode
     /// </summary>
     public required string Id { get; init; }
 
-    /// <summary>The population that is asked.</summary>
+    /// <summary>The population that is asked: every thing of an entity.</summary>
     public required PopulationRef Source { get; init; }
 
     /// <summary>
-    /// Which members are taken, beyond what the population and the rows above already say: an
-    /// expression about one member that is true or false. Null for all of them. It narrows
-    /// and never widens.
+    /// Which members are taken, of those the rows above leave: an expression about one member
+    /// that is true or false, which is how some of the things of an entity are asked for, such
+    /// as the open orders. Null for all of them. It narrows and never widens.
     /// </summary>
     public Expression? Filter { get; init; }
 

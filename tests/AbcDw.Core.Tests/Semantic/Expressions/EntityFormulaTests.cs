@@ -31,7 +31,7 @@ public sealed class EntityFormulaTests
                     new() { Id = "country", Kind = ValueKind.Text },
                     .. ofCustomer,
                 ],
-                PopulationFields = [new() { Id = "lines", Target = "lines", Relation = "customer" }],
+                PopulationFields = [new() { Id = "lines", Target = "line", Relation = "customer" }],
                 KeyFields = ["id"],
             },
             new()
@@ -46,17 +46,9 @@ public sealed class EntityFormulaTests
                 ],
                 RelationFields = [new() { Id = "customer", Target = "customer" }],
                 KeyFields = ["number"],
-            },
-        ],
-        Populations =
-        [
-            new()
-            {
-                Id = "lines",
-                ComprisedOf = "line",
-                AttributeFields = ofLine.Any(field => field.Id == "amount")
-                    ? [new() { Id = "total", Kind = ValueKind.Number, Expression = Apply("sum", Field("amount")) }]
-                    : [],
+                UniversalPopulation = ofLine.Any(field => field.Id == "amount")
+                    ? new() { AttributeFields = [new() { Id = "total", Kind = ValueKind.Number, Expression = Apply("sum", Field("amount")) }] }
+                    : null,
             },
         ],
     };
@@ -81,7 +73,7 @@ public sealed class EntityFormulaTests
                 Worked("country", ValueKind.Text, Field("customer", "country")),
                 Worked("currency", ValueKind.Text, Value(ValueKind.Text, "EUR")),
             ],
-            // What a population says of the lines that lead back, which reads a field that is worked out itself.
+            // What is said of all lines, over the lines that lead back, which reads a field that is worked out itself.
             Worked("spend", ValueKind.Number, Field("lines", "total")))
             .Check();
     }
@@ -136,13 +128,13 @@ public sealed class EntityFormulaTests
                 Worked("other", ValueKind.Integer, Apply("add", Field("one"), Value(ValueKind.Integer, "1"))),
             ]));
 
-        // Round by way of another entity and of what a population says: a customer's spend is the total of
+        // Round by way of another entity and of what is said of all its things: a customer's spend is the total of
         // its lines, the total is the sum of their amounts, and the amount of a line is its customer's spend.
         var round = Refusal(
             [Worked("amount", ValueKind.Number, Field("customer", "spend"))],
             Worked("spend", ValueKind.Number, Field("lines", "total")));
         Assert.StartsWith("Nothing can be worked out from itself: field 'spend' of entity 'customer', which reads ", round);
-        Assert.Contains("field 'total' of population 'lines', which reads field 'amount' of entity 'line'", round);
+        Assert.Contains("field 'total' of the universal population of entity 'line', which reads field 'amount' of entity 'line'", round);
         Assert.EndsWith("which reads field 'spend' of entity 'customer'.", round);
     }
 

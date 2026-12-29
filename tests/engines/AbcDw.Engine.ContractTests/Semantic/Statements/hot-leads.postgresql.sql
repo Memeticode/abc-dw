@@ -10,6 +10,6 @@ LEFT JOIN (
            j1."full_name" AS c1
     FROM "reference"."contact" AS t0
         LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref"
-    WHERE t0."outcome" = @p0 AND j1."nation" = @p1
+    WHERE j1."nation" = @p0 AND t0."outcome" = @p1
 ) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
 ORDER BY r.n

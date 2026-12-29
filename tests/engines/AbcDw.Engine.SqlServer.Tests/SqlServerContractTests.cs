@@ -150,8 +150,6 @@ public sealed class SqlServerDataValidationChangeTests(SqlServerFixture sqlServe
 
 public sealed class SqlServerDataTransformationChangeTests(SqlServerFixture sqlServer) : DataTransformationChangeContractTests(sqlServer);
 
-public sealed class SqlServerPopulationCubeTests(SqlServerFixture sqlServer) : PopulationCubeContractTests(sqlServer);
-
 public sealed class SqlServerEntityMappingTests(SqlServerFixture sqlServer) : EntityMappingContractTests(sqlServer);
 
 public sealed class SqlServerReadTests(SqlServerFixture sqlServer) : ReadContractTests(sqlServer)

@@ -12,8 +12,6 @@ public sealed class SemanticQueryTests
 {
     private static readonly PopulationRef AllCalls = PopulationRef.Universal("call");
 
-    private static readonly PopulationRef HotLeads = PopulationRef.Named("hot-leads");
-
     private static QueryNodeDescription Described(string json, SemanticModel model, QueryContext? context = null)
     {
         var description = QueryFixtures.Parse(json).Describe(model, context);
@@ -139,7 +137,6 @@ public sealed class SemanticQueryTests
         Assert.All(new[] { countries, states, calls }, node =>
         {
             Assert.Equal("call", node.Members.Entity);
-            Assert.Equal([AllCalls], node.Members.Populations);
             Assert.Null(node.Members.Start);
             Assert.Empty(node.Members.Context);
             Assert.Empty(node.Members.Filters);
@@ -147,21 +144,21 @@ public sealed class SemanticQueryTests
     }
 
     [Fact]
-    public void AMeasureCountsAmongTheMembersOfItsScopeAndOfThePopulationItNames()
+    public void AMeasureCountsAmongTheMembersOfItsScopeThatItsFilterLetsIn()
     {
         var states = Child(Described(QueryFixtures.Read("calls-by-country.query.json"), QueryFixtures.Calls), "states");
 
-        // The hot leads of a state are counted by what all calls say of themselves, among the hot leads of that state.
+        // The hot leads of a state are counted by what all calls say of themselves, among the calls of that state whose status is hot.
         var hot = Column(states, "hot").Measure!;
-        Assert.Equal(("total-calls", QueryMeasureScope.Current, "hot-leads"), (hot.Attribute, hot.Scope, hot.Population));
+        Assert.Equal(("total-calls", QueryMeasureScope.Current), (hot.Attribute, hot.Scope));
+        Assert.Equal("equals(status, \"hot\")", ExpressionText.Write(hot.Filter!));
         Assert.Equal((AllCalls, true), (hot.DeclaredBy, hot.IsWorkedOut));
-        Assert.Equal([AllCalls, HotLeads], hot.Members.Populations);
         Assert.Equal(["countries: country", "states: state"], Within(hot.Members));
 
-        // A rate is two counts, each counted where it is said to be.
+        // A rate is two counts, each counted where it is said to be: the hot calls of the state over all its calls.
         var rate = Column(states, "hot-rate").Divide!;
-        Assert.Equal([AllCalls, HotLeads], rate[0].Members.Populations);
-        Assert.Equal([AllCalls], rate[1].Members.Populations);
+        Assert.Equal("equals(status, \"hot\")", ExpressionText.Write(rate[0].Filter!));
+        Assert.Null(rate[1].Filter);
         Assert.All(rate, part => Assert.Equal(["countries: country", "states: state"], Within(part.Members)));
 
         // The share of the row above: the state's calls over the calls of its country.
@@ -169,6 +166,7 @@ public sealed class SemanticQueryTests
         Assert.Equal([QueryMeasureScope.Current, QueryMeasureScope.Parent], share.Select(part => part.Scope));
         Assert.Equal(["countries: country", "states: state"], Within(share[0].Members));
         Assert.Equal(["countries: country"], Within(share[1].Members));
+        Assert.All(share, part => Assert.Null(part.Filter));
     }
 
     private const string StatesWithSharesOfTheRowAboveAndOfAll =
@@ -225,11 +223,7 @@ public sealed class SemanticQueryTests
         Assert.Equal(["states"], ofAll[1].Members.Filters);
 
         // What narrows the query from outside narrows every one of them, the total too.
-        Assert.All(ofCountry.Concat(ofAll), part =>
-        {
-            Assert.Equal(["answered", "period"], part.Members.Context);
-            Assert.Equal([AllCalls], part.Members.Populations);
-        });
+        Assert.All(ofCountry.Concat(ofAll), part => Assert.Equal(["answered", "period"], part.Members.Context));
         Assert.Equal(["answered", "period"], states.Members.Context);
     }
 
@@ -247,7 +241,7 @@ public sealed class SemanticQueryTests
                       "id": "long-calls", "kind": "members", "source": { "universalOf": "call" }, "filter": "{{filterOfTheFirst}}",
                       "fields": [{ "id": "duration", "path": "duration" }] } },
                   { "scope": "parentMembers", "node": {
-                      "id": "hot-by-state", "kind": "aggregate", "source": { "population": "hot-leads" },
+                      "id": "short-by-state", "kind": "aggregate", "source": { "universalOf": "call" },
                       "filter": "less-than(duration, 10)",
                       "segments": [{ "id": "label", "segment": "state" }], "attributes": [{ "id": "calls", "attribute": "total-calls" }] } }
                 ]
@@ -260,24 +254,22 @@ public sealed class SemanticQueryTests
         var other = With("greater-than(duration, 600)");
 
         Assert.Equal(["long-calls"], Child(one, "long-calls").Members.Filters);
-        Assert.Equal(["hot-by-state"], Child(one, "hot-by-state").Members.Filters);
-        Assert.Equal([AllCalls, HotLeads], Child(one, "hot-by-state").Members.Populations);
-        Assert.Equal([AllCalls], Child(one, "long-calls").Members.Populations);
+        Assert.Equal(["short-by-state"], Child(one, "short-by-state").Members.Filters);
 
         // Another filter on the first child leaves everything about the second as it was.
         Assert.Equal(
-            SemanticQueryDocument.Write(new QueryDescription { Root = Child(one, "hot-by-state") }),
-            SemanticQueryDocument.Write(new QueryDescription { Root = Child(other, "hot-by-state") }));
+            SemanticQueryDocument.Write(new QueryDescription { Root = Child(one, "short-by-state") }),
+            SemanticQueryDocument.Write(new QueryDescription { Root = Child(other, "short-by-state") }));
     }
 
     [Fact]
-    public void AnInheritedAttributeIsDeclaredByAllCallsAndWorkedOutOverThePopulationAsked()
+    public void WhatIsSaidOfAllCallsIsWorkedOutOverTheOnesTheFilterOfTheNodeLetsIn()
     {
         var hot = Described(
-            """
+            $$"""
             {
               "root": {
-                "id": "hot", "kind": "aggregate", "source": { "population": "hot-leads" },
+                "id": "hot", "kind": "aggregate", "source": { "universalOf": "call" }, "filter": "{{CallFixture.IsHotText}}",
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "average", "attribute": "average-duration" }]
               }
             }
@@ -287,12 +279,13 @@ public sealed class SemanticQueryTests
         // No segments: one row, for all the hot leads, with nothing to tell it from another.
         Assert.Equal(QueryRows.One, hot.Rows);
         Assert.Empty(hot.Identity);
-        Assert.Equal(HotLeads, hot.Source);
+        Assert.Equal(AllCalls, hot.Source);
 
-        // Where the attribute is declared and whose members it is worked out over are two things.
+        // Where the attribute is declared and which members it is worked out over are two things.
         var calls = Column(hot, "calls").Measure!;
         Assert.Equal(AllCalls, calls.DeclaredBy);
-        Assert.Equal([HotLeads], calls.Members.Populations);
+        Assert.Equal(["hot"], calls.Members.Filters);
+        Assert.Null(calls.Filter);
         Assert.Empty(Within(calls.Members));
         Assert.Equal((ValueKind.Integer, false), (Column(hot, "calls").Kind, Column(hot, "calls").Nullable));
 
@@ -301,21 +294,24 @@ public sealed class SemanticQueryTests
     }
 
     [Fact]
-    public void AnAttributeWithNoExpressionIsDescribedAndSaidToBeReadFromAMapping()
+    public void AFieldWithNoExpressionIsDescribedAndSaidNotToBeWorkedOut()
     {
         var withTarget = CallFixture.CallModel(
             new UniversalPopulation
             {
                 SegmentFields = [new() { Id = "channel", Kind = ValueKind.Text }],
-                AttributeFields = [new() { Id = "target", Kind = ValueKind.Integer }],
-            },
-            CallFixture.HotLeads(attributeFields: [new() { Id = "top-topics", Kind = ValueKind.Text, Forms = [ValueForm.List] }]));
+                AttributeFields =
+                [
+                    new() { Id = "target", Kind = ValueKind.Integer },
+                    new() { Id = "top-topics", Kind = ValueKind.Text, Forms = [ValueForm.List] },
+                ],
+            });
 
-        var hot = Described(
+        var calls = Described(
             """
             {
               "root": {
-                "id": "hot", "kind": "aggregate", "source": { "population": "hot-leads" },
+                "id": "calls", "kind": "aggregate", "source": { "universalOf": "call" },
                 "segments": [{ "id": "channel", "segment": "channel" }],
                 "attributes": [{ "id": "target", "attribute": "target" }, { "id": "topics", "attribute": "top-topics" }]
               }
@@ -323,14 +319,14 @@ public sealed class SemanticQueryTests
             """,
             withTarget);
 
-        Assert.False(Column(hot, "channel").Segment!.IsWorkedOut);
-        Assert.Equal((AllCalls, false), (Column(hot, "target").Measure!.DeclaredBy, Column(hot, "target").Measure!.IsWorkedOut));
-        Assert.True(Column(hot, "target").Nullable);
+        Assert.False(Column(calls, "channel").Segment!.IsWorkedOut);
+        Assert.Equal((AllCalls, false), (Column(calls, "target").Measure!.DeclaredBy, Column(calls, "target").Measure!.IsWorkedOut));
+        Assert.True(Column(calls, "target").Nullable);
 
-        // What a population declares itself is declared by it, and a list is described as a list.
-        Assert.Equal(HotLeads, Column(hot, "topics").Measure!.DeclaredBy);
-        Assert.Equal(ValueKind.Text, Column(hot, "topics").Kind);
-        Assert.Equal([ValueForm.List], Column(hot, "topics").Forms);
+        // A list is described as a list.
+        Assert.Equal(AllCalls, Column(calls, "topics").Measure!.DeclaredBy);
+        Assert.Equal(ValueKind.Text, Column(calls, "topics").Kind);
+        Assert.Equal([ValueForm.List], Column(calls, "topics").Forms);
     }
 
     // From one entity to another
@@ -345,8 +341,8 @@ public sealed class SemanticQueryTests
               { "scope": "related", "through": "orders", "node": {
                   "id": "orders", "kind": "members", "source": { "universalOf": "order" },
                   "fields": [{ "id": "amount", "path": "amount" }, { "id": "buyer", "path": "customer" }] } },
-              { "scope": "related", "through": "orders", "node": {
-                  "id": "open-by-status", "kind": "aggregate", "source": { "population": "open-orders" },
+              { "scope": "related", "through": "open-orders", "node": {
+                  "id": "open-by-status", "kind": "aggregate", "source": { "universalOf": "order" },
                   "segments": [{ "id": "status", "segment": "status" }],
                   "attributes": [{ "id": "orders", "attribute": "order-count" }],
                   "calculations": [
@@ -366,10 +362,9 @@ public sealed class SemanticQueryTests
 
         Assert.Equal((QueryChildScope.Related, "orders"), (customers.Children[0].Scope, customers.Children[0].Through));
 
-        // The orders of a customer: the members of the population the field leads to, and of the one asked.
+        // The orders of a customer: the things of the entity the field leads to, which is the one the child asks.
         Assert.Equal("order", orders.Entity);
         Assert.Equal(new QueryStart("customers", "orders"), orders.Members.Start);
-        Assert.Equal([PopulationRef.Named("orders"), PopulationRef.Universal("order")], orders.Members.Populations);
         Assert.Empty(Within(orders.Members));
         Assert.Equal(["customers", "orders"], orders.RowPath);
         Assert.Equal(new QueryIdentity(null, null, "id", ValueKind.Integer, null), Assert.Single(orders.Identity));
@@ -378,9 +373,10 @@ public sealed class SemanticQueryTests
         Assert.Null(Column(orders, "buyer").Kind);
         Assert.Equal(("customer", true), (Column(orders, "buyer").Entity, Column(orders, "buyer").Nullable));
 
-        // A named population narrows them further. All of it holds together.
-        Assert.Equal([PopulationRef.Named("orders"), PopulationRef.Named("open-orders")], open.Members.Populations);
-        Assert.Equal(new QueryStart("customers", "orders"), open.Members.Start);
+        // Another field leads to some of them: the open orders of the customer, by the filter the field carries.
+        Assert.Equal((QueryChildScope.Related, "open-orders"), (customers.Children[1].Scope, customers.Children[1].Through));
+        Assert.Equal(("order", new QueryStart("customers", "open-orders")), (open.Entity, open.Members.Start));
+        Assert.Empty(open.Members.Filters);
     }
 
     [Fact]
@@ -393,8 +389,7 @@ public sealed class SemanticQueryTests
 
         // All the open orders of the customer, before they are told apart by status: not all orders there are.
         Assert.Empty(Within(share[1].Members));
-        Assert.Equal(new QueryStart("customers", "orders"), share[1].Members.Start);
-        Assert.Equal([PopulationRef.Named("orders"), PopulationRef.Named("open-orders")], share[1].Members.Populations);
+        Assert.Equal(new QueryStart("customers", "open-orders"), share[1].Members.Start);
     }
 
     [Fact]
@@ -404,7 +399,7 @@ public sealed class SemanticQueryTests
             """
             {
               "root": {
-                "id": "orders", "kind": "members", "source": { "population": "open-orders" },
+                "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "filter": "equals(status, \"open\")",
                 "fields": [{ "id": "amount", "path": "amount" }],
                 "children": [{ "scope": "related", "through": "customer", "node": {
                     "id": "buyer", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }] } }]
@@ -415,7 +410,6 @@ public sealed class SemanticQueryTests
 
         var buyer = Child(orders, "buyer");
         Assert.Equal(new QueryStart("orders", "customer"), buyer.Members.Start);
-        Assert.Equal([PopulationRef.Universal("customer")], buyer.Members.Populations);
         Assert.Equal("customer", buyer.Entity);
     }
 
@@ -478,25 +472,23 @@ public sealed class SemanticQueryTests
         var direct = Column(customers, "direct").Related!;
         var spend = Column(customers, "spend").Related!;
         Assert.Equal(
-            ("orders", "orders", "total-amount", PopulationRef.Universal("order"), true),
-            (direct.Through, direct.Population, direct.Attribute, direct.DeclaredBy, direct.IsWorkedOut));
+            ("orders", "total-amount", PopulationRef.Universal("order"), true),
+            (direct.Through, direct.Attribute, direct.DeclaredBy, direct.IsWorkedOut));
         Assert.Equal(
-            (direct.Through, direct.Population, direct.Attribute, direct.DeclaredBy, direct.IsWorkedOut),
-            (spend.Through, spend.Population, spend.Attribute, spend.DeclaredBy, spend.IsWorkedOut));
+            (direct.Through, direct.Attribute, direct.DeclaredBy, direct.IsWorkedOut),
+            (spend.Through, spend.Attribute, spend.DeclaredBy, spend.IsWorkedOut));
         Assert.Equal(("orders.total-amount", "spend"), (Column(customers, "direct").Path, Column(customers, "spend").Path));
 
-        // Its members are those of the population the field leads to that lead back to the row.
-        Assert.All(new[] { direct, spend }, related =>
-        {
-            Assert.Equal(("order", new QueryStart("customers", "orders")), (related.Members.Entity, related.Members.Start));
-            Assert.Equal([PopulationRef.Named("orders")], related.Members.Populations);
-        });
+        // Its members are the things the field leads to that lead back to the row.
+        Assert.All(
+            new[] { direct, spend },
+            related => Assert.Equal(("order", new QueryStart("customers", "orders")), (related.Members.Entity, related.Members.Start)));
 
-        // Another field leads to another population of the same entity, which is other members.
+        // Another field leads to some of the things of the same entity, which is other members: what all orders
+        // say of themselves, over the open ones of the customer.
         var open = Column(customers, "open-orders").Related!;
-        Assert.Equal(("open-orders", "open-orders", "order-count"), (open.Through, open.Population, open.Attribute));
+        Assert.Equal(("open-orders", "order-count", PopulationRef.Universal("order")), (open.Through, open.Attribute, open.DeclaredBy));
         Assert.Equal(new QueryStart("customers", "open-orders"), open.Members.Start);
-        Assert.Equal([PopulationRef.Named("open-orders")], open.Members.Populations);
 
         // A field that is read from the customer itself comes to nothing of the kind.
         Assert.Null(Column(customers, "name").Related);
@@ -517,13 +509,11 @@ public sealed class SemanticQueryTests
                 "filter": "greater-than(spend, 10)",
                 "fields": [{ "id": "spend", "path": "spend" }, { "id": "purchases", "path": "purchases" }, { "id": "march", "path": "march-orders.total-amount" }],
                 "sorts": [{ "output": "spend", "direction": "descending" }]
-                """,
-                """{ "population": "buyers" }"""),
+                """),
             QueryFixtures.Spending,
             context);
 
-        // The customers are the buyers the application lets through, that the person and the node filtered to.
-        Assert.Equal([PopulationRef.Named("buyers")], buyers.Members.Populations);
+        // The customers are the ones the application lets through, that the person and the node filtered to.
         Assert.Equal(["without", "named"], buyers.Members.Context);
         Assert.Equal(["customers"], buyers.Members.Filters);
 
@@ -534,9 +524,9 @@ public sealed class SemanticQueryTests
             Assert.Empty(members.Context);
             Assert.Empty(members.Filters);
             Assert.Empty(Within(members));
-            Assert.Equal([PopulationRef.Named(column.Related.Population)], members.Populations);
+            Assert.Equal(new QueryStart("customers", column.Related.Through), members.Start);
         });
-        Assert.Equal(["orders", "orders", "march-orders"], buyers.Columns.Select(column => column.Related!.Population));
+        Assert.Equal(["orders", "orders", "march-orders"], buyers.Columns.Select(column => column.Related!.Through));
 
         // A field worked out as a count is a number for every customer too, and the rows are ordered by what they show.
         Assert.Equal((ValueKind.Integer, false), (Column(buyers, "purchases").Kind, Column(buyers, "purchases").Nullable));
@@ -583,31 +573,33 @@ public sealed class SemanticQueryTests
         Assert.Equal(
             [
                 "Field 'bare' of node 'customers' cannot be read. The path 'orders' ends at field 'orders' of entity 'customer', which " +
-                "leads to a population. Go on to something population 'orders' says of all its members.",
-                "Field 'unknown' of node 'customers' cannot be read. The path 'orders.margin' cannot be followed: population 'orders' " +
-                "has no field 'margin'.",
+                "leads to a population. Go on to something the universal population of entity 'order' says of all its members.",
+                "Field 'unknown' of node 'customers' cannot be read. The path 'orders.margin' cannot be followed: the universal " +
+                "population of entity 'order' has no field 'margin'.",
                 "Field 'segment' of node 'customers' cannot be read. The path 'orders.status' cannot be followed: field 'status' of " +
-                "population 'orders' is a segment, which each member has, and not something the population says of all its members.",
+                "the universal population of entity 'order' is a segment, which each member has, and not something the population " +
+                "says of all its members.",
                 "Field 'past' of node 'customers' cannot be read. The path 'orders.order-count.digits' goes on after field " +
-                "'order-count' of population 'orders'. What a population says of all its members is where a path ends.",
+                "'order-count' of the universal population of entity 'order'. What a population says of all its members is where " +
+                "a path ends.",
                 "Field 'second' of node 'customers' cannot be read. The path 'orders.customer.name' goes on after field 'customer' of " +
-                "population 'orders'. What a population says of all its members is where a path ends.",
+                "the universal population of entity 'order'. What a population says of all its members is where a path ends.",
             ],
             errors.Select(error => error.Message));
     }
 
     [Fact]
-    public void AFieldThatLeadsToAPopulationTheModelDoesNotHaveIsRefused()
+    public void AFieldThatLeadsToAnEntityTheModelDoesNotHaveIsRefused()
     {
-        // A model that was never checked: what is saved never names a population that is not there.
-        var model = new SemanticModel { Entities = QueryFixtures.Spending.Entities, Populations = [] };
+        // A model that was never checked: what is saved never names an entity that is not there.
+        var model = new SemanticModel { Entities = [QueryFixtures.Spending.Entities[0]] };
 
         var error = Assert.Single(QueryFixtures.Parse(OfCustomers(""" "fields": [{ "id": "orders", "path": "orders.order-count" }] """)).Describe(model).Errors);
 
         Assert.Equal((QueryErrorCode.InvalidPath, "$.root.fields[0].path", "customers"), (error.Code, error.Path, error.Node));
         Assert.Equal(
             "Field 'orders' of node 'customers' cannot be read. The path 'orders.order-count' cannot be followed: field 'orders' of " +
-            "entity 'customer' leads to population 'orders', which the model does not have.",
+            "entity 'customer' leads to entity 'order', which the model does not have.",
             error.Message);
     }
 
@@ -695,8 +687,8 @@ public sealed class SemanticQueryTests
         // orders the customer leads to. What an order has of its lines is inside that attribute.
         var worth = Column(customers, "worth").Related!;
         var direct = Column(customers, "direct").Related!;
-        Assert.Equal(("orders", "orders", "total-worth", PopulationRef.Universal("order")), (worth.Through, worth.Population, worth.Attribute, worth.DeclaredBy));
-        Assert.Equal((worth.Through, worth.Population, worth.Attribute, worth.DeclaredBy), (direct.Through, direct.Population, direct.Attribute, direct.DeclaredBy));
+        Assert.Equal(("orders", "total-worth", PopulationRef.Universal("order")), (worth.Through, worth.Attribute, worth.DeclaredBy));
+        Assert.Equal((worth.Through, worth.Attribute, worth.DeclaredBy), (direct.Through, direct.Attribute, direct.DeclaredBy));
         Assert.Equal(("order", new QueryStart("customers", "orders")), (worth.Members.Entity, worth.Members.Start));
 
         // The most lines an order has is nothing for a customer with no order, and a count of orders is never nothing,
@@ -707,7 +699,7 @@ public sealed class SemanticQueryTests
                 ("large-amount", ValueKind.Number, true),
             ],
             customers.Columns.Skip(5).Select(column => (column.Id, column.Kind!.Value, column.Nullable)));
-        Assert.Equal([PopulationRef.Named("large-orders")], Column(customers, "large-orders").Related!.Members.Populations);
+        Assert.Equal(new QueryStart("customers", "large-orders"), Column(customers, "large-orders").Related!.Members.Start);
     }
 
     [Fact]
@@ -782,19 +774,16 @@ public sealed class SemanticQueryTests
         $$"""{ "root": { "id": "calls", "kind": "{{kind}}", "source": {{source}}, {{rest}} } }""";
 
     [Fact]
-    public void APopulationThatIsNotThereIsRefused()
+    public void AnEntityThatIsNotThereIsRefused()
     {
-        Assert.Equal(
-            [(QueryErrorCode.UnknownPopulation, "$.root.source", "calls")],
-            Faults(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "population": "cold-leads" }"""), QueryFixtures.Calls));
         Assert.Equal(
             [(QueryErrorCode.UnknownPopulation, "$.root.source", "calls")],
             Faults(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "universalOf": "lead" }"""), QueryFixtures.Calls));
 
-        // The ID of a population names no universal population.
+        // Some of the calls are no population with a name of its own. A text that names one is no query.
         Assert.Equal(
-            [(QueryErrorCode.UnknownPopulation, "$.root.source", "calls")],
-            Faults(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "universalOf": "hot-leads" }"""), QueryFixtures.Calls));
+            [(QueryErrorCode.InvalidSource, "$.root.source.population", "calls")],
+            Faults(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "population": "hot-leads" }"""), QueryFixtures.Calls));
     }
 
     [Fact]
@@ -807,7 +796,7 @@ public sealed class SemanticQueryTests
                 "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
                 "segments": [{ "id": "label", "segment": "country" }],
                 "children": [{ "scope": "parentMembers", "node": {
-                    "id": "regions", "kind": "aggregate", "source": { "population": "hot-leads" },
+                    "id": "regions", "kind": "aggregate", "source": { "universalOf": "call" },
                     "segments": [{ "id": "label", "segment": "region" }, { "id": "calls", "segment": "total-calls" }],
                     "attributes": [{ "id": "longest", "attribute": "longest" }, { "id": "state", "attribute": "state" }] } }]
               }
@@ -820,18 +809,18 @@ public sealed class SemanticQueryTests
             [
                 new QueryError(
                     QueryErrorCode.UnknownSegment, "$.root.children[0].node.segments[0].segment", "regions",
-                    "Node 'regions' asks for segment 'region', which population 'hot-leads' does not have."),
+                    "Node 'regions' asks for segment 'region', which the universal population of entity 'call' does not have."),
                 new QueryError(
                     QueryErrorCode.UnknownSegment, "$.root.children[0].node.segments[1].segment", "regions",
-                    "Node 'regions' asks for segment 'total-calls', which population 'hot-leads' does not have. It has an " +
-                    "attribute of that ID, which is asked for among the attributes."),
+                    "Node 'regions' asks for segment 'total-calls', which the universal population of entity 'call' does not have. " +
+                    "It has an attribute of that ID, which is asked for among the attributes."),
                 new QueryError(
                     QueryErrorCode.UnknownAttribute, "$.root.children[0].node.attributes[0].attribute", "regions",
-                    "Node 'regions' asks for attribute 'longest', which population 'hot-leads' does not have."),
+                    "Node 'regions' asks for attribute 'longest', which the universal population of entity 'call' does not have."),
                 new QueryError(
                     QueryErrorCode.UnknownAttribute, "$.root.children[0].node.attributes[1].attribute", "regions",
-                    "Node 'regions' asks for attribute 'state', which population 'hot-leads' does not have. It has a segment of " +
-                    "that ID, which is asked for among the segments."),
+                    "Node 'regions' asks for attribute 'state', which the universal population of entity 'call' does not have. It " +
+                    "has a segment of that ID, which is asked for among the segments."),
             ],
             errors);
     }
@@ -1077,19 +1066,36 @@ public sealed class SemanticQueryTests
     }
 
     [Fact]
-    public void AMeasureNamesANamedPopulationOfTheEntityTheNodeAsksAbout()
+    public void TheFilterOfAMeasureIsTrueOrFalseForEachMemberOfTheNode()
     {
-        (string, string, string?)[] With(string population) => Faults(
-            OfCalls($$""" "calculations": [{ "id": "some", "measure": { "attribute": "total-calls", "population": "{{population}}" } }] """),
-            new SemanticModel
-            {
-                Entities = QueryFixtures.Calls.Entities,
-                Populations = [.. QueryFixtures.Calls.Populations, new() { Id = "people", ComprisedOf = "person" }],
-            });
+        (string, string, string?)[] With(string filter) => Faults(
+            OfCalls($$""" "calculations": [{ "id": "some", "measure": { "attribute": "total-calls", "filter": "{{filter}}" } }] """), QueryFixtures.Calls);
+        const string at = "$.root.calculations[0].measure.filter";
 
-        Assert.Equal([(QueryErrorCode.UnknownPopulation, "$.root.calculations[0].measure.population", "calls")], With("cold-leads"));
-        Assert.Equal([(QueryErrorCode.UnknownPopulation, "$.root.calculations[0].measure.population", "calls")], With("call"));
-        Assert.Equal([(QueryErrorCode.IncompatibleMeasurePopulation, "$.root.calculations[0].measure.population", "calls")], With("people"));
+        Assert.Equal([(QueryErrorCode.FilterNotBoolean, at, "calls")], With("duration"));
+        Assert.Equal([(QueryErrorCode.FilterNotBoolean, at, "calls")], With("greater-than(count(), 10)"));
+        Assert.Equal([(QueryErrorCode.InvalidFilter, at, "calls")], With("equals(state, 5)"));
+        Assert.Equal([(QueryErrorCode.InvalidFilter, at, "calls")], With("equals(decile(duration), 10)"));
+
+        // Each measure of a division has its own, and is told where it stands.
+        Assert.Equal(
+            [(QueryErrorCode.FilterNotBoolean, "$.root.calculations[0].divide[1].filter", "calls")],
+            Faults(
+                OfCalls(
+                    $$""" "calculations": [{ "id": "rate", "divide": [{ "attribute": "total-calls", "filter": "{{CallFixture.IsHotText}}" }, { "attribute": "total-calls", "filter": "status" }] }] """),
+                QueryFixtures.Calls));
+        Assert.Equal(
+            "The filter of a measure of node 'calls' must be true or false for each member, and its expression gives Number for each member.",
+            QueryFixtures.Parse(OfCalls(""" "calculations": [{ "id": "some", "measure": { "attribute": "total-calls", "filter": "duration" } }] """))
+                .Describe(QueryFixtures.Calls).Errors[0].Message);
+
+        // One that holds is described with the measure, over the scope the measure says.
+        var some = Described(
+            OfCalls($$""" "segments": [{ "id": "label", "segment": "country" }], "calculations": [{ "id": "some", "measure": { "attribute": "total-calls", "scope": "total", "filter": "{{CallFixture.IsHotText}}" } }] """),
+            QueryFixtures.Calls);
+        var measure = Column(some, "some").Measure!;
+        Assert.Equal((QueryMeasureScope.Total, "equals(status, \"hot\")"), (measure.Scope, ExpressionText.Write(measure.Filter!)));
+        Assert.Empty(Within(measure.Members));
     }
 
     [Fact]
@@ -1142,7 +1148,7 @@ public sealed class SemanticQueryTests
                 "segments": [{ "id": "label", "segment": "region" }],
                 "sorts": [{ "output": "calls" }],
                 "children": [{ "scope": "parentMembers", "node": {
-                    "id": "leads", "kind": "members", "source": { "population": "cold-leads" }, "fields": [{ "id": "who", "path": "person.name" }],
+                    "id": "leads", "kind": "members", "source": { "universalOf": "lead" }, "fields": [{ "id": "who", "path": "person.name" }],
                     "children": [{ "scope": "parentMembers", "node": {
                         "id": "countries", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "x", "path": "nothing" }] } }] } }]
               }
@@ -1151,7 +1157,7 @@ public sealed class SemanticQueryTests
 
         var description = query.Describe(QueryFixtures.Calls);
 
-        // A node whose population is not there is not looked into, and the nodes under it still are.
+        // A node whose entity is not there is not looked into, and the nodes under it still are.
         Assert.Null(description.Root);
         Assert.Equal(
             [
@@ -1195,7 +1201,7 @@ public sealed class SemanticQueryTests
             Root = new AggregateQueryNode
             {
                 Id = "calls",
-                Source = new PopulationRef { UniversalOf = "call", Population = "hot-leads" },
+                Source = AllCalls,
                 Calculations = [new() { Id = "none" }, new() { Id = "both", Measure = new("total-calls"), Divide = [] }],
                 Children = [new() { Scope = (QueryChildScope)7, Node = new MemberQueryNode { Id = "members", Source = new PopulationRef(), Fields = [new("s", "status")] } }],
             },
@@ -1203,7 +1209,6 @@ public sealed class SemanticQueryTests
 
         Assert.Equal(
             [
-                (QueryErrorCode.AmbiguousSource, "$.root.source"),
                 (QueryErrorCode.EmptyCalculation, "$.root.calculations[0]"),
                 (QueryErrorCode.AmbiguousCalculation, "$.root.calculations[1]"),
                 (QueryErrorCode.InvalidSource, "$.root.children[0].node.source"),

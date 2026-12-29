@@ -13,13 +13,13 @@ namespace AbcDw.Semantic;
 /// <para>
 /// A field is one of three things. An <see cref="EntityAttributeField"/> is a value, an
 /// <see cref="EntityRelationField"/> leads to one of another entity, and an
-/// <see cref="EntityPopulationField"/> leads to a population. The fields of an entity share
-/// their IDs: no two have the same one, whatever they are.
+/// <see cref="EntityPopulationField"/> leads to many of another entity. The fields of an entity
+/// share their IDs: no two have the same one, whatever they are.
 /// </para>
 /// <para>
 /// All the things of an entity together are its universal population, which every entity
-/// has. What the entity says of it, with <see cref="UniversalPopulation"/>, every population
-/// of the entity has too. Those fields are of a population and not of one thing, so they do
+/// has, and what the entity says of it, with <see cref="UniversalPopulation"/>, is said of
+/// any part of them too. Those fields are of a population and not of one thing, so they do
 /// not share their IDs with the fields above: a segment <c>status</c> can be drawn from the
 /// field <c>status</c>.
 /// </para>
@@ -27,7 +27,7 @@ namespace AbcDw.Semantic;
 public sealed class Entity
 {
     /// <summary>
-    /// A stable ID, by which fields, populations, and mappings name the entity. It follows
+    /// A stable ID, by which fields, queries, and mappings name the entity. It follows
     /// <see cref="DefinitionRules.IdPattern"/>.
     /// </summary>
     public required string Id { get; init; }
@@ -114,7 +114,7 @@ public sealed class Entity
     /// a field twice or something that is no field of the entity, or what it says of its
     /// universal population breaks a rule of
     /// <see cref="Semantic.UniversalPopulation.Check"/>. Whether what the fields lead to
-    /// exists is not checked here: that takes the other entities and the populations.
+    /// exists is not checked here: that takes the other entities.
     /// </exception>
     public void Check()
     {

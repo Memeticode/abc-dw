@@ -51,9 +51,7 @@ function reasonsOf(error: unknown): string[] {
 }
 
 /**
- * The members of a population, a row for each: every thing of an entity on the page of the
- * entity, and the members of a named population on its own page. The list is a report the
- * server makes by itself: it writes the query from the definition and reads it in the same
+ * The things of an entity, a row for each. The list is a report the server makes by itself: it writes the query from the definition and reads it in the same
  * request, so the rows are what a report over the same data shows, read with the rights of
  * whoever reads one. A page at a time, in the order of the key or of a field chosen by its
  * heading, all of them or those that meet the filters that are set. A field that leads to
@@ -66,19 +64,19 @@ function reasonsOf(error: unknown): string[] {
  * is a column like any other: what a customer's orders come to is shown, ordered by, and
  * filtered by as its name is.
  *
- * Over the members stands what the population says of them, each population field in its
+ * Over the members stands what the entity says of all of them, each population field in its
  * place: the two levels of the same definition. An attribute has one value for all of them. A
  * segment offers its values to choose among, and works as a filter: with a value chosen, the
  * members shown are those that have it, and the attributes are worked out over those. Both
  * levels follow the filters that are set and the values that are chosen.
  *
- * A segment that ranks, such as a decile, ranks each member among the members of the
- * population: neither a filter nor another value that is chosen moves a member's rank.
+ * A segment that ranks, such as a decile, ranks each member among all the things of the
+ * entity: neither a filter nor another value that is chosen moves a member's rank.
  *
  * @param entity The entity the members are things of.
- * @param source The population whose members are shown.
+ * @param source The population whose members are shown: every thing of the entity.
  * @param called What the members are called together, by which they are counted.
- * @param fields What the population says of its members: its own segments and attributes, and those it has from its entity, in their order.
+ * @param fields What the entity says of all its things: its segments and attributes, in their order.
  */
 export function MembersTab({
   entity,
@@ -100,7 +98,7 @@ export function MembersTab({
   const [filters, setFilters] = useState<Filter[]>([])
   const [chosen, setChosen] = useState<Record<string, Choice>>({})
 
-  // The values of segments that are chosen, for the segments the population has now.
+  // The values of segments that are chosen, for the segments the entity has now.
   const segments = fields.flatMap((field) => (field.type === 'segment' && chosen[field.id] !== undefined ? [field] : []))
   const picked: PickedSegment[] = segments.map((field) => ({ segment: field.id, value: chosen[field.id].value }))
   const choose = (segment: string, choice: Choice | null) => {
@@ -179,7 +177,7 @@ export function MembersTab({
       ? `Of those with ${withValues.join(', ')}${filters.length > 0 ? ', that meet the filters' : ''}`
       : filters.length > 0
         ? 'Of those that meet the filters'
-        : `Of ${'population' in source ? '' : 'all '}${called ?? 'of them'}`
+        : `Of all ${called ?? 'of them'}`
 
   return (
     <div className="tab-content">
@@ -242,9 +240,7 @@ export function MembersTab({
             </button>
           </EmptyState>
         ) : (
-          <EmptyState title="There are none">
-            {'population' in source ? 'The population has no member now.' : 'The dataset holds no row yet.'}
-          </EmptyState>
+          <EmptyState title="There are none">The dataset holds no row yet.</EmptyState>
         )
       ) : (
         <div className={`table-wrap${members.isPlaceholderData ? ' stale' : ''}`}>

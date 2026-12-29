@@ -29,7 +29,7 @@ LEFT JOIN (
         SELECT COUNT_BIG(*) AS m0
         FROM [reference].[contact] AS t0
             LEFT JOIN [source_crm].[party] AS j1 ON j1.[party_key] = t0.[callee_ref]
-        WHERE t0.[outcome] = @p1 AND (t0.[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 AND j1.[nation] = @p0 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
+        WHERE j1.[nation] = @p0 AND (j1.[nation] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p0 + NCHAR(0)) COLLATE Latin1_General_100_BIN2 AND t0.[outcome] = @p1 AND (t0.[outcome] + NCHAR(0)) COLLATE Latin1_General_100_BIN2 = (@p1 + NCHAR(0)) COLLATE Latin1_General_100_BIN2
     ) AS p1
 ) AS r ON k.k0 = 0 AND r.n > @p2 AND r.n <= @p2 + @p3 + 1
 ORDER BY r.n

@@ -34,12 +34,35 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         keyFields = new[] { "order-number" },
     };
 
-    private static readonly object SalesOrders = new
+    /// <summary>The sales order, saying of all sales orders that they are told apart by status, counted, and added up.</summary>
+    private static readonly object SalesOrderWithAll = new
     {
-        id = "sales-orders",
-        comprisedOf = "sales-order",
-        segmentFields = new object[] { new { id = "status", kind = "text", expression = new { piece = "field", path = new[] { "status" } } } },
-        attributeFields = new object[] { new { id = "count", kind = "integer" }, new { id = "total-amount", kind = "number" } },
+        id = "sales-order",
+        name = "Sales Order",
+        attributeFields = new object[]
+        {
+            new { id = "order-number", kind = "text" },
+            new { id = "status", kind = "text" },
+            new { id = "amount", kind = "number" },
+        },
+        relationFields = new object[] { new { id = "customer", target = "customer" } },
+        keyFields = new[] { "order-number" },
+        universalPopulation = new
+        {
+            segmentFields = new object[] { new { id = "status", kind = "text", expression = new { piece = "field", path = new[] { "status" } } } },
+            attributeFields = new object[] { new { id = "count", kind = "integer" }, new { id = "total-amount", kind = "number", expression = "sum(amount)" } },
+        },
+    };
+
+    /// <summary>The customer with its orders, and with those of them a filter lets in when one is given.</summary>
+    private static object CustomerWithOrders(string? openFilter = null) => new
+    {
+        id = "customer",
+        attributeFields = new object[] { new { id = "customer-number", kind = "integer" } },
+        populationFields = openFilter is null
+            ? new object[] { new { id = "orders", target = "sales-order", relation = "customer" } }
+            : [new { id = "orders", target = "sales-order", relation = "customer" }, new { id = "open-orders", target = "sales-order", relation = "customer", filter = openFilter }],
+        keyFields = new[] { "customer-number" },
     };
 
     /// <summary>An API over a database of its own that has been set up.</summary>
@@ -71,8 +94,7 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         await using var own = await StartApiOverSetUpDatabaseAsync();
 
         var registered = await ReadAsync(await PutAsync(own, "/entities/customer", Customer, "First cut of sales."), HttpStatusCode.OK);
-        await ReadAsync(await PutAsync(own, "/entities/sales-order", SalesOrder), HttpStatusCode.OK);
-        await ReadAsync(await PutAsync(own, "/populations/sales-orders", SalesOrders), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/entities/sales-order", SalesOrderWithAll), HttpStatusCode.OK);
         await ReadAsync(await PutAsync(own, "/entities/customer", Customer), HttpStatusCode.OK);
 
         Assert.Equal((1, "Registered", "First cut of sales."), (
@@ -80,10 +102,14 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         Assert.NotNull(registered["changedBy"]);
         var layer = await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK);
         Assert.Equal(["customer", "sales-order"], Ids(layer["entities"]));
-        Assert.Equal(["sales-orders"], Ids(layer["populations"]));
         Assert.Equal("integer", layer["entities"]![0]!["attributeFields"]![0]!["kind"]!.GetValue<string>());
-        Assert.Equal("field", layer["populations"]![0]!["segmentFields"]![0]!["expression"]!["piece"]!.GetValue<string>());
+        Assert.Equal("field", layer["entities"]![1]!["universalPopulation"]!["segmentFields"]![0]!["expression"]!["piece"]!.GetValue<string>());
         Assert.Empty(layer["entityMappings"]!.AsArray());
+
+        // The layer is its entities and their mappings: there is no other kind of thing in it, and no address for one.
+        Assert.Equal(["entities", "entityMappings"], layer.AsObject().Select(pair => pair.Key));
+        Assert.Equal(HttpStatusCode.NotFound, (await PutAsync(own, "/populations/open-sales-orders", new { id = "open-sales-orders" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await own.Client.GetAsync(Path + "/populations/open-sales-orders/values")).StatusCode);
 
         var history = (await ReadAsync(await own.Client.GetAsync(Path + "/entities/customer/history"), HttpStatusCode.OK)).AsArray();
         Assert.Single(history);
@@ -98,49 +124,41 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
     public async Task AnExpressionIsTakenAsALineOfTextAndGivenAsOneWhenAsked()
     {
         await using var own = await StartApiOverSetUpDatabaseAsync();
-        await ReadAsync(await PutAsync(own, "/entities/sales-order", new
-        {
-            id = "sales-order",
-            attributeFields = new object[] { new { id = "order-number", kind = "text" }, new { id = "status", kind = "text" }, new { id = "amount", kind = "number" } },
-            keyFields = new[] { "order-number" },
-        }), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/entities/customer", Customer), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/entities/sales-order", SalesOrderWithAll), HttpStatusCode.OK);
 
-        var saved = await ReadAsync(await PutAsync(own, "/populations/open-sales-orders", new
-        {
-            id = "open-sales-orders",
-            comprisedOf = "sales-order",
-            condition = "equals(status, \"open\")",
-            attributeFields = new object[] { new { id = "total-amount", kind = "number", expression = "sum(amount)" } },
-        }), HttpStatusCode.OK);
+        // The open orders of a customer are its orders whose status is open: the filter of a field, typed as a line.
+        var saved = await ReadAsync(await PutAsync(own, "/entities/customer", CustomerWithOrders("equals(status, \"open\")")), HttpStatusCode.OK);
 
         // What is saved, and given when nothing else is asked, is the tree.
-        Assert.Equal("function", saved["definition"]!["condition"]!["piece"]!.GetValue<string>());
-        var asTree = (await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["populations"]![0]!;
-        Assert.Equal("equals", asTree["condition"]!["function"]!.GetValue<string>());
+        Assert.Equal("function", saved["definition"]!["populationFields"]![1]!["filter"]!["piece"]!.GetValue<string>());
+        var asTree = (await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["entities"]!;
+        Assert.Equal("equals", asTree[0]!["populationFields"]![1]!["filter"]!["function"]!.GetValue<string>());
+        Assert.Null(asTree[0]!["populationFields"]![0]!["filter"]);
+        Assert.Equal("sum", asTree[1]!["universalPopulation"]!["attributeFields"]![1]!["expression"]!["function"]!.GetValue<string>());
 
-        var asText = (await ReadAsync(await own.Client.GetAsync(Path + "?expressions=text"), HttpStatusCode.OK))["populations"]![0]!;
-        Assert.Equal("equals(status, \"open\")", asText["condition"]!.GetValue<string>());
-        Assert.Equal("sum(amount)", asText["attributeFields"]![0]!["expression"]!.GetValue<string>());
+        var asText = (await ReadAsync(await own.Client.GetAsync(Path + "?expressions=text"), HttpStatusCode.OK))["entities"]!;
+        Assert.Equal("equals(status, \"open\")", asText[0]!["populationFields"]![1]!["filter"]!.GetValue<string>());
+        Assert.Equal("sum(amount)", asText[1]!["universalPopulation"]!["attributeFields"]![1]!["expression"]!.GetValue<string>());
 
         // Its history gives each revision the same two ways.
-        var historyPath = Path + "/populations/open-sales-orders/history";
+        var historyPath = Path + "/entities/customer/history";
         var revision = (await ReadAsync(await own.Client.GetAsync(historyPath), HttpStatusCode.OK))[0]!;
-        Assert.Equal("function", revision["definition"]!["condition"]!["piece"]!.GetValue<string>());
+        Assert.Equal("function", revision["definition"]!["populationFields"]![1]!["filter"]!["piece"]!.GetValue<string>());
         var revisionAsText = (await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=text"), HttpStatusCode.OK))[0]!;
-        Assert.Equal("equals(status, \"open\")", revisionAsText["definition"]!["condition"]!.GetValue<string>());
+        Assert.Equal("equals(status, \"open\")", revisionAsText["definition"]!["populationFields"]![1]!["filter"]!.GetValue<string>());
         Assert.Equal(revision["revision"]!.GetValue<int>(), revisionAsText["revision"]!.GetValue<int>());
         await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=words"), HttpStatusCode.BadRequest);
 
-        var noExpression = await ReadAsync(
-            await PutAsync(own, "/populations/open-sales-orders", new { id = "open-sales-orders", comprisedOf = "sales-order", condition = "status = open" }),
-            HttpStatusCode.BadRequest);
+        var noExpression = await ReadAsync(await PutAsync(own, "/entities/customer", CustomerWithOrders("status = open")), HttpStatusCode.BadRequest);
         Assert.Equal(
             "'status = open' is not an expression. The expression ends before that, and more follows. (At character 8.)",
             noExpression["detail"]!.GetValue<string>());
-        var noField = await ReadAsync(
-            await PutAsync(own, "/populations/open-sales-orders", new { id = "open-sales-orders", comprisedOf = "sales-order", condition = "equals(state, \"open\")" }),
-            HttpStatusCode.BadRequest);
-        Assert.Contains("state", noField["detail"]!.GetValue<string>());
+        var noField = await ReadAsync(await PutAsync(own, "/entities/customer", CustomerWithOrders("equals(state, \"open\")")), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "The expression of the filter of field 'open-orders' of entity 'customer' cannot be read. The path 'state' cannot be " +
+            "followed: entity 'sales-order' has no field 'state'.",
+            noField["detail"]!.GetValue<string>());
         var noSuchWay = await ReadAsync(await own.Client.GetAsync(Path + "?expressions=words"), HttpStatusCode.BadRequest);
         Assert.Equal("Expressions are given as 'tree' or as 'text', not as 'words'.", noSuchWay["detail"]!.GetValue<string>());
     }
@@ -150,13 +168,13 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
     {
         await using var own = await StartApiOverSetUpDatabaseAsync();
 
-        var noEntity = await ReadAsync(await PutAsync(own, "/populations/sales-orders", SalesOrders), HttpStatusCode.BadRequest);
+        var noEntity = await ReadAsync(await PutAsync(own, "/entities/customer", CustomerWithOrders()), HttpStatusCode.BadRequest);
         var otherId = await ReadAsync(await PutAsync(own, "/entities/client", Customer), HttpStatusCode.BadRequest);
         var notOne = await ReadAsync(await PutAsync(own, "/entities/customer", new { id = "customer", colour = "red" }), HttpStatusCode.BadRequest);
         var nothing = await ReadAsync(await own.Client.PutAsJsonAsync(Path + "/entities/customer", new { comment = "No definition." }), HttpStatusCode.BadRequest);
 
         Assert.Equal(
-            "Population 'sales-orders' is comprised of entity 'sales-order', which the model does not have.",
+            "Field 'orders' of entity 'customer' leads to entity 'sales-order', which the model does not have.",
             noEntity["detail"]!.GetValue<string>());
         Assert.Equal("The definition is of 'customer', and the address names 'client'.", otherId["detail"]!.GetValue<string>());
         Assert.StartsWith("The text is not an entity.", notOne["detail"]!.GetValue<string>());
@@ -359,7 +377,7 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
             await own.Client.PutAsJsonAsync(Path + "/entities/customer/mapping", new { definition = Mapping("country", "country"), mapping = new { } }),
             HttpStatusCode.BadRequest);
         Assert.Equal(
-            "Only the definition of an entity or of a population carries a mapping with it.", withAMapping["detail"]!.GetValue<string>());
+            "Only the definition of an entity carries a mapping with it.", withAMapping["detail"]!.GetValue<string>());
         Assert.Equal((2, 2), await EntriesAsync());
 
         // A definition without a word of its mapping leaves it as it is, and one that says null takes it away.
@@ -380,7 +398,7 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
-    public async Task TheDataIsAskedThroughTheMappings()
+    public async Task AMappingNamesDataOfTheWarehouseAndNoTableAbcDwKeepsOfItself()
     {
         await using var own = await StartApiOverSetUpDatabaseAsync();
         await own.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
@@ -395,29 +413,8 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
             ],
             KeyColumns = [new("order_id")],
         }));
-        await own.Sql.ExecuteAsync(new InsertRowsCommand(
-            new("warehouse", "sales_orders"),
-            [new("order_id"), new("status"), new("amount"), new("customer_id")],
-            [["A-1", "open", 100.00m, 17], ["A-2", "shipped", 50.50m, 17], ["B-3", "open", 250.00m, 18]]));
-        await own.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
-        {
-            Name = new("warehouse", "sales_orders_cube"),
-            Columns =
-            [
-                new SqlColumn { Name = new("cell_id"), DataKind = SqlDataKind.Int32, IsNullable = false },
-                new SqlColumn { Name = new("status"), DataKind = SqlDataKind.String, MaxLength = 20 },
-                new SqlColumn { Name = new("order_count"), DataKind = SqlDataKind.Int64 },
-                new SqlColumn { Name = new("total_amount"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2 },
-            ],
-            KeyColumns = [new("cell_id")],
-        }));
-        await own.Sql.ExecuteAsync(new InsertRowsCommand(
-            new("warehouse", "sales_orders_cube"),
-            [new("cell_id"), new("status"), new("order_count"), new("total_amount")],
-            [[1, null, 3L, 400.50m], [2, "open", 2L, 350.00m], [3, "shipped", 1L, 50.50m]]));
         await ReadAsync(await PutAsync(own, "/entities/customer", Customer), HttpStatusCode.OK);
         await ReadAsync(await PutAsync(own, "/entities/sales-order", SalesOrder), HttpStatusCode.OK);
-        await ReadAsync(await PutAsync(own, "/populations/sales-orders", SalesOrders), HttpStatusCode.OK);
 
         var ownTable = await ReadAsync(
             await PutAsync(own, "/entities/customer/mapping", new
@@ -443,38 +440,10 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
                 },
             }),
             HttpStatusCode.OK);
-        await ReadAsync(
-            await PutAsync(own, "/populations/sales-orders/mapping", new
-            {
-                population = "sales-orders",
-                dataset = new { schema = "warehouse", name = "sales_orders_cube" },
-                segments = new object[] { new { field = "status", column = new { name = "status" } } },
-                attributes = new object[]
-                {
-                    new { field = "count", column = new { name = "order_count" } },
-                    new { field = "total-amount", column = new { name = "total_amount" } },
-                },
-            }),
-            HttpStatusCode.OK);
 
         Assert.Contains("which is in a schema AbcDw keeps for itself", ownTable["detail"]!.GetValue<string>());
-
-        var ofAll = await ReadAsync(await own.Client.GetAsync(Path + "/populations/sales-orders/values"), HttpStatusCode.OK);
-        var ofOpen = await ReadAsync(
-            await own.Client.GetAsync(Path + "/populations/sales-orders/values?attributes=total-amount&at=status:open"), HttpStatusCode.OK);
-        Assert.Equal(("3", "400.5"), (ofAll["count"]!.ToString(), ofAll["total-amount"]!.ToString()));
-        Assert.Equal("350", ofOpen["total-amount"]!.ToString());
-        Assert.Null(ofOpen["count"]);
-        var noRow = await ReadAsync(
-            await own.Client.GetAsync(Path + "/populations/sales-orders/values?at=status:cancelled"), HttpStatusCode.BadRequest);
-        Assert.Contains("holds no row for population 'sales-orders' at status 'cancelled'", noRow["detail"]!.GetValue<string>());
-        var badPair = await ReadAsync(await own.Client.GetAsync(Path + "/populations/sales-orders/values?at=open"), HttpStatusCode.BadRequest);
-        Assert.StartsWith("'open' is not a value of a segment to ask with.", badPair["detail"]!.GetValue<string>());
-
-        var statuses = await ReadAsync(
-            await own.Client.GetAsync(Path + "/populations/sales-orders/segments/status/values"), HttpStatusCode.OK);
-        Assert.Equal(["open", "shipped"], statuses["values"]!.AsArray().Select(value => value!.GetValue<string>()));
-        await ReadAsync(await own.Client.GetAsync(Path + "/populations/orders/values"), HttpStatusCode.NotFound);
+        var mapping = Assert.Single((await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["entityMappings"]!.AsArray());
+        Assert.Equal(("sales-order", "sales_orders"), (mapping!["entity"]!.GetValue<string>(), mapping["core"]!["dataset"]!["name"]!.GetValue<string>()));
     }
 
     // What an entity says of its universal population
@@ -486,7 +455,7 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         keyFields = new[] { "id" },
     };
 
-    /// <summary>The call as a client writes it that does not know of universal populations: it says nothing of one.</summary>
+    /// <summary>The call as a client writes it that does not know of what an entity says of all its things: it says nothing of it.</summary>
     private static JsonObject Call(string? name = null)
     {
         var call = JsonNode.Parse(
@@ -524,8 +493,6 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         return call;
     }
 
-    private static readonly object HotLeads = new { id = "hot-leads", comprisedOf = "call", condition = "equals(status, \"hot\")" };
-
     [Fact]
     public async Task WhatAnEntitySaysOfAllItsThingsIsSavedWithItAndGivenWithItsExpressionsEitherWay()
     {
@@ -533,7 +500,6 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         await ReadAsync(await PutAsync(own, "/entities/person", Person), HttpStatusCode.OK);
 
         var saved = await ReadAsync(await PutAsync(own, "/entities/call", CallWithAllCalls(), "With what is said of all calls."), HttpStatusCode.OK);
-        await ReadAsync(await PutAsync(own, "/populations/hot-leads", HotLeads), HttpStatusCode.OK);
 
         // What is saved, and given when nothing else is asked, is the tree.
         Assert.Equal("function", saved["definition"]!["universalPopulation"]!["attributeFields"]![0]!["expression"]!["piece"]!.GetValue<string>());
@@ -562,16 +528,12 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("With what is said of all calls.", revisionAsText["comment"]!.GetValue<string>());
         await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=words"), HttpStatusCode.BadRequest);
 
-        // What does not hold is refused with why: a field the hot leads have already, and an expression of another kind.
-        var twice = await ReadAsync(
-            await PutAsync(own, "/populations/hot-leads", new
-            {
-                id = "hot-leads", comprisedOf = "call", attributeFields = new object[] { new { id = "total-calls", kind = "integer" } },
-            }),
-            HttpStatusCode.BadRequest);
+        // What does not hold is refused with why: a field that is said twice, and an expression of another kind.
+        var twice = CallWithAllCalls();
+        twice["universalPopulation"]!["attributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "total-calls", ["kind"] = "integer" });
         Assert.StartsWith(
-            "Field 'total-calls' of population 'hot-leads' has the ID of a field that the universal population of entity 'call' gives",
-            twice["detail"]!.GetValue<string>());
+            "The universal population of entity 'call' has more than one field with the ID 'total-calls'.",
+            (await ReadAsync(await PutAsync(own, "/entities/call", twice), HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
         var wrongKind = CallWithAllCalls();
         wrongKind["universalPopulation"]!["attributeFields"]![0]!["kind"] = "text";
         Assert.Equal(
@@ -587,9 +549,8 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         await using var own = await StartApiOverSetUpDatabaseAsync();
         await ReadAsync(await PutAsync(own, "/entities/person", Person), HttpStatusCode.OK);
         await ReadAsync(await PutAsync(own, "/entities/call", CallWithAllCalls()), HttpStatusCode.OK);
-        await ReadAsync(await PutAsync(own, "/populations/hot-leads", HotLeads), HttpStatusCode.OK);
 
-        // A client that does not know of universal populations gives the call a name, and sends what it knows.
+        // A client that does not know of what an entity says of all its things gives the call a name, and sends what it knows.
         var renamed = await ReadAsync(await PutAsync(own, "/entities/call", Call("Call"), "Give it a name."), HttpStatusCode.OK);
 
         Assert.Equal((2, "Changed", "Give it a name."), (

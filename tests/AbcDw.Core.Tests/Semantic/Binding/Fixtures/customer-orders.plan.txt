@@ -8,7 +8,6 @@ node customers: a row for each member, at $.root
         warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
       members
         leads back to the row by customer: r1.account_ref is t0.account_no
-        is of population orders, which has no condition
       gives
         count() Integer, which is attribute 'order-count' of the universal population of entity 'order': zero for a row that leads to no member
         sum(r1.net) Number, which is attribute 'total-amount' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
@@ -19,7 +18,7 @@ node customers: a row for each member, at $.root
         warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
       members
         leads back to the row by customer: r2.account_ref is t0.account_no
-        is of population open-orders: equals(r2.state_code, :c0)
+        meets the filter of field customer.open-orders: equals(r2.state_code, :c0)
       gives
         count() Integer, which is attribute 'order-count' of the universal population of entity 'order': zero for a row that leads to no member
         sum(r2.net) Number, which is attribute 'total-amount' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
@@ -41,12 +40,10 @@ node customers: a row for each member, at $.root
   is read within
     no row: it is the root
 made from
-  entity customer: 1cb63f4abd48e7c6
+  entity customer: c42af589041c8536
   entity order: a994eabc8889153e
   mapping customer: df24073d34e81bd6
   mapping order: 561386fe3713c632
-  population open-orders: b5dfad67b54eb66b
-  population orders: 6f644d171de1feef
   relation crm.account: account_no Int32, title String
   relation warehouse.fact_sale: account_ref Int32, net Decimal, sale_key Int64, state_code String
 parameters of stated values

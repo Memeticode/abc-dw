@@ -19,11 +19,6 @@
     ],
     "members": {
       "entity": "call",
-      "populations": [
-        {
-          "universalOf": "call"
-        }
-      ],
       "context": [],
       "filters": [],
       "within": []
@@ -56,11 +51,6 @@
           "workedOut": true,
           "members": {
             "entity": "call",
-            "populations": [
-              {
-                "universalOf": "call"
-              }
-            ],
             "context": [],
             "filters": [],
             "within": [
@@ -82,21 +72,13 @@
         "measure": {
           "attribute": "total-calls",
           "scope": "current",
-          "population": "hot-leads",
+          "filter": "equals(status, \"hot\")",
           "declaredBy": {
             "universalOf": "call"
           },
           "workedOut": true,
           "members": {
             "entity": "call",
-            "populations": [
-              {
-                "universalOf": "call"
-              },
-              {
-                "population": "hot-leads"
-              }
-            ],
             "context": [],
             "filters": [],
             "within": [
@@ -119,21 +101,13 @@
           {
             "attribute": "total-calls",
             "scope": "current",
-            "population": "hot-leads",
+            "filter": "equals(status, \"hot\")",
             "declaredBy": {
               "universalOf": "call"
             },
             "workedOut": true,
             "members": {
               "entity": "call",
-              "populations": [
-                {
-                  "universalOf": "call"
-                },
-                {
-                  "population": "hot-leads"
-                }
-              ],
               "context": [],
               "filters": [],
               "within": [
@@ -155,11 +129,6 @@
             "workedOut": true,
             "members": {
               "entity": "call",
-              "populations": [
-                {
-                  "universalOf": "call"
-                }
-              ],
               "context": [],
               "filters": [],
               "within": [
@@ -200,11 +169,6 @@
           ],
           "members": {
             "entity": "call",
-            "populations": [
-              {
-                "universalOf": "call"
-              }
-            ],
             "context": [],
             "filters": [],
             "within": [
@@ -244,11 +208,6 @@
                 "workedOut": true,
                 "members": {
                   "entity": "call",
-                  "populations": [
-                    {
-                      "universalOf": "call"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": [
@@ -276,21 +235,13 @@
               "measure": {
                 "attribute": "total-calls",
                 "scope": "current",
-                "population": "hot-leads",
+                "filter": "equals(status, \"hot\")",
                 "declaredBy": {
                   "universalOf": "call"
                 },
                 "workedOut": true,
                 "members": {
                   "entity": "call",
-                  "populations": [
-                    {
-                      "universalOf": "call"
-                    },
-                    {
-                      "population": "hot-leads"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": [
@@ -319,21 +270,13 @@
                 {
                   "attribute": "total-calls",
                   "scope": "current",
-                  "population": "hot-leads",
+                  "filter": "equals(status, \"hot\")",
                   "declaredBy": {
                     "universalOf": "call"
                   },
                   "workedOut": true,
                   "members": {
                     "entity": "call",
-                    "populations": [
-                      {
-                        "universalOf": "call"
-                      },
-                      {
-                        "population": "hot-leads"
-                      }
-                    ],
                     "context": [],
                     "filters": [],
                     "within": [
@@ -361,11 +304,6 @@
                   "workedOut": true,
                   "members": {
                     "entity": "call",
-                    "populations": [
-                      {
-                        "universalOf": "call"
-                      }
-                    ],
                     "context": [],
                     "filters": [],
                     "within": [
@@ -401,11 +339,6 @@
                   "workedOut": true,
                   "members": {
                     "entity": "call",
-                    "populations": [
-                      {
-                        "universalOf": "call"
-                      }
-                    ],
                     "context": [],
                     "filters": [],
                     "within": [
@@ -433,11 +366,6 @@
                   "workedOut": true,
                   "members": {
                     "entity": "call",
-                    "populations": [
-                      {
-                        "universalOf": "call"
-                      }
-                    ],
                     "context": [],
                     "filters": [],
                     "within": [
@@ -479,11 +407,6 @@
                 ],
                 "members": {
                   "entity": "call",
-                  "populations": [
-                    {
-                      "universalOf": "call"
-                    }
-                  ],
                   "context": [],
                   "filters": [],
                   "within": [

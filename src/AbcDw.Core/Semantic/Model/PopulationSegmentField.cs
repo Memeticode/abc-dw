@@ -18,7 +18,7 @@ namespace AbcDw.Semantic;
 public sealed class PopulationSegmentField
 {
     /// <summary>
-    /// A stable ID, by which queries and mappings name the field. No other field of the
+    /// A stable ID, by which queries name the field. No other field of the
     /// population has it. It follows <see cref="DefinitionRules.IdPattern"/>.
     /// </summary>
     public required string Id { get; init; }
@@ -41,7 +41,7 @@ public sealed class PopulationSegmentField
     /// <summary>
     /// What a member has for the segment, worked out from the fields of the entity: often one
     /// field, such as the status, or the way to one, such as the country of the customer.
-    /// Null when it is not worked out but read from a mapping.
+    /// Null when nothing works it out yet.
     /// </summary>
     /// <remarks>Whether it gives what the field says is told against the model, by <see cref="SemanticModel.Check"/>.</remarks>
     public Expression? Expression { get; init; }

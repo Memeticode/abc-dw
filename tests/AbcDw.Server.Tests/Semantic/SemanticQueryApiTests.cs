@@ -108,17 +108,23 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         segments.Add(Segment("duration-third", "ntile(duration, 3)"));
         await ReadAsync(await own.Client.PutAsJsonAsync("/api/semantic/entities/call", new { definition = call }), HttpStatusCode.OK);
 
-        JsonObject By(string segment, string source = "call") => new()
+        JsonObject By(string segment, string? filter = null)
         {
-            ["root"] = new JsonObject
+            var root = new JsonObject
             {
                 ["id"] = "groups",
                 ["kind"] = "aggregate",
-                ["source"] = source == "call" ? new JsonObject { ["universalOf"] = "call" } : new JsonObject { ["population"] = source },
+                ["source"] = new JsonObject { ["universalOf"] = "call" },
                 ["segments"] = new JsonArray(new JsonObject { ["id"] = "group", ["segment"] = segment }),
                 ["attributes"] = new JsonArray(new JsonObject { ["id"] = "calls", ["attribute"] = "total-calls" }),
-            },
-        };
+            };
+            if (filter is not null)
+            {
+                root["filter"] = filter;
+            }
+
+            return new() { ["root"] = root };
+        }
 
         // Ten calls with durations of 10 to 100: quarters of three, three, two, and two, thirds of four, three, and three.
         var quarters = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = By("duration-quarter") }), HttpStatusCode.OK);
@@ -128,15 +134,15 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         var thirds = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = By("duration-third") }), HttpStatusCode.OK);
         Assert.Equal(["4", "3", "3"], Of(thirds, "calls"));
 
-        // The hot leads have the segment from all calls, and are ranked among themselves: one to a quarter.
+        // The hot leads, by a filter of the node, are ranked among themselves: one to a quarter.
         var ofHotLeads = await ReadAsync(
-            await own.Client.PostAsJsonAsync(Path, new { query = By("duration-quarter", "hot-leads") }), HttpStatusCode.OK);
+            await own.Client.PostAsJsonAsync(Path, new { query = By("duration-quarter", "equals(status, \"hot\")") }), HttpStatusCode.OK);
         Assert.Equal(["1", "1", "1", "1"], Of(ofHotLeads, "calls"));
         var years = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = By("placed-in") }), HttpStatusCode.OK);
         Assert.Equal(["2026"], Of(years, "group"));
         Assert.Equal(["10"], Of(years, "calls"));
 
-        // A rank is for a segment: it is no field of one call, no condition of a population, and no filter of a query.
+        // A rank is for a segment: it is no field of one call, no filter of a field that leads to calls, and no filter of a query.
         var asAField = call.DeepClone().AsObject();
         asAField["attributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "tenth", ["kind"] = "integer", ["expression"] = "decile(duration)" });
         var noField = await ReadAsync(
@@ -144,13 +150,15 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         Assert.StartsWith(
             "The expression of field 'tenth' of entity 'call' ranks each one among the members of a population",
             noField["detail"]!.GetValue<string>());
+        var person = layer["entities"]!.AsArray().Single(entity => entity!["id"]!.GetValue<string>() == "person")!.DeepClone().AsObject();
+        person["populationFields"] = new JsonArray(new JsonObject
+        {
+            ["id"] = "long-calls", ["target"] = "call", ["relation"] = "person", ["filter"] = "equals(decile(duration), 10)",
+        });
         var noCondition = await ReadAsync(
-            await own.Client.PutAsJsonAsync(
-                "/api/semantic/populations/long-calls",
-                new { definition = new { id = "long-calls", comprisedOf = "call", condition = "equals(decile(duration), 10)" } }),
-            HttpStatusCode.BadRequest);
+            await own.Client.PutAsJsonAsync("/api/semantic/entities/person", new { definition = person }), HttpStatusCode.BadRequest);
         Assert.StartsWith(
-            "The condition of population 'long-calls' ranks each member among the others", noCondition["detail"]!.GetValue<string>());
+            "The filter of field 'long-calls' of entity 'person' ranks each thing among the others", noCondition["detail"]!.GetValue<string>());
         var noFilter = await ReadAsync(
             await own.Client.PostAsJsonAsync(Path, new { query = Calls("equals(quartile(duration), 4)") }), HttpStatusCode.BadRequest);
         Assert.Equal("InvalidQuery", noFilter["code"]!.GetValue<string>());
@@ -221,8 +229,7 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         string[] addresses =
         [
             "", "?expressions=text", "/entities/customer/history", "/entities/order/history", "/entities/customer/mapping/history",
-            "/entities/order/mapping/history", "/populations/orders/history", "/populations/open-orders/history",
-            "/populations/march-orders/history", "/populations/buyers/history",
+            "/entities/order/mapping/history",
         ];
         var kept = new StringBuilder();
         foreach (var address in addresses)
@@ -290,7 +297,6 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["3"], Of(spent, "orders"));
         Assert.Equal(1, spent["total"]!.GetValue<long>());
         Assert.Equal(["Edsger"], Of(await AskAsync(root => root["filter"] = "equals(purchases, 0)"), "name"));
-        Assert.Equal(["Ada"], Of(await AskAsync(root => root["source"] = new JsonObject { ["population"] = "buyers" }), "name"));
         var smallestFirst = await AskAsync(root => root["sorts"] = new JsonArray(new JsonObject { ["output"] = "spend", ["direction"] = "ascending" }));
         Assert.Equal(["Grace", "Ada", "Edsger"], Of(smallestFirst, "name"));
 

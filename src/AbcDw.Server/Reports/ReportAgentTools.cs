@@ -33,28 +33,28 @@ internal static class ReportAgentTools
 
     private const string QueryNote =
         "A query is {\"root\": node}. A node is an object with 'id', its own within the query; 'kind', members or aggregate; " +
-        "'source', which population it asks, written {\"universalOf\": \"entity ID\"} for every thing of an entity or " +
-        "{\"population\": \"population ID\"} for a named one; optionally 'filter', an expression that is true or false for a " +
-        "member, as a line of text such as equals(status, \"open\"); optionally 'sorts', a list of {\"output\": \"output ID\", " +
+        "'source', the entity whose things it asks, written {\"universalOf\": \"entity ID\"}; optionally 'filter', an " +
+        "expression that is true or false for a member, as a line of text such as equals(status, \"open\"), which is how " +
+        "some of the things of an entity are asked for; optionally 'sorts', a list of {\"output\": \"output ID\", " +
         "\"direction\": \"ascending\" or \"descending\"}; and optionally 'children'. " +
         "A node of members gives a row for each member and says 'fields', a list of {\"id\": \"output ID\", \"path\": \"field ID\"}, " +
-        "where a path goes on with dots to a field of what a field leads to, such as person.name, or to what the population " +
-        "a population field leads to says of the members each row leads to, such as orders.total-amount: one value for the " +
-        "row, a count of 0 where it leads to none, and nothing for what they come to there. " +
+        "where a path goes on with dots to a field of what a field leads to, such as person.name, or, through a field that " +
+        "leads to many things, to what their entity says of all its things, over the ones each row leads to, such as " +
+        "orders.total-amount: one value for the row, a count of 0 where it leads to none, and nothing for what they come to there. " +
         "An aggregate node gives a row for each combination of the values of its 'segments', a list of {\"id\": \"output ID\", " +
         "\"segment\": \"segment ID\"}, or one row for all members when it has none. It says 'attributes', a list of " +
         "{\"id\": \"output ID\", \"attribute\": \"attribute ID\"}, and 'calculations', each {\"id\": \"output ID\", \"measure\": measure} " +
         "or {\"id\": \"output ID\", \"divide\": [measure, measure]} for the first divided by the second. A measure is " +
-        "{\"attribute\": \"attribute ID\", \"scope\": \"current\", \"parent\", or \"total\", \"population\": \"population ID\"}: " +
+        "{\"attribute\": \"attribute ID\", \"scope\": \"current\", \"parent\", or \"total\", \"filter\": \"expression\"}: " +
         "the attribute over the members of the row itself, of the row above it, or of everything the query asks, and, when " +
-        "a population is named, counting only those of them that are its members. So a rate is a division of a measure with " +
-        "a population by the same measure without, and a share of the row above is a division of scope current by scope parent. " +
+        "a filter is given, over only those of them it is true for. So a rate is a division of a measure with a filter by " +
+        "the same measure without, and a share of the row above is a division of scope current by scope parent. " +
         "Never work a share out from the rows of a page: ask the query for it. " +
         "Each of 'children' is {\"scope\": \"parentMembers\", \"node\": node}, a node asked again for each row about the " +
         "members of that row, or {\"scope\": \"related\", \"through\": \"field ID\", \"node\": node}, asked about what a " +
         "row of members leads to through a field. An output ID is the name a report shows a value by, and it and the ID " +
         "of a node are yours to give, written as every ID is: lower-case letters, digits, underscores, and hyphens. " +
-        "The entities, populations, segments, attributes, and fields a query names are those semantic_get lists.";
+        "The entities, segments, attributes, and fields a query names are those semantic_get lists.";
 
     private const string ElementNote =
         "An element is an object with 'id', its own within the report, and 'kind'. " +
@@ -70,12 +70,13 @@ internal static class ReportAgentTools
         "A title and a label are plain text on one line, at most 200 characters. Nothing says where on a screen an element stands.";
 
     /// <summary>
-    /// A whole report, small, over a model that has calls with a count, a segment by country, and a population of hot
-    /// leads: a number, and a table of two levels. It is checked against that model by a test, so that it stays a report.
+    /// A whole report, small, over a model that has calls with a status, a count, and a segment by country: a number,
+    /// and a table of two levels with the rate of the hot leads among the calls. It is checked against that model by a
+    /// test, so that it stays a report.
     /// </summary>
     public const string Example =
         """
-        {"schemaVersion":1,"id":"calls-by-country","title":"Calls by country","queries":[{"id":"total","query":{"root":{"id":"all","kind":"aggregate","source":{"universalOf":"call"},"attributes":[{"id":"calls","attribute":"total-calls"}]}}},{"id":"by-country","query":{"root":{"id":"countries","kind":"aggregate","source":{"universalOf":"call"},"segments":[{"id":"country","segment":"country"}],"attributes":[{"id":"calls","attribute":"total-calls"}],"calculations":[{"id":"hot-rate","divide":[{"attribute":"total-calls","scope":"current","population":"hot-leads"},{"attribute":"total-calls","scope":"current"}]}],"children":[{"scope":"parentMembers","node":{"id":"calls","kind":"members","source":{"universalOf":"call"},"fields":[{"id":"status","path":"status"}]}}]}}}],"root":{"id":"body","kind":"flow","children":[{"id":"count","kind":"metric","title":"Calls","query":"total","node":"all","output":"calls","format":"integer"},{"id":"rows","kind":"table","title":"Calls by country","query":"by-country","levels":[{"node":"countries","columns":[{"output":"country","label":"Country"},{"output":"calls","label":"Calls","format":"integer"},{"output":"hot-rate","label":"Hot rate","format":"percent"}]},{"node":"calls","columns":[{"output":"status","label":"Status"}]}]}]}}
+        {"schemaVersion":1,"id":"calls-by-country","title":"Calls by country","queries":[{"id":"total","query":{"root":{"id":"all","kind":"aggregate","source":{"universalOf":"call"},"attributes":[{"id":"calls","attribute":"total-calls"}]}}},{"id":"by-country","query":{"root":{"id":"countries","kind":"aggregate","source":{"universalOf":"call"},"segments":[{"id":"country","segment":"country"}],"attributes":[{"id":"calls","attribute":"total-calls"}],"calculations":[{"id":"hot-rate","divide":[{"attribute":"total-calls","scope":"current","filter":"equals(status, \"hot\")"},{"attribute":"total-calls","scope":"current"}]}],"children":[{"scope":"parentMembers","node":{"id":"calls","kind":"members","source":{"universalOf":"call"},"fields":[{"id":"status","path":"status"}]}}]}}}],"root":{"id":"body","kind":"flow","children":[{"id":"count","kind":"metric","title":"Calls","query":"total","node":"all","output":"calls","format":"integer"},{"id":"rows","kind":"table","title":"Calls by country","query":"by-country","levels":[{"node":"countries","columns":[{"output":"country","label":"Country"},{"output":"calls","label":"Calls","format":"integer"},{"output":"hot-rate","label":"Hot rate","format":"percent"}]},{"node":"calls","columns":[{"output":"status","label":"Status"}]}]}]}}
         """;
 
     private const string ParameterNote =
@@ -190,8 +191,8 @@ internal static class ReportAgentTools
                 "from another, and the outputs with their kinds, which are what an element can show. " + QueryNote + " " + ElementNote +
                 " " + ParameterNote + " To write a report, read what the semantic layer holds with semantic_get first, write the queries from the IDs it " +
                 "gives, check the report here, and put right what the errors say until it holds. An example, for a semantic layer " +
-                "with an entity call, of whose things all together the attribute total-calls and the segment country are said, and " +
-                "a population hot-leads: " + Example.Trim() + " The same report with a period over the day a call was placed on, a field " +
+                "with an entity call that has a field status, of whose things all together the attribute total-calls and the " +
+                "segment country are said: " + Example.Trim() + " The same report with a period over the day a call was placed on, a field " +
                 "placed-on of the call, says in place of its schemaVersion: " + ParameterExample.Trim(),
         },
 

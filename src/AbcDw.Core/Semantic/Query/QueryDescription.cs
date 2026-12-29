@@ -149,8 +149,8 @@ public sealed class QueryColumn
 
 /// <summary>Where a segment of a column comes from.</summary>
 /// <param name="Segment">The ID of the segment.</param>
-/// <param name="DeclaredBy">The population that declares it: the one the node asks, or the universal population of its entity.</param>
-/// <param name="IsWorkedOut">Whether it has an expression that works it out. One with none has to be read from a mapping.</param>
+/// <param name="DeclaredBy">The population that declares it: the one the node asks.</param>
+/// <param name="IsWorkedOut">Whether it has an expression that works it out. One with none has nothing to be read from.</param>
 public sealed record QuerySegmentDescription(string Segment, PopulationRef DeclaredBy, bool IsWorkedOut);
 
 /// <summary>An attribute as a column reads it: which one, where it is declared, and over which members.</summary>
@@ -162,48 +162,46 @@ public sealed class QueryMeasureDescription
     /// <summary>Which members it was asked over.</summary>
     public required QueryMeasureScope Scope { get; init; }
 
-    /// <summary>The named population whose members alone are counted among those of the scope, or null.</summary>
-    public string? Population { get; init; }
+    /// <summary>The condition a member of the scope meets to be counted, when the measure states one, or null.</summary>
+    public Expression? Filter { get; init; }
 
     /// <summary>
     /// The population that declares the attribute. It is where the attribute is defined, not
     /// whose members it is worked out over: a count that all calls declare is, over the hot
-    /// leads of a state, the number of those.
+    /// calls of a state, the number of those.
     /// </summary>
     public required PopulationRef DeclaredBy { get; init; }
 
-    /// <summary>Whether the attribute has an expression that works it out. One with none has to be read from a mapping.</summary>
+    /// <summary>Whether the attribute has an expression that works it out. One with none has nothing to be read from.</summary>
     public required bool IsWorkedOut { get; init; }
 
-    /// <summary>The members it is worked out over.</summary>
+    /// <summary>The members it is worked out over, before <see cref="Filter"/> narrows them.</summary>
     public required QueryMembers Members { get; init; }
 }
 
 /// <summary>
-/// What a population says of the members one member leads to, as a column of that member
-/// reads it: which field leads to them, which attribute, where it is declared, and over
-/// which members it is worked out.
+/// What is said of the members one member leads to, as a column of that member reads it:
+/// which field leads to them, which attribute, where it is declared, and over which members
+/// it is worked out.
 /// </summary>
 /// <remarks>
-/// The members are those of the population the field leads to that lead back to the member,
-/// and nothing else narrows them: not the population the node asks, not its filter, and not
-/// what narrows the query from outside, all of which say which members the node has rows for.
+/// The members are the things the field leads to: those that lead back to the member, and
+/// that meet the filter of the field when it has one. Nothing else narrows them: not the
+/// filter of the node, and not what narrows the query from outside, all of which say which
+/// members the node has rows for.
 /// </remarks>
 public sealed class QueryRelatedDescription
 {
-    /// <summary>The ID of the field of the member's entity that leads to the population.</summary>
+    /// <summary>The ID of the field of the member's entity that leads to them.</summary>
     public required string Through { get; init; }
 
-    /// <summary>The ID of the population the field leads to.</summary>
-    public required string Population { get; init; }
-
-    /// <summary>The ID of the attribute of that population.</summary>
+    /// <summary>The ID of the attribute, which the entity of the things the field leads to says of all its things.</summary>
     public required string Attribute { get; init; }
 
-    /// <summary>The population that declares the attribute: the one the field leads to, or the universal population of its entity.</summary>
+    /// <summary>The population that declares the attribute: the universal population of that entity.</summary>
     public required PopulationRef DeclaredBy { get; init; }
 
-    /// <summary>Whether the attribute has an expression that works it out. One with none has to be read from a mapping.</summary>
+    /// <summary>Whether the attribute has an expression that works it out. One with none has nothing to be read from.</summary>
     public required bool IsWorkedOut { get; init; }
 
     /// <summary>The members it is worked out over: they start from the row of the node, through the field.</summary>
@@ -220,13 +218,11 @@ public sealed class QueryMembers
     public required string Entity { get; init; }
 
     /// <summary>
-    /// The row they start from, when they are the things a row of another entity leads to.
-    /// Null when they start from every thing of the entity that the person asking may see.
+    /// The row they start from, when they are the things a row of another entity leads to:
+    /// those the field leads to, by its filter when it has one. Null when they start from
+    /// every thing of the entity that the person asking may see.
     /// </summary>
     public QueryStart? Start { get; init; }
-
-    /// <summary>The populations they are all members of, each once, in the order they came to apply.</summary>
-    public IReadOnlyList<PopulationRef> Populations { get; init; } = [];
 
     /// <summary>The IDs of the restrictions and filters of the context that narrow them.</summary>
     public IReadOnlyList<string> Context { get; init; } = [];
@@ -240,9 +236,6 @@ public sealed class QueryMembers
     /// </summary>
     public IReadOnlyList<QueryWithin> Within { get; init; } = [];
 
-    internal QueryMembers With(PopulationRef population) =>
-        Populations.Contains(population) ? this : Copy(populations: [.. Populations, population]);
-
     internal QueryMembers WithFilterOf(string node) => Copy(filters: [.. Filters, node]);
 
     internal QueryMembers WithinRowOf(string node, IReadOnlyList<string> segments, bool isMember) =>
@@ -250,13 +243,11 @@ public sealed class QueryMembers
 
     internal QueryMembers WithoutRows() => Copy(within: []);
 
-    private QueryMembers Copy(
-        IReadOnlyList<PopulationRef>? populations = null, IReadOnlyList<string>? filters = null, IReadOnlyList<QueryWithin>? within = null) =>
+    private QueryMembers Copy(IReadOnlyList<string>? filters = null, IReadOnlyList<QueryWithin>? within = null) =>
         new()
         {
             Entity = Entity,
             Start = Start,
-            Populations = populations ?? Populations,
             Context = Context,
             Filters = filters ?? Filters,
             Within = within ?? Within,

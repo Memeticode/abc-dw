@@ -82,9 +82,6 @@ export async function seed(request: APIRequestContext, database: string) {
     },
   })
   await put(request, '/api/semantic/entities/call', { definition: call('total-calls') })
-  await put(request, '/api/semantic/populations/hot-leads', {
-    definition: { id: 'hot-leads', name: 'Hot Leads', comprisedOf: 'call', condition: 'equals(status, "hot")' },
-  })
   const mapped = (entity: string, fields: [string, string][]) => ({
     definition: {
       entity,

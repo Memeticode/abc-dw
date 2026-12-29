@@ -2,19 +2,17 @@ import type { APIRequestContext } from '@playwright/test'
 import { expect, test } from '../support/app.ts'
 import { readEnvironment, sql } from '../support/environment.ts'
 
-// Where an entity and a population are read from: each names its dataset and the column of
-// each field in the same form that defines it, its data is then read from there, and its
-// history says what was done to it and to where it is read from.
+// Where an entity is read from: it names its dataset and the column of each field in the same
+// form that defines it, its data is then read from there, and its history says what was done
+// to it and to where it is read from.
 
-/** Sales orders, one row for each, and what is said of them all and by status, worked out beforehand. */
+/** Sales orders, one row for each, and the customers they are of. */
 const shop = `
   CREATE SCHEMA shop;
   CREATE TABLE shop.sales_orders (order_id text PRIMARY KEY, status text, amount numeric(12, 2), customer_id integer);
   INSERT INTO shop.sales_orders VALUES ('A-1', 'open', 100.00, 17), ('A-2', 'shipped', 50.50, 17), ('B-3', 'open', 250.00, 18);
   CREATE TABLE shop.customers (customer_id integer PRIMARY KEY, name text);
   INSERT INTO shop.customers VALUES (17, 'Zenith'), (18, 'Bolt');
-  CREATE TABLE shop.sales_orders_cube (cell_id integer PRIMARY KEY, status text, order_count bigint, total_amount numeric(12, 2));
-  INSERT INTO shop.sales_orders_cube VALUES (1, NULL, 3, 400.50), (2, 'open', 2, 350.00), (3, 'shipped', 1, 50.50);
 `
 
 async function register(request: APIRequestContext, id: string, columns: string[]) {
@@ -29,7 +27,7 @@ async function define(request: APIRequestContext, path: string, definition: unkn
   expect(answer.status(), await answer.text()).toBe(200)
 }
 
-test('an entity and a population say where they are read from in their one form, are read from there, and say what was done to them', async ({
+test('an entity says where it is read from in its one form, is read from there, and says what was done to it', async ({
   app,
   page,
   request,
@@ -38,7 +36,6 @@ test('an entity and a population say where they are read from in their one form,
   sql(readEnvironment(), shop, app.database)
   expect((await request.post('/api/data-sources', { data: { id: 'shop' } })).status()).toBe(201)
   await register(request, 'sales_orders', ['order_id', 'status', 'amount', 'customer_id'])
-  await register(request, 'sales_orders_cube', ['cell_id', 'status', 'order_count', 'total_amount'])
   await register(request, 'customers', ['customer_id', 'name'])
   // A customer is read from its own dataset, and its name stands for it where it is shown.
   const customers = await request.put('/api/semantic/entities/customer', {
@@ -77,17 +74,6 @@ test('an entity and a population say where they are read from in their one form,
     ],
     relationFields: [{ id: 'customer', target: 'customer' }],
     keyFields: ['order-number'],
-  })
-  await define(request, '/populations/sales-orders', {
-    id: 'sales-orders',
-    name: 'Sales Orders',
-    comprisedOf: 'sales-order',
-    segmentFields: [{ id: 'status', kind: 'text', expression: 'status' }],
-    attributeFields: [
-      { id: 'order-count', kind: 'integer' },
-      { id: 'total-amount', kind: 'number' },
-      { id: 'largest', kind: 'number', expression: 'maximum(amount)' },
-    ],
   })
 
   // An entity that names no dataset opens on its definition, and says so there and on its Entities tab.
@@ -215,93 +201,64 @@ test('an entity and a population say where they are read from in their one form,
   await expect(entries.nth(1)).toContainText('The orders as the shop keeps them.')
   await expect(entries.nth(1).locator('pre')).toContainText('"field": "order-number"')
 
-  // A population, read from the dataset that holds what is said of its members worked out, in its one form.
-  // Its page opens on its members, asked for the same way: the orders that are in it.
-  await page.goto('/semantic-layer/populations/sales-orders')
-  const populationViews = page.getByRole('navigation', { name: 'Views of the population' })
-  await expect(populationViews.getByRole('link')).toHaveText(['Entities', 'Definition', 'Data', 'History'])
-  await expect(populationViews.getByRole('link', { name: 'Entities' })).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('table', { name: 'The Sales Orders' }).locator('tbody tr')).toHaveText([
-    /A-1\s*open\s*100\s*Zenith/,
-    /A-2\s*shipped\s*50\.5\s*Zenith/,
-    /B-3\s*open\s*250\s*Bolt/,
-  ])
-  await expect(page.getByText('1–3 of 3 Sales Orders')).toBeVisible()
-  // Over them stands what the population says of them together: a field that a formula works out with
-  // its value, and one that is read from a dataset without one here.
-  const fieldValues = page.getByRole('group', { name: 'Population fields' })
-  await expect(fieldValues.getByText('Of Sales Orders')).toBeVisible()
-  await expect(fieldValues.locator('figure')).toHaveText([/order-count\s*—/, /total-amount\s*—/, /largest\s*250/])
-  await populationViews.getByRole('link', { name: 'Definition' }).click()
-  await expect(page.getByText('None yet.')).toBeVisible()
-  await page.getByRole('button', { name: 'Change', exact: true }).click()
-  form = page.getByRole('dialog', { name: 'Change population sales-orders' })
-  await form.getByLabel('Dataset', { exact: true }).selectOption(await datasetOf('shop · sales_orders_cube ('))
-  await expect(form.getByLabel('Column of segment field 1')).toHaveValue('status')
-  await expect(form.getByLabel('Column of attribute field 1')).toHaveValue('order_count')
-  await expect(form.getByLabel('Column of attribute field 2')).toHaveValue('total_amount')
-  // A field has one source: one that is worked out is not read from a dataset too.
-  await expect(form.getByText('Worked out by its formula')).toBeVisible()
-  await form.getByRole('button', { name: 'Save changes' }).click()
-
-  const populationFields = page.getByRole('table', { name: 'Population fields' })
-  await expect(populationFields.locator('tbody tr')).toHaveText([
-    /status\s*none\s*Segment\s*Text\s*formula\s*status\s*·\s*column\s*status, all members marked by\s*an empty column/,
-    /order-count\s*none\s*Attribute\s*Integer\s*column\s*order_count/,
-    /total-amount\s*none\s*Attribute\s*Number\s*column\s*total_amount/,
-    /largest\s*none\s*Attribute\s*Number\s*formula\s*maximum\(amount\)/,
-  ])
-  await expect(page.locator('.detail-header')).toContainText('mapped to data')
-
-  // What it says of all its members, and of those with one value of a segment: a row of the dataset, looked up.
-  await populationViews.getByRole('link', { name: 'Data' }).click()
-  const said = page.getByRole('table', { name: 'What Sales Orders says of these members' })
-  await expect(said.locator('tbody tr')).toHaveText([/order-count\s*none\s*3/, /total-amount\s*none\s*400\.5/])
-  const members = page.getByRole('group', { name: 'The members to ask about' })
-  await expect(members.getByLabel('status').locator('option')).toHaveText(['All', 'open', 'shipped'])
-  await members.getByLabel('status').selectOption('open')
-  await expect(said.locator('tbody tr')).toHaveText([/order-count\s*none\s*2/, /total-amount\s*none\s*350/])
-
-  // Both are read from datasets now, which the graph says with a full dot for each.
+  // Both entities are read from datasets now, which the graph says with a full dot for each.
   await page.goto('/semantic-layer')
-  await expect(page.locator('.er-box .mapped-dot.mapped')).toHaveCount(3)
+  await expect(page.locator('.er-box .mapped-dot.mapped')).toHaveCount(2)
 
-  // Where it is read from is changed: a row about all members is now said to be marked, which no row of the dataset is.
-  await page.goto('/semantic-layer/populations/sales-orders?tab=definition')
+  // Where it is read from is changed in the same form: the status is no longer read. The history sets the mapping
+  // against what it said before.
+  await page.goto('/semantic-layer/entities/sales-order?tab=definition')
   await page.getByRole('button', { name: 'Change', exact: true }).click()
-  form = page.getByRole('dialog', { name: 'Change population sales-orders' })
-  await expect(form.getByLabel('Dataset', { exact: true })).toHaveValue(/sales_orders_cube$/)
-  await form.getByLabel('What marks all members in segment field 1').fill('ALL')
+  form = page.getByRole('dialog', { name: 'Change entity sales-order' })
+  await expect(form.getByLabel('Dataset', { exact: true })).toHaveValue(/sales_orders$/)
+  await form.getByLabel('Column of entity field 2').selectOption('')
   await form.getByRole('button', { name: 'Save changes' }).click()
-  await expect(populationFields.locator('tbody tr').first()).toHaveText(/all members marked by\s*ALL/)
-  await populationViews.getByRole('link', { name: 'Data' }).click()
-  await expect(page.getByRole('alert')).toBeVisible()
-  await expect(said).toHaveCount(0)
-
-  // The history sets the mapping against what it said before, and shows a formula as it is written.
-  await populationViews.getByRole('link', { name: 'History' }).click()
-  await expect(page).toHaveTitle('sales-orders · History · Semantic Layer · AbcDw')
+  await expect(page.getByRole('table', { name: 'Entity fields' }).locator('tbody tr').nth(1)).toHaveText(
+    /status\s*none\s*Attribute\s*Text\s*not read/,
+  )
+  await views.getByRole('link', { name: 'History' }).click()
+  await expect(page).toHaveTitle('sales-order · History · Semantic Layer · AbcDw')
   await expect(entries).toHaveCount(3)
-  await expect(entries.nth(0).locator('pre')).toContainText('"expression": "maximum(amount)"')
   await expect(entries.nth(1)).toContainText('Changed')
-  await expect(entries.nth(1).locator('pre ins')).toContainText('"all": "ALL"')
+  await expect(entries.nth(1).locator('pre')).toContainText('"field": "status"')
+  await expect(entries.nth(1).locator('pre del').first()).toBeVisible()
   await expect(entries.nth(1).getByLabel('Compare with revision 1')).toBeChecked()
 
-  // The dataset is taken away in the same form: the population stays, the history stays, and its data can no longer be read.
-  await populationViews.getByRole('link', { name: 'Definition' }).click()
+  // The dataset is taken away in the same form: the entity stays, the history stays, and its things can no longer be read.
+  await views.getByRole('link', { name: 'Definition' }).click()
   await page.getByRole('button', { name: 'Change', exact: true }).click()
-  form = page.getByRole('dialog', { name: 'Change population sales-orders' })
+  form = page.getByRole('dialog', { name: 'Change entity sales-order' })
   await form.getByLabel('Dataset', { exact: true }).selectOption('')
-  await form.getByLabel('Why').fill('The cube is being rebuilt.')
+  await form.getByLabel('Why').fill('The orders are being rebuilt.')
   await form.getByRole('button', { name: 'Save changes' }).click()
-  await expect(page.getByText('None yet.')).toBeVisible()
+  await expect(page.getByText('It is not read from a dataset yet')).toBeVisible()
   await expect(page.locator('.detail-header')).toContainText('not mapped yet')
-  await populationViews.getByRole('link', { name: 'History' }).click()
+  await views.getByRole('link', { name: 'History' }).click()
   await expect(entries).toHaveCount(4)
   await expect(entries.nth(1)).toContainText('Removed')
-  await expect(entries.nth(1)).toContainText('The cube is being rebuilt.')
-  await populationViews.getByRole('link', { name: 'Data' }).click()
+  await expect(entries.nth(1)).toContainText('The orders are being rebuilt.')
+  await views.getByRole('link', { name: 'Entities' }).click()
   await expect(page.getByRole('heading', { name: 'There is no dataset to read from' })).toBeVisible()
+
+  // It is read from its dataset again, as it was.
+  const again = await request.put('/api/semantic/entities/sales-order/mapping', {
+    data: {
+      definition: {
+        entity: 'sales-order',
+        core: {
+          dataset: { schema: 'source_shop', name: 'sales_orders' },
+          fields: [
+            { field: 'order-number', column: { name: 'order_id' } },
+            { field: 'status', column: { name: 'status' } },
+            { field: 'amount', column: { name: 'amount' } },
+            { field: 'customer', column: { name: 'customer_id' } },
+          ],
+        },
+      },
+    },
+  })
+  expect(again.status(), await again.text()).toBe(200)
+  const fieldValues = page.getByRole('group', { name: 'Population fields' })
 
   // Once the things of the entity have a name together, they are counted by it.
   await define(request, '/entities/sales-order', {
@@ -338,15 +295,6 @@ test('an entity and a population say where they are read from in their one form,
   await expect(page.getByText('1–2 of 2 Orders')).toBeVisible()
   await expect(fieldValues.getByText('Of those that meet the filters')).toBeVisible()
   await expect(fieldValues.locator('figure')).toHaveText([/Number of orders\s*2/, /worth\s*350/])
-  // The population of them has the same fields, over its own members, before its own.
-  await page.goto('/semantic-layer/populations/sales-orders')
-  await expect(fieldValues.locator('figure')).toHaveText([
-    /Number of orders\s*3/,
-    /worth\s*400\.5/,
-    /order-count\s*—/,
-    /total-amount\s*—/,
-    /largest\s*250/,
-  ])
 
   // The fields are shown in the order the entity names for them, which its form sets: a field is moved up and
   // down there, across the types. What it says of all of them is ordered the same way.
@@ -429,7 +377,7 @@ test('an entity and a population say where they are read from in their one form,
     ['3', '1', '250'],
   ])
 
-  // On the Entities view a segment stands among the values of the population as the choice of one of its values,
+  // On the Entities view a segment stands among what is said of all of them as the choice of one of its values,
   // and works as a filter: with a value chosen, the orders shown are those that have it, and the values over them
   // are worked out over those.
   await views.getByRole('link', { name: 'Entities' }).click()

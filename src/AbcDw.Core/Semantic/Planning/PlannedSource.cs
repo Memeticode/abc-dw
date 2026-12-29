@@ -3,7 +3,7 @@ namespace AbcDw.Semantic;
 /// <summary>
 /// Where the members of a node are read from: the relation its entity is mapped to, one row
 /// for each thing, the relations joined to it for the fields of what a thing leads to, and
-/// what is worked out for a thing from the members of a population it leads to.
+/// what is worked out for a thing from the many things it leads to.
 /// </summary>
 public sealed class PlannedSource
 {
@@ -27,15 +27,15 @@ public sealed class PlannedSource
 
     /// <summary>
     /// What is worked out for each row from the members it leads to through a field that
-    /// leads to a population, in the order they were first needed. One for each such field,
+    /// leads to many things, in the order they were first needed. One for each such field,
     /// however many things of it are asked and however often.
     /// </summary>
     public IReadOnlyList<PlannedRelated> Related { get; init; } = [];
 }
 
 /// <summary>
-/// The members a row leads to through a field of its entity that leads to a population, read
-/// beside the row for what that population says of them: the orders of a customer, for their
+/// The members a row leads to through a field of its entity that leads to many things, read
+/// beside the row for what is said of them together: the orders of a customer, for their
 /// count and what they come to.
 /// </summary>
 /// <remarks>
@@ -45,11 +45,11 @@ public sealed class PlannedSource
 /// no order keeps its row, with a count of zero and nothing for a sum.
 /// </para>
 /// <para>
-/// The members are those of the population the field leads to, by its own condition, that
-/// lead back to the row. That is all of what settles them. A condition on the rows of the
-/// node says which rows there are, and takes no member away from any row. Two fields that
-/// lead to two populations of the same entity are two of these, each over its own members,
-/// also where both are read from the same relation.
+/// The members are the things that lead back to the row, and of those the ones the filter
+/// of the field lets in, when it has one. That is all of what settles them. A condition on
+/// the rows of the node says which rows there are, and takes no member away from any row.
+/// Two fields that lead to things of the same entity are two of these, each over its own
+/// members, also where both are read from the same relation.
 /// </para>
 /// <para>
 /// Its relation is read under names of its own, which are no names of the node's source, so
@@ -70,11 +70,8 @@ public sealed class PlannedRelated
     /// <summary>The name it is known by in the node: what a <see cref="PlannedRelatedValue"/> names it by, and the alias its relation is read under.</summary>
     public required string Alias { get; init; }
 
-    /// <summary>The ID of the field of the node's entity that leads to the population.</summary>
+    /// <summary>The ID of the field of the node's entity that leads to the members.</summary>
     public required string Through { get; init; }
-
-    /// <summary>The ID of the population the field leads to, whose members are read.</summary>
-    public required string Population { get; init; }
 
     /// <summary>The ID of the relation field of the members' entity that leads back to the row.</summary>
     public required string Relation { get; init; }
@@ -99,9 +96,9 @@ public sealed class PlannedRelated
     public required PlannedColumn Back { get; init; }
 
     /// <summary>
-    /// The conditions a member meets to be among them, each with where it comes from: that of
-    /// the population the field leads to, when it has one. None when every thing of the
-    /// entity is a member of that population.
+    /// The conditions a member meets to be among them, each with where it comes from: the
+    /// filter of the field, when it has one. None when the field leads to every thing that
+    /// leads back.
     /// </summary>
     public required IReadOnlyList<PlannedPredicate> Predicates { get; init; }
 
@@ -110,7 +107,7 @@ public sealed class PlannedRelated
 }
 
 /// <summary>
-/// One thing a population says of the members a row leads to, as a plan works it out: one
+/// One thing that is said of the members a row leads to, as a plan works it out: one
 /// aggregate, of one value that is worked out for each member.
 /// </summary>
 /// <remarks>
@@ -124,7 +121,7 @@ public sealed class PlannedRelatedMeasure
     /// <summary>The ID of the attribute.</summary>
     public required string Attribute { get; init; }
 
-    /// <summary>The population that declares the attribute, which is where its expression is: the one the field leads to, or the universal population of its entity.</summary>
+    /// <summary>The population that declares the attribute, which is where its expression is: the universal population of the members' entity.</summary>
     public required PopulationRef DeclaredBy { get; init; }
 
     /// <summary>The function that makes one of many: <c>count</c>, <c>sum</c>, <c>average</c>, <c>minimum</c>, or <c>maximum</c>.</summary>

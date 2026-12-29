@@ -5,61 +5,37 @@ using static AbcDw.Core.Tests.Semantic.CallFixture;
 namespace AbcDw.Core.Tests.Semantic.Model;
 
 /// <summary>
-/// A population put together by the model: every entity has its universal population, and a
-/// named population has the fields of the universal population of its entity beside its own.
+/// The population of an entity as the model puts it together: every entity has one, with
+/// what the entity says of all its things, and an expression reads what it says through a
+/// field that leads to many of them.
 /// </summary>
 public sealed class ResolvedPopulationTests
 {
     private static readonly PopulationRef AllCalls = PopulationRef.Universal("call");
 
-    private static readonly PopulationRef TheHotLeads = PopulationRef.Named("hot-leads");
-
     private static string Refusal(SemanticModel model) => Assert.Throws<ArgumentException>(model.Check).Message;
 
-    // Which populations there are
+    // The population every entity has
 
     [Fact]
-    public void AnEntityDefinedBeforeThereWasSuchAThingHasItsUniversalPopulationBesideTheNamedOnes()
+    public void AnEntityThatSaysNothingOfAllItsThingsHasItsPopulationWithNoFields()
     {
-        // An entity that says nothing of all its things, a population that was named for all
-        // of them, and another with no condition.
-        var model = CallModel(
-            ofAllCalls: null,
-            new Population { Id = "all-calls", ComprisedOf = "call", AttributeFields = [new() { Id = "count", Kind = ValueKind.Integer }] },
-            new Population { Id = "calls", ComprisedOf = "call" });
+        var model = CallModel(ofAllCalls: null);
 
         model.Check();
-
-        Assert.Equal(
-            [PopulationRef.Universal("person"), AllCalls, PopulationRef.Named("all-calls"), PopulationRef.Named("calls")],
-            model.PopulationRefs);
 
         var universal = model.ResolvePopulation(AllCalls);
         Assert.Equal(AllCalls, universal.Reference);
         Assert.Equal("call", universal.Entity.Id);
         Assert.Equal("Call", universal.Label);
-        Assert.Null(universal.Condition);
         Assert.Empty(universal.SegmentFields);
         Assert.Empty(universal.AttributeFields);
-        Assert.Empty(universal.RelationFields);
-
-        // The two named populations hold the same members as the universal one, and are populations of their own.
-        var allCalls = model.ResolvePopulation(PopulationRef.Named("all-calls"));
-        var calls = model.ResolvePopulation(PopulationRef.Named("calls"));
-        Assert.Null(allCalls.Condition);
-        Assert.Null(calls.Condition);
-        Assert.Equal(3, new[] { universal.Reference, allCalls.Reference, calls.Reference }.Distinct().Count());
-        Assert.Equal("count", Assert.Single(allCalls.AttributeFields).Field.Id);
-        Assert.Empty(calls.AttributeFields);
-
-        // The named ones are found as before, and the universal one is not among them.
-        Assert.Equal(["all-calls", "calls"], model.Populations.Select(population => population.Id));
-        Assert.NotNull(model.FindPopulation("all-calls"));
-        Assert.Null(model.FindPopulation("call"));
+        Assert.Null(universal.FindSegment("country"));
+        Assert.Null(universal.FindAttribute("total-calls"));
     }
 
     [Fact]
-    public void AnEntityHasItsUniversalPopulationWithNoPopulationDefined()
+    public void ThePopulationOfAnEntityHasWhatTheEntitySaysOfAllItsThings()
     {
         var model = CallModel(OfAllCalls);
 
@@ -69,9 +45,31 @@ public sealed class ResolvedPopulationTests
         Assert.Equal("All Calls", universal.Label);
         Assert.Equal(["country", "state"], universal.SegmentFields.Select(each => each.Field.Id));
         Assert.Equal(["total-calls", "average-duration"], universal.AttributeFields.Select(each => each.Field.Id));
-        Assert.All(universal.SegmentFields, each => Assert.Equal((AllCalls, false, true), (each.DeclaredBy, each.IsInherited, each.IsWorkedOut)));
-        Assert.All(universal.AttributeFields, each => Assert.Equal((AllCalls, false, true), (each.DeclaredBy, each.IsInherited, each.IsWorkedOut)));
-        Assert.Equal([PopulationRef.Universal("person"), AllCalls], model.PopulationRefs);
+        Assert.All(universal.SegmentFields, each => Assert.Equal((AllCalls, true), (each.DeclaredBy, each.IsWorkedOut)));
+        Assert.All(universal.AttributeFields, each => Assert.Equal((AllCalls, true), (each.DeclaredBy, each.IsWorkedOut)));
+        Assert.Same(OfAllCalls.SegmentFields[1], universal.FindSegment("state")?.Field);
+        Assert.Same(OfAllCalls.AttributeFields[0], universal.FindAttribute("total-calls")?.Field);
+
+        // A segment is no attribute, and an attribute no segment.
+        Assert.Null(universal.FindAttribute("state"));
+        Assert.Null(universal.FindSegment("total-calls"));
+    }
+
+    [Fact]
+    public void AFieldWithNoExpressionIsDescribedAndNotWorkedOut()
+    {
+        var said = new UniversalPopulation
+        {
+            SegmentFields = [new() { Id = "channel", Kind = ValueKind.Text }],
+            AttributeFields = [new() { Id = "target", Kind = ValueKind.Integer }],
+        };
+        var model = CallModel(said);
+
+        model.Check();
+
+        var universal = model.ResolvePopulation(AllCalls);
+        Assert.False(Assert.Single(universal.SegmentFields).IsWorkedOut);
+        Assert.False(Assert.Single(universal.AttributeFields).IsWorkedOut);
     }
 
     [Fact]
@@ -83,151 +81,13 @@ public sealed class ResolvedPopulationTests
         Assert.Equal(
             "A reference names the universal population of entity 'lead', which the model does not have.",
             NotResolved(PopulationRef.Universal("lead")));
-        Assert.Equal("A reference names population 'cold-leads', which the model does not have.", NotResolved(PopulationRef.Named("cold-leads")));
-
-        // The ID of a population names no universal population, and the ID of an entity no named population.
-        Assert.Equal(
-            "A reference names the universal population of entity 'hot-leads', which the model does not have.",
-            NotResolved(PopulationRef.Universal("hot-leads")));
-        Assert.Equal("A reference names population 'call', which the model does not have.", NotResolved(PopulationRef.Named("call")));
-
         Assert.StartsWith("A reference to a population names nothing.", NotResolved(new PopulationRef()));
-        Assert.StartsWith(
-            "A reference to a population names both", NotResolved(new PopulationRef { UniversalOf = "call", Population = "hot-leads" }));
     }
 
-    // What a named population inherits
+    // What an entity says of all its things is checked against the model
 
     [Fact]
-    public void ANamedPopulationHasTheFieldsOfTheUniversalPopulationOfItsEntityEachOnce()
-    {
-        var model = CallModel();
-
-        model.Check();
-
-        var hotLeads = model.ResolvePopulation(TheHotLeads);
-        Assert.Equal(TheHotLeads, hotLeads.Reference);
-        Assert.Equal("call", hotLeads.Entity.Id);
-        Assert.Equal("Hot Leads", hotLeads.Label);
-        Assert.Equal("equals", Assert.IsType<FunctionExpression>(hotLeads.Condition).Function);
-
-        Assert.Equal(["country", "state"], hotLeads.SegmentFields.Select(each => each.Field.Id));
-        Assert.Equal(["total-calls", "average-duration"], hotLeads.AttributeFields.Select(each => each.Field.Id));
-        Assert.All(hotLeads.SegmentFields, each => Assert.Equal((AllCalls, true), (each.DeclaredBy, each.IsInherited)));
-        Assert.All(hotLeads.AttributeFields, each => Assert.Equal((AllCalls, true), (each.DeclaredBy, each.IsInherited)));
-
-        // The field a population inherits is the one its entity declares, not a copy of it.
-        Assert.Same(OfAllCalls.AttributeFields[0], hotLeads.FindAttribute("total-calls")!.Field);
-        Assert.Same(OfAllCalls.SegmentFields[1], hotLeads.FindSegment("state")!.Field);
-        Assert.Null(hotLeads.FindAttribute("state"));
-        Assert.Null(hotLeads.FindSegment("total-calls"));
-        Assert.Null(hotLeads.FindRelation("total-calls"));
-    }
-
-    [Fact]
-    public void WhatANamedPopulationAddsIsItsOwnAndComesAfterWhatItInherits()
-    {
-        var withOwn = HotLeads(
-            segmentFields: [new() { Id = "channel", Kind = ValueKind.Text }],
-            attributeFields:
-            [
-                new() { Id = "longest", Kind = ValueKind.Number, Expression = Apply("maximum", Field("duration")) },
-                new() { Id = "target", Kind = ValueKind.Integer },
-            ],
-            relationFields: [new() { Id = "best-lead", Target = "person" }]);
-        var sibling = new Population { Id = "cold-leads", ComprisedOf = "call" };
-        var model = CallModel(OfAllCalls, withOwn, sibling);
-
-        model.Check();
-
-        var hotLeads = model.ResolvePopulation(TheHotLeads);
-        Assert.Equal(["country", "state", "channel"], hotLeads.SegmentFields.Select(each => each.Field.Id));
-        Assert.Equal(["total-calls", "average-duration", "longest", "target"], hotLeads.AttributeFields.Select(each => each.Field.Id));
-        Assert.Equal(["best-lead"], hotLeads.RelationFields.Select(each => each.Field.Id));
-        Assert.Equal((TheHotLeads, false, false), Own(hotLeads.FindSegment("channel")!));
-        Assert.Equal((TheHotLeads, false, true), Own(hotLeads.FindAttribute("longest")!));
-
-        // A field with no expression is described all the same, and is said not to be worked out.
-        Assert.Equal((TheHotLeads, false, false), Own(hotLeads.FindAttribute("target")!));
-        Assert.Equal((TheHotLeads, false, false), Own(hotLeads.FindRelation("best-lead")!));
-
-        // What the hot leads add is no field of all calls, nor of another population of calls.
-        var universal = model.ResolvePopulation(AllCalls);
-        var coldLeads = model.ResolvePopulation(PopulationRef.Named("cold-leads"));
-        Assert.Equal(["country", "state"], universal.SegmentFields.Select(each => each.Field.Id));
-        Assert.Equal(["total-calls", "average-duration"], universal.AttributeFields.Select(each => each.Field.Id));
-        Assert.Equal(["country", "state"], coldLeads.SegmentFields.Select(each => each.Field.Id));
-        Assert.Equal(["total-calls", "average-duration"], coldLeads.AttributeFields.Select(each => each.Field.Id));
-        Assert.Empty(universal.RelationFields);
-        Assert.Empty(coldLeads.RelationFields);
-
-        static (PopulationRef, bool, bool) Own<TField>(ResolvedField<TField> field) where TField : class =>
-            (field.DeclaredBy, field.IsInherited, field.IsWorkedOut);
-    }
-
-    [Fact]
-    public void AChangeToWhatAnEntitySaysOfAllItsThingsShowsInEveryPopulationOfItTheNextTimeItIsPutTogether()
-    {
-        var before = CallModel().ResolvePopulation(TheHotLeads);
-        var longer = new UniversalPopulation
-        {
-            SegmentFields = OfAllCalls.SegmentFields,
-            AttributeFields = [.. OfAllCalls.AttributeFields, new() { Id = "longest", Kind = ValueKind.Number, Expression = Apply("maximum", Field("duration")) }],
-        };
-
-        var after = CallModel(longer, HotLeads()).ResolvePopulation(TheHotLeads);
-
-        Assert.Equal(["total-calls", "average-duration"], before.AttributeFields.Select(each => each.Field.Id));
-        Assert.Equal(["total-calls", "average-duration", "longest"], after.AttributeFields.Select(each => each.Field.Id));
-        Assert.True(after.FindAttribute("longest")!.IsInherited);
-    }
-
-    // The IDs of the fields of one population
-
-    [Fact]
-    public void ANamedPopulationCannotDeclareAFieldWithTheIdOfOneItInherits()
-    {
-        const string cannot =
-            " of population 'hot-leads' has the ID of a field that the universal population of entity 'call' gives every " +
-            "population of that entity. A population adds fields and cannot replace one it inherits: give one of the two another ID.";
-
-        // The same kind of field, and another kind: all the fields of a population share their IDs.
-        Assert.Equal(
-            "Field 'total-calls'" + cannot,
-            Refusal(CallModel(OfAllCalls, HotLeads(attributeFields: [new() { Id = "total-calls", Kind = ValueKind.Integer }]))));
-        Assert.Equal(
-            "Field 'state'" + cannot,
-            Refusal(CallModel(OfAllCalls, HotLeads(attributeFields: [new() { Id = "state", Kind = ValueKind.Text }]))));
-        Assert.Equal(
-            "Field 'total-calls'" + cannot,
-            Refusal(CallModel(OfAllCalls, HotLeads(segmentFields: [new() { Id = "total-calls", Kind = ValueKind.Integer }]))));
-        Assert.Equal(
-            "Field 'country'" + cannot,
-            Refusal(CallModel(OfAllCalls, HotLeads(relationFields: [new() { Id = "country", Target = "person" }]))));
-
-        // Without what the entity says of all calls, the same population holds.
-        CallModel(ofAllCalls: null, HotLeads(attributeFields: [new() { Id = "total-calls", Kind = ValueKind.Integer }])).Check();
-    }
-
-    [Fact]
-    public void TheRefusalNamesThePopulationThatStandsInTheWayOfAFieldAnEntityComesToSay()
-    {
-        // The other order of the same two edits: the population had the field first, and the entity comes to say it.
-        var first = new Population { Id = "all-calls", ComprisedOf = "call" };
-        var second = new Population
-        {
-            Id = "long-calls", ComprisedOf = "call", AttributeFields = [new() { Id = "average-duration", Kind = ValueKind.Number }],
-        };
-
-        Assert.StartsWith(
-            "Field 'average-duration' of population 'long-calls' has the ID of a field that the universal population of entity 'call' gives",
-            Refusal(CallModel(OfAllCalls, first, second)));
-    }
-
-    // What is said of a universal population is checked like what is said of any population
-
-    [Fact]
-    public void WhatAnEntitySaysOfAllItsThingsIsCheckedWithNoPopulationDefined()
+    public void WhatAnEntitySaysOfAllItsThingsIsChecked()
     {
         static UniversalPopulation Says(PopulationSegmentField? segment = null, PopulationAttributeField? attribute = null) => new()
         {
@@ -260,90 +120,61 @@ public sealed class ResolvedPopulationTests
             "Field 'agent' " + field + "leads to entity 'agent', which the model does not have.",
             Refusal(CallModel(Says(segment: new() { Id = "agent", Target = "agent" }))));
 
-        // A field with no expression is one to be read from a mapping, and passes.
+        // A field with no expression says what is meant, and passes.
         CallModel(Says(new() { Id = "channel", Kind = ValueKind.Text }, new() { Id = "target", Kind = ValueKind.Integer })).Check();
     }
 
-    // Expressions that read what a population inherits
+    // Expressions that read what is said of the things a field leads to
 
-    /// <summary>The people, each with the hot leads among the calls to them, and the calls saying something of all calls.</summary>
-    private static SemanticModel WithHotCallsOfAPerson(UniversalPopulation ofAllCalls, params Population[] more)
+    /// <summary>
+    /// The people, each with every call to them and with the hot ones among those, and the
+    /// calls saying something of all calls.
+    /// </summary>
+    private static SemanticModel WithCallsOfAPerson(UniversalPopulation ofAllCalls)
     {
         var person = new Entity
         {
             Id = "person",
             AttributeFields = Person.AttributeFields,
-            PopulationFields = [new() { Id = "hot-calls", Target = "hot-leads", Relation = "person" }],
+            PopulationFields =
+            [
+                new() { Id = "calls", Target = "call", Relation = "person" },
+                new() { Id = "hot-calls", Target = "call", Relation = "person", Filter = IsHot },
+            ],
             KeyFields = ["id"],
         };
-        return new() { Entities = [person, Call(ofAllCalls)], Populations = [HotLeads(), .. more] };
+        return new() { Entities = [person, Call(ofAllCalls)] };
     }
 
     [Fact]
-    public void AnExpressionReadsWhatAPopulationInheritsAsItReadsWhatThePopulationDeclares()
+    public void AnExpressionReadsWhatIsSaidOfAllCallsOverTheOnesAFieldLeadsTo()
     {
-        var oftenHot = new Population
-        {
-            Id = "often-hot",
-            ComprisedOf = "person",
-            Condition = Apply("greater-than", Field("hot-calls", "total-calls"), Value(ValueKind.Integer, "2")),
-        };
-        var model = WithHotCallsOfAPerson(OfAllCalls, oftenHot);
+        var model = WithCallsOfAPerson(OfAllCalls);
+        var person = model.FindEntity("person")!;
 
         model.Check();
 
-        // The number of hot calls to a person is one value for that person.
-        var read = model.ResultOf(model.FindEntity("person")!, Field("hot-calls", "total-calls"));
-        Assert.Equal((ExpressionLevel.Member, ValueKind.Integer), (read.Level, read.Kind));
-        Assert.Equal(
-            "The path 'hot-calls.state' cannot be followed: field 'state' of population 'hot-leads' is a segment, which " +
-            "each member has, and not something the population says of all its members.",
-            Assert.Throws<ArgumentException>(() => model.ResultOf(model.FindEntity("person")!, Field("hot-calls", "state"))).Message);
-        Assert.Equal(
-            "The path 'hot-calls.longest' cannot be followed: population 'hot-leads' has no field 'longest'.",
-            Assert.Throws<ArgumentException>(() => model.ResultOf(model.FindEntity("person")!, Field("hot-calls", "longest"))).Message);
-    }
-
-    [Fact]
-    public void NothingIsWorkedOutFromItselfThroughWhatAPopulationInherits()
-    {
-        // What is said of all calls adds up, for each call, the same thing said of the hot calls to its person.
-        var circular = new UniversalPopulation
+        // The number of calls to a person, and of the hot ones among them, is each one value for that person.
+        foreach (var field in new[] { "calls", "hot-calls" })
         {
-            AttributeFields =
-            [
-                new() { Id = "weight", Kind = ValueKind.Integer, Expression = Apply("sum", Field("person", "hot-calls", "weight")) },
-            ],
-        };
+            var read = model.ResultOf(person, Field(field, "total-calls"));
+            Assert.Equal((ExpressionLevel.Member, ValueKind.Integer), (read.Level, read.Kind));
+        }
 
         Assert.Equal(
-            "Nothing can be worked out from itself: field 'weight' of the universal population of entity 'call', which " +
-            "reads field 'weight' of population 'hot-leads', which reads field 'weight' of the universal population of " +
-            "entity 'call'.",
-            Refusal(WithHotCallsOfAPerson(circular)));
-    }
-
-    [Fact]
-    public void APopulationIsNotMadeUpOfTheThingsAnInheritedFieldCounts()
-    {
-        // The hot leads are the calls to people with more than two hot leads: their number decides who is one.
-        var person = new Entity
-        {
-            Id = "person",
-            AttributeFields = Person.AttributeFields,
-            PopulationFields = [new() { Id = "hot-calls", Target = "hot-leads", Relation = "person" }],
-            KeyFields = ["id"],
-        };
-        var hotLeads = new Population
-        {
-            Id = "hot-leads",
-            ComprisedOf = "call",
-            Condition = Apply("greater-than", Field("person", "hot-calls", "total-calls"), Value(ValueKind.Integer, "2")),
-        };
-
+            "The path 'hot-calls' ends at field 'hot-calls' of entity 'person', which leads to a population. Go on to something " +
+            "the universal population of entity 'call' says of all its members.",
+            Assert.Throws<ArgumentException>(() => model.ResultOf(person, Field("hot-calls"))).Message);
         Assert.Equal(
-            "Nothing can be worked out from itself: the condition of population 'hot-leads', which reads field " +
-            "'total-calls' of population 'hot-leads', which reads the condition of population 'hot-leads'.",
-            Refusal(new SemanticModel { Entities = [person, Call(OfAllCalls)], Populations = [hotLeads] }));
+            "The path 'hot-calls.state' cannot be followed: field 'state' of the universal population of entity 'call' is a " +
+            "segment, which each member has, and not something the population says of all its members.",
+            Assert.Throws<ArgumentException>(() => model.ResultOf(person, Field("hot-calls", "state"))).Message);
+        Assert.Equal(
+            "The path 'hot-calls.longest' cannot be followed: the universal population of entity 'call' has no field 'longest'.",
+            Assert.Throws<ArgumentException>(() => model.ResultOf(person, Field("hot-calls", "longest"))).Message);
+        Assert.Equal(
+            "The path 'hot-calls.total-calls.id' goes on after field 'total-calls' of the universal population of entity 'call'. " +
+            "What a population says of all its members is where a path ends.",
+            Assert.Throws<ArgumentException>(() => model.ResultOf(person, Field("hot-calls", "total-calls", "id"))).Message);
     }
 }

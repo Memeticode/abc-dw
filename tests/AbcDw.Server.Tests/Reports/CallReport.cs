@@ -71,13 +71,12 @@ internal static class CallReport
         });
     }
 
-    /// <summary>Defines the people, the calls with what is said of all calls, and the hot leads in the semantic layer of a database.</summary>
+    /// <summary>Defines the people, and the calls with what is said of all calls, in the semantic layer of a database.</summary>
     public static async Task DefineAsync(TestApi own)
     {
         var semantic = new SemanticController(own.Sql);
         await semantic.SaveAsync(CallFixture.Person);
         await semantic.SaveAsync(CallFixture.Call(CallFixture.OfAllCalls));
-        await semantic.SaveAsync(CallFixture.HotLeads());
     }
 
     /// <summary>

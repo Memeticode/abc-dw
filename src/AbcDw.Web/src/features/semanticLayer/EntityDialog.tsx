@@ -88,15 +88,18 @@ export function EntityDialog({
     ...layer.entities.filter((each) => each.id !== ownId).map((each) => ({ id: each.id, label: labelOf(each) })),
     ...(ownId === '' ? [] : [own]),
   ]
+  // The same entities by what all their things are called together, which is what a field that leads to many leads to.
+  const entitiesTogether: Choice[] = [
+    ...layer.entities.filter((each) => each.id !== ownId).map((each) => ({ id: each.id, label: allLabelOf(each) })),
+    ...(ownId === '' ? [] : [{ id: ownId, label: draft.allName.trim() === '' ? own.label : draft.allName.trim() }]),
+  ]
 
-  // The relation fields that lead back to this entity from the members of a population.
-  const relationsOf = (populationId: string): Choice[] => {
-    const population = layer.populations.find((each) => each.id === populationId)
-    if (population === undefined) return []
+  // The relation fields of an entity that lead back to this one: its own as the form has them, for one that leads to its own things.
+  const relationsOf = (entityId: string): Choice[] => {
     const fields =
-      population.comprisedOf === ownId
+      entityId === ownId
         ? draft.fields.filter((field) => field.type === 'relation').map((field) => ({ id: field.id.trim(), target: field.target }))
-        : (layer.entities.find((each) => each.id === population.comprisedOf)?.relationFields ?? [])
+        : (layer.entities.find((each) => each.id === entityId)?.relationFields ?? [])
     return fields.filter((field) => field.target === ownId && field.id !== '').map((field) => ({ id: field.id, label: field.id }))
   }
 
@@ -127,20 +130,18 @@ export function EntityDialog({
       </>
     )
   }
-  const linkedBack = (populationId: string, relation: string) => {
-    const population = layer.populations.find((each) => each.id === populationId)
-    if (population === undefined) return null
-    const dataset = datasetOf(population.comprisedOf)
+  const linkedBack = (entityId: string, relation: string) => {
+    const dataset = datasetOf(entityId)
     const back = relation === '' ? '' : `, each led back by its ${relation}`
     return dataset === null ? (
       <span className="muted">
-        the dataset of {calledOf(population.comprisedOf)}, which is not named yet{back}
+        the dataset of {calledOf(entityId)}, which is not named yet{back}
       </span>
     ) : (
       <>
         <span className="mono">{dataset}</span>
         <span className="muted">
-          , the dataset of {calledOf(population.comprisedOf)}
+          , the dataset of {calledOf(entityId)}
           {back}
         </span>
       </>
@@ -245,7 +246,7 @@ export function EntityDialog({
             drafts={draft.fields}
             onChange={(fields) => set({ fields })}
             entities={entities}
-            populations={layer.populations.map((each) => ({ id: each.id, label: labelOf(each) }))}
+            entitiesTogether={entitiesTogether}
             relationsOf={relationsOf}
             reading={reading}
             linkedTo={linkedTo}

@@ -49,7 +49,7 @@ public sealed class QueryPlan
 public sealed record PlannedConstantValue(string Parameter, ValueKind Kind, string Text);
 
 /// <summary>Something a plan was made from.</summary>
-/// <param name="Kind">What it is: <c>entity</c>, <c>population</c>, <c>mapping</c>, or <c>relation</c>.</param>
+/// <param name="Kind">What it is: <c>entity</c>, <c>mapping</c>, or <c>relation</c>.</param>
 /// <param name="Id">Its ID: for a mapping that of its entity, for a relation its schema and name.</param>
 /// <param name="Signature">
 /// For a definition or a mapping, a signature of its text: another text gives another

@@ -62,7 +62,6 @@ public abstract class ReportControllerContractTests(SqlEngineFixture engine)
             var semantic = new SemanticController(database);
             await semantic.SaveAsync(CallFixture.Person);
             await semantic.SaveAsync(CallFixture.Call(CallFixture.OfAllCalls));
-            await semantic.SaveAsync(CallFixture.HotLeads());
         }
 
         await test(database, new ReportController(database));

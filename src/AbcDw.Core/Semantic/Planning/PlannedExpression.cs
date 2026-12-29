@@ -66,9 +66,9 @@ public sealed class PlannedFunction : PlannedExpression
 /// <remarks>
 /// <para>
 /// It is a value of the row like any other the row has, so it can be shown, compared in a
-/// condition, ordered by, and ranked by. The members it is worked out over are those of the
-/// population the field leads to that lead back to the row, and no others: nothing that
-/// narrows the rows of the node narrows them.
+/// condition, ordered by, and ranked by. The members it is worked out over are the things the
+/// field leads to, which lead back to the row and meet the filter of the field, and no
+/// others: nothing that narrows the rows of the node narrows them.
 /// </para>
 /// <para>
 /// A field of the row's entity that an expression works out as the way to it is the same
@@ -100,8 +100,8 @@ public sealed class PlannedRelatedValue : PlannedExpression
 /// <remarks>
 /// <para>
 /// The members that are ranked are those a node's rows are made from, before the node tells
-/// them apart: everything that narrows them holds first, a population, a restriction, and a
-/// filter alike, as it does for a count. Members with the same value are put in the order of
+/// them apart: everything that narrows them holds first, a restriction and a filter alike,
+/// as it does for a count. Members with the same value are put in the order of
 /// their key, so that a rank is the same each time it is asked.
 /// </para>
 /// <para>

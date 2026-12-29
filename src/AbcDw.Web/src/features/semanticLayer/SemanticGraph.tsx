@@ -32,11 +32,10 @@ const bar = ({ x, y, away }: LineEnd) => `M ${x + away * 8} ${y - 6} L ${x + awa
 type Pointed = { box: string } | { line: string }
 
 /**
- * The semantic layer drawn, which is what the feature opens on: a box for each entity with
- * its populations inside it, and a line for each relation field to the entity it leads to. A
- * box shows its fields when it is opened, one at a time or all at once: those of each thing,
- * and then what is said of all of them together. The browser remembers which were open. An
- * entity and a population each lead to their page.
+ * The semantic layer drawn, which is what the feature opens on: a box for each entity, and a
+ * line for each relation field to the entity it leads to. A box shows its fields when it is
+ * opened, one at a time or all at once: those of each thing, and then what is said of all of
+ * them together. The browser remembers which were open. An entity leads to its page.
  */
 export function SemanticGraphView() {
   const layer = useQuery({ queryKey: semanticKeys.layer, queryFn: getSemanticLayer })
@@ -56,10 +55,9 @@ export function SemanticGraphView() {
             <h2>Graph</h2>
           </div>
           <p className="muted">
-            Each entity, under what its things are called together, with its populations inside it, and a line for each
-            relation to the entity it leads to: the crow&apos;s foot is at the many that lead, and the bar at the one
-            they lead to. A dashed line is something a population says of all its members. An entity and a population
-            each lead to their page.
+            Each entity, under what its things are called together, and a line for each relation to the entity it leads
+            to: the crow&apos;s foot is at the many that lead, and the bar at the one they lead to. An entity leads to
+            its page.
           </p>
         </div>
         <div className="detail-actions level">
@@ -91,8 +89,8 @@ export function SemanticGraphView() {
         </div>
       ) : layer.data.entities.length === 0 ? (
         <EmptyState title="There is nothing to draw yet">
-          The graph shows the entities, their populations, and the relations between them, once there are some. Define
-          an entity from the list on the left.
+          The graph shows the entities and the relations between them, once there are some. Define an entity from the
+          list on the left.
         </EmptyState>
       ) : (
         <div className="detail-body">
@@ -166,17 +164,14 @@ function Drawing({
         height={height}
         viewBox={`0 0 ${width} ${height}`}
         role="group"
-        aria-label="The entities of the semantic layer, their populations, and the relations between them"
+        aria-label="The entities of the semantic layer, and the relations between them"
       >
         {[...lines]
           .sort((a, b) => Number(lineStandsOut(a)) - Number(lineStandsOut(b)))
           .map((line) => (
-            <g
-              key={line.key}
-              className={`er-line${line.isOfPopulation ? ' of-population' : ''}${lineStandsOut(line) ? ' emphasized' : ''}`}
-            >
+            <g key={line.key} className={`er-line${lineStandsOut(line) ? ' emphasized' : ''}`}>
               <path className="course" d={line.path} />
-              {!line.isOfPopulation && <path d={crowsFoot(line.start)} />}
+              <path d={crowsFoot(line.start)} />
               <path d={bar(line.end)} />
             </g>
           ))}
@@ -286,22 +281,13 @@ function Drawing({
                 )
               }
 
-              const words = (
-                <>
+              return (
+                <g key={row.key} className={row.isKey ? 'er-row key' : 'er-row'}>
                   <title>{row.says}</title>
-                  {row.is === 'population' ? (
-                    <circle
-                      className={row.isMapped ? 'mapped-dot mapped' : 'mapped-dot'}
-                      cx={box.x + padding + 4}
-                      cy={middle}
-                      r={3.5}
-                    />
-                  ) : (
-                    row.isKey && (
-                      <text className="er-mark" x={box.x + padding - 2} y={middle + 4}>
-                        K
-                      </text>
-                    )
+                  {row.isKey && (
+                    <text className="er-mark" x={box.x + padding - 2} y={middle + 4}>
+                      K
+                    </text>
                   )}
                   <text className="er-column" x={box.x + padding + markWidth} y={middle + 4}>
                     {shortened(row.text)}
@@ -311,25 +297,7 @@ function Drawing({
                       {shortened(row.note, 28)}
                     </text>
                   )}
-                </>
-              )
-              return row.to === null ? (
-                <g key={row.key} className={row.isKey ? 'er-row key' : 'er-row'}>
-                  {words}
                 </g>
-              ) : (
-                <a key={row.key} className="er-row population" href={row.to} onClick={go(row.to)}>
-                  {/* The whole row is what is pointed at, not only its letters. */}
-                  <rect
-                    className="row-reach"
-                    x={box.x + 2}
-                    y={middle - rowHeight / 2}
-                    width={box.width - 4}
-                    height={rowHeight}
-                    rx={3}
-                  />
-                  {words}
-                </a>
               )
             })}
           </g>

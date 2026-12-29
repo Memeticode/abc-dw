@@ -1,10 +1,10 @@
 import type { Filter, Sort } from '../../api/references'
 import type { AskedQuery, MemberListColumn, MemberListRequest, PopulationRef, SemanticValue, ValueKind } from '../../api/semantic'
 
-// What a person chose on the page of the members of a population, as it is asked of the
-// semantic layer. The members themselves are listed by the server, which writes their query
-// from the definition: here are the filters, the order, and the values of segments a person
-// set, as that list and the queries beside it take them.
+// What a person chose on the page of the things of an entity, as it is asked of the semantic
+// layer. The things themselves are listed by the server, which writes their query from the
+// definition: here are the filters, the order, and the values of segments a person set, as
+// that list and the queries beside it take them.
 
 /** A text as a formula states it: between double quotes, with a quote and a backslash in it marked. */
 const quoted = (text: string) => `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
@@ -72,7 +72,7 @@ export function filterOf(columns: MemberListColumn[], filters: Filter[]): string
 }
 
 /**
- * What is asked of the list of the members of a population: all of them or those that meet
+ * What is asked of the list of the things of an entity: all of them or those that meet
  * the filter, in the order chosen, and with the values of segments that were chosen. Left
  * to itself, the order is that of the key, which the query engine adds to whatever order is
  * asked. Which fields a row shows is the server's to say.
@@ -87,9 +87,9 @@ export function membersAsked(source: PopulationRef, filter: string | undefined, 
 }
 
 /**
- * The node that asks what a population says of its members together: one row, with the
- * value of each attribute given, worked out over the members that meet the filters, or over
- * all of them when none is set.
+ * The node that asks what an entity says of its things together: one row, with the value
+ * of each attribute given, worked out over those that meet the filters, or over all of them
+ * when none is set.
  */
 export function saidNode(source: PopulationRef, attributes: string[], filter: string | undefined) {
   return {
@@ -108,14 +108,14 @@ export interface PickedSegment {
 }
 
 /**
- * A node as it is asked of a population, of all its members or of those that have the
- * values of segments that were chosen.
+ * A node as it is asked of the things of an entity, of all of them or of those that have
+ * the values of segments that were chosen.
  *
  * With nothing chosen, the node is the query. With values chosen, the node hangs under one
- * that tells the members of the population apart by those segments, and is read under the row
- * of the values chosen, as a report reads the rows a row opens into. So a segment that ranks,
- * ranks among the members of the population: what the node itself filters narrows the
- * members of that row, and moves no rank. Where no member has the values chosen together,
+ * that tells the things of the entity apart by those segments, and is read under the row of
+ * the values chosen, as a report reads the rows a row opens into. So a segment that ranks,
+ * ranks among all the things of the entity: what the node itself filters narrows the members
+ * of that row, and moves no rank. Where no member has the values chosen together,
  * there is no such row, and the page says so.
  */
 export function under(source: PopulationRef, picked: PickedSegment[], node: { id: string }): AskedQuery {
@@ -138,7 +138,7 @@ export function under(source: PopulationRef, picked: PickedSegment[], node: { id
   }
 }
 
-/** The query that asks for the values a segment has among the members of a population, each once, in their order. */
+/** The query that asks for the values a segment has among the things of an entity, each once, in their order. */
 export function segmentValuesQuery(source: PopulationRef, segment: string): AskedQuery {
   return { query: { root: { id: 'values', kind: 'aggregate', source, segments: [{ id: 'value', segment }] } } }
 }

@@ -8,19 +8,15 @@ namespace AbcDw.Semantic;
 /// <para>
 /// It holds what is worth saying of all the things of the entity and of any part of them: the
 /// segments they can be told apart by, and the attributes that are worked out for them
-/// together. Every named population of the entity has these fields too, and adds its own. Such
-/// a field is worked out over the members at hand each time it is asked: the same count is
-/// the number of all calls when it is asked of the universal population, and the number of
-/// hot leads when it is asked of the hot leads.
+/// together. Such a field is worked out over the members at hand each time it is asked: the
+/// same count is the number of all calls when it is asked of all of them, the number of hot
+/// calls when it is asked of those, and the number of a person's calls when it is asked of
+/// the calls a person leads to.
 /// </para>
 /// <para>
 /// It is part of its entity: it has no ID and no condition, it is saved and removed with the
 /// entity, and it is named by the entity, as a <see cref="PopulationRef"/> does. An entity that
 /// says nothing here has its universal population all the same, with no fields.
-/// </para>
-/// <para>
-/// It has no fields that lead to things. Those are a named population's own and are not
-/// inherited.
 /// </para>
 /// </remarks>
 public sealed class UniversalPopulation
@@ -34,10 +30,10 @@ public sealed class UniversalPopulation
     /// <summary>What the universal population is, in a few sentences.</summary>
     public string? Description { get; init; }
 
-    /// <summary>What each thing of the entity has that every population of the entity can be told apart by.</summary>
+    /// <summary>What each thing of the entity has that the things of the entity can be told apart by.</summary>
     public IReadOnlyList<PopulationSegmentField> SegmentFields { get; init; } = [];
 
-    /// <summary>What is known as a value about the things of the entity together, and about the members of each of its populations.</summary>
+    /// <summary>What is known as a value about the things of the entity together, and about any part of them.</summary>
     public IReadOnlyList<PopulationAttributeField> AttributeFields { get; init; } = [];
 
     /// <summary>

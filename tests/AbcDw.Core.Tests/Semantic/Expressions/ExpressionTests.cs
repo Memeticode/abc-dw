@@ -19,7 +19,7 @@ public sealed class ExpressionTests
                     new() { Id = "country", Kind = ValueKind.Text },
                     new() { Id = "tags", Kind = ValueKind.Text, Forms = [ValueForm.List] },
                 ],
-                PopulationFields = [new() { Id = "orders", Target = "sales-orders", Relation = "customer" }],
+                PopulationFields = [new() { Id = "orders", Target = "sales-order", Relation = "customer" }],
                 KeyFields = ["customer-number"],
             },
             new()
@@ -41,22 +41,16 @@ public sealed class ExpressionTests
                 ],
                 RelationFields = [new() { Id = "customer", Target = "customer" }],
                 KeyFields = ["order-number"],
-            },
-        ],
-        Populations =
-        [
-            new()
-            {
-                Id = "sales-orders",
-                ComprisedOf = "sales-order",
-                SegmentFields = [new() { Id = "status", Kind = ValueKind.Text }],
-                AttributeFields =
-                [
-                    new() { Id = "count", Kind = ValueKind.Integer },
-                    new() { Id = "total-amount", Kind = ValueKind.Number },
-                    new() { Id = "largest-amounts", Kind = ValueKind.Number, Forms = [ValueForm.List] },
-                ],
-                RelationFields = [new() { Id = "largest", Target = "sales-order" }],
+                UniversalPopulation = new()
+                {
+                    SegmentFields = [new() { Id = "status", Kind = ValueKind.Text }],
+                    AttributeFields =
+                    [
+                        new() { Id = "count", Kind = ValueKind.Integer },
+                        new() { Id = "total-amount", Kind = ValueKind.Number },
+                        new() { Id = "largest-amounts", Kind = ValueKind.Number, Forms = [ValueForm.List] },
+                    ],
+                },
             },
         ],
     };
@@ -123,7 +117,6 @@ public sealed class ExpressionTests
         Assert.Equal(ValueKind.Number, total.Kind);
         Assert.True(total.IsOneValue);
 
-        Assert.Equal("sales-order", Model.ResultOf(Customer, Field("orders", "largest")).Entity);
         Assert.Equal([ValueForm.List], Model.ResultOf(Customer, Field("orders", "largest-amounts")).Forms);
         Assert.Equal(ValueKind.Integer, Model.ResultOf(SalesOrder, Field("customer", "orders", "count")).Kind);
     }
@@ -148,19 +141,19 @@ public sealed class ExpressionTests
     {
         Assert.Equal(
             "The path 'orders' ends at field 'orders' of entity 'customer', which leads to a population. Go on to " +
-            "something population 'sales-orders' says of all its members.",
+            "something the universal population of entity 'sales-order' says of all its members.",
             Refusal(Customer, Field("orders")));
         Assert.Equal(
-            "The path 'orders.amount' cannot be followed: population 'sales-orders' has no field 'amount'.",
+            "The path 'orders.amount' cannot be followed: the universal population of entity 'sales-order' has no field 'amount'.",
             Refusal(Customer, Field("orders", "amount")));
         Assert.Equal(
-            "The path 'orders.status' cannot be followed: field 'status' of population 'sales-orders' is a segment, " +
-            "which each member has, and not something the population says of all its members.",
+            "The path 'orders.status' cannot be followed: field 'status' of the universal population of entity 'sales-order' is " +
+            "a segment, which each member has, and not something the population says of all its members.",
             Refusal(Customer, Field("orders", "status")));
         Assert.Equal(
-            "The path 'orders.largest.amount' goes on after field 'largest' of population 'sales-orders'. What a " +
-            "population says of all its members is where a path ends.",
-            Refusal(Customer, Field("orders", "largest", "amount")));
+            "The path 'orders.count.amount' goes on after field 'count' of the universal population of entity 'sales-order'. " +
+            "What a population says of all its members is where a path ends.",
+            Refusal(Customer, Field("orders", "count", "amount")));
     }
 
     // Stated values
