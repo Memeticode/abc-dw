@@ -1,0 +1,448 @@
+{
+  "root": {
+    "id": "all",
+    "kind": "aggregate",
+    "source": {
+      "universalOf": "customer"
+    },
+    "entity": "customer",
+    "rows": "one",
+    "rowPath": [
+      "all"
+    ],
+    "identity": [],
+    "members": {
+      "entity": "customer",
+      "populations": [
+        {
+          "universalOf": "customer"
+        }
+      ],
+      "context": [],
+      "filters": [],
+      "within": []
+    },
+    "columns": [
+      {
+        "id": "customers",
+        "kind": "integer",
+        "forms": [],
+        "nullable": false,
+        "measure": {
+          "attribute": "customer-count",
+          "scope": "current",
+          "declaredBy": {
+            "universalOf": "customer"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "customer",
+            "populations": [
+              {
+                "universalOf": "customer"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      },
+      {
+        "id": "spend",
+        "kind": "number",
+        "forms": [],
+        "nullable": true,
+        "measure": {
+          "attribute": "total-spend",
+          "scope": "current",
+          "declaredBy": {
+            "universalOf": "customer"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "customer",
+            "populations": [
+              {
+                "universalOf": "customer"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      },
+      {
+        "id": "average",
+        "kind": "number",
+        "forms": [],
+        "nullable": true,
+        "measure": {
+          "attribute": "average-spend",
+          "scope": "current",
+          "declaredBy": {
+            "universalOf": "customer"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "customer",
+            "populations": [
+              {
+                "universalOf": "customer"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      },
+      {
+        "id": "most",
+        "kind": "integer",
+        "forms": [],
+        "nullable": true,
+        "measure": {
+          "attribute": "most-purchases",
+          "scope": "current",
+          "declaredBy": {
+            "universalOf": "customer"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "customer",
+            "populations": [
+              {
+                "universalOf": "customer"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      },
+      {
+        "id": "worth",
+        "kind": "number",
+        "forms": [],
+        "nullable": true,
+        "measure": {
+          "attribute": "total-worth",
+          "scope": "current",
+          "declaredBy": {
+            "universalOf": "customer"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "customer",
+            "populations": [
+              {
+                "universalOf": "customer"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      }
+    ],
+    "sorts": [],
+    "children": [
+      {
+        "scope": "parentMembers",
+        "node": {
+          "id": "customers",
+          "kind": "members",
+          "source": {
+            "universalOf": "customer"
+          },
+          "entity": "customer",
+          "rows": "eachMember",
+          "rowPath": [
+            "all",
+            "customers"
+          ],
+          "identity": [
+            {
+              "field": "id",
+              "kind": "integer"
+            }
+          ],
+          "members": {
+            "entity": "customer",
+            "populations": [
+              {
+                "universalOf": "customer"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          },
+          "columns": [
+            {
+              "id": "name",
+              "kind": "text",
+              "forms": [],
+              "nullable": true,
+              "path": "name"
+            },
+            {
+              "id": "orders",
+              "kind": "integer",
+              "forms": [],
+              "nullable": false,
+              "path": "purchases",
+              "related": {
+                "through": "orders",
+                "population": "orders",
+                "attribute": "order-count",
+                "declaredBy": {
+                  "universalOf": "order"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "order",
+                  "start": {
+                    "node": "customers",
+                    "through": "orders"
+                  },
+                  "populations": [
+                    {
+                      "population": "orders"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": []
+                }
+              }
+            },
+            {
+              "id": "spend",
+              "kind": "number",
+              "forms": [],
+              "nullable": true,
+              "path": "spend",
+              "related": {
+                "through": "orders",
+                "population": "orders",
+                "attribute": "total-amount",
+                "declaredBy": {
+                  "universalOf": "order"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "order",
+                  "start": {
+                    "node": "customers",
+                    "through": "orders"
+                  },
+                  "populations": [
+                    {
+                      "population": "orders"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": []
+                }
+              }
+            },
+            {
+              "id": "worth",
+              "kind": "number",
+              "forms": [],
+              "nullable": true,
+              "path": "worth",
+              "related": {
+                "through": "orders",
+                "population": "orders",
+                "attribute": "total-worth",
+                "declaredBy": {
+                  "universalOf": "order"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "order",
+                  "start": {
+                    "node": "customers",
+                    "through": "orders"
+                  },
+                  "populations": [
+                    {
+                      "population": "orders"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": []
+                }
+              }
+            },
+            {
+              "id": "direct",
+              "kind": "number",
+              "forms": [],
+              "nullable": true,
+              "path": "orders.total-worth",
+              "related": {
+                "through": "orders",
+                "population": "orders",
+                "attribute": "total-worth",
+                "declaredBy": {
+                  "universalOf": "order"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "order",
+                  "start": {
+                    "node": "customers",
+                    "through": "orders"
+                  },
+                  "populations": [
+                    {
+                      "population": "orders"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": []
+                }
+              }
+            },
+            {
+              "id": "most-lines",
+              "kind": "integer",
+              "forms": [],
+              "nullable": true,
+              "path": "orders.most-lines",
+              "related": {
+                "through": "orders",
+                "population": "orders",
+                "attribute": "most-lines",
+                "declaredBy": {
+                  "universalOf": "order"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "order",
+                  "start": {
+                    "node": "customers",
+                    "through": "orders"
+                  },
+                  "populations": [
+                    {
+                      "population": "orders"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": []
+                }
+              }
+            },
+            {
+              "id": "average-lines",
+              "kind": "number",
+              "forms": [],
+              "nullable": true,
+              "path": "orders.average-lines",
+              "related": {
+                "through": "orders",
+                "population": "orders",
+                "attribute": "average-lines",
+                "declaredBy": {
+                  "universalOf": "order"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "order",
+                  "start": {
+                    "node": "customers",
+                    "through": "orders"
+                  },
+                  "populations": [
+                    {
+                      "population": "orders"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": []
+                }
+              }
+            },
+            {
+              "id": "large-orders",
+              "kind": "integer",
+              "forms": [],
+              "nullable": false,
+              "path": "large-orders.order-count",
+              "related": {
+                "through": "large-orders",
+                "population": "large-orders",
+                "attribute": "order-count",
+                "declaredBy": {
+                  "universalOf": "order"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "order",
+                  "start": {
+                    "node": "customers",
+                    "through": "large-orders"
+                  },
+                  "populations": [
+                    {
+                      "population": "large-orders"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": []
+                }
+              }
+            },
+            {
+              "id": "large-amount",
+              "kind": "number",
+              "forms": [],
+              "nullable": true,
+              "path": "large-orders.total-amount",
+              "related": {
+                "through": "large-orders",
+                "population": "large-orders",
+                "attribute": "total-amount",
+                "declaredBy": {
+                  "universalOf": "order"
+                },
+                "workedOut": true,
+                "members": {
+                  "entity": "order",
+                  "start": {
+                    "node": "customers",
+                    "through": "large-orders"
+                  },
+                  "populations": [
+                    {
+                      "population": "large-orders"
+                    }
+                  ],
+                  "context": [],
+                  "filters": [],
+                  "within": []
+                }
+              }
+            }
+          ],
+          "sorts": [],
+          "children": []
+        }
+      }
+    ]
+  }
+}

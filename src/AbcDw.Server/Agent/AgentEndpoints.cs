@@ -523,6 +523,10 @@ internal static class AgentEndpoints
                     {
                         await WriteEventAsync(response, "message", kept, format, cancellationToken);
                     }
+                    else if (progress.Name is not null)
+                    {
+                        await WriteEventAsync(response, "title", new AgentChatTitleDto(progress.Name), format, cancellationToken);
+                    }
                     else
                     {
                         await WriteEventAsync(response, "text", new AgentAnswerTextDto(progress.Text!), format, cancellationToken);

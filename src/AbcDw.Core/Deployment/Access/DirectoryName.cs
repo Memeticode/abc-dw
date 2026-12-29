@@ -51,7 +51,17 @@ public static class DirectoryName
     /// <c>=</c> nor <c>/</c>, which only a name has that says where an entry is or what its
     /// ID is.
     /// </summary>
-    public static bool IsAskedAbout(string? typed)
+    public static bool IsAskedAbout(string? typed) => IsAskedAbout(typed, TakesLettersApart);
+
+    /// <summary>
+    /// Whether a host that cannot take a letter apart from its accents asks a directory about
+    /// a name: as <see cref="IsAskedAbout(string?)"/> says, and in the characters of ASCII
+    /// alone. It is what every host answers that is run without what its operating system
+    /// knows of characters, and can be asked of any host.
+    /// </summary>
+    public static bool IsAskedAboutInAsciiAlone(string? typed) => IsAskedAbout(typed, takesLettersApart: false);
+
+    private static bool IsAskedAbout(string? typed, bool takesLettersApart)
     {
         var name = (typed ?? "").Trim();
         if (name.Length is 0 or > MaxLength)
@@ -62,7 +72,7 @@ public static class DirectoryName
         var domains = 0;
         foreach (var character in name)
         {
-            if (character is '=' or '/' || !IsKnown(character))
+            if (character is '=' or '/' || !IsKnown(character, takesLettersApart))
             {
                 return false;
             }
@@ -243,13 +253,13 @@ public static class DirectoryName
     /// has been in use for so long that every version of Windows gives it a place among the
     /// others, and of which the tests say what Windows takes it for.
     /// </summary>
-    private static bool IsKnown(char character) => character switch
+    private static bool IsKnown(char character, bool takesLettersApart) => character switch
     {
         // ASCII, but for what is no character to be seen.
         >= ' ' and <= '~' => true,
 
         // Nothing else on a host that cannot take a letter apart from its accents.
-        _ when !TakesLettersApart => false,
+        _ when !takesLettersApart => false,
 
         // Latin letters with accents, as the languages of Europe and Vietnamese have them.
         >= '\u00C0' and <= '\u017F' => character is not ('\u00D7' or '\u00F7'), // But for the signs for times and divided by.

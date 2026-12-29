@@ -47,7 +47,8 @@ const mapped = (entity: string, table: string, fields: [string, string][]) => ({
  * purchases and its spend are what all its orders say of their count and of their amounts,
  * each worked out by a formula that is the way there. A third field is worked out by a
  * calculation, which the data is not asked for yet. All customers are told apart by the
- * quarter their spend falls in, and the buyers are those that spent more than ten.
+ * quarter their spend falls in and say what they spent together, which adds up what each
+ * has of its own orders, and the buyers are those that spent more than ten.
  */
 async function define(request: APIRequestContext, database: string) {
   sql(readEnvironment(), tables(kept('customer-orders.rows.json')), database)
@@ -111,7 +112,10 @@ async function define(request: APIRequestContext, database: string) {
       universalPopulation: {
         name: 'Customers',
         segmentFields: [{ id: 'spend-band', kind: 'integer', expression: 'quartile(spend)' }],
-        attributeFields: [{ id: 'customer-count', kind: 'integer', expression: 'count()' }],
+        attributeFields: [
+          { id: 'customer-count', kind: 'integer', expression: 'count()' },
+          { id: 'total-spend', kind: 'number', expression: 'sum(spend)' },
+        ],
       },
     },
   })
@@ -136,9 +140,11 @@ test('what a customer has of its orders is a field of the customer: shown, order
 }) => {
   test.slow()
   await define(request, app.database)
-  // Every page of members that is asked for, with how it was answered.
+  // Every time the list of the members is asked for, and everything else that is asked of the data, with how it was answered.
+  const listed: number[] = []
   const answered: number[] = []
   page.on('response', (response) => {
+    if (response.url().endsWith('/api/semantic/members/pages')) listed.push(response.status())
     if (response.url().endsWith('/api/semantic/queries/pages')) answered.push(response.status())
   })
 
@@ -161,9 +167,10 @@ test('what a customer has of its orders is a field of the customer: shown, order
   ])
   await expect(page.getByText('1–3 of 3 Customers')).toBeVisible()
 
-  // A field that a calculation works out is not read from the data yet. It is left out, and the page says why in
-  // the words the server gave when it was asked for.
+  // A field that a calculation works out is not read from the data yet. The server leaves it out of the list it
+  // makes and says why, and the page says it in those words. The list was asked for once, and was answered.
   await expect(page.getByText(/^twice is not shown\. Field 'twice' of entity 'customer' is worked out by an expression/)).toBeVisible()
+  expect(listed).toEqual([200])
 
   // The rows are put in the order of what a customer spent when its heading is chosen: the smallest first, then
   // the largest first, and the customer with nothing last either way.
@@ -181,7 +188,7 @@ test('what a customer has of its orders is a field of the customer: shown, order
   // with all three of her orders still hers, and one made no purchase.
   const fieldValues = page.getByRole('group', { name: 'Population fields' })
   const filter = page.getByRole('form', { name: 'Add a filter' })
-  await expect(fieldValues.locator('figure')).toHaveText([/customer-count\s*3/])
+  await expect(fieldValues.locator('figure')).toHaveText([/customer-count\s*3/, /total-spend\s*55/])
   await expect(filter.getByLabel('Column to filter on').locator('option')).toHaveText(['id', 'name', 'purchases', 'spend'])
   await filter.getByLabel('Column to filter on').selectOption('spend')
   await filter.getByLabel('How to compare').selectOption({ label: 'is greater than' })
@@ -189,7 +196,7 @@ test('what a customer has of its orders is a field of the customer: shown, order
   await filter.getByRole('button', { name: 'Filter' }).click()
   await expectRows(page, 'The Customers', [['1', 'Ada', '3', '50']])
   await expect(page.getByText('1–1 of 1 Customers')).toBeVisible()
-  await expect(fieldValues.locator('figure')).toHaveText([/customer-count\s*1/])
+  await expect(fieldValues.locator('figure')).toHaveText([/customer-count\s*1/, /total-spend\s*50/])
   await page.getByRole('button', { name: 'Remove the filter on spend' }).click()
   await filter.getByLabel('Column to filter on').selectOption('purchases')
   await filter.getByLabel('How to compare').selectOption({ label: 'is' })
@@ -207,12 +214,12 @@ test('what a customer has of its orders is a field of the customer: shown, order
   await expectRows(page, 'The Customers', [['1', 'Ada', '3', '50']])
   await band.selectOption({ label: '(none)' })
   await expectRows(page, 'The Customers', [['3', 'Edsger', '0', 'null']])
-  await expect(fieldValues.locator('figure')).toHaveText([/customer-count\s*1/])
+  await expect(fieldValues.locator('figure')).toHaveText([/customer-count\s*1/, /total-spend\s*none/])
   await fieldValues.getByRole('button', { name: 'Show all' }).click()
   await expect(page.getByText('1–3 of 3 Customers')).toBeVisible()
 
-  // The server refused one page, the first, for the field it cannot read, and was asked for nothing it had refused again.
-  expect(answered.filter((status) => status !== 200)).toEqual([409])
+  // Nothing that was asked of the data was refused: the list, the values over it, and the values to choose among.
+  expect([...listed, ...answered].filter((status) => status !== 200)).toEqual([])
 
   // A population of customers that is defined by what they spent has those members, with the same fields.
   await page.goto('/semantic-layer/populations/buyers')

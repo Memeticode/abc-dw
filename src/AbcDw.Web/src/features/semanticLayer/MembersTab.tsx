@@ -6,11 +6,12 @@ import type { DataKind } from '../../api/dataKinds'
 import type { Filter, Sort } from '../../api/references'
 import {
   allLabelOf,
-  askQueryPage,
+  askMembersPage,
   isNoSuchRow,
   labelOf,
   semanticKeys,
   type Entity,
+  type MemberListColumn,
   type PopulationRef,
   type SemanticLayer,
   type SemanticValue,
@@ -23,7 +24,7 @@ import { FilterBar } from '../referenceData/FilterBar'
 import { isNumeric } from '../referenceData/values'
 import type { SaidField } from './fieldOrder'
 import { valueText } from './mapping'
-import { columnsOf, filterOf, memberNode, notReadOf, under, type PickedSegment } from './memberQuery'
+import { filterOf, membersAsked, type PickedSegment } from './memberQuery'
 import { PopulationValues, type Choice } from './PopulationValues'
 
 /** The kind of column that holds values of a kind, which says how they are compared and set in a cell. */
@@ -51,17 +52,19 @@ function reasonsOf(error: unknown): string[] {
 
 /**
  * The members of a population, a row for each: every thing of an entity on the page of the
- * entity, and the members of a named population on its own page. They are asked for as a
- * query of the semantic layer, so they are what a report over the same data shows, read with
- * the rights of whoever reads one. A page at a time, in the order of the key or of a field
- * chosen by its heading, all of them or those that meet the filters that are set. A field
- * that leads to another entity shows what stands for the thing it leads to, where that entity
- * names a representation field, and is ordered and filtered by that.
+ * entity, and the members of a named population on its own page. The list is a report the
+ * server makes by itself: it writes the query from the definition and reads it in the same
+ * request, so the rows are what a report over the same data shows, read with the rights of
+ * whoever reads one. A page at a time, in the order of the key or of a field chosen by its
+ * heading, all of them or those that meet the filters that are set. A field that leads to
+ * another entity shows what stands for the thing it leads to, where that entity names a
+ * representation field, and is ordered and filtered by that.
  *
- * A field that a formula works out is a column like any other where the data can be asked for
- * it: what a customer's orders come to is shown, ordered by, and filtered by as its name is.
- * Whether it can is the server's to say. Where it cannot read some of them, those are left
- * out, each with why, and the rest is read without them.
+ * Which fields are columns is the server's to say, and nothing here works it out: every
+ * field of the entity that has a column or a formula to be read from is one, and a field the
+ * data cannot be asked for is left out and named with why. A field that a formula works out
+ * is a column like any other: what a customer's orders come to is shown, ordered by, and
+ * filtered by as its name is.
  *
  * Over the members stands what the population says of them, each population field in its
  * place: the two levels of the same definition. An attribute has one value for all of them. A
@@ -108,16 +111,15 @@ export function MembersTab({
     setPage(0)
   }
 
-  // The fields a formula works out that the server said it cannot read from the data, each with why. They are
-  // left out of what is asked from then on, for as long as the layer is what it was when it said so.
-  const [refused, setRefused] = useState<{ by: SemanticLayer; fields: Record<string, string> }>({ by: layer, fields: {} })
-  const notRead = refused.by === layer ? refused.fields : {}
-  const columns = columnsOf(entity, layer).filter((column) => notRead[column.id] === undefined)
-  const asked = under(source, picked, memberNode(source, columns, filters, sort))
+  // The columns the list last had, which say what a filter on each compares. They are kept apart from the page on
+  // screen, so that a filter the server refuses still stands as it was set, to be read and taken away.
+  const [listed, setListed] = useState<{ as: string; columns: MemberListColumn[] }>({ as: '', columns: [] })
+  const filter = filterOf(listed.columns, filters)
+  const asked = membersAsked(source, filter, sort, picked)
   const members = useQuery({
-    queryKey: semanticKeys.members(source, asked, page * pageSize, pageSize),
-    queryFn: () => askQueryPage(asked, page * pageSize, pageSize),
-    enabled: mapping !== undefined && columns.length > 0,
+    queryKey: semanticKeys.members(asked, page * pageSize, pageSize),
+    queryFn: () => askMembersPage(asked, page * pageSize, pageSize),
+    enabled: mapping !== undefined,
     // The page on screen stays while the next one is read, so the table does not flicker.
     placeholderData: keepPreviousData,
     staleTime: 0,
@@ -133,10 +135,12 @@ export function MembersTab({
     )
   }
 
-  // A page that was refused for fields a formula works out, and for nothing else, is asked for again without them.
-  const leftOut = members.isError ? notReadOf(members.error, columns) : null
-  if (leftOut !== null) {
-    setRefused({ by: layer, fields: { ...notRead, ...leftOut } })
+  // What the list shows is what the server said it shows with the page it gave last.
+  if (members.data !== undefined && !members.isPlaceholderData) {
+    const as = JSON.stringify(members.data.columns)
+    if (as !== listed.as) {
+      setListed({ as, columns: members.data.columns })
+    }
   }
 
   // Rows can go while a later page is open: a page past the last row says no total, and the first page is read again.
@@ -149,7 +153,7 @@ export function MembersTab({
   // more. Filters that are set stay in sight whatever they leave, so that they can be taken away,
   // and so do the filters while a value of a segment is chosen, which may leave one of many.
   const offerFilters = filters.length > 0 || picked.length > 0 || (total !== undefined && total > 1)
-  const filterable = columns.map((column) => ({ name: column.id, dataKind: columnKinds[column.compared?.kind ?? 'json'] }))
+  const filterable = listed.columns.map((column) => ({ name: column.id, dataKind: columnKinds[column.comparedBy?.kind ?? 'json'] }))
 
   const toggleSort = (field: string) => {
     // Ascending, then descending, then back to the order of the key.
@@ -159,14 +163,14 @@ export function MembersTab({
     setPage(0)
   }
 
-  // What stands for the things a column holds, as the page says it: the field, or why it is not read.
-  const standsFor = new Map((members.data?.columns ?? []).map((column) => [column.id, column.representation]))
   // The kind of what a cell of a column shows: of what stands for a thing where that is read, and of the value otherwise.
-  const kindRead = new Map((members.data?.columns ?? []).map((column) => [column.id, column.kind]))
-  const kindShown = (id: string, declared: ValueKind): ValueKind => {
-    const stands = standsFor.get(id)
-    return stands !== undefined && stands.notShown === undefined ? (stands.kind ?? 'text') : (kindRead.get(id) ?? declared)
+  const kindShown = (column: MemberListColumn): ValueKind => {
+    const stands = column.representation
+    return stands !== undefined && stands.notShown === undefined ? (stands.kind ?? 'text') : (column.kind ?? 'text')
   }
+
+  // The fields the list left out because the data cannot be asked for them, each with why.
+  const leftOut = members.data?.leftOut ?? []
 
   // What the values over the members are of, in words: all of them, or those the segments and the filters leave.
   const withValues = segments.map((field) => `${labelOf(field)} ${chosen[field.id].label}`)
@@ -179,12 +183,13 @@ export function MembersTab({
 
   return (
     <div className="tab-content">
-      <PopulationValues source={source} fields={fields} filter={filterOf(columns, filters)} chosen={chosen} onChoose={choose} of={of} />
-      {Object.keys(notRead).length > 0 && (
+      <PopulationValues source={source} fields={fields} filter={filter} chosen={chosen} onChoose={choose} of={of} />
+      {leftOut.length > 0 && (
         <div className="tab-note data-note muted">
-          {Object.entries(notRead).map(([field, why]) => (
-            <p key={field}>
-              <span className="mono">{field}</span> is not shown. {why}
+          {leftOut.map((left) => (
+            // Where it was to be read is at hand for those the server tells it to.
+            <p key={left.field} title={left.physical}>
+              <span className="mono">{left.field}</span> is not shown. {left.message}
             </p>
           ))}
         </div>
@@ -246,19 +251,19 @@ export function MembersTab({
           <table className="grid" aria-label={`The ${called ?? `things of ${labelOf(entity)}`}`}>
             <thead>
               <tr>
-                {columns.map((column) => {
+                {members.data.columns.map((column) => {
                   const sorted = sort?.column === column.id
-                  const stands = standsFor.get(column.id)
+                  const stands = column.representation
                   return (
                     <th
                       key={column.id}
                       scope="col"
-                      className={isNumeric(columnKinds[kindShown(column.id, column.kind)]) ? 'num' : undefined}
+                      className={isNumeric(columnKinds[kindShown(column)]) ? 'num' : undefined}
                       aria-sort={sorted ? (sort.descending ? 'descending' : 'ascending') : undefined}
                     >
                       <button type="button" className="th-button" title={`Sort by ${column.id}`} onClick={() => toggleSort(column.id)}>
                         <span className="mono">{column.id}</span>
-                        {column.isKey && <span className="th-kind">key</span>}
+                        {column.key && <span className="th-kind">key</span>}
                         {column.formula !== undefined && (
                           <span className="th-kind" title={`Worked out as ${column.formula}`}>
                             formula
@@ -285,14 +290,14 @@ export function MembersTab({
               {members.data.rows.map((row, index) => (
                 // A row is told apart by where it is on the page: its key can be several fields.
                 <tr key={index}>
-                  {columns.map((column) => {
-                    const stands = standsFor.get(column.id)
+                  {members.data.columns.map((column) => {
+                    const stands = column.representation
                     const isShown = stands !== undefined && stands.notShown === undefined && row.shown !== undefined
                     const key = row.values[column.id]
                     return (
                       <td
                         key={column.id}
-                        className={isNumeric(columnKinds[kindShown(column.id, column.kind)]) ? 'num' : undefined}
+                        className={isNumeric(columnKinds[kindShown(column)]) ? 'num' : undefined}
                         // What tells the thing apart stays at hand where something else stands for it.
                         title={isShown && key !== null && key !== undefined ? `Key ${valueText(key)}` : undefined}
                       >

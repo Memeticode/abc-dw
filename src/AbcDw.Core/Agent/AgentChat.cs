@@ -13,10 +13,11 @@ namespace AbcDw;
 /// <param name="UserName">The user whose chat it is.</param>
 /// <param name="Title">
 /// What the chat is called where the user picks one of their chats, or null for one that has
-/// no title yet. A chat that was given none is called by how its first message begins.
+/// no title yet. A chat that was given none is called by how its first message begins, until
+/// <see cref="AgentChatNamer"/> has a name for it.
 /// </param>
 /// <param name="CreatedAt">When the chat was started.</param>
-/// <param name="ChangedAt">When a message was last added to the chat, or it was given another title. When it was started, for one neither happened to.</param>
+/// <param name="ChangedAt">When a message was last added to the chat, or its user gave it another title. When it was started, for one neither happened to.</param>
 public sealed record AgentChat(Guid Id, string UserName, string? Title, DateTimeOffset CreatedAt, DateTimeOffset ChangedAt)
 {
     /// <summary>
@@ -59,6 +60,13 @@ public sealed record AgentChat(Guid Id, string UserName, string? Title, DateTime
 
         return title.Length == 0 ? null : title;
     }
+
+    /// <summary>
+    /// Whether a message is something the user of a chat wrote in it, and not what they decided
+    /// of a proposal or the mode they set the chat to, which a chat keeps as theirs too.
+    /// </summary>
+    internal static bool IsWritten(AgentMessage message) =>
+        message.Role == AgentMessageRole.User && !message.IsDecision && !message.IsModeChange;
 
     /// <summary>
     /// The title a chat has from a message when it was given none: the first line of the

@@ -1,0 +1,31 @@
+{
+  "about": "The rows customer-order-lines.query.json is to give over the customers and the orders of customer-orders.rows.json and the seven lines below, by the ID of each node: one row for all customers, and under it a row for each customer in the order of their key. A test of the core works the numbers out again from the orders and the lines, one level at a time, so that the two cannot come apart, and each engine is asked the same query of the same data and held to these rows.",
+  "lines": [
+    { "id": 1, "order": 101, "quantity": 1, "value": 4.00 },
+    { "id": 2, "order": 101, "quantity": 2, "value": 6.50 },
+    { "id": 3, "order": 102, "quantity": 5, "value": 19.00 },
+    { "id": 4, "order": 102, "quantity": 1, "value": null },
+    { "id": 5, "order": 104, "quantity": 1, "value": 5.25 },
+    { "id": 6, "order": 105, "quantity": 3, "value": 7.00 },
+    { "id": 7, "order": null, "quantity": 9, "value": 99.00 }
+  ],
+  "rows": {
+    "all": [
+      { "customers": 3, "spend": 55.00, "average": 27.5, "most": 3, "worth": 34.75 }
+    ],
+    "customers": [
+      { "name": "Ada", "orders": 3, "spend": 50.00, "worth": 29.50, "direct": 29.50, "most-lines": 2, "average-lines": 1.3333333333, "large-orders": 2, "large-amount": 30.00 },
+      { "name": "Grace", "orders": 1, "spend": 5.00, "worth": 5.25, "direct": 5.25, "most-lines": 1, "average-lines": 1, "large-orders": 0, "large-amount": null },
+      { "name": "Edsger", "orders": 0, "spend": null, "worth": null, "direct": null, "most-lines": null, "average-lines": null, "large-orders": 0, "large-amount": null }
+    ]
+  },
+  "alsoHolds": [
+    "Each level is made one of at its own grain: Ada has three orders that come to fifty, though those orders have four lines.",
+    "An order with no line has zero lines and nothing for what they come to: it is one of the orders the average number of lines is over, and adds nothing to what the orders are worth.",
+    "A line that says no value is a line: it is counted, and adds nothing.",
+    "A line of no order is among the lines of none, and the line of the order that names no customer is in no customer's figures.",
+    "The large orders are those of more than one line, which is a condition on what an order has of its lines: Ada has two, and they come to thirty.",
+    "What all customers are worth is of what each customer has: 34.75, and not the 140.75 that the seven lines come to.",
+    "The average spend is over the customers that have one: Edsger has none, and is no part of it."
+  ]
+}

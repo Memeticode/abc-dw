@@ -96,6 +96,8 @@ public sealed class SqlServerAgentChatTests(SqlServerFixture sqlServer) : AgentC
 
 public sealed class SqlServerAgentChatAnswererTests(SqlServerFixture sqlServer) : AgentChatAnswererContractTests(sqlServer);
 
+public sealed class SqlServerAgentChatNamerTests(SqlServerFixture sqlServer) : AgentChatNamerContractTests(sqlServer);
+
 public sealed class SqlServerRelationTests(SqlServerFixture sqlServer) : RelationContractTests(sqlServer);
 
 public sealed class SqlServerReadingViewsTests(SqlServerFixture sqlServer) : ReadingViewsContractTests(sqlServer);

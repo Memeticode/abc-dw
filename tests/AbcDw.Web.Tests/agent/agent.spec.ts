@@ -229,6 +229,72 @@ test.describe('a chat', () => {
   })
 })
 
+test.describe('the name of a chat', () => {
+  // The script names the first chat that asks for a name, and has none for the second.
+  test.use(
+    answering(
+      { names: '"Datasets with orders."' },
+      { says: 'Orders are kept', waitsMs: 3000, then: ' in two datasets.' },
+      { says: 'About a thousand a day.' },
+      { says: 'It holds customers.' },
+    ),
+  )
+
+  test('says what its first message is about, comes while the answer is written, and gives way to a title its user types', async ({
+    page,
+    request,
+  }) => {
+    test.slow()
+    await offer(request)
+    await page.goto('/reference-data')
+    await agentButton(page).click()
+    const title = panel(page).locator('.agent-title')
+    await expect(title).toContainText('New chat')
+
+    // The chat is named by its first message, in a few words that are no question, while its answer is still being written.
+    await draft(page).fill('Which datasets hold orders?\nAnd since when?')
+    await draft(page).press('Enter')
+    await expect(title).toContainText('Datasets with orders')
+    await expect(title).not.toContainText('Which datasets hold orders?')
+    await expect(panel(page).getByRole('button', { name: 'Stop' })).toBeVisible()
+    await expect(chat(page)).toContainText('Orders are kept in two datasets.')
+    await expect(title.locator('span')).toHaveText('Datasets with orders')
+
+    // The list of chats calls it the same, and so does the deployment.
+    await panel(page).getByRole('button', { name: 'Your chats' }).click()
+    const chats = panel(page).getByRole('list', { name: 'Your chats' })
+    await expect(chats.locator('.agent-chat-title')).toHaveText(['Datasets with orders'])
+    await panel(page).getByRole('button', { name: 'Your chats' }).click()
+    expect(((await (await request.get('/api/agent/chats')).json()) as { title: string }[]).map((each) => each.title)).toEqual([
+      'Datasets with orders',
+    ])
+
+    // What is written next leaves the name, and it is there when the page is loaded again.
+    await draft(page).fill('How many are added a day?')
+    await draft(page).press('Enter')
+    await expect(chat(page)).toContainText('About a thousand a day.')
+    await expect(title).toContainText('Datasets with orders')
+    await page.reload()
+    await expect(chat(page)).toContainText('About a thousand a day.')
+    await expect(title).toContainText('Datasets with orders')
+
+    // A chat that no name is had for is called by how its first message begins, as before.
+    await panel(page).getByRole('button', { name: 'New chat' }).click()
+    await draft(page).fill('What does the reference crm hold?')
+    await draft(page).press('Enter')
+    await expect(chat(page)).toContainText('It holds customers.')
+    await expect(title).toContainText('What does the reference crm hold?')
+
+    // A title its user types stands in the place of the name.
+    await panel(page).getByRole('button', { name: 'Your chats' }).click()
+    await expect(chats.locator('.agent-chat-title')).toHaveText(['What does the reference crm hold?', 'Datasets with orders'])
+    await chats.getByRole('button', { name: 'Rename the chat Datasets with orders' }).click()
+    await chats.getByLabel('Title of the chat Datasets with orders').fill('Where orders are')
+    await chats.getByRole('button', { name: 'Save' }).click()
+    await expect(chats.locator('.agent-chat-title')).toHaveText(['Where orders are', 'What does the reference crm hold?'])
+  })
+})
+
 test.describe('an answer that does not come to its end', () => {
   test.use(
     answering(

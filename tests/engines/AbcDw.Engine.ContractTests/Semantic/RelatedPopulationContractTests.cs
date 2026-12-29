@@ -18,6 +18,11 @@ namespace AbcDw.Engine.ContractTests;
 /// holds, unless a test says otherwise. An order names its customer, and need not name one.
 /// </para>
 /// <para>
+/// An order has lines, a level further down: what an order has of its lines is a value of
+/// the order, which what a customer has of its orders is worked out from, and what each
+/// customer has is made one of again over the customers.
+/// </para>
+/// <para>
 /// The tests have a database of their own, and so a layer of their own. Every test finds the
 /// same definitions there, put back before it runs, and tables of its own to read them from.
 /// </para>
@@ -42,9 +47,11 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
 
     /// <summary>
     /// The customer: its spend and its purchases are what its orders come to and how many
-    /// there are, each worked out as the way to what all its orders say. It leads to all its
-    /// orders, to its open ones, to those of March 2026, and to its tickets. All customers
-    /// are told apart by the quarter their spend falls in, and by how many orders they made.
+    /// there are, and its worth what the lines of its orders come to, each worked out as the
+    /// way to what all its orders say. It leads to all its orders, to its open ones, to those
+    /// of March 2026, to the large ones, and to its tickets. All customers are told apart by
+    /// the quarter their spend falls in, by how many orders they made, and by the half their
+    /// worth falls in, and say what the customers spent and are worth together.
     /// </summary>
     private static readonly Entity Customer = new()
     {
@@ -55,12 +62,14 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             new() { Id = "name", Kind = ValueKind.Text },
             new() { Id = "spend", Kind = ValueKind.Number, Expression = Field("orders", "total-amount") },
             new() { Id = "purchases", Kind = ValueKind.Integer, Expression = Field("orders", "order-count") },
+            new() { Id = "worth", Kind = ValueKind.Number, Expression = Field("orders", "total-worth") },
         ],
         PopulationFields =
         [
             new() { Id = "orders", Target = "orders", Relation = "customer" },
             new() { Id = "open-orders", Target = "open-orders", Relation = "customer" },
             new() { Id = "march-orders", Target = "march-orders", Relation = "customer" },
+            new() { Id = "large-orders", Target = "large-orders", Relation = "customer" },
             new() { Id = "tickets", Target = "tickets", Relation = "customer" },
         ],
         KeyFields = ["id"],
@@ -71,12 +80,21 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             [
                 new() { Id = "spend-band", Kind = ValueKind.Integer, Expression = Apply("quartile", Field("spend")) },
                 new() { Id = "orders-made", Kind = ValueKind.Integer, Expression = Field("purchases") },
+                new() { Id = "worth-half", Kind = ValueKind.Integer, Expression = Apply("ntile", Field("worth"), Value(ValueKind.Integer, "2")) },
             ],
-            AttributeFields = [new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = Apply("count") }],
+            AttributeFields =
+            [
+                new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = Apply("count") },
+                new() { Id = "total-spend", Kind = ValueKind.Number, Expression = Apply("sum", Field("spend")) },
+                new() { Id = "average-spend", Kind = ValueKind.Number, Expression = Apply("average", Field("spend")) },
+                new() { Id = "most-purchases", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("purchases")) },
+                new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Apply("sum", Field("worth")) },
+            ],
         },
     };
 
-    private static readonly Entity Order = new()
+    /// <summary>The order by itself, as it is defined before its lines are: what it holds, and what all orders say of themselves.</summary>
+    private static readonly Entity OrderAlone = new()
     {
         Id = "order",
         AttributeFields =
@@ -103,6 +121,61 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         },
     };
 
+    /// <summary>
+    /// The order with its lines: it leads to them, and has of them how many there are and
+    /// what they come to. All orders add that up again, and say the most and the average
+    /// number of lines an order has.
+    /// </summary>
+    private static readonly Entity Order = new()
+    {
+        Id = "order",
+        AttributeFields =
+        [
+            .. OrderAlone.AttributeFields,
+            new() { Id = "line-count", Kind = ValueKind.Integer, Expression = Field("lines", "line-count") },
+            new() { Id = "worth", Kind = ValueKind.Number, Expression = Field("lines", "total-value") },
+        ],
+        RelationFields = OrderAlone.RelationFields,
+        PopulationFields = [new() { Id = "lines", Target = "lines", Relation = "order" }],
+        KeyFields = ["id"],
+        UniversalPopulation = new()
+        {
+            Name = "Orders",
+            SegmentFields = OrderAlone.UniversalPopulation!.SegmentFields,
+            AttributeFields =
+            [
+                .. OrderAlone.UniversalPopulation.AttributeFields,
+                new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Apply("sum", Field("worth")) },
+                new() { Id = "most-lines", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("line-count")) },
+                new() { Id = "average-lines", Kind = ValueKind.Number, Expression = Apply("average", Field("line-count")) },
+            ],
+        },
+    };
+
+    private static readonly Entity Line = new()
+    {
+        Id = "line",
+        AttributeFields =
+        [
+            new() { Id = "id", Kind = ValueKind.Integer },
+            new() { Id = "quantity", Kind = ValueKind.Integer },
+            new() { Id = "value", Kind = ValueKind.Number },
+        ],
+        RelationFields = [new() { Id = "order", Target = "order" }],
+        KeyFields = ["id"],
+        UniversalPopulation = new()
+        {
+            Name = "Lines",
+            AttributeFields =
+            [
+                new() { Id = "line-count", Kind = ValueKind.Integer, Expression = Apply("count") },
+                new() { Id = "total-value", Kind = ValueKind.Number, Expression = Apply("sum", Field("value")) },
+            ],
+        },
+    };
+
+    private static readonly Population Lines = new() { Id = "lines", ComprisedOf = "line" };
+
     private static readonly Entity Ticket = new()
     {
         Id = "ticket",
@@ -119,7 +192,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Condition = Apply("equals", Field("status"), Value(ValueKind.Text, "open")),
     };
 
-    /// <summary>What a customer leads to: every order, the open ones, those placed in March 2026, and every ticket.</summary>
+    /// <summary>What a customer leads to: every order, the open ones, those placed in March 2026, those of more than one line, and every ticket.</summary>
     private static readonly Population[] LedTo =
     [
         new() { Id = "orders", ComprisedOf = "order" },
@@ -133,6 +206,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
                 Apply("greater-than-or-equals", Field("placed-on"), Value(ValueKind.Date, "2026-03-01")),
                 Apply("less-than", Field("placed-on"), Value(ValueKind.Date, "2026-04-01"))),
         },
+        new() { Id = "large-orders", ComprisedOf = "order", Condition = Apply("greater-than", Field("line-count"), Value(ValueKind.Integer, "1")) },
         new() { Id = "tickets", ComprisedOf = "ticket" },
     ];
 
@@ -145,16 +219,26 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
 
     /// <summary>
     /// Puts the definitions back as they are meant, whatever a test before left of them. A
-    /// customer leads to its orders and an order back to its customer, so the first time the
-    /// customer is defined without what it has of its orders, which comes last.
+    /// customer leads to its orders and an order back to its customer, and an order to its
+    /// lines and a line back to its order. So the first time the customer is defined without
+    /// what it has of its orders, and the order without what it has of its lines: each comes
+    /// once what it leads to is there.
     /// </summary>
     private async Task DefineAsync()
     {
-        if ((await Semantic.GetAsync()).Model.FindEntity("customer") is null)
+        var model = (await Semantic.GetAsync()).Model;
+        if (model.FindEntity("customer") is null)
         {
             await Semantic.SaveAsync(new Entity { Id = "customer", AttributeFields = [.. Customer.AttributeFields.Take(2)], KeyFields = ["id"] });
         }
 
+        if (model.FindEntity("line") is null)
+        {
+            await Semantic.SaveAsync(OrderAlone);
+        }
+
+        await Semantic.SaveAsync(Line);
+        await Semantic.SaveAsync(Lines);
         await Semantic.SaveAsync(Order);
         await Semantic.SaveAsync(Ticket);
         foreach (var population in LedTo)
@@ -172,9 +256,10 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
     // The data
 
     /// <summary>The tables of one test, with the plain names a kept statement has for them.</summary>
-    private sealed record Shop(SqlObjectName Customers, SqlObjectName Orders, SqlObjectName Tickets)
+    private sealed record Shop(SqlObjectName Customers, SqlObjectName Orders, SqlObjectName Tickets, SqlObjectName Lines)
     {
-        public (string Given, string Plain)[] Names => [(Customers.Name, "account"), (Orders.Name, "sale"), (Tickets.Name, "ticket")];
+        public (string Given, string Plain)[] Names =>
+            [(Customers.Name, "account"), (Orders.Name, "sale"), (Tickets.Name, "ticket"), (Lines.Name, "item")];
     }
 
     /// <summary>The customers and the orders the tests of the core keep with the rows they are to give.</summary>
@@ -194,24 +279,49 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
                 .ToArray());
     }
 
+    /// <summary>The lines the tests of the core keep with the rows the customers are to give with them: each with its number, the number of its order, how many, and its value.</summary>
+    private static object?[][] KeptLines()
+    {
+        using var kept = JsonDocument.Parse(Fixture("customer-order-lines.rows.json"));
+        static object? Of(JsonElement line, string name, Func<JsonElement, object> read) =>
+            line.GetProperty(name).ValueKind is JsonValueKind.Null ? null : read(line.GetProperty(name));
+        return kept.RootElement.GetProperty("lines").EnumerateArray()
+            .Select(line => new[]
+            {
+                line.GetProperty("id").GetInt32(), Of(line, "order", order => order.GetInt32()), line.GetProperty("quantity").GetInt32(),
+                Of(line, "value", value => value.GetDecimal()),
+            })
+            .ToArray();
+    }
+
     /// <summary>
     /// Makes the tables of a test, fills them, lets the consumer read them, and maps the
-    /// entities to them. Left to itself, the customers and the orders are the fixture's.
+    /// entities to them. Left to itself, the customers and the orders are the fixture's, and
+    /// no order has a line.
     /// </summary>
     /// <param name="customers">Each with its number and its name.</param>
     /// <param name="orders">Each with its number, its status, its amount, the day it was placed on, and the number of its customer.</param>
     /// <param name="tickets">Each with its number and the number of its customer.</param>
     /// <param name="ordersHaveAKey">Whether the database holds the orders to one row for each number.</param>
-    private async Task<Shop> SeedAsync(object?[][]? customers = null, object?[][]? orders = null, object?[][]? tickets = null, bool ordersHaveAKey = true)
+    /// <param name="lines">Each with its number, the number of its order, how many, and its value.</param>
+    /// <param name="linesHaveAKey">Whether the database holds the lines to one row for each number.</param>
+    private async Task<Shop> SeedAsync(
+        object?[][]? customers = null, object?[][]? orders = null, object?[][]? tickets = null, bool ordersHaveAKey = true, object?[][]? lines = null,
+        bool linesHaveAKey = true)
     {
-        var shop = new Shop(new("reference", Unique("account")), new("reference", Unique("sale")), new("reference", Unique("ticket")));
+        var shop = new Shop(
+            new("reference", Unique("account")), new("reference", Unique("sale")), new("reference", Unique("ticket")), new("reference", Unique("item")));
         await Engine.RunSqlAsync(Controller, $"CREATE TABLE reference.{shop.Customers.Name} (account_no int NOT NULL PRIMARY KEY, title varchar(40))");
         await Engine.RunSqlAsync(
             Controller,
             $"CREATE TABLE reference.{shop.Orders.Name} (sale_key int NOT NULL{(ordersHaveAKey ? " PRIMARY KEY" : "")}, state varchar(10), " +
             "net decimal(12, 2), gross decimal(12, 2), booked date, account_ref int)");
         await Engine.RunSqlAsync(Controller, $"CREATE TABLE reference.{shop.Tickets.Name} (ticket_key int NOT NULL PRIMARY KEY, account_ref int)");
-        foreach (var table in new[] { shop.Customers, shop.Orders, shop.Tickets })
+        await Engine.RunSqlAsync(
+            Controller,
+            $"CREATE TABLE reference.{shop.Lines.Name} (item_key int NOT NULL{(linesHaveAKey ? " PRIMARY KEY" : "")}, sale_ref int, units int, " +
+            "item_net decimal(12, 2))");
+        foreach (var table in new[] { shop.Customers, shop.Orders, shop.Tickets, shop.Lines })
         {
             await Engine.RunSqlAsync(Controller, $"GRANT SELECT ON reference.{table.Name} TO abcdw_consumer");
         }
@@ -228,10 +338,16 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             await InsertAsync(shop.Tickets, ["ticket_key", "account_ref"], tickets);
         }
 
+        if (lines is { Length: > 0 })
+        {
+            await InsertAsync(shop.Lines, ["item_key", "sale_ref", "units", "item_net"], lines);
+        }
+
         await Semantic.SaveAsync(Mapped("customer", shop.Customers, ("id", "account_no"), ("name", "title")));
         await Semantic.SaveAsync(Mapped(
             "order", shop.Orders, ("id", "sale_key"), ("status", "state"), ("amount", "net"), ("placed-on", "booked"), ("customer", "account_ref")));
         await Semantic.SaveAsync(Mapped("ticket", shop.Tickets, ("id", "ticket_key"), ("customer", "account_ref")));
+        await Semantic.SaveAsync(Mapped("line", shop.Lines, ("id", "item_key"), ("order", "sale_ref"), ("quantity", "units"), ("value", "item_net")));
         return shop;
     }
 
@@ -782,6 +898,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             Id = "order",
             AttributeFields = [.. Order.AttributeFields, new() { Id = "share", Kind = ValueKind.Number, Expression = Field("customer", "spend") }],
             RelationFields = Order.RelationFields,
+            PopulationFields = Order.PopulationFields,
             KeyFields = Order.KeyFields,
             UniversalPopulation = new()
             {
@@ -795,5 +912,391 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         }));
         Assert.StartsWith("Nothing can be worked out from itself: ", round.Message);
         Assert.True((await PageAsync(query)).IsRead);
+    }
+
+    // What a population says, made one of again a level up
+
+    /// <summary>The rows a fixture keeps for a node, each value as the kind the page gives its column.</summary>
+    private static object?[][] KeptRows(string node, QueryPage page)
+    {
+        using var kept = JsonDocument.Parse(Fixture("customer-order-lines.rows.json"));
+        return kept.RootElement.GetProperty("rows").GetProperty(node).EnumerateArray()
+            .Select(row => page.Columns
+                .Select(column => (row.GetProperty(column.Id), column.Kind) switch
+                {
+                    ({ ValueKind: JsonValueKind.Null }, _) => null,
+                    (var value, ValueKind.Integer) => (object)value.GetInt64(),
+                    (var value, ValueKind.Number) => value.GetDecimal(),
+                    (var value, _) => value.GetString(),
+                })
+                .ToArray())
+            .ToArray();
+    }
+
+    private static object?[][] Shown(QueryPage page) => Shown(page, page.Columns.Select(column => column.Id).ToArray());
+
+    /// <summary>All customers in one row, with what is given asked of them.</summary>
+    private static string AllCustomers(string asked) =>
+        $$"""{ "root": { "id": "all", "kind": "aggregate", "source": { "universalOf": "customer" }, {{asked}} } }""";
+
+    [Fact]
+    public async Task TheCustomersOfTheFixtureAreReadWithWhatTheLinesOfTheirOrdersComeTo()
+    {
+        var shop = await SeedAsync(lines: KeptLines());
+        var query = Fixture("customer-order-lines.query.json");
+
+        var all = await PageAsync(query);
+        Assert.True(all.IsRead, all.Failure?.Message);
+        var customers = await OpenAsync(query, "customers", [RowAt(all, 0)], version: all.Version);
+        Assert.True(customers.IsRead, customers.Failure?.Message);
+
+        // The rows the tests of the core keep, and work out again one level at a time: what the lines of an order come
+        // to for each order, what the orders of a customer come to for each customer, and all the customers together.
+        Assert.Equal(KeptRows("all", all), Shown(all));
+        Assert.Equal(KeptRows("customers", customers), Shown(customers));
+
+        // A customer is one row whatever its orders and their lines are, and each value is of the kind it is declared.
+        Assert.Equal(new object?[] { 1L, 2L, 3L }, customers.Rows.Select(row => row.Identity["id"]));
+        Assert.Equal(
+            [
+                ("name", ValueKind.Text, true), ("orders", ValueKind.Integer, false), ("spend", ValueKind.Number, true), ("worth", ValueKind.Number, true),
+                ("direct", ValueKind.Number, true), ("most-lines", ValueKind.Integer, true), ("average-lines", ValueKind.Number, true),
+                ("large-orders", ValueKind.Integer, false), ("large-amount", ValueKind.Number, true),
+            ],
+            customers.Columns.Select(column => (column.Id, column.Kind!.Value, column.Nullable)));
+        Assert.IsType<long>(customers.Rows[0].Values["most-lines"]);
+        Assert.IsType<decimal>(customers.Rows[0].Values["worth"]);
+
+        // Opening a customer shows its orders, each with what it has of its own lines, and those are what was made
+        // one of for the customer: nothing more and nothing twice.
+        var opened = Customers(
+            """{ "id": "name", "path": "name" }, { "id": "worth", "path": "worth" }, { "id": "large", "path": "large-orders.order-count" }""",
+            """
+            , "children": [
+              { "scope": "related", "through": "orders", "node": {
+                "id": "orders", "kind": "members", "source": { "universalOf": "order" },
+                "fields": [{ "id": "id", "path": "id" }, { "id": "lines", "path": "line-count" }, { "id": "worth", "path": "worth" }] } },
+              { "scope": "related", "through": "large-orders", "node": {
+                "id": "large", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "id", "path": "id" }] } }
+            ]
+            """);
+        var page = await PageAsync(opened);
+        Assert.True(page.IsRead, page.Failure?.Message);
+        var ada = Row(page, "Ada", "name");
+        var hers = await OpenAsync(opened, "orders", [ada], version: page.Version);
+        Assert.True(hers.IsRead, hers.Failure?.Message);
+        Assert.Equal<object?[]>([[101L, 2L, 10.50m], [102L, 2L, 19.00m], [103L, 0L, null]], Shown(hers, "id", "lines", "worth"));
+        foreach (var customer in page.Rows)
+        {
+            var own = await OpenAsync(opened, "orders", [new("customers", customer.Identity)], version: page.Version);
+            var worths = own.Rows.Select(order => (decimal?)order.Values["worth"]).Where(worth => worth is not null).ToArray();
+            Assert.Equal(customer.Values["worth"], worths.Length == 0 ? null : worths.Sum());
+            var large = await OpenAsync(opened, "large", [new("customers", customer.Identity)], version: page.Version);
+            Assert.Equal(customer.Values["large"], (long)large.Rows.Count);
+            Assert.Equal(own.Rows.Where(order => (long)order.Values["lines"]! > 1).Select(order => order.Values["id"]), Of(large, "id"));
+        }
+
+        // What the engine is asked: the lines are taken together for each order where the orders are read, and the
+        // orders for each customer, before anything is set beside a customer.
+        AssertStatement("customer-order-lines", await StatementAsync(shop.Names, query, null, "customers", RowAt(all, 0)));
+        AssertStatement("worth-of-all-customers", await StatementAsync(shop.Names, query, null, null));
+    }
+
+    [Fact]
+    public async Task WhatEachCustomerHasOfItsOrdersIsMadeOneOfOverTheCustomers()
+    {
+        await SeedAsync();
+        const string figures =
+            """
+            "attributes": [
+              { "id": "customers", "attribute": "customer-count" }, { "id": "spend", "attribute": "total-spend" },
+              { "id": "average", "attribute": "average-spend" }, { "id": "most", "attribute": "most-purchases" }
+            ]
+            """;
+
+        // Three customers spent fifty, five, and nothing at all. What they spent together is of what each spent, the
+        // average is over the two that spent, and the most orders one of them made is three.
+        var all = await PageAsync(AllCustomers(figures));
+        Assert.True(all.IsRead, all.Failure?.Message);
+        Assert.Equal<object?[]>([[3L, 55.00m, 27.5m, 3L]], Shown(all, "customers", "spend", "average", "most"));
+        Assert.Equal(
+            [ValueKind.Integer, ValueKind.Number, ValueKind.Number, ValueKind.Integer], all.Columns.Select(column => column.Kind!.Value));
+
+        // The order that names no customer is in no customer's spend, so it is not in what the customers spent. It
+        // is among all orders, which come to seven more.
+        var orders = await PageAsync(
+            """{ "root": { "id": "orders", "kind": "aggregate", "source": { "universalOf": "order" }, "attributes": [{ "id": "total", "attribute": "total-amount" }] } }""");
+        Assert.Equal(new object?[] { 62.00m }, Of(orders, "total"));
+
+        // Of the customers a condition leaves, whatever states it: a filter of the node, a population that is named,
+        // what the application requires, and what the person filtered. Each customer still has all of its orders.
+        Assert.Equal<object?[]>(
+            [[1L, 50.00m, 50m, 3L]], Shown(await PageAsync(AllCustomers(figures + """, "filter": "greater-than(spend, 10)" """)), "customers", "spend", "average", "most"));
+        Assert.Equal<object?[]>(
+            [[1L, null, null, 0L]], Shown(await PageAsync(AllCustomers(figures + """, "filter": "equals(purchases, 0)" """)), "customers", "spend", "average", "most"));
+        var named = await PageAsync(AllCustomers(
+            """
+            "calculations": [
+              { "id": "buyers", "measure": { "attribute": "total-spend", "scope": "current", "population": "buyers" } },
+              { "id": "idle", "measure": { "attribute": "total-spend", "scope": "current", "population": "idle" } },
+              { "id": "share", "divide": [{ "attribute": "total-spend", "scope": "current", "population": "buyers" }, { "attribute": "total-spend", "scope": "current" }] }
+            ]
+            """));
+        Assert.True(named.IsRead, named.Failure?.Message);
+        Assert.Equal<object?[]>([[50.00m, null, 0.9090909091m]], Shown(named, "buyers", "idle", "share"));
+        var toGrace = await PageAsync(AllCustomers(figures), Restricted("mine", Apply("equals", Field("name"), Value(ValueKind.Text, "Grace"))));
+        Assert.Equal<object?[]>([[1L, 5.00m, 5m, 1L]], Shown(toGrace, "customers", "spend", "average", "most"));
+        var small = await PageAsync(
+            AllCustomers(figures),
+            new() { Filters = [Condition("small", "customer", Apply("less-than", Field("orders", "total-amount"), Value(ValueKind.Integer, "10")))] });
+        Assert.Equal<object?[]>([[1L, 5.00m, 5m, 1L]], Shown(small, "customers", "spend", "average", "most"));
+
+        // By how many orders each made, with the part of all that was spent that each row is. The row of the customer
+        // with no order has nothing for either: what is nothing is no part of anything.
+        static string ByOrders(string rest = "") =>
+            $$"""
+            {
+              "root": {
+                "id": "groups", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "segments": [{ "id": "orders", "segment": "orders-made" }],
+                "attributes": [{ "id": "customers", "attribute": "customer-count" }, { "id": "spend", "attribute": "total-spend" }],
+                "calculations": [
+                  { "id": "share", "divide": [{ "attribute": "total-spend", "scope": "current" }, { "attribute": "total-spend", "scope": "total" }] }
+                ],
+                "children": [{ "scope": "parentMembers", "node": {
+                  "id": "customers", "kind": "members", "source": { "universalOf": "customer" },
+                  "fields": [{ "id": "name", "path": "name" }, { "id": "spend", "path": "spend" }] } }]{{rest}}
+              }
+            }
+            """;
+        var groups = await PageAsync(ByOrders());
+        Assert.True(groups.IsRead, groups.Failure?.Message);
+        Assert.Equal<object?[]>(
+            [[0L, 1L, null, null], [1L, 1L, 5.00m, 0.0909090909m], [3L, 1L, 50.00m, 0.9090909091m]], Shown(groups, "orders", "customers", "spend", "share"));
+
+        // A row opens into the customers whose spend it adds up.
+        for (var at = 0; at < groups.Rows.Count; at++)
+        {
+            var under = await OpenAsync(ByOrders(), "customers", [RowAt(groups, at)], version: groups.Version);
+            var spent = under.Rows.Select(customer => (decimal?)customer.Values["spend"]).Where(spend => spend is not null).ToArray();
+            Assert.Equal(groups.Rows[at].Values["spend"], spent.Length == 0 ? null : spent.Sum());
+        }
+
+        // With the customers narrowed, what a row is a part of is what the customers that are left spent.
+        var paying = await PageAsync(ByOrders(""", "filter": "greater-than(spend, 0)" """));
+        Assert.Equal<object?[]>([[1L, 1L, 5.00m, 0.0909090909m], [3L, 1L, 50.00m, 0.9090909091m]], Shown(paying, "orders", "customers", "spend", "share"));
+        var large = await PageAsync(ByOrders(""", "filter": "greater-than(spend, 10)" """));
+        Assert.Equal<object?[]>([[3L, 1L, 50.00m, 1m]], Shown(large, "orders", "customers", "spend", "share"));
+    }
+
+    [Fact]
+    public async Task TheCustomersOfARankAddUpWhatTheyWereRankedBy()
+    {
+        // Eight customers that each spent another amount, from ten to eighty, and one with no order.
+        var shop = await SeedAsync(
+            customers: Enumerable.Range(1, 9).Select(number => new object?[] { number, $"c{number}" }).ToArray(),
+            orders: Enumerable.Range(1, 8).Select(number => new object?[] { 100 + number, "open", 10.00m * number, null, number }).ToArray());
+        static string ByBand(string rest = "") =>
+            $$"""
+            {
+              "root": {
+                "id": "bands", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "segments": [{ "id": "band", "segment": "spend-band" }],
+                "attributes": [
+                  { "id": "customers", "attribute": "customer-count" }, { "id": "spend", "attribute": "total-spend" },
+                  { "id": "average", "attribute": "average-spend" }, { "id": "most", "attribute": "most-purchases" }
+                ],
+                "calculations": [
+                  { "id": "share", "divide": [{ "attribute": "total-spend", "scope": "current" }, { "attribute": "total-spend", "scope": "total" }] }
+                ]{{rest}}
+              }
+            }
+            """;
+
+        var bands = await PageAsync(ByBand());
+
+        // Four quarters of two, each with what its two customers spent, the average of the two, and its part of the 360
+        // all of them spent. The customer with no order has no rank and no spend: its row has nothing to add up.
+        Assert.True(bands.IsRead, bands.Failure?.Message);
+        Assert.Equal<object?[]>(
+            [
+                [1L, 2L, 30.00m, 15m, 1L, 0.0833333333m], [2L, 2L, 70.00m, 35m, 1L, 0.1944444444m], [3L, 2L, 110.00m, 55m, 1L, 0.3055555556m],
+                [4L, 2L, 150.00m, 75m, 1L, 0.4166666667m], [null, 1L, null, null, 0L, null],
+            ],
+            Shown(bands, "band", "customers", "spend", "average", "most", "share"));
+
+        // With the customers narrowed by what they spent, they are ranked among those that are left, and each quarter
+        // adds up its own: the four that spent more than forty are one to a quarter.
+        var large = await PageAsync(ByBand(""", "filter": "greater-than(spend, 40)" """));
+        Assert.Equal<object?[]>(
+            [[1L, 1L, 50.00m, 0.1923076923m], [2L, 1L, 60.00m, 0.2307692308m], [3L, 1L, 70.00m, 0.2692307692m], [4L, 1L, 80.00m, 0.3076923077m]],
+            Shown(large, "band", "customers", "spend", "share"));
+
+        // What the engine is asked: what each customer spent is worked out where the customers are ranked, handed on
+        // from there, and added up for each quarter.
+        AssertStatement("spend-by-band", await StatementAsync(shop.Names, ByBand(), null, null));
+    }
+
+    [Fact]
+    public async Task WhatAnOrderHasOfItsLinesIsAValueOfTheOrderWhereverTheOrdersAreTakenTogether()
+    {
+        await SeedAsync(lines: KeptLines());
+        const string fields = """{ "id": "name", "path": "name" }, { "id": "worth", "path": "worth" }, { "id": "large", "path": "large-orders.order-count" }""";
+        var query = Customers(fields);
+        Assert.Equal<object?[]>([["Ada", 29.50m, 2L], ["Grace", 5.25m, 0L], ["Edsger", null, 0L]], Shown(await PageAsync(query), "name", "worth", "large"));
+
+        // It is a condition on the customers, what they are ordered by, and what they are ranked by, as any value of a
+        // customer is: here one that is worked out two levels down.
+        Assert.Equal(new object?[] { "Ada" }, Of(await PageAsync(Customers(fields, """, "filter": "greater-than(worth, 10)" """)), "name"));
+        Assert.Equal(new object?[] { "Edsger" }, Of(await PageAsync(Customers(fields, """, "filter": "is-empty(orders.most-lines)" """)), "name"));
+        Assert.Equal(
+            new object?[] { "Ada", "Grace", "Edsger" }, Of(await PageAsync(Customers(fields, """, "sorts": [{ "output": "worth", "direction": "descending" }] """)), "name"));
+        var halves = await PageAsync(
+            """
+            {
+              "root": {
+                "id": "halves", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "segments": [{ "id": "half", "segment": "worth-half" }],
+                "attributes": [{ "id": "customers", "attribute": "customer-count" }, { "id": "worth", "attribute": "total-worth" }]
+              }
+            }
+            """);
+        Assert.True(halves.IsRead, halves.Failure?.Message);
+        Assert.Equal<object?[]>([[1L, 1L, 5.25m], [2L, 1L, 29.50m], [null, 1L, null]], Shown(halves, "half", "customers", "worth"));
+
+        // The orders themselves have it as a value of each, and all orders make it one of: of every order here, also
+        // the one that names no customer, whose line is its own.
+        var orders = await PageAsync(
+            """
+            {
+              "root": {
+                "id": "orders", "kind": "aggregate", "source": { "universalOf": "order" },
+                "attributes": [
+                  { "id": "orders", "attribute": "order-count" }, { "id": "worth", "attribute": "total-worth" }, { "id": "most", "attribute": "most-lines" },
+                  { "id": "average", "attribute": "average-lines" }
+                ],
+                "calculations": [{ "id": "large", "measure": { "attribute": "order-count", "scope": "current", "population": "large-orders" } }]
+              }
+            }
+            """);
+        Assert.True(orders.IsRead, orders.Failure?.Message);
+        Assert.Equal<object?[]>([[5L, 41.75m, 2L, 1.2m, 2L]], Shown(orders, "orders", "worth", "most", "average", "large"));
+
+        // A line that is there twice, in a table the database holds to no key, would be counted twice two levels below
+        // the customer it is counted for. The key of the lines is made sure of with the rows, like any other.
+        var kept = KeptLines();
+        var twice = await SeedAsync(lines: [.. kept, kept[0]], linesHaveAKey: false);
+        var broken = await PageAsync(query);
+        Assert.False(broken.IsRead);
+        Assert.Empty(broken.Rows);
+        Assert.Equal(QueryPageFailureCode.KeyDoesNotHold, broken.Failure?.Code);
+        Assert.Contains("entity 'line'", broken.Failure!.Message);
+        await Engine.RunSqlAsync(Controller, $"DELETE FROM reference.{twice.Lines.Name} WHERE item_key = 1");
+        await InsertAsync(twice.Lines, ["item_key", "sale_ref", "units", "item_net"], kept[0]);
+        Assert.Equal<object?[]>([["Ada", 29.50m, 2L], ["Grace", 5.25m, 0L], ["Edsger", null, 0L]], Shown(await PageAsync(query), "name", "worth", "large"));
+
+        // The consumer may no longer read the lines: nothing that is worked out from them is read as none. What a
+        // customer has of its orders alone is still read.
+        await Engine.RunSqlAsync(Controller, Engine.RefuseReadSql(twice.Lines, "abcdw_consumer"));
+        var closed = await PageAsync(query);
+        Assert.False(closed.IsRead);
+        Assert.Equal(QueryPageFailureCode.NotBound, closed.Failure?.Code);
+        Assert.Equal(
+            [(BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[1].path", "entity 'line'"), (BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[2].path", "entity 'line'")],
+            closed.Failure!.Diagnostics.Select(told => (told.Code, told.Path, told.Reference)));
+        Assert.Equal<object?[]>([["Ada", 3L, 50.00m], ["Grace", 1L, 5.00m], ["Edsger", 0L, null]], Shown(await PageAsync(Customers(WithSpend)), "name", "orders", "spend"));
+    }
+
+    [Fact]
+    public async Task APageBelowIsRefusedOnceTheLinesOfTheOrdersAreOtherLines()
+    {
+        await SeedAsync(lines: KeptLines());
+        var query = Customers(
+            """{ "id": "name", "path": "name" }, { "id": "worth", "path": "worth" }, { "id": "large", "path": "large-orders.order-count" }""",
+            """
+            , "children": [{ "scope": "related", "through": "orders", "node": {
+                "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "worth", "path": "worth" }] } }]
+            """);
+
+        var customers = await PageAsync(query);
+        var ada = Row(customers, "Ada", "name");
+        Assert.Equal<object?[]>([["Ada", 29.50m, 2L], ["Grace", 5.25m, 0L], ["Edsger", null, 0L]], Shown(customers, "name", "worth", "large"));
+        Assert.Equal(new object?[] { 10.50m, 19.00m, null }, Of(await OpenAsync(query, "orders", [ada], version: customers.Version), "worth"));
+
+        // The lines become those of more than one piece: nothing of the customers or the orders is defined otherwise,
+        // and what a customer is worth is. A page asked under a row of the earlier state is refused, and the
+        // customers are read again for what holds now: two levels down is still part of what a page was read from.
+        await Semantic.SaveAsync(new Population
+        {
+            Id = "lines", ComprisedOf = "line", Condition = Apply("greater-than", Field("quantity"), Value(ValueKind.Integer, "1")),
+        });
+        Assert.Equal(QueryPageFailureCode.StaleRequest, (await OpenAsync(query, "orders", [ada], version: customers.Version)).Failure?.Code);
+        var redefined = await PageAsync(query);
+        Assert.NotEqual(customers.Version, redefined.Version);
+        Assert.Equal<object?[]>([["Ada", 25.50m, 0L], ["Grace", null, 0L], ["Edsger", null, 0L]], Shown(redefined, "name", "worth", "large"));
+        Assert.Equal(new object?[] { 6.50m, 19.00m, null }, Of(await OpenAsync(query, "orders", [ada], version: redefined.Version), "worth"));
+    }
+
+    // The list AbcDw makes of a population by itself
+
+    [Fact]
+    public async Task TheCustomersAreListedByThemselvesWithEveryFieldThatCanBeRead()
+    {
+        await SeedAsync(lines: KeptLines());
+        var customers = PopulationRef.Universal("customer");
+        async Task<MemberListPage> ListAsync(
+            Expression? filter = null, QuerySort[]? sorts = null, string[]? segments = null, object? chosen = null, PopulationRef? source = null) =>
+            await Semantic.ExecuteAsync(
+                MemberList.Of(await Semantic.GetAsync(), source ?? customers, filter, sorts, segments)!,
+                null,
+                new()
+                {
+                    Node = MemberList.Node,
+                    Ancestors = segments is null ? [] : [Row(MemberList.SegmentsNode, segments[0], chosen)],
+                    IncludeTotal = true,
+                });
+        static object?[] Names(MemberListPage list) => Of(list.Page, "name");
+
+        // Nobody wrote a query: every field of a customer that is read from a column or worked out by an expression is
+        // a column of the list, in the order the customer has its fields, and the rows are those a query of them gives.
+        var list = await ListAsync();
+        Assert.True(list.Page.IsRead, list.Page.Failure?.Message);
+        Assert.Equal(["id", "name", "spend", "purchases", "worth"], list.Page.Columns.Select(column => column.Id));
+        Assert.Equal(list.Page.Columns.Select(column => column.Id), list.Fields.Select(field => field.Id));
+        Assert.Equal([true, false, false, false, false], list.Fields.Select(field => field.IsKey));
+        Assert.Empty(list.LeftOut);
+        Assert.Equal<object?[]>(
+            [[1L, "Ada", 50.00m, 3L, 29.50m], [2L, "Grace", 5.00m, 1L, 5.25m], [3L, "Edsger", null, 0L, null]],
+            Shown(list.Page, "id", "name", "spend", "purchases", "worth"));
+        Assert.Equal(3, list.Page.Total);
+
+        // What a person chose is part of what is asked: a condition, an order, a named population, and the value of a
+        // segment, which is a row of the node above the list. A segment that ranks, ranks among all the customers.
+        Assert.Equal(new object?[] { "Ada" }, Names(await ListAsync(Apply("greater-than", Field("worth"), Value(ValueKind.Integer, "10")))));
+        Assert.Equal(new object?[] { "Grace", "Ada", "Edsger" }, Names(await ListAsync(sorts: [new("spend")])));
+        Assert.Equal(new object?[] { "Ada" }, Names(await ListAsync(source: PopulationRef.Named("buyers"))));
+        Assert.Equal(new object?[] { "Ada" }, Names(await ListAsync(segments: ["spend-band"], chosen: 2L)));
+        Assert.Equal(new object?[] { "Edsger" }, Names(await ListAsync(segments: ["spend-band"], chosen: null)));
+        Assert.Empty((await ListAsync(Apply("equals", Field("name"), Value(ValueKind.Text, "Grace")), segments: ["spend-band"], chosen: 2L)).Page.Rows);
+        Assert.Equal(QueryPageFailureCode.PathNotFound, (await ListAsync(segments: ["spend-band"], chosen: 4L)).Page.Failure?.Code);
+
+        // The lines are read from nowhere: what a customer is worth is worked out from them, and is left out with why.
+        // What is worked out from the orders alone is still listed, and no customer is given nothing in place of it.
+        await Semantic.RemoveAsync(SemanticObjectKind.EntityMapping, "line");
+        var without = await ListAsync();
+        Assert.True(without.Page.IsRead, without.Page.Failure?.Message);
+        Assert.Equal(["id", "name", "spend", "purchases"], without.Page.Columns.Select(column => column.Id));
+        var left = Assert.Single(without.LeftOut);
+        Assert.Equal(("worth", BindingDiagnosticCode.EntityNotMapped), (left.Field, left.Code));
+        Assert.Equal("Entity 'line' has no mapping, so its things cannot be read. Map the entity to a dataset.", left.Message);
+        Assert.Equal<object?[]>([["Ada", 50.00m, 3L], ["Grace", 5.00m, 1L], ["Edsger", null, 0L]], Shown(without.Page, "name", "spend", "purchases"));
+        Assert.All(without.Page.Rows, row => Assert.False(row.Values.ContainsKey("worth")));
+
+        // Asked for by name, it is in the way: the rows are not put in an order nobody can work out.
+        var ordered = await ListAsync(sorts: [new("worth")]);
+        Assert.False(ordered.Page.IsRead);
+        Assert.Equal(QueryPageFailureCode.NotBound, ordered.Page.Failure?.Code);
+        Assert.Equal(
+            [(BindingDiagnosticCode.EntityNotMapped, "$.root.fields[4].path")], ordered.Page.Failure!.Diagnostics.Select(told => (told.Code, told.Path)));
     }
 }

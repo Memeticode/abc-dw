@@ -462,7 +462,7 @@ public sealed class QueryBindingDiagnosticTests
     }
 
     [Fact]
-    public void OneFieldThatLeadsToAPopulationIsFollowedFromTheRowItselfAndNoFurther()
+    public void AFieldThatLeadsToAPopulationIsFollowedFromTheRowItselfAndNotFromAThingTheRowLeadsTo()
     {
         var spending = QueryFixtures.SpendingModel(
             ofCustomer:
@@ -523,30 +523,23 @@ public sealed class QueryBindingDiagnosticTests
             "which leads to a population, after going on from the member to another thing.",
             further[1].Message);
 
-        // A second such field, from the orders a customer leads to: what all orders say adds up what each order's
-        // customer has of its own orders.
+        // The same holds among the orders a customer leads to: what all orders say adds up what each order's customer
+        // has of its own orders, which goes on from the order to its customer first.
         var second = Assert.Single(ToldOfSpending(Field("orders.spend-of-buyers"), layer));
         Assert.Equal(
             (BindingDiagnosticCode.UnsupportedExpression, "$.root.fields[0].path", "customers", "field 'orders' of entity 'customer'"),
             (second.Code, second.Path, second.Node, second.Reference));
         Assert.Equal(
             "The path 'customer-spend', which comes to 'customer.orders.total-amount', goes through field 'orders' of entity 'customer', " +
-            "which leads to a population, while the members another such field leads to are read. A query follows one field that " +
-            "leads to a population from a row, and not a second one from the members it finds there, yet.",
+            "which leads to a population, after going on from the member to another thing. A query reads what a population says of " +
+            "the members a row itself leads to, and not of those that a thing the row leads to has, yet.",
             second.Message);
 
-        // What all customers say adds up what each customer has of its orders.
-        var summed = Assert.Single(ToldOfSpending(OfCustomers(""" "attributes": [{ "id": "total", "attribute": "total-spend" }] """, kind: "aggregate"), layer));
-        Assert.Equal(
-            (BindingDiagnosticCode.UnsupportedExpression, "$.root.attributes[0].attribute", "customers", "field 'orders' of entity 'customer'"),
-            (summed.Code, summed.Path, summed.Node, summed.Reference));
-        Assert.Equal(
-            "The path 'spend', which comes to 'orders.total-amount', goes through field 'orders' of entity 'customer', which leads to " +
-            "a population, in what is worked out over all the members together. A query does not add up, count, or average what a " +
-            "population says of the members each one leads to yet.",
-            summed.Message);
+        // What all customers say adds up what each customer has of its own orders, which is from the row itself: it is read.
+        Assert.True(QueryFixtures.Parse(OfCustomers(""" "attributes": [{ "id": "total", "attribute": "total-spend" }] """, kind: "aggregate"))
+            .Bind(layer, SpendingCatalog()).IsBound);
 
-        // A field of the customer that calculates with it is a calculation, which is not worked out yet either.
+        // A field of the customer that calculates with it is a calculation, which is not worked out yet.
         var calculated = Assert.Single(ToldOfSpending(Field("double"), layer));
         Assert.Equal(
             (BindingDiagnosticCode.UnsupportedExpression, "$.root.fields[0].path", "customers", "field 'double' of entity 'customer'"),
@@ -627,7 +620,7 @@ public sealed class QueryBindingDiagnosticTests
             told.Message);
 
         // Round by way of the orders: a customer's worth is what its orders come to, and the worth of an order is its
-        // customer's. It ends where a second field that leads to a population would be followed.
+        // customer's. It ends where a field that leads to a population would be followed from a thing an order leads to.
         var byOrders = Assert.Single(ToldOfSpending(Field("worth"), layer));
         Assert.Equal(
             (BindingDiagnosticCode.UnsupportedExpression, "$.root.fields[0].path", "customers", "field 'orders' of entity 'customer'"),
@@ -656,5 +649,151 @@ public sealed class QueryBindingDiagnosticTests
             "cannot be read. The path 'orders.total-amount' cannot be followed: field 'orders' of entity 'customer' leads to " +
             "population 'orders', which the model does not have.",
             told.Message);
+    }
+
+    // What a population says, made one of again a level up
+
+    [Fact]
+    public void WhatIsInTheWayALevelFurtherDownIsInTheWayOfEverythingWorkedOutFromIt()
+    {
+        // All customers and each customer: what they spent is worked out from the orders alone, and what they are
+        // worth and how many large orders a customer has from the lines of the orders.
+        const string asked =
+            """
+            {
+              "root": {
+                "id": "all", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "attributes": [{ "id": "spend", "attribute": "total-spend" }, { "id": "worth", "attribute": "total-worth" }],
+                "children": [{ "scope": "parentMembers", "node": {
+                  "id": "customers", "kind": "members", "source": { "universalOf": "customer" },
+                  "fields": [
+                    { "id": "name", "path": "name" }, { "id": "spend", "path": "spend" }, { "id": "worth", "path": "worth" },
+                    { "id": "large", "path": "large-orders.order-count" }
+                  ] } }]
+              }
+            }
+            """;
+        IReadOnlyList<BindingDiagnostic> InTheWay(BindingCatalog? catalog = null, params EntityMapping[] mappings) =>
+            Told(asked, LinesLayer(null, mappings), catalog ?? LinesCatalog());
+        (string Code, string Path, string? Node, string Reference)[] Each(string code) =>
+        [
+            (code, "$.root.attributes[1].attribute", "all", "entity 'line'"),
+            (code, "$.root.children[0].node.fields[2].path", "customers", "entity 'line'"),
+            (code, "$.root.children[0].node.fields[3].path", "customers", "entity 'line'"),
+        ];
+
+        // The lines are not mapped: everything that is worked out from them is in the way, each where it is asked
+        // for, and what is worked out from the orders alone is not. Nothing of it is read as none.
+        var unmapped = InTheWay(null, CustomerMapping, LinedOrderMapping);
+        Assert.Equal(Each(BindingDiagnosticCode.EntityNotMapped), Briefly(unmapped));
+        Assert.All(unmapped, told => Assert.Equal("Entity 'line' has no mapping, so its things cannot be read. Map the entity to a dataset.", told.Message));
+
+        // The role queries are read as cannot read them, or they are in something a query does not read at all.
+        var closed = new CatalogRelation { Name = SaleItems.Name, Kind = SaleItems.Kind, Columns = SaleItems.Columns, IsReadable = false };
+        Assert.Equal(Each(BindingDiagnosticCode.DatasetNotReadable), Briefly(InTheWay(LinesCatalog(Accounts, Sales, closed))));
+        Assert.Equal(Each(BindingDiagnosticCode.DatasetNotEligible), Briefly(InTheWay(LinesCatalog(Accounts, Sales))));
+
+        // Nothing holds them to one row for each line, and that cannot be checked as the query is asked: a line
+        // could be counted twice, two levels below the customer it would be counted for.
+        var unproven = new CatalogRelation { Name = SaleItems.Name, Kind = SaleItems.Kind, Columns = SaleItems.Columns, CanCheckKeys = false };
+        Assert.Equal(Each(BindingDiagnosticCode.UnprovenKey), Briefly(InTheWay(LinesCatalog(Accounts, Sales, unproven))));
+
+        // The column by which a line names its order is not mapped: the lines cannot be set against their orders.
+        var loose = Mapped("line", "staging", "sale_item", ("id", "item_key"), ("quantity", "units"), ("value", "item_net"));
+        Assert.Equal(
+            Each(BindingDiagnosticCode.FieldNotMapped).Select(each => each with { Reference = "field 'order' of entity 'line'" }),
+            Briefly(InTheWay(null, CustomerMapping, LinedOrderMapping, loose)));
+
+        // With everything in its place the query is found in the data.
+        Assert.True(QueryFixtures.Parse(asked).Bind(LinesLayer(), LinesCatalog()).IsBound);
+    }
+
+    /// <summary>
+    /// The people of a firm: each names the one they report to, and leads to those who report
+    /// to them. Nothing that is saved is defined like the fields a test adds here.
+    /// </summary>
+    private static (SemanticLayer Layer, BindingCatalog Catalog) Firm(
+        IReadOnlyList<EntityAttributeField> ofEmployee, IReadOnlyList<PopulationAttributeField> ofAllEmployees, Expression? leaders = null)
+    {
+        var model = new SemanticModel
+        {
+            Entities =
+            [
+                new()
+                {
+                    Id = "employee",
+                    AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, .. ofEmployee],
+                    RelationFields = [new() { Id = "manager", Target = "employee" }],
+                    PopulationFields =
+                    [
+                        new() { Id = "reports", Target = "staff", Relation = "manager" },
+                        new() { Id = "leading", Target = "leaders", Relation = "manager" },
+                    ],
+                    KeyFields = ["id"],
+                    UniversalPopulation = new()
+                    {
+                        AttributeFields = [new() { Id = "head-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }, .. ofAllEmployees],
+                    },
+                },
+            ],
+            Populations = [new() { Id = "staff", ComprisedOf = "employee" }, new() { Id = "leaders", ComprisedOf = "employee", Condition = leaders }],
+        };
+        return (
+            Layer(model, Mapped("employee", "hr", "staff", ("id", "staff_no"), ("manager", "boss_no"))),
+            Catalog(Relation("hr", "staff", CatalogRelationKind.Reference, ["staff_no"], ("staff_no", SqlDataKind.Int32, false), ("boss_no", SqlDataKind.Int32, true))));
+    }
+
+    private static string OfEmployees(string rest, string kind = "members", string source = """{ "universalOf": "employee" }""") =>
+        $$"""{ "root": { "id": "people", "kind": "{{kind}}", "source": {{source}}, {{rest}} } }""";
+
+    [Fact]
+    public void WhatIsWorkedOutFromItselfByWayOfTheMembersARowLeadsToIsToldAndNotFollowedWithoutEnd()
+    {
+        // The size of a team is what the teams of those who report to its head come to, which is asked of each of
+        // them again, without end. A model that is checked refuses it, and one that never was is not followed.
+        var (round, catalog) = Firm(
+            [new() { Id = "team", Kind = ValueKind.Integer, Expression = CallFixture.Field("reports", "team-total") }],
+            [new() { Id = "team-total", Kind = ValueKind.Integer, Expression = CallFixture.Apply("sum", CallFixture.Field("team")) }]);
+        Assert.StartsWith("Nothing can be worked out from itself: ", Assert.Throws<ArgumentException>(round.Model.Check).Message);
+        const string itself =
+            "Attribute 'team-total' of the universal population of entity 'employee' cannot be read. Nothing can be worked out from " +
+            "itself: attribute 'team-total' of the universal population of entity 'employee', which reads attribute 'team-total' of " +
+            "the universal population of entity 'employee'. Change the expression of one of them.";
+
+        // Asked of each one, by the field that is worked out as the way to it.
+        var ofEach = Assert.Single(Told(OfEmployees(""" "fields": [{ "id": "team", "path": "team" }] """), round, catalog));
+        Assert.Equal(
+            (BindingDiagnosticCode.CircularDefinition, "$.root.fields[0].path", "people", "attribute 'team-total' of the universal population of entity 'employee'"),
+            (ofEach.Code, ofEach.Path, ofEach.Node, ofEach.Reference));
+        Assert.Equal(itself, ofEach.Message);
+
+        // Asked of all of them together, as a measure.
+        var ofAll = Assert.Single(Told(OfEmployees(""" "attributes": [{ "id": "total", "attribute": "team-total" }] """, kind: "aggregate"), round, catalog));
+        Assert.Equal((BindingDiagnosticCode.CircularDefinition, "$.root.attributes[0].attribute", itself), (ofAll.Code, ofAll.Path, ofAll.Message));
+
+        // The leaders are those who lead a leader: a condition that asks itself of the members each member leads to.
+        var (leading, _) = Firm(
+            [], [], CallFixture.Apply("greater-than", CallFixture.Field("leading", "head-count"), CallFixture.Value(ValueKind.Integer, "0")));
+        Assert.StartsWith("Nothing can be worked out from itself: ", Assert.Throws<ArgumentException>(leading.Model.Check).Message);
+        var ofLeaders = Assert.Single(Told(OfEmployees(""" "fields": [{ "id": "id", "path": "id" }] """, source: """{ "population": "leaders" }"""), leading, catalog));
+        Assert.Equal(
+            (BindingDiagnosticCode.CircularDefinition, "$.root", "people", "the condition of population 'leaders'"),
+            (ofLeaders.Code, ofLeaders.Path, ofLeaders.Node, ofLeaders.Reference));
+        Assert.Equal(
+            "The condition of population 'leaders' cannot be read. Nothing can be worked out from itself: the condition of population " +
+            "'leaders', which reads the condition of population 'leaders'. Change the expression of one of them.",
+            ofLeaders.Message);
+
+        // What ends is followed, also where every level is of the same entity: how many report to those who report to
+        // someone is a count of people for each of the people who report, added up.
+        var (ending, _) = Firm(
+            [new() { Id = "direct", Kind = ValueKind.Integer, Expression = CallFixture.Field("reports", "head-count") }],
+            [new() { Id = "below", Kind = ValueKind.Integer, Expression = CallFixture.Apply("sum", CallFixture.Field("direct")) }]);
+        ending.Model.Check();
+        var binding = QueryFixtures.Parse(OfEmployees(""" "fields": [{ "id": "direct", "path": "direct" }, { "id": "below", "path": "reports.below" }] """))
+            .Bind(ending, catalog);
+        Assert.Empty(binding.Diagnostics);
+        var reports = Assert.Single(binding.Plan!.Root.Source.Related);
+        Assert.Equal(("r1", "r1r1", "hr.staff"), (reports.Alias, Assert.Single(reports.Source.Related).Alias, $"{reports.Source.Relation.Schema}.{reports.Source.Relation.Name}"));
     }
 }

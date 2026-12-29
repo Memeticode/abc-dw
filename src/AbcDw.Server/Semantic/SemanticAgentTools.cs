@@ -151,7 +151,11 @@ internal static class SemanticAgentTools
                     null,
                     [
                         .. Named, Kind, FormsOf,
-                        ("expression", Expression("How the value is worked out for all the members together, such as the sum of an amount. Left out, it is read from a mapping.")),
+                        ("expression", Expression(
+                            "How the value is worked out for all the members together, such as the sum of an amount. A query works it " +
+                            "out from the data where it is count(), or one sum, average, minimum, or maximum of something each member " +
+                            "has, which can be a field worked out as the way to what a population says: sum(spend), where the spend " +
+                            "of a customer is orders.total-amount. Left out, it is read from a mapping.")),
                     ],
                     "id",
                     "kind"),
@@ -279,6 +283,50 @@ internal static class SemanticAgentTools
                 "asked for. A column that holds a thing whose entity names a representation field says so, and each row then has " +
                 "what stands for the thing under 'shown', beside its key under 'values'. To read the things of an entity, ask for a " +
                 "members node over its universal population with the fields wanted.",
+        },
+
+        Asks(
+            "semantic_members_page",
+            "/semantic/members/pages",
+            "Lists the members of a population, one page of them, without a query being written: a row for each member, with every " +
+            "field of their entity that can be read from the data.",
+            Takes(
+                [
+                    ("source", Free(
+                        "The population whose members to list, written {\"universalOf\": \"entity ID\"} for every thing of an entity " +
+                        "or {\"population\": \"population ID\"}.")),
+                    ("filter", Text(
+                        "A condition a member meets to be listed, written as an expression, such as equals(status, \"open\") or " +
+                        "greater-than(orders.total-amount, 100). Left out, every member is listed.")),
+                    ("sorts", ListOf(
+                        Thing(
+                            null,
+                            [
+                                ("output", Text("The ID of a field the list shows.")),
+                                ("direction", OneOf("Which way. Left out, ascending.", ["ascending", "descending"])),
+                            ],
+                            "output"),
+                        "What the rows are ordered by: the first, and among equals the next. Left out, the order of the key.")),
+                    ("chosen", Free(
+                        "The value of each segment the members listed are to have, by the ID of the segment, as a page that told the " +
+                        "members apart by it gave the value. A segment that ranks, ranks among all the members of the population.")),
+                    ("total", new JsonObject
+                    {
+                        ["type"] = "boolean",
+                        ["description"] = "True to also count the members there are in all, whatever the page.",
+                    }),
+                    Limit, Offset,
+                ],
+                "source")) with
+        {
+            MaxLimit = MaxRows,
+            Details =
+                "The answer is a page as semantic_query_page gives one. Which fields are shown is not asked for: every field that " +
+                "is read from a column or worked out by an expression is a column. Each column says 'key' when it tells a member " +
+                "apart, the 'formula' that works it out when one does, and 'comparedBy', the path a condition on that column " +
+                "compares. 'leftOut' names each field that could not be read, with why: such a field is left out so that the " +
+                "rest is listed, and is never shown as nothing. Use this to look at the things of an entity or the members of a " +
+                "population. To choose the fields, to count, or to add up, write a query for semantic_query_page.",
         },
 
         Reads(

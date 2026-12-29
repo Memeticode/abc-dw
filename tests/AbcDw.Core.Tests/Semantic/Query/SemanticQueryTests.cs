@@ -657,6 +657,125 @@ public sealed class SemanticQueryTests
             rows[0].EnumerateObject().Select(member => member.Name));
     }
 
+    // What a population says, made one of again a level up
+
+    private static readonly string CustomerOrderLines = QueryFixtures.Read("customer-order-lines.query.json");
+
+    [Fact]
+    public void TheCustomersWithTheLinesOfTheirOrdersAreReadWrittenAndDescribedAsTheirFixturesSay()
+    {
+        QueryFixtures.Lines.Check();
+        var query = QueryFixtures.Parse(CustomerOrderLines);
+
+        var description = query.Describe(QueryFixtures.Lines);
+
+        Assert.Equal(CustomerOrderLines, SemanticQueryDocument.Write(query));
+        Assert.True(description.IsValid);
+        Assert.Equal(QueryFixtures.Read("customer-order-lines.description.json"), SemanticQueryDocument.Write(description));
+    }
+
+    [Fact]
+    public void WhatIsWorkedOutALevelFurtherDownIsDescribedAsWhatThePopulationSaysOfItsOwnMembers()
+    {
+        var all = Described(CustomerOrderLines, QueryFixtures.Lines);
+        var customers = Child(all, "customers");
+
+        // What all customers come to is a measure like any other: an attribute of all customers, over the customers.
+        // That each customer's part of it is worked out from its orders is how the attribute is defined, not what is asked.
+        Assert.Equal(QueryRows.One, all.Rows);
+        Assert.Equal(
+            [
+                ("customers", "customer-count", false), ("spend", "total-spend", true), ("average", "average-spend", true),
+                ("most", "most-purchases", true), ("worth", "total-worth", true),
+            ],
+            all.Columns.Select(column => (column.Id, column.Measure!.Attribute, column.Nullable)));
+        Assert.All(all.Columns, column => Assert.Equal(("customer", PopulationRef.Universal("customer")), (column.Measure!.Members.Entity, column.Measure.DeclaredBy)));
+
+        // What a customer has of its orders is described one level deep: the attribute all orders declare, over the
+        // orders the customer leads to. What an order has of its lines is inside that attribute.
+        var worth = Column(customers, "worth").Related!;
+        var direct = Column(customers, "direct").Related!;
+        Assert.Equal(("orders", "orders", "total-worth", PopulationRef.Universal("order")), (worth.Through, worth.Population, worth.Attribute, worth.DeclaredBy));
+        Assert.Equal((worth.Through, worth.Population, worth.Attribute, worth.DeclaredBy), (direct.Through, direct.Population, direct.Attribute, direct.DeclaredBy));
+        Assert.Equal(("order", new QueryStart("customers", "orders")), (worth.Members.Entity, worth.Members.Start));
+
+        // The most lines an order has is nothing for a customer with no order, and a count of orders is never nothing,
+        // also where the orders are those a condition on their lines lets in.
+        Assert.Equal(
+            [
+                ("most-lines", ValueKind.Integer, true), ("average-lines", ValueKind.Number, true), ("large-orders", ValueKind.Integer, false),
+                ("large-amount", ValueKind.Number, true),
+            ],
+            customers.Columns.Skip(5).Select(column => (column.Id, column.Kind!.Value, column.Nullable)));
+        Assert.Equal([PopulationRef.Named("large-orders")], Column(customers, "large-orders").Related!.Members.Populations);
+    }
+
+    [Fact]
+    public void TheRowsKeptForTheCustomersAndTheLinesOfTheirOrdersAreWhatEachLevelComesTo()
+    {
+        using var shop = JsonDocument.Parse(QueryFixtures.Read("customer-orders.rows.json"));
+        using var kept = JsonDocument.Parse(QueryFixtures.Read("customer-order-lines.rows.json"));
+        static int? Whole(JsonElement of, string name) => of.GetProperty(name).ValueKind is JsonValueKind.Null ? null : of.GetProperty(name).GetInt32();
+        static decimal? Number(JsonElement of, string name) => of.GetProperty(name).ValueKind is JsonValueKind.Null ? null : of.GetProperty(name).GetDecimal();
+        static decimal? Total(IEnumerable<decimal?> values) => values.Any(value => value is not null) ? values.Sum() : null;
+        static decimal? Average(IReadOnlyCollection<decimal> values) => values.Count == 0 ? null : Math.Round(values.Sum() / values.Count, 10);
+
+        var customers = shop.RootElement.GetProperty("customers").EnumerateArray()
+            .Select(customer => (Id: customer.GetProperty("id").GetInt32(), Name: customer.GetProperty("name").GetString()!))
+            .ToArray();
+        var lines = kept.RootElement.GetProperty("lines").EnumerateArray().Select(line => (Order: Whole(line, "order"), Value: Number(line, "value"))).ToArray();
+
+        // The lines of an order, for each order: how many there are, and what they come to.
+        var orders = shop.RootElement.GetProperty("orders").EnumerateArray()
+            .Select(order =>
+            {
+                var own = lines.Where(line => line.Order == order.GetProperty("id").GetInt32()).ToArray();
+                return (Customer: Whole(order, "customer"), Amount: order.GetProperty("amount").GetDecimal(), Lines: own.Length, Worth: Total(own.Select(line => line.Value)));
+            })
+            .ToArray();
+
+        // The orders of a customer, for each customer, from what each order has: never from the lines themselves.
+        var worked = customers.OrderBy(customer => customer.Id)
+            .Select(customer =>
+            {
+                var own = orders.Where(order => order.Customer == customer.Id).ToArray();
+                var large = own.Where(order => order.Lines > 1).ToArray();
+                return (
+                    customer.Name, Orders: own.Length, Spend: Total(own.Select(order => (decimal?)order.Amount)), Worth: Total(own.Select(order => order.Worth)),
+                    MostLines: own.Length == 0 ? (int?)null : own.Max(order => order.Lines), AverageLines: Average(own.Select(order => (decimal)order.Lines).ToArray()),
+                    LargeOrders: large.Length, LargeAmount: Total(large.Select(order => (decimal?)order.Amount)));
+            })
+            .ToArray();
+        var rows = kept.RootElement.GetProperty("rows");
+        Assert.Equal(
+            worked.Select(row => (row.Name, row.Orders, row.Spend, row.Worth, row.Worth, row.MostLines, row.AverageLines, row.LargeOrders, row.LargeAmount)),
+            rows.GetProperty("customers").EnumerateArray().Select(row => (
+                row.GetProperty("name").GetString()!, row.GetProperty("orders").GetInt32(), Number(row, "spend"), Number(row, "worth"), Number(row, "direct"),
+                Whole(row, "most-lines"), Number(row, "average-lines"), row.GetProperty("large-orders").GetInt32(), Number(row, "large-amount"))));
+
+        // All customers, from what each customer has.
+        var all = Assert.Single(rows.GetProperty("all").EnumerateArray());
+        Assert.Equal(
+            (worked.Length, Total(worked.Select(row => row.Spend)), Average(worked.Where(row => row.Spend is not null).Select(row => row.Spend!.Value).ToArray()),
+                worked.Max(row => row.Orders), Total(worked.Select(row => row.Worth))),
+            (all.GetProperty("customers").GetInt32(), Number(all, "spend"), Number(all, "average"), all.GetProperty("most").GetInt32(), Number(all, "worth")));
+
+        // What is said beside the rows: the grain of each level is kept, and what belongs to no row above is in none.
+        var ada = worked.Single(row => row.Name == "Ada");
+        Assert.Equal((3, 50.00m, 4), (ada.Orders, ada.Spend, orders.Where(order => order.Customer == 1).Sum(order => order.Lines)));
+        Assert.Equal(140.75m, lines.Sum(line => line.Value ?? 0));
+        Assert.Equal(34.75m, Number(all, "worth"));
+        Assert.Contains(lines, line => line.Order is null);
+        Assert.Contains(lines, line => line.Value is null);
+
+        // The rows are of the columns the description gives, by the same IDs, for each node.
+        var described = Described(CustomerOrderLines, QueryFixtures.Lines);
+        Assert.Equal(described.Columns.Select(column => column.Id), all.EnumerateObject().Select(member => member.Name));
+        Assert.Equal(
+            Child(described, "customers").Columns.Select(column => column.Id),
+            rows.GetProperty("customers")[0].EnumerateObject().Select(member => member.Name));
+    }
+
     // What is refused
 
     private static string OfCalls(string rest, string kind = "aggregate", string source = """{ "universalOf": "call" }""") =>

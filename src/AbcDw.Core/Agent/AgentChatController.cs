@@ -266,17 +266,52 @@ public sealed class AgentChatController(ISqlDbController sql, TimeProvider? cloc
             End = end,
             Explanation = string.IsNullOrWhiteSpace(explanation) ? null : explanation,
         };
-        var written = message.Role == AgentMessageRole.User && !message.IsDecision && !message.IsModeChange;
-        var title = chat.Title ?? (written ? AgentChat.TitleFrom(message) : null);
+
+        // The title is written only where the chat is given one here. A chat that has one keeps
+        // whatever it has by now, which can be a name it was given since it was read above.
+        var title = chat.Title is null && AgentChat.IsWritten(message) ? AgentChat.TitleFrom(message) : null;
         await sql.ExecuteAsync(
             new BatchCommand(
             [
                 AgentRegistry.Add(chat.Id, added),
-                AgentRegistry.Change(chat with { Title = title, ChangedAt = now }),
+                title is null
+                    ? AgentRegistry.Touch(chat.Id, chat.UserName, now)
+                    : AgentRegistry.Change(chat with { Title = title, ChangedAt = now }),
             ]),
             By(userName),
             cancellationToken);
         return added;
+    }
+
+    /// <summary>
+    /// Gives a chat a name in the place of the title it is called by, and answers with the
+    /// chat as it is then. Answers with null, and changes nothing, where the chat is not
+    /// called by that title any more, as one is whose user gave it another meanwhile. When
+    /// the chat was last changed stays as it is: a name is no change its user made.
+    /// </summary>
+    /// <exception cref="ArgumentException">The name breaks a rule of <see cref="AgentChat.TitleAsTyped"/>, or says nothing.</exception>
+    /// <exception cref="InvalidOperationException">The user has no such chat.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The table that keeps chats is missing.</exception>
+    internal async Task<AgentChat?> NameAsync(
+        Guid id, string userName, string calledSoFar, string name, CancellationToken cancellationToken = default)
+    {
+        var title = AgentChat.TitleAsTyped(name) ?? throw new ArgumentException("A name of a chat says something.");
+        var chat = await GetAsync(id, userName, cancellationToken);
+        if (chat.Title != calledSoFar)
+        {
+            return null;
+        }
+
+        if (title == calledSoFar)
+        {
+            return chat;
+        }
+
+        // Whether the chat is still called as it was is asked again by the command itself, so
+        // that a title its user gives it at this very moment is not written over.
+        await sql.ExecuteAsync(AgentRegistry.Name(chat.Id, chat.UserName, calledSoFar, title), By(userName), cancellationToken);
+        var named = await GetAsync(id, userName, cancellationToken);
+        return named.Title == title ? named : null;
     }
 
     /// <summary>Checks a message together with how it is said to have ended, and answers with how it ended.</summary>

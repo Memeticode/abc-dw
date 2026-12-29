@@ -27,7 +27,11 @@ export interface AgentAvailability {
 /** A chat, without its messages. */
 export interface AgentChat {
   id: string
-  /** What the chat is called, or null for one that has no title yet. */
+  /**
+   * What the chat is called, or null for one that has no title yet. A chat is called by how its
+   * first message begins until the deployment has a name for it, which is a few words on what it
+   * is about, or its user gives it a title.
+   */
   title: string | null
   createdAt: string
   changedAt: string
@@ -261,12 +265,14 @@ export const dismissAgentProposal = (id: string, callId: string) =>
  * @param told Called with each piece of what the agent is saying, in order.
  * @param kept Called with each message of the answer as the chat keeps it: what the agent
  * said, or what its tools came to. What is told after it belongs to the next message.
+ * @param named Called with the name the chat was given while the answer is written, when it is given one.
  * @param stopped Ends the following. The answer is written on all the same.
  */
 export async function followAgentAnswer(
   id: string,
   told: (piece: string) => void,
   kept: (message: AgentChatMessage) => void,
+  named: (title: string) => void,
   stopped: AbortSignal,
 ): Promise<AgentAnswerEnded> {
   const response = await fetch(`/api${chatPath(id)}/events`, { signal: stopped, headers: { Accept: 'text/event-stream' } })
@@ -298,6 +304,8 @@ export async function followAgentAnswer(
         told((JSON.parse(data) as { text: string }).text)
       } else if (kind === 'message' && data !== undefined) {
         kept(JSON.parse(data) as AgentChatMessage)
+      } else if (kind === 'title' && data !== undefined) {
+        named((JSON.parse(data) as { title: string }).title)
       } else if (kind === 'done' && data !== undefined) {
         void reader.cancel()
         return JSON.parse(data) as AgentAnswerEnded

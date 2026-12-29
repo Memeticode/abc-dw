@@ -1221,4 +1221,199 @@ public sealed class QueryBindingTests
             ofAllOrders: [new() { Id = "order-total", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) }]);
         Assert.Equal(["entity order"], Changed(MadeFrom(SpendingLayer(counted))));
     }
+
+    // What a population says, made one of again a level up
+
+    private static readonly string CustomerOrderLines = QueryFixtures.Read("customer-order-lines.query.json");
+
+    private static QueryPlan Lined(string json, SemanticModel? model = null, QueryContext? context = null, BindingCatalog? catalog = null) =>
+        Bound(json, LinesLayer(model), catalog ?? LinesCatalog(), context);
+
+    [Fact]
+    public void TheCustomersWithTheLinesOfTheirOrdersAreBoundAsTheirPlanSays()
+    {
+        var plan = Lined(CustomerOrderLines);
+
+        Assert.Equal(Fixture("customer-order-lines.plan.txt"), plan.ToText());
+    }
+
+    [Fact]
+    public void TheMembersARowLeadsToLeadToMembersOfTheirOwnAndEachLevelIsTakenTogetherForItsOwnRows()
+    {
+        var customers = Child(Lined(CustomerOrderLines).Root, "customers");
+
+        // The orders of a customer are read beside the customer, and the lines of an order beside the order: the
+        // same thing one level in, under a name that says where it stands.
+        var orders = Related(customers, "orders");
+        var lines = Assert.Single(orders.Source.Related);
+        Assert.Equal(("r1", "r1r1", "lines", "lines", "order"), (orders.Alias, lines.Alias, lines.Through, lines.Population, lines.Relation));
+        Assert.Equal(("line", new SqlObjectName("staging", "sale_item"), "r1r1"), (lines.Source.Entity, lines.Source.Relation, lines.Source.Alias));
+        Assert.Empty(lines.Source.Related);
+
+        // Each level is set against the row it belongs to, and no further up: a line against its order, by the order's
+        // own key as the orders are read here, and an order against its customer.
+        Assert.Equal(("r1r1.sale_ref", "r1.sale_key"), (Said(lines.Back), Said(lines.Owner)));
+        Assert.Equal(("r1.account_ref", "t0.account_no"), (Said(orders.Back), Said(orders.Owner)));
+        Assert.Equal(["account_ref", "net", "sale_key"], orders.Source.Columns.Select(column => column.Name));
+        Assert.Equal(["item_key", "item_net", "sale_ref"], lines.Source.Columns.Select(column => column.Name));
+
+        // What the lines of an order come to is worked out for each order, and is then one value of the order like
+        // its amount: what the orders of a customer add up, take the largest of, or average. A count of lines is
+        // zero for an order with none, so the average is over every order.
+        Assert.Equal(["sum(r1r1.item_net)", "count()"], lines.Measures.Select(Said));
+        Assert.Equal(
+            [
+                ("order-count", "count()"), ("total-amount", "sum(r1.net)"), ("total-worth", "sum(sum(r1r1.item_net) of r1r1)"),
+                ("most-lines", "maximum(count() of r1r1)"), ("average-lines", "average(count() of r1r1)"),
+            ],
+            orders.Measures.Select(measure => (measure.Attribute, Said(measure))));
+        var worth = orders.Measures.Single(measure => measure.Attribute == "total-worth");
+        var ofLines = Assert.IsType<PlannedRelatedValue>(worth.Argument);
+        Assert.Equal(("r1r1", "lines.total-value", ValueKind.Number, true), (ofLines.Input, ofLines.Path, ofLines.Kind, ofLines.IsNullable));
+        Assert.Same(lines.Measures[0], ofLines.Measure);
+        Assert.False(Assert.IsType<PlannedRelatedValue>(orders.Measures.Single(measure => measure.Attribute == "most-lines").Argument).IsNullable);
+
+        // By the customer's own field, which is worked out as the way through its orders, and by that way: one thing.
+        Assert.Equal("sum(sum(r1r1.item_net) of r1r1) of r1", Said(Output(customers, "worth").Value));
+        Assert.Same(
+            Assert.IsType<PlannedRelatedValue>(Output(customers, "worth").Value).Measure,
+            Assert.IsType<PlannedRelatedValue>(Output(customers, "direct").Value).Measure);
+
+        // The large orders are orders by a condition on what an order has of its lines. They are read a second time
+        // under their own name, with the lines beside them for the condition alone.
+        var large = Related(customers, "large-orders");
+        var counted = Assert.Single(large.Source.Related);
+        Assert.Equal(("r2", "r2r1", "r2r1.sale_ref", "r2.sale_key"), (large.Alias, counted.Alias, Said(counted.Back), Said(counted.Owner)));
+        Assert.Equal(
+            ["Population large-orders: greater-than(count() of r2r1, :c0)"],
+            large.Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}: {Said(predicate.Condition)}"));
+        Assert.Equal(["count()"], counted.Measures.Select(Said));
+        Assert.Equal(["count()", "sum(r2.net)"], large.Measures.Select(Said));
+
+        // Every relation that is read has its key made sure of, at the level it is read at. The lines are in a view the
+        // database holds to nothing, so their key is checked as the node is read.
+        Assert.Equal(["order in warehouse.fact_sale (sale_key): EnforcedByDatabase"], Checks(orders.KeyChecks));
+        Assert.Equal(["line in staging.sale_item (item_key): CheckedAtExecution"], Checks(lines.KeyChecks));
+        Assert.Equal(["line in staging.sale_item (item_key): CheckedAtExecution"], Checks(counted.KeyChecks));
+        Assert.Equal(["customer in crm.account (account_no): EnforcedByDatabase"], Checks(customers.KeyChecks));
+    }
+
+    [Fact]
+    public void WhatEachMemberHasOfTheMembersItLeadsToIsMadeOneOfOverAllTheMembers()
+    {
+        var all = Lined(CustomerOrderLines).Root;
+
+        // What a sum adds up is whatever each customer has, a column or not: here what its orders come to, which is
+        // worked out for each customer beside it before the customers are taken together.
+        Assert.Equal(
+            [
+                ("customers", "count", ""), ("spend", "sum", "sum(r1.net) of r1"), ("average", "average", "sum(r1.net) of r1"),
+                ("most", "maximum", "count() of r1"), ("worth", "sum", "sum(sum(r1r1.item_net) of r1r1) of r1"),
+            ],
+            all.Outputs.Select(output => (output.Id, output.Measure!.Aggregate, Said(output.Measure.Argument))));
+        Assert.Equal(
+            [(ValueKind.Integer, false), (ValueKind.Number, true), (ValueKind.Number, true), (ValueKind.Integer, true), (ValueKind.Number, true)],
+            all.Outputs.Select(output => (output.Kind, output.IsNullable)));
+
+        // The orders are read once for the node, with what any of its measures takes from them and nothing else, and
+        // the lines beside the orders for the one measure that goes that far down.
+        var orders = Assert.Single(all.Source.Related);
+        Assert.Equal(["sum(r1.net)", "count()", "sum(sum(r1r1.item_net) of r1r1)"], orders.Measures.Select(Said));
+        Assert.Equal(["sum(r1r1.item_net)"], Assert.Single(orders.Source.Related).Measures.Select(Said));
+        Assert.Same(
+            Assert.IsType<PlannedRelatedValue>(Output(all, "spend").Measure!.Argument).Measure,
+            Assert.IsType<PlannedRelatedValue>(Output(all, "average").Measure!.Argument).Measure);
+
+        // By a segment, over the row above, and over all rows it is the same value of each customer, over other customers.
+        var byOrders = Lined(
+            """
+            {
+              "root": {
+                "id": "groups", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "segments": [{ "id": "orders", "segment": "orders-made" }],
+                "attributes": [{ "id": "spend", "attribute": "total-spend" }],
+                "calculations": [
+                  { "id": "share", "divide": [{ "attribute": "total-spend", "scope": "current" }, { "attribute": "total-spend", "scope": "total" }] }
+                ],
+                "filter": "greater-than(worth, 1)"
+              }
+            }
+            """).Root;
+        Assert.Equal("count() of r1", Said(byOrders.Identity[0].Expression));
+        var share = Output(byOrders, "share").Divide!;
+        Assert.Equal(["sum(r1.net) of r1", "sum(r1.net) of r1"], share.Select(part => Said(part.Argument)));
+        Assert.Equal([true, false], share.Select(part => part.IsPerRow));
+        Assert.Equal(["NodeFilter groups: greater-than(sum(sum(r1r1.item_net) of r1r1) of r1, :c)"], Conditions(share[1].Members));
+    }
+
+    [Fact]
+    public void ARankByWhatIsWorkedOutALevelFurtherDownIsAmongTheRowsOfTheNode()
+    {
+        var plan = Lined(
+            """
+            {
+              "root": {
+                "id": "halves", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "segments": [{ "id": "half", "segment": "worth-half" }],
+                "attributes": [{ "id": "worth", "attribute": "total-worth" }]
+              }
+            }
+            """);
+
+        // The customers are put in halves by what the lines of their orders come to, and each half adds that up.
+        var half = Assert.IsType<PlannedRank>(plan.Root.Identity[0].Expression);
+        Assert.Equal(("ntile", 2, "halves", "sum(sum(r1r1.item_net) of r1r1) of r1"), (half.Function, half.Groups, half.Node, Said(half.Value)));
+        Assert.Same(plan.Root.Members, half.Among);
+        Assert.Equal("sum(sum(r1r1.item_net) of r1r1) of r1", Said(Output(plan.Root, "worth").Measure!.Argument));
+        Assert.Same(
+            Assert.IsType<PlannedRelatedValue>(half.Value).Measure,
+            Assert.IsType<PlannedRelatedValue>(Output(plan.Root, "worth").Measure!.Argument).Measure);
+    }
+
+    [Fact]
+    public void APlanIsMadeFromEveryLevelItReads()
+    {
+        var query = QueryFixtures.Parse(CustomerOrderLines);
+        IReadOnlyList<PlanDependency> MadeFrom(SemanticLayer layer, BindingCatalog? catalog = null) =>
+            query.Bind(layer, catalog ?? LinesCatalog()).Plan!.Dependencies;
+        static string[] Named(IEnumerable<PlanDependency> dependencies) => dependencies.Select(dependency => $"{dependency.Kind} {dependency.Id}").ToArray();
+        string[] Changed(IReadOnlyList<PlanDependency> other)
+        {
+            var plan = MadeFrom(LinesLayer());
+            Assert.Equal(Named(plan), Named(other));
+            return Named(plan.Zip(other).Where(pair => pair.First != pair.Second).Select(pair => pair.First));
+        }
+
+        // The customers, their orders, and the lines of the orders: every entity, mapping, population, and relation on the way down.
+        Assert.Equal(
+            [
+                "entity customer", "entity line", "entity order", "mapping customer", "mapping line", "mapping order", "population large-orders",
+                "population lines", "population orders", "relation crm.account", "relation staging.sale_item", "relation warehouse.fact_sale",
+            ],
+            Named(MadeFrom(LinesLayer())));
+
+        // The lines read from another column: nothing of the customers or the orders changed, and the plan is another.
+        var other = Relation(
+            "staging", "sale_item", CatalogRelationKind.SourceDataset, key: null,
+            ("item_key", SqlDataKind.Int64, false), ("units", SqlDataKind.Int32, true), ("item_gross", SqlDataKind.Decimal, true),
+            ("sale_ref", SqlDataKind.Int64, true));
+        var remapped = Mapped("line", "staging", "sale_item", ("id", "item_key"), ("quantity", "units"), ("value", "item_gross"), ("order", "sale_ref"));
+        Assert.Equal(
+            ["mapping line", "relation staging.sale_item"],
+            Changed(MadeFrom(LinesLayer(null, CustomerMapping, LinedOrderMapping, remapped), LinesCatalog(Accounts, Sales, other))));
+
+        // Other lines: only those with a value. The population two levels down has another signature.
+        var lines = QueryFixtures.Lines;
+        var valued = new SemanticModel
+        {
+            Entities = lines.Entities,
+            Populations =
+            [
+                .. lines.Populations.Where(population => population.Id != "lines"),
+                new() { Id = "lines", ComprisedOf = "line", Condition = CallFixture.Apply("not", CallFixture.Apply("is-empty", CallFixture.Field("value"))) },
+            ],
+        };
+        valued.Check();
+        Assert.Equal(["population lines"], Changed(MadeFrom(LinesLayer(valued))));
+    }
 }

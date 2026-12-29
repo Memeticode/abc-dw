@@ -33,14 +33,77 @@ public sealed partial class SemanticController
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The offset or the limit of the request is out of range.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer, or those that record what a query may read, are missing.</exception>
-    public async Task<QueryPage> ExecuteAsync(
+    public Task<QueryPage> ExecuteAsync(
         SemanticQuery query,
+        QueryContext? context,
+        QueryPageRequest request,
+        SqlContext? caller = null,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(query, layer: null, without: null, context, request, caller, cancellationToken);
+
+    /// <summary>
+    /// Reads one page of a list of members that AbcDw wrote the query of: the list as it can
+    /// be read, in one go. A field of the list that cannot be found in the data is left out,
+    /// and the page says which and why. Everything else is as <see cref="ExecuteAsync(SemanticQuery, QueryContext?, QueryPageRequest, SqlContext?, CancellationToken)"/>
+    /// has it: the same rights, the same checks, and one statement to the database.
+    /// </summary>
+    /// <param name="list">The list, as <see cref="MemberList.Of"/> wrote it. It is read from the definitions and the mappings it was written from.</param>
+    /// <param name="context">The restrictions the application requires for whoever asks, and the filters that person has set.</param>
+    /// <param name="request">Which page: the node <see cref="MemberList.Node"/>, under the row of the values chosen when segments are named.</param>
+    /// <param name="caller">Who asked, for what records it. It gives no leave to read.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The page with what the list came to show, or a page that says why it was not read.</returns>
+    /// <remarks>
+    /// Leaving a field out is settled while the query is found in the data, which reads
+    /// nothing of any member: the database is asked once for the rows, of the fields that are left.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The offset or the limit of the request is out of range.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer, or those that record what a query may read, are missing.</exception>
+    public async Task<MemberListPage> ExecuteAsync(
+        MemberList list,
         QueryContext? context,
         QueryPageRequest request,
         SqlContext? caller = null,
         CancellationToken cancellationToken = default)
     {
-        var (refused, ready) = await PrepareAsync(query, context, request, caller, cancellationToken);
+        ArgumentNullException.ThrowIfNull(list);
+        var shown = list;
+        var page = await ExecuteAsync(
+            list.Query,
+            list.Layer,
+            inTheWay =>
+            {
+                if (shown.Without(inTheWay) is not { } fewer)
+                {
+                    return null;
+                }
+
+                shown = fewer;
+                return fewer.Query;
+            },
+            context,
+            request,
+            caller,
+            cancellationToken);
+        return new() { Page = page, Fields = shown.Fields, LeftOut = shown.LeftOut };
+    }
+
+    /// <param name="layer">The definitions and the mappings to read from, when whoever asks has read them already. Null to read them now.</param>
+    /// <param name="without">
+    /// For a query AbcDw wrote itself: given what is in the way of it, the query to ask in its
+    /// place, or null when there is none and what is in the way is to be told. Null for a
+    /// query that is asked as it is written.
+    /// </param>
+    private async Task<QueryPage> ExecuteAsync(
+        SemanticQuery query,
+        SemanticLayer? layer,
+        Func<IReadOnlyList<BindingDiagnostic>, SemanticQuery?>? without,
+        QueryContext? context,
+        QueryPageRequest request,
+        SqlContext? caller,
+        CancellationToken cancellationToken)
+    {
+        var (refused, ready) = await PrepareAsync(query, layer, without, context, request, caller, cancellationToken);
         if (ready is not { } read)
         {
             return refused!;
@@ -144,7 +207,7 @@ public sealed partial class SemanticController
         QueryPageRequest request,
         SqlContext? caller = null,
         CancellationToken cancellationToken = default) =>
-        (await PrepareAsync(query, context, request, caller, cancellationToken)).Ready is { } read
+        (await PrepareAsync(query, given: null, without: null, context, request, caller, cancellationToken)).Ready is { } read
             ? await sql.QueryAsync(new GetReadStatementQuery(read.Compiled.Query), caller, cancellationToken)
             : null;
 
@@ -156,8 +219,12 @@ public sealed partial class SemanticController
     /// data as both are now, the database is looked at for what reading needs, and the node
     /// is turned into one read. It gives the page that says why not, or what is ready.
     /// </summary>
+    /// <param name="given">The definitions and the mappings to read from, or null to read them now.</param>
+    /// <param name="without">Gives the query to ask in place of one that something is in the way of, or null. Null for a query that is asked as it is written.</param>
     private async Task<(QueryPage? Refused, ReadyPage? Ready)> PrepareAsync(
         SemanticQuery query,
+        SemanticLayer? given,
+        Func<IReadOnlyList<BindingDiagnostic>, SemanticQuery?>? without,
         QueryContext? context,
         QueryPageRequest request,
         SqlContext? caller,
@@ -184,7 +251,7 @@ public sealed partial class SemanticController
             },
             null);
 
-        var layer = await GetAsync(caller, cancellationToken);
+        var layer = given ?? await GetAsync(caller, cancellationToken);
         var description = query.Describe(layer.Model, context);
         if (!description.IsValid)
         {
@@ -215,6 +282,15 @@ public sealed partial class SemanticController
 
         var catalog = await DatabaseCatalog.ReadAsync(sql, layer, caller, cancellationToken);
         var binding = query.Bind(layer, catalog, context);
+
+        // A query AbcDw wrote itself is asked again without what is in the way of it, for as long as whoever wrote
+        // it has another to ask. Each is found in the same data, and nothing of any row is read for it.
+        while (binding.Plan is null && binding.Description.IsValid && without?.Invoke(binding.Diagnostics) is { } fewer)
+        {
+            query = fewer;
+            binding = query.Bind(layer, catalog, context);
+        }
+
         if (binding.Plan is not { } plan)
         {
             return Refused(

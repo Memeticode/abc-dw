@@ -221,6 +221,36 @@ public sealed class ScriptedAgentProviderTests
     }
 
     [Fact]
+    public async Task ARequestForTheNameOfAChatIsAnsweredWithANameAndTakesNoAnswerOfTheScript()
+    {
+        var provider = new ScriptedAgentProvider(AgentProviderKind.OpenAI).Says("id, placed_at and total.").Names("Columns of orders");
+        var naming = Request() with { Instructions = AgentChatNamer.Instructions };
+
+        // The name is told as a model tells it: as text, then whole, and as said to its end.
+        var events = await AskAsync(provider, naming);
+        Assert.Equal("Columns of orders", Assert.IsType<AgentAnswerText>(events[0]).Text);
+        var named = Assert.IsType<AgentAnswered>(events[^1]);
+        Assert.Equal(AgentAnswerEnd.Finished, named.End);
+        Assert.Equal("Columns of orders", named.Message!.Text);
+        Assert.Equal(new AgentMessageOrigin(AgentProviderKind.OpenAI, "a-model"), named.Message.Origin);
+
+        // The answer of the script is still there for the request that asks for one, and each kind of request is kept apart.
+        Assert.Equal(1, provider.Remaining);
+        Assert.Equal([naming], provider.NamingRequests);
+        Assert.Empty(provider.Requests);
+        var answered = await AskAsync(provider, Request());
+        Assert.Equal("id, placed_at and total.", Assert.IsType<AgentAnswered>(answered[^1]).Message!.Text);
+        Assert.Single(provider.Requests);
+
+        // A script that was given no name, or no more of them, fails a request for one, and holds it to the rules of any request.
+        var none = await Assert.ThrowsAsync<AgentProviderException>(() => AskAsync(provider, naming));
+        Assert.Equal("The script has no name for this chat.", none.Message);
+        Assert.Equal(2, provider.NamingRequests.Count);
+        Assert.Throws<ArgumentException>(() => provider.AnswerAsync(naming with { Model = " " }));
+        Assert.Throws<ArgumentException>(() => provider.Names(" "));
+    }
+
+    [Fact]
     public void AnAnswerOfTheScriptSaysSomethingAndItsCallsAreCalls()
     {
         var provider = new ScriptedAgentProvider(AgentProviderKind.Claude);

@@ -95,6 +95,8 @@ public sealed class PostgresAgentChatTests(PostgresFixture postgres) : AgentChat
 
 public sealed class PostgresAgentChatAnswererTests(PostgresFixture postgres) : AgentChatAnswererContractTests(postgres);
 
+public sealed class PostgresAgentChatNamerTests(PostgresFixture postgres) : AgentChatNamerContractTests(postgres);
+
 public sealed class PostgresRelationTests(PostgresFixture postgres) : RelationContractTests(postgres);
 
 public sealed class PostgresReadingViewsTests(PostgresFixture postgres) : ReadingViewsContractTests(postgres);

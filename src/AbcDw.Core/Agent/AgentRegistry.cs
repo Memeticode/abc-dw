@@ -261,6 +261,26 @@ internal static class AgentRegistry
         ExpectedRowCount = 1,
     };
 
+    /// <summary>The command that says when a chat was last added to, and changes nothing else of it.</summary>
+    public static UpdateRowsCommand Touch(Guid id, string userName, DateTimeOffset changedAt) => new(
+        Chats,
+        [new(ChangedAt, changedAt)])
+    {
+        Filters = ChatIs(id, userName),
+        ExpectedRowCount = 1,
+    };
+
+    /// <summary>
+    /// The command that gives a chat a name in the place of the title it is called by, where
+    /// it is still called by that: a chat that was given another title meanwhile is left as it is.
+    /// </summary>
+    public static UpdateRowsCommand Name(Guid id, string userName, string calledSoFar, string name) => new(
+        Chats,
+        [new(Title, name)])
+    {
+        Filters = [.. ChatIs(id, userName), new(Title, SqlFilterOperator.Equal, calledSoFar)],
+    };
+
     /// <summary>The command that takes a chat of a user away, and with it its messages.</summary>
     public static DeleteRowsCommand Remove(Guid id, string userName) => new(Chats)
     {

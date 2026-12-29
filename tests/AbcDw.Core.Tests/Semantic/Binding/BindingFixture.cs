@@ -78,4 +78,27 @@ internal static class BindingFixture
     };
 
     public static BindingCatalog SpendingCatalog(params CatalogRelation[] relations) => new() { Relations = relations.Length > 0 ? relations : [Accounts, Sales] };
+
+    // The lines of the orders, a level further down
+
+    public static readonly EntityMapping LinedOrderMapping = Mapped(
+        "order", "warehouse", "fact_sale", ("id", "sale_key"), ("status", "state_code"), ("amount", "net"), ("customer", "account_ref"));
+
+    public static readonly EntityMapping LineMapping = Mapped(
+        "line", "staging", "sale_item", ("id", "item_key"), ("quantity", "units"), ("value", "item_net"), ("order", "sale_ref"));
+
+    /// <summary>The lines in the view of a dataset of a source, which the database holds to nothing. A line need not name an order.</summary>
+    public static readonly CatalogRelation SaleItems = Relation(
+        "staging", "sale_item", CatalogRelationKind.SourceDataset, key: null,
+        ("item_key", SqlDataKind.Int64, false), ("units", SqlDataKind.Int32, true), ("item_net", SqlDataKind.Decimal, true),
+        ("sale_ref", SqlDataKind.Int64, true));
+
+    /// <summary>The model of customers, their orders, and the lines of each order, with all three entities mapped.</summary>
+    public static SemanticLayer LinesLayer(SemanticModel? model = null, params EntityMapping[] mappings) => new()
+    {
+        Model = model ?? Query.QueryFixtures.Lines,
+        EntityMappings = mappings.Length > 0 ? mappings : [CustomerMapping, LinedOrderMapping, LineMapping],
+    };
+
+    public static BindingCatalog LinesCatalog(params CatalogRelation[] relations) => new() { Relations = relations.Length > 0 ? relations : [Accounts, Sales, SaleItems] };
 }

@@ -1,0 +1,81 @@
+{
+  "root": {
+    "id": "all",
+    "kind": "aggregate",
+    "source": {
+      "universalOf": "customer"
+    },
+    "attributes": [
+      {
+        "id": "customers",
+        "attribute": "customer-count"
+      },
+      {
+        "id": "spend",
+        "attribute": "total-spend"
+      },
+      {
+        "id": "average",
+        "attribute": "average-spend"
+      },
+      {
+        "id": "most",
+        "attribute": "most-purchases"
+      },
+      {
+        "id": "worth",
+        "attribute": "total-worth"
+      }
+    ],
+    "children": [
+      {
+        "scope": "parentMembers",
+        "node": {
+          "id": "customers",
+          "kind": "members",
+          "source": {
+            "universalOf": "customer"
+          },
+          "fields": [
+            {
+              "id": "name",
+              "path": "name"
+            },
+            {
+              "id": "orders",
+              "path": "purchases"
+            },
+            {
+              "id": "spend",
+              "path": "spend"
+            },
+            {
+              "id": "worth",
+              "path": "worth"
+            },
+            {
+              "id": "direct",
+              "path": "orders.total-worth"
+            },
+            {
+              "id": "most-lines",
+              "path": "orders.most-lines"
+            },
+            {
+              "id": "average-lines",
+              "path": "orders.average-lines"
+            },
+            {
+              "id": "large-orders",
+              "path": "large-orders.order-count"
+            },
+            {
+              "id": "large-amount",
+              "path": "large-orders.total-amount"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

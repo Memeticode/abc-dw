@@ -24,6 +24,7 @@ namespace AbcDw.Server;
 /// <item><term>GET /semantic/populations/{id}/values</term><description>What a population says of its members: <c>attributes</c>, and <c>at=segment:value</c> for each segment to narrow by.</description></item>
 /// <item><term>GET /semantic/populations/{id}/segments/{segment}/values</term><description>The values a segment has: <c>limit</c>, <c>offset</c>.</description></item>
 /// <item><term>POST /semantic/queries/pages</term><description>A page of the answer to a query that is sent with the request: <c>query</c>, and optionally <c>node</c>, <c>ancestors</c>, <c>offset</c>, <c>limit</c>, <c>version</c>, and <c>total</c>.</description></item>
+/// <item><term>POST /semantic/members/pages</term><description>A page of the members of a population, as AbcDw lists them by itself: <c>source</c>, and optionally <c>filter</c>, <c>sorts</c>, <c>chosen</c>, <c>offset</c>, <c>limit</c>, and <c>total</c>.</description></item>
 /// </list>
 /// <para>
 /// A definition or a mapping travels as <see cref="SemanticDocument"/> writes it. A PUT
@@ -49,6 +50,17 @@ namespace AbcDw.Server;
 /// <c>universalPopulation</c> out keeps what is kept of it, so a client that does not know of
 /// it takes nothing away. Stating it replaces it, <c>{}</c> clears it, and null is refused,
 /// since it could be meant either way.
+/// </para>
+/// <para>
+/// The members of a population are listed without a query being sent: AbcDw writes one from
+/// the definition, a row for each member with every field of their entity that has something
+/// to be read from, and answers with a page of it in the same request. It is the report
+/// AbcDw makes of a population by itself. A field that cannot be read is left out, and is
+/// named under <c>leftOut</c> with why, so the list is asked for once. Each column says
+/// whether it is a <c>key</c>, the <c>formula</c> that works it out when one does, and what
+/// a condition on it compares, as <c>comparedBy</c>. What is asked for by name is never left
+/// out: a <c>filter</c>, a field of <c>sorts</c>, or a segment of <c>chosen</c> that cannot be
+/// read is a problem, as it is for a query.
 /// </para>
 /// <para>
 /// Everyone who is signed in reads, and asks of the data. Engineers change. A mapping names
@@ -84,6 +96,7 @@ internal static class SemanticEndpoints
 
         // Asking changes nothing, and everyone who is signed in asks, though the query travels in the body of a POST.
         semantic.MapPost("/queries/pages", GetQueryPageAsync).WithMetadata(ApiAccess.Own);
+        semantic.MapPost("/members/pages", GetMemberPageAsync).WithMetadata(ApiAccess.Own);
         semantic.MapGet("/populations/{id}/values", GetValuesAsync);
         semantic.MapGet("/populations/{id}/segments/{segment}/values", GetSegmentValuesAsync);
     }
@@ -323,6 +336,145 @@ internal static class SemanticEndpoints
             title: "The page could not be read",
             detail: failure.Message,
             extensions: QueryPageJson.Write(failure, withPhysical: ApiUser.RoleOf(http.User) >= UserRole.Engineer));
+    }
+
+    /// <summary>
+    /// Reads one page of the members of a population as AbcDw lists them by itself. The query
+    /// is written here, from the definition and the mapping as they are, and is read as any
+    /// query is. A field of the list that cannot be read is left out and named with why, so
+    /// one request gives the list as it can be read.
+    /// </summary>
+    private static async Task<IResult> GetMemberPageAsync(JsonElement request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        const string shape =
+            "The members of a population are asked for with 'source', the population, written {\"universalOf\": \"…\"} for every thing of " +
+            "an entity or {\"population\": \"…\"}, and optionally 'filter', a condition a member meets, 'sorts', as a node of a query " +
+            "writes them, 'chosen', the value of each segment the members are to have, by the ID of the segment, 'offset', 'limit', " +
+            "and 'total', true to count the rows in all. Nothing else is taken.";
+        string[] takes = ["source", "filter", "sorts", "chosen", "offset", "limit", "total"];
+        if (request.ValueKind is not JsonValueKind.Object
+            || request.EnumerateObject().Any(member => !takes.Contains(member.Name))
+            || !request.TryGetProperty("source", out var source))
+        {
+            return ApiErrors.BadRequest(shape);
+        }
+
+        JsonElement? Said(string name) =>
+            request.TryGetProperty(name, out var value) && value.ValueKind is not JsonValueKind.Null ? value : null;
+        long Number(string name, long whenLeftOut) => Said(name) is not { } value ? whenLeftOut
+            : value.ValueKind is JsonValueKind.Number && value.TryGetInt64(out var number) ? number
+            : throw new ArgumentException($"'{name}' is a whole number.");
+        var countsRows = Said("total") is { } total
+            && (total.ValueKind is JsonValueKind.True or JsonValueKind.False ? total.GetBoolean() : throw new ArgumentException("'total' is true or false."));
+        var chosen = Said("chosen");
+        if (chosen is { ValueKind: not JsonValueKind.Object })
+        {
+            return ApiErrors.BadRequest(shape);
+        }
+
+        // What is said of the members is said as a node of a query says it, and is read as one: the population, the
+        // condition, and the order. Which fields are shown is not for the request to say.
+        var said = new JsonObject { ["id"] = MemberList.Node, ["kind"] = "members", ["source"] = JsonNode.Parse(source.GetRawText()) };
+        foreach (var name in new[] { "filter", "sorts" })
+        {
+            if (Said(name) is { } value)
+            {
+                said[name] = JsonNode.Parse(value.GetRawText());
+            }
+        }
+
+        if (SemanticQueryDocument.ReadQuery(new JsonObject { ["root"] = said }.ToJsonString(), out var unread) is not { } asked)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "The request is not valid",
+                detail: "What is asked of the members is not written as a query writes it.",
+                extensions: new Dictionary<string, object?>
+                {
+                    // Where something is wrong is told as it is in the request, which holds what a node holds at its top.
+                    ["errors"] = unread.Select(error => new
+                    {
+                        code = error.Code, path = error.Path.Replace("$.root", "$", StringComparison.Ordinal), node = error.Node, message = error.Message,
+                    }),
+                });
+        }
+
+        var context = ApiUser.Context(http);
+        var semantic = new SemanticController(sql);
+        var layer = await semantic.GetAsync(context, cancellationToken);
+        var segments = chosen?.EnumerateObject().Select(segment => segment.Name).ToArray() ?? [];
+        if (MemberList.Of(layer, asked.Root.Source, asked.Root.Filter, asked.Root.Sorts, segments) is not { } list)
+        {
+            return ApiErrors.NotFound(asked.Root.Source.UniversalOf is { } entity
+                ? $"The semantic layer has no entity '{entity}'."
+                : $"The semantic layer has no population '{asked.Root.Source.Population}'.");
+        }
+
+        // The values chosen are a row of the node that tells the members apart by those segments, each read as the
+        // kind of value the segment is, which the query says.
+        var description = list.Query.Describe(layer.Model, context: null);
+        var page = await semantic.ExecuteAsync(
+            list,
+            context: null,
+            new QueryPageRequest
+            {
+                Node = MemberList.Node,
+                Ancestors = segments.Length == 0
+                    ? []
+                    : QueryPageJson.ReadAncestors(
+                        JsonSerializer.SerializeToElement(new[] { new { node = MemberList.SegmentsNode, identity = chosen!.Value } }), description.Root),
+                Offset = Number("offset", 0),
+                Limit = (int)Math.Clamp(Number("limit", 100), int.MinValue, int.MaxValue),
+                IncludeTotal = countsRows,
+            },
+            context,
+            cancellationToken);
+        var withPhysical = ApiUser.RoleOf(http.User) >= UserRole.Engineer;
+        if (page.Page.Failure is { } failure)
+        {
+            // What is wrong with the request is the client's to put right. Anything else is how things stand between the list and the data.
+            var isRequest = failure.Code is QueryPageFailureCode.InvalidPath or QueryPageFailureCode.InvalidQuery;
+            return Results.Problem(
+                statusCode: isRequest ? StatusCodes.Status400BadRequest : StatusCodes.Status409Conflict,
+                title: "The page could not be read",
+                detail: failure.Message,
+                extensions: QueryPageJson.Write(failure, withPhysical));
+        }
+
+        // The page as any page of a query is written, with what the list says of each column, and of what it left out.
+        var written = QueryPageJson.Write(page.Page);
+        foreach (var column in written["columns"]!.AsArray())
+        {
+            var field = page.Fields.First(each => each.Id == column!["id"]!.GetValue<string>());
+            if (field.IsKey)
+            {
+                column!["key"] = true;
+            }
+
+            if (field.Expression is { } expression)
+            {
+                column!["formula"] = ExpressionText.Write(expression);
+            }
+
+            if (field.Compared is { } compared)
+            {
+                column!["comparedBy"] = new JsonObject { ["path"] = compared.Path, ["kind"] = JsonNamingPolicy.CamelCase.ConvertName(compared.Kind.ToString()) };
+            }
+        }
+
+        written["leftOut"] = new JsonArray(page.LeftOut
+            .Select(left =>
+            {
+                var told = new JsonObject { ["field"] = left.Field, ["code"] = left.Code, ["message"] = left.Message };
+                if (withPhysical && left.Physical is { } physical)
+                {
+                    told["physical"] = physical;
+                }
+
+                return (JsonNode)told;
+            })
+            .ToArray());
+        return Results.Ok(written);
     }
 
     private static async Task<IResult> GetValuesAsync(

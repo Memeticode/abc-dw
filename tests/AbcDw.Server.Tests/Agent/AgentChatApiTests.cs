@@ -122,6 +122,20 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
             }
         }
 
+        /// <summary>Reads until an event says the name the chat was given, and answers with what it said.</summary>
+        public async Task<JsonNode> UntilNamedAsync()
+        {
+            while (true)
+            {
+                var (name, data) = await NextAsync();
+                Assert.NotEqual("done", name);
+                if (name == "title")
+                {
+                    return data;
+                }
+            }
+        }
+
         /// <summary>Reads to the end, and answers with what the last event said of how the answer ended.</summary>
         public async Task<JsonNode> UntilDoneAsync()
         {
@@ -384,6 +398,64 @@ public sealed class AgentChatApiTests(ApiFixture api) : ApiTests(api), IDisposab
         {
             Assert.DoesNotContain(Key, await answer.Content.ReadAsStringAsync());
         }
+    }
+
+    [Fact]
+    public async Task AChatIsNamedWhileItsFirstAnswerIsWrittenAndWhoeverFollowsIsToldTheName()
+    {
+        var gate = new TaskCompletionSource();
+        var script = Script()
+            .Waits("Orders are kept", gate.Task, " in two datasets.")
+            .Says("About a thousand.")
+            .Says("They are yours.")
+            .Names("\"Datasets with orders.\"");
+        var (own, _) = await StartAsync(script);
+        await using var disposal = own;
+        var chat = await StartChatAsync(own.Client);
+        await ReadAsync(await SendAsync(own.Client, chat, "Which datasets hold orders?"), HttpStatusCode.Accepted);
+
+        // Whoever follows the answer is told the name, whether it came before they did or comes after, while
+        // the answer is still being written.
+        using var events = await Events.OpenAsync(own.Client, chat);
+        var named = await events.UntilNamedAsync();
+        Assert.Equal(["title"], named.AsObject().Select(property => property.Key));
+        Assert.Equal("Datasets with orders", named["title"]!.GetValue<string>());
+
+        // The chat is called that from then on, where it is read and where the chats are listed.
+        var read = await ReadAsync(await own.Client.GetAsync($"{Chats}/{chat}"), HttpStatusCode.OK);
+        Assert.True(read["isAnswering"]!.GetValue<bool>());
+        Assert.Equal("Datasets with orders", read["title"]!.GetValue<string>());
+        var listed = await ReadAsync(await own.Client.GetAsync(Chats), HttpStatusCode.OK);
+        Assert.Equal(["Datasets with orders"], listed.AsArray().Select(each => each!["title"]!.GetValue<string>()));
+
+        // The name was asked for in a request of its own, beside the answer: with the model and the key of the
+        // chat, the message alone, and no tools. The answer was asked for as it always is.
+        var naming = Assert.Single(script.NamingRequests);
+        Assert.Equal(("claude-opus-5-5", Key), (naming.Model, naming.Key.Reveal()));
+        Assert.Empty(naming.Tools);
+        Assert.Contains("Which datasets hold orders?", Assert.Single(naming.Messages).Text);
+        Assert.Equal(["Which datasets hold orders?"], Assert.Single(script.Requests).Messages.Select(message => message.Text));
+
+        gate.SetResult();
+        var done = await events.UntilDoneAsync();
+        Assert.Equal("Orders are kept in two datasets.", done["message"]!["text"]!.GetValue<string>());
+
+        // What is written next leaves the name, and nobody is asked for another.
+        await ReadAsync(await SendAsync(own.Client, chat, "How many are added a day?"), HttpStatusCode.Accepted);
+        var second = await ReadOnceAnsweredAsync(own.Client, chat);
+        Assert.Equal("Datasets with orders", second["title"]!.GetValue<string>());
+        Assert.Single(script.NamingRequests);
+
+        // A chat that was given a title is not named, and a chat for which the script has no name is called by
+        // how its first message begins, with its answer as whole as any.
+        script.Names("Whose orders");
+        var titled = await StartChatAsync(own.Client, "My orders");
+        await ReadAsync(await SendAsync(own.Client, titled, "Whose orders are these?"), HttpStatusCode.Accepted);
+        var kept = await ReadOnceAnsweredAsync(own.Client, titled);
+        Assert.Equal("My orders", kept["title"]!.GetValue<string>());
+        Assert.Equal([("User", "Whose orders are these?", null), ("Agent", "They are yours.", "Finished")], Said(kept));
+        Assert.Single(script.NamingRequests);
+        Assert.Equal(3, script.Requests.Count);
     }
 
     [Fact]

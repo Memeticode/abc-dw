@@ -108,13 +108,25 @@ public sealed class DirectoryNameTests
     [Fact]
     public void AHostThatKnowsNoCharactersButThoseOfAsciiAsksAboutNoNameThatHoldsAnother()
     {
-        Assert.SkipWhen(HostKnowsCharacters, "This host knows more characters than those of ASCII.");
-
         // It could not tell that a name with an accent is the name without it, so such a name is not asked about.
-        Assert.True(DirectoryName.IsAskedAbout("ana"));
-        Assert.False(DirectoryName.IsAskedAbout("an\u00E1"));
-        Assert.False(DirectoryName.IsAskedAbout("\uFF41\uFF4E\uFF41"));
-        Assert.All(Known, each => Assert.True(char.IsAscii(each)));
+        // What such a host answers can be asked of any host, so this is held on every one.
+        Assert.True(DirectoryName.IsAskedAboutInAsciiAlone("ana"));
+        Assert.True(DirectoryName.IsAskedAboutInAsciiAlone(@"CONTOSO\ana"));
+        Assert.True(DirectoryName.IsAskedAboutInAsciiAlone("ana@contoso.local"));
+        Assert.False(DirectoryName.IsAskedAboutInAsciiAlone("an\u00E1"));
+        Assert.False(DirectoryName.IsAskedAboutInAsciiAlone("\uFF41\uFF4E\uFF41"));
+        Assert.False(DirectoryName.IsAskedAboutInAsciiAlone("CN=ana"));
+
+        var asked = Enumerable.Range(0, char.MaxValue + 1)
+            .Select(code => (char)code)
+            .Where(each => each is not ('\\' or ' ') && DirectoryName.IsAskedAboutInAsciiAlone($"{each}"))
+            .ToArray();
+        Assert.All(asked, each => Assert.True(char.IsAscii(each)));
+        Assert.True(asked.Length > 80, $"Only {asked.Length} characters were looked at.");
+
+        // And this host asks about a name outside ASCII exactly when it is one that knows characters.
+        Assert.Equal(HostKnowsCharacters, DirectoryName.IsAskedAbout("an\u00E1"));
+        Assert.Equal(HostKnowsCharacters, Known.Any(each => !char.IsAscii(each)));
     }
 
     [Fact]

@@ -202,6 +202,52 @@ export interface QueryPage {
   total?: number
 }
 
+/**
+ * A column of the members of a population as AbcDw lists them by itself: what a page of a
+ * query says of a column, and what the list knows of the field it shows.
+ */
+export interface MemberListColumn extends QueryPageColumn {
+  /** Whether it is one of the fields that tell one member from another. */
+  key?: boolean
+  /** The formula that works the field out, for a field that has one in place of a column. */
+  formula?: string
+  /**
+   * What a condition on the column compares: the field itself, and for a field that leads to
+   * another entity the field that stands for the thing, or the one that tells it apart. Left
+   * out where there is neither, and the column is then not narrowed by a value.
+   */
+  comparedBy?: { path: string; kind: ValueKind }
+}
+
+/** A field the list of the members leaves out because the data cannot be asked for it, with why. */
+export interface MemberListLeftOut {
+  field: string
+  code: string
+  message: string
+  /** The table and the column it is about, which only those who may know where data is kept are told. */
+  physical?: string
+}
+
+/** A page of the members of a population as AbcDw lists them by itself: the rows, the columns it came to show, and the fields it left out. */
+export interface MemberListPage extends Omit<QueryPage, 'columns'> {
+  columns: MemberListColumn[]
+  leftOut: MemberListLeftOut[]
+}
+
+/**
+ * What is asked of the members of a population where AbcDw lists them by itself. Which
+ * fields are shown is not said: every field of their entity that can be read is.
+ */
+export interface MemberListRequest {
+  source: PopulationRef
+  /** The condition a member meets to be listed, as a formula. Left out for all of them. */
+  filter?: string
+  /** What the rows are ordered by: a column, by its ID, and which way. Left to itself, the order is that of the key. */
+  sorts?: { output: string; direction: 'ascending' | 'descending' }[]
+  /** The value of each segment the members listed have, by the ID of the segment, as a page gave it. */
+  chosen?: Record<string, SemanticValue>
+}
+
 /** A row of a page as another page is asked under it: its node, and what tells it apart, as the page that held it gave it. */
 export interface QueryRowKey {
   node: string
@@ -232,8 +278,7 @@ export const semanticKeys = {
   layer: ['semantic'] as const,
   functions: ['semantic', 'functions'] as const,
   history: (of: HistoryOf, id: string) => ['semantic', 'history', of, id] as const,
-  members: (source: PopulationRef, query: unknown, offset: number, limit: number) =>
-    ['semantic', 'members', source, query, offset, limit] as const,
+  members: (asked: MemberListRequest, offset: number, limit: number) => ['semantic', 'members', asked, offset, limit] as const,
   said: (source: PopulationRef, query: unknown) => ['semantic', 'said', source, query] as const,
   choices: (source: PopulationRef, segment: string) => ['semantic', 'choices', source, segment] as const,
   values: (population: string, at: string[]) => ['semantic', 'values', population, ...at] as const,
@@ -306,6 +351,15 @@ export const getSemanticHistory = (of: HistoryOf, id: string) =>
  */
 export const askQueryPage = (asked: AskedQuery, offset: number, limit: number, total = true) =>
   api.post<QueryPage>('/semantic/queries/pages', { ...asked, offset, limit, total })
+
+/**
+ * A page of the members of a population as AbcDw lists them by itself, with how many there
+ * are in all. The server writes the query from the definition and reads it in the same
+ * request: every field of the entity that can be read is a column, and one that cannot is
+ * named with why, so the list is asked for once.
+ */
+export const askMembersPage = (asked: MemberListRequest, offset: number, limit: number) =>
+  api.post<MemberListPage>('/semantic/members/pages', { ...asked, offset, limit, total: true })
 
 /**
  * Whether an error says that a row a page was asked under is no row of its node: no member

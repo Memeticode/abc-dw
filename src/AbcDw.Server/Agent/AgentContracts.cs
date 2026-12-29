@@ -260,6 +260,10 @@ public sealed record ConfirmAgentProposalRequest(string? Comment = null, bool? A
 /// <param name="Text">The piece, which follows what was told before.</param>
 public sealed record AgentAnswerTextDto(string Text);
 
+/// <summary>The name a chat was given while an answer of it is written, as the events of the chat tell it.</summary>
+/// <param name="Title">What the chat is called from now on.</param>
+public sealed record AgentChatTitleDto(string Title);
+
 /// <summary>How an answer ended, as the events of a chat tell it last.</summary>
 /// <param name="Message">The answer as the chat holds it now. Null when nothing was kept, and when no answer was being written.</param>
 /// <param name="Failure">Why nothing was kept of an answer that was being written, or null.</param>

@@ -296,7 +296,12 @@ public sealed class ReferenceAgentToolApiTests(ApiFixture api) : AgentApiTests(a
         public async IAsyncEnumerable<AgentAnswerEvent> AnswerAsync(
             AgentRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            await before(Interlocked.Increment(ref _asked));
+            // A request for the name of a chat is no answer of the script, and is not counted as one.
+            if (!AgentChatNamer.Asks(request))
+            {
+                await before(Interlocked.Increment(ref _asked));
+            }
+
             await foreach (var said in script.AnswerAsync(request, cancellationToken))
             {
                 yield return said;

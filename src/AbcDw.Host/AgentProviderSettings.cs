@@ -26,6 +26,10 @@ namespace AbcDw.Host;
 /// <item><term><c>fails</c></term><description>What a request that fails says. With <c>says</c>, that much is told before it fails.</description></item>
 /// </list>
 /// <para>
+/// An object with <c>names</c> is no answer: it is what the script says when it is next asked
+/// for the name of a chat, which takes none of the answers. A script without one names no chat.
+/// </para>
+/// <para>
 /// A host that answers from a script says so in its log as it starts, since nothing it then
 /// says for the agent was said by a model.
 /// </para>
@@ -54,7 +58,11 @@ internal static class AgentProviderSettings
             foreach (var answer in document.RootElement.EnumerateArray())
             {
                 var says = Text(answer, "says");
-                if (Text(answer, "fails") is { } failure)
+                if (Text(answer, "names") is { } name)
+                {
+                    provider.Names(name);
+                }
+                else if (Text(answer, "fails") is { } failure)
                 {
                     provider.Fails(failure, says);
                 }
@@ -89,7 +97,7 @@ internal static class AgentProviderSettings
             throw new InvalidOperationException(
                 $"The setting '{ScriptSetting}' holds a script the agent is to answer from, and it cannot be read: " +
                 $"{unreadable.Message} It is a JSON list of answers, each an object with 'says', 'cutOff', 'declines', " +
-                "or 'fails'.");
+                "or 'fails', and of names of chats, each an object with 'names'.");
         }
 
         return provider;

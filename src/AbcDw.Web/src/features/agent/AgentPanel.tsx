@@ -382,6 +382,15 @@ function Conversation({ chatId, availability }: { chatId: string | null; availab
         )
         setWritten({ following, text: '' })
       },
+      (title) => {
+        // The chat was given a name: it is called that at once, here and in the list, which is then read again
+        // so that a reading of it that began before the name was there does not bring the old title back.
+        queryClient.setQueryData<AgentChatDetail>(agentKeys.chat(chatId), (held) => (held === undefined ? held : { ...held, title }))
+        queryClient.setQueryData<AgentChat[]>(agentKeys.chats, (held) =>
+          held?.map((each) => (each.id === chatId ? { ...each, title } : each)),
+        )
+        void queryClient.invalidateQueries({ queryKey: agentKeys.chats })
+      },
       stopped.signal,
     )
       .then((ended) => {

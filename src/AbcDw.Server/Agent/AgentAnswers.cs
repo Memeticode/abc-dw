@@ -22,10 +22,20 @@ namespace AbcDw.Server;
 /// is kept in its chat before the host is gone. A host that is ended without being told keeps
 /// nothing of it, and the chat then still waits for an answer, which can be asked for again.
 /// </para>
+/// <para>
+/// A chat is named beside its answer: while the first answer of a chat is written, the model
+/// that writes it is asked, in a request of its own, for a name that says what the chat is
+/// about, as <see cref="AgentChatNamer"/> has it, and whoever follows the answer is told the
+/// name when it comes. A name that fails to come costs the answer nothing, and the chat is
+/// then called as it was.
+/// </para>
 /// </remarks>
 internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, AgentTools tools, ILogger<AgentAnswers> log) : IHostedService
 {
     private readonly ConcurrentDictionary<Guid, Answer> _answers = new();
+
+    /// <summary>How long a name is waited for once the answer it is asked for beside has been written.</summary>
+    private static readonly TimeSpan NamingGrace = TimeSpan.FromSeconds(5);
 
     /// <summary>Whether an answer of a chat is being written.</summary>
     public bool IsAnswering(Guid chatId) => _answers.ContainsKey(chatId);
@@ -86,6 +96,10 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, Age
     private async Task WriteAsync(
         Guid chatId, Answer answer, string userName, IAgentProvider provider, string model, SqlSecret key, int maxRounds)
     {
+        // The name is asked for beside the answer, so that neither waits for the other. Stopping the answer stops both.
+        using var naming = CancellationTokenSource.CreateLinkedTokenSource(answer.Stopped);
+        var named = NameAsync(chatId, answer, userName, provider, model, key, naming.Token);
+
         AgentAnswerProgress end;
         try
         {
@@ -101,9 +115,37 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, Age
                 null, "The answer could not be written. The host's log says why. It can be asked for again.");
         }
 
+        // A name that has not come by now is given a little longer, so that whoever follows is
+        // told it with the answer, and is then let go of.
+        naming.CancelAfter(NamingGrace);
+        await named;
+
         // The chat is free before anyone is told so, so that whoever is told can ask at once.
         _answers.TryRemove(new KeyValuePair<Guid, Answer>(chatId, answer));
         answer.End(end);
+    }
+
+    /// <summary>Names the chat where it is one to name, and tells whoever follows its answer. Nothing that goes wrong with it is anyone's concern but the log's.</summary>
+    private async Task NameAsync(
+        Guid chatId, Answer answer, string userName, IAgentProvider provider, string model, SqlSecret key, CancellationToken stop)
+    {
+        try
+        {
+            // Not on the thread that asked for the answer, which goes on to have it written.
+            await Task.Yield();
+            if (await new AgentChatNamer(sql, clock).NameAsync(chatId, userName, provider, model, key, stop) is { Title: { } name })
+            {
+                answer.Named(name);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // The answer was stopped, or the name took too long: the chat is called as it was.
+        }
+        catch (Exception error)
+        {
+            log.LogWarning(error, "The chat {Chat} could not be named. It is called by how its first message begins.", chatId);
+        }
     }
 
     /// <summary>A chat that is held for an answer about to be asked for.</summary>
@@ -131,6 +173,7 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, Age
         private readonly CancellationTokenSource _stop = new();
         private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private AgentAnswerProgress? _end;
+        private string? _name;
 
         /// <summary>Stops the writing when it is cancelled.</summary>
         public CancellationToken Stopped => _stop.Token;
@@ -169,6 +212,19 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, Age
             }
         }
 
+        /// <summary>Says that the chat was given a name while its answer is written, to whoever follows now or comes to follow later.</summary>
+        public void Named(string name)
+        {
+            lock (_gate)
+            {
+                _name = name;
+                foreach (var follower in _followers)
+                {
+                    follower.Writer.TryWrite(AgentAnswerProgress.Named(name));
+                }
+            }
+        }
+
         /// <summary>Says how the answer ended to whoever follows, after which nobody follows it any more.</summary>
         public void End(AgentAnswerProgress end)
         {
@@ -193,6 +249,12 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, Age
             var follower = Channel.CreateUnbounded<AgentAnswerProgress>();
             lock (_gate)
             {
+                // The name the chat was given since this answer began: whoever comes now may have read the chat before it had it.
+                if (_name is not null)
+                {
+                    follower.Writer.TryWrite(AgentAnswerProgress.Named(_name));
+                }
+
                 if (_text.Length > 0)
                 {
                     follower.Writer.TryWrite(AgentAnswerProgress.Told(_text.ToString()));
@@ -216,7 +278,7 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, Age
 
 /// <summary>
 /// Something that is told of an answer while it is being written: more of its text, a message
-/// of it that was kept in the chat, or how it ended.
+/// of it that was kept in the chat, the name its chat was given meanwhile, or how it ended.
 /// </summary>
 /// <param name="Text">A piece of the text, which follows what was told since the last message was kept. Null in anything else.</param>
 /// <param name="Kept">A message of the answer as its chat holds it: one that was just kept, or the last of them where this says how the answer ended.</param>
@@ -224,6 +286,11 @@ internal sealed class AgentAnswers(ISqlDbController sql, TimeProvider clock, Age
 /// <param name="Failure">Why nothing was kept of the answer, when nothing was.</param>
 internal sealed record AgentAnswerProgress(string? Text, AgentChatMessage? Kept, bool IsEnd, string? Failure)
 {
+    /// <summary>The name the chat was given while the answer is written. Null in anything else.</summary>
+    public string? Name { get; init; }
+
+    public static AgentAnswerProgress Named(string name) => new(null, null, false, null) { Name = name };
+
     public static AgentAnswerProgress Told(string piece) => new(piece, null, false, null);
 
     public static AgentAnswerProgress Keeping(AgentChatMessage message) => new(null, message, false, null);

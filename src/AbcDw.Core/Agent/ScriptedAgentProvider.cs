@@ -16,6 +16,13 @@ namespace AbcDw;
 /// text piece by piece, then the answer whole.
 /// </para>
 /// <para>
+/// A request for the name of a chat, as <see cref="AgentChatNamer"/> asks for one, is no
+/// request for an answer and takes none of the script's answers: it is answered with the next
+/// of the names the script was given, and fails where it was given none, which leaves a chat
+/// called as it was. So a script says what the agent answers whether or not chats are named
+/// meanwhile, and names them only where it says so.
+/// </para>
+/// <para>
 /// It says it is whichever provider it stands in for, so that the settings of a deployment
 /// can name it as they name that one.
 /// </para>
@@ -25,6 +32,8 @@ public sealed class ScriptedAgentProvider(AgentProviderKind kind) : IAgentProvid
 {
     private readonly ConcurrentQueue<Step> _script = new();
     private readonly ConcurrentQueue<AgentRequest> _requests = new();
+    private readonly ConcurrentQueue<string> _names = new();
+    private readonly ConcurrentQueue<AgentRequest> _namingRequests = new();
 
     /// <summary>The name of the model it suggests, which is no model of any provider.</summary>
     public const string Model = "scripted-model";
@@ -35,8 +44,11 @@ public sealed class ScriptedAgentProvider(AgentProviderKind kind) : IAgentProvid
     /// <inheritdoc/>
     public string SuggestedModel => Model;
 
-    /// <summary>The requests it was asked with, in order.</summary>
+    /// <summary>The requests for an answer it was asked with, in order.</summary>
     public IReadOnlyList<AgentRequest> Requests => [.. _requests];
+
+    /// <summary>The requests for the name of a chat it was asked with, in order.</summary>
+    public IReadOnlyList<AgentRequest> NamingRequests => [.. _namingRequests];
 
     /// <summary>How many answers of the script have not been given yet.</summary>
     public int Remaining => _script.Count;
@@ -84,6 +96,17 @@ public sealed class ScriptedAgentProvider(AgentProviderKind kind) : IAgentProvid
         return this;
     }
 
+    /// <summary>
+    /// Adds a name to the script: what it says when it is next asked for the name of a chat,
+    /// as a model says it, which need not be a name that is taken.
+    /// </summary>
+    public ScriptedAgentProvider Names(string said)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(said);
+        _names.Enqueue(said);
+        return this;
+    }
+
     /// <summary>Adds an answer to the script that is cut off after the text, as one is that grew too long.</summary>
     public ScriptedAgentProvider IsCutOff(string text) => Add(text, [], AgentAnswerEnd.CutOff, null, mustSay: true);
 
@@ -107,13 +130,38 @@ public sealed class ScriptedAgentProvider(AgentProviderKind kind) : IAgentProvid
     }
 
     /// <inheritdoc/>
-    /// <exception cref="AgentProviderException">The script says the request fails, or has no answer left.</exception>
+    /// <exception cref="AgentProviderException">The script says the request fails, or has no answer left, or no name for a request that asks for one.</exception>
     public IAsyncEnumerable<AgentAnswerEvent> AnswerAsync(AgentRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         request.Check();
+        if (AgentChatNamer.Asks(request))
+        {
+            _namingRequests.Enqueue(request);
+            return NameAsync(request, cancellationToken);
+        }
+
         _requests.Enqueue(request);
         return TellAsync(request, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<AgentAnswerEvent> NameAsync(
+        AgentRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_names.TryDequeue(out var said))
+        {
+            throw new AgentProviderException("The script has no name for this chat.");
+        }
+
+        yield return new AgentAnswerText(said);
+        yield return new AgentAnswered(
+            new AgentMessage
+            {
+                Role = AgentMessageRole.Agent, Parts = [new AgentText(said)], Origin = new AgentMessageOrigin(kind, request.Model),
+            },
+            AgentAnswerEnd.Finished);
     }
 
     private ScriptedAgentProvider Add(
