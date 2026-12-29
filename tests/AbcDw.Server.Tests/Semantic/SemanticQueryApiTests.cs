@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Npgsql;
 using Xunit;
@@ -9,7 +12,8 @@ namespace AbcDw.Server.Tests;
 /// <summary>
 /// A query of the semantic layer asked through the API: a page of its answer, how many rows
 /// there are in all when that is asked for, and what is said when it cannot be read. Each test
-/// runs an API over a database of its own, with the people, the calls, and their rows.
+/// runs an API over a database of its own, with the people, the calls, and their rows, or with
+/// the customers and the orders the core's tests keep.
 /// </summary>
 public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
 {
@@ -191,5 +195,168 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         var notRead = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = worked }), HttpStatusCode.Conflict);
         Assert.Equal("NotBound", notRead["code"]!.GetValue<string>());
         Assert.Contains("works a number out with 'add'", notRead["diagnostics"]![0]!["message"]!.GetValue<string>());
+    }
+
+    // What a customer has of its orders
+
+    /// <summary>An API over a database of its own, with the customers and the orders the core's tests keep: defined, mapped, and as rows.</summary>
+    private async Task<(TestApi Own, string Database)> StartShopAsync()
+    {
+        var connection = await Api.CreateDatabaseAsync();
+        var own = await Api.StartApiAsync(connection);
+        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
+        var database = new NpgsqlConnectionStringBuilder(connection).Database!;
+        await CustomerOrders.DefineAsync(own);
+        await CustomerOrders.SeedAsync(Api, own, database);
+        return (own, database);
+    }
+
+    /// <summary>
+    /// Everything the semantic layer keeps of the customers and the orders, to the letter: what
+    /// it holds, with expressions both ways they are given, and the history of each definition
+    /// and of each mapping.
+    /// </summary>
+    private static async Task<string> KeptAsync(HttpClient client)
+    {
+        string[] addresses =
+        [
+            "", "?expressions=text", "/entities/customer/history", "/entities/order/history", "/entities/customer/mapping/history",
+            "/entities/order/mapping/history", "/populations/orders/history", "/populations/open-orders/history",
+            "/populations/march-orders/history", "/populations/buyers/history",
+        ];
+        var kept = new StringBuilder();
+        foreach (var address in addresses)
+        {
+            kept.AppendLine((await ReadAsync(await client.GetAsync("/api/semantic" + address), HttpStatusCode.OK)).ToJsonString());
+        }
+
+        return kept.ToString();
+    }
+
+    /// <summary>
+    /// A value the core's tests keep, as a page sends it: a text as it is, a number as the text
+    /// of its digits with no zero after the last of them, and nothing as nothing.
+    /// </summary>
+    private static string? Sent(JsonNode? kept) =>
+        kept is null ? null
+        : kept.GetValueKind() is JsonValueKind.String ? kept.GetValue<string>()
+        : kept.GetValue<decimal>().ToString("0.############################", CultureInfo.InvariantCulture);
+
+    [Fact]
+    public async Task WhatACustomerHasOfItsOrdersIsReadAsTheCoreKeepsItZeroForNoOrderAndNothingForNoAmount()
+    {
+        var (own, database) = await StartShopAsync();
+        await using var disposal = own;
+        var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
+        var definitions = await KeptAsync(own.Client);
+        async Task<JsonNode> AskAsync(Action<JsonObject>? change = null) =>
+            await ReadAsync(await consumer.PostAsJsonAsync(Path, new { query = CustomerOrders.Query(change), total = true }), HttpStatusCode.OK);
+
+        // The query the core's tests keep, asked by someone who only reads: the rows kept with it, each value as it travels.
+        var page = await AskAsync();
+        var kept = CustomerOrders.Kept()["rows"]!.AsArray();
+        Assert.All(
+            new[] { "name", "orders", "direct", "spend", "open-orders", "open-amount" },
+            output => Assert.Equal(kept.Select(row => Sent(row![output])), Of(page, output)));
+        Assert.Equal(3, page["total"]!.GetValue<long>());
+        Assert.Equal(["1", "2", "3"], page["rows"]!.AsArray().Select(row => row!["identity"]!["id"]!.GetValue<string>()));
+
+        // Said outright: Ada's three orders come to fifty and her two open ones to thirty, by the way through the field
+        // that leads to her orders and by the customer's own field alike.
+        Assert.Equal(["Ada", "Grace", "Edsger"], Of(page, "name"));
+        Assert.Equal(["3", "1", "0"], Of(page, "orders"));
+        Assert.Equal(["50", "5", null], Of(page, "direct"));
+        Assert.Equal(Of(page, "direct"), Of(page, "spend"));
+        Assert.Equal(["2", "1", "0"], Of(page, "open-orders"));
+        Assert.Equal(["30", "5", null], Of(page, "open-amount"));
+
+        // No order is a count of zero, which is a value. No amount is nothing: the output is there, and holds none.
+        var edsger = page["rows"]![2]!["values"]!.AsObject();
+        Assert.Equal(JsonValueKind.String, edsger["orders"]!.GetValueKind());
+        Assert.Equal("0", edsger["orders"]!.GetValue<string>());
+        Assert.True(edsger.ContainsKey("spend") && edsger["spend"] is null, "What no order comes to is sent, as nothing.");
+        Assert.Equal(
+            [
+                ("name", "text", true), ("orders", "integer", false), ("direct", "number", true), ("spend", "number", true),
+                ("open-orders", "integer", false), ("open-amount", "number", true),
+            ],
+            page["columns"]!.AsArray().Select(column => (
+                column!["id"]!.GetValue<string>(), column["kind"]!.GetValue<string>(), column["nullable"]!.GetValue<bool>())));
+
+        // It is a value of the customer: a condition is asked of it and the rows are put in its order, as a page that
+        // lists members asks. A condition says which customers there are, and takes no order from one: Ada still has three.
+        var spent = await AskAsync(root => root["filter"] = "greater-than(spend, 10)");
+        Assert.Equal(["Ada"], Of(spent, "name"));
+        Assert.Equal(["3"], Of(spent, "orders"));
+        Assert.Equal(1, spent["total"]!.GetValue<long>());
+        Assert.Equal(["Edsger"], Of(await AskAsync(root => root["filter"] = "equals(purchases, 0)"), "name"));
+        Assert.Equal(["Ada"], Of(await AskAsync(root => root["source"] = new JsonObject { ["population"] = "buyers" }), "name"));
+        var smallestFirst = await AskAsync(root => root["sorts"] = new JsonArray(new JsonObject { ["output"] = "spend", ["direction"] = "ascending" }));
+        Assert.Equal(["Grace", "Ada", "Edsger"], Of(smallestFirst, "name"));
+
+        // A number travels as the text of its digits, so that none is lost on the way. What Katherine's two orders come
+        // to has more digits than a number of a browser holds: read as one, it would be another number.
+        await Api.ExecuteAsync(
+            """
+            INSERT INTO reference.account VALUES (4, 'Katherine');
+            INSERT INTO reference.sale VALUES (106, 'open', 1234567890123456.78, NULL, 4), (107, 'shipped', 0.01, NULL, 4);
+            """,
+            database);
+        var exact = await AskAsync(root => root["fields"]!.AsArray().Add(new JsonObject { ["id"] = "average", ["path"] = "orders.average-amount" }));
+        Assert.Equal(["50", "5", null, "1234567890123456.79"], Of(exact, "spend"));
+        Assert.Equal(["30", "5", null, "1234567890123456.78"], Of(exact, "open-amount"));
+        Assert.Equal(["16.6666666667", "5", null, "617283945061728.395"], Of(exact, "average"));
+        Assert.All(
+            exact["rows"]!.AsArray().SelectMany(row => row!["values"]!.AsObject()),
+            value => Assert.True(value.Value is null || value.Value.GetValueKind() is JsonValueKind.String, $"'{value.Key}' is sent as text."));
+        Assert.NotEqual(1234567890123456.79m, (decimal)(double)1234567890123456.79m);
+
+        // Asking changed nothing that is kept: the definitions, the mappings, and the history of each are what they
+        // were, to the letter, and the spend of a customer is still the way to what its orders say.
+        Assert.Equal(definitions, await KeptAsync(own.Client));
+        var customer = (await ReadAsync(await own.Client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK))["entities"]!.AsArray()
+            .Single(entity => entity!["id"]!.GetValue<string>() == "customer")!;
+        Assert.Equal(
+            [("spend", "orders.total-amount"), ("purchases", "orders.order-count")],
+            customer["attributeFields"]!.AsArray().Where(field => field!["expression"] is not null)
+                .Select(field => (field!["id"]!.GetValue<string>(), field["expression"]!.GetValue<string>())));
+    }
+
+    [Fact]
+    public async Task WhatCannotBeReadOfTheOrdersIsRefusedWithTheFieldThatAsksForItAndIsNeverReadAsNone()
+    {
+        var (own, _) = await StartShopAsync();
+        await using var disposal = own;
+        var client = own.Client;
+        JsonObject With(params string[] fields) => CustomerOrders.Query(root =>
+            root["fields"] = new JsonArray([.. fields.Select(field => (JsonNode)new JsonObject { ["id"] = field, ["path"] = field })]));
+        static (string Code, string Path, string Node)[] InTheWay(JsonNode refused) => refused["diagnostics"]!.AsArray()
+            .Select(each => (each!["code"]!.GetValue<string>(), each["path"]!.GetValue<string>(), each["node"]!.GetValue<string>()))
+            .ToArray();
+
+        // A field of the customer that a calculation works out is defined as any other, and the data is not asked for it yet.
+        var layer = await ReadAsync(await client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK);
+        var customer = layer["entities"]!.AsArray().Single(entity => entity!["id"]!.GetValue<string>() == "customer")!.DeepClone().AsObject();
+        customer["attributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "twice", ["kind"] = "number", ["expression"] = "add(spend, spend)" });
+        await ReadAsync(await client.PutAsJsonAsync("/api/semantic/entities/customer", new { definition = customer }), HttpStatusCode.OK);
+
+        // Asked for, it is refused with where the query asks for it, so that a page can leave that field out and say why.
+        var calculated = await ReadAsync(await client.PostAsJsonAsync(Path, new { query = With("name", "spend", "twice") }), HttpStatusCode.Conflict);
+        Assert.Equal("NotBound", calculated["code"]!.GetValue<string>());
+        Assert.Equal([("UnsupportedExpression", "$.root.fields[2].path", "customers")], InTheWay(calculated));
+        Assert.Contains(
+            "cannot work a calculation or a comparison out from the data yet", calculated["diagnostics"]![0]!["message"]!.GetValue<string>(),
+            StringComparison.Ordinal);
+        Assert.Null(calculated["rows"]);
+        Assert.Equal(["50", "5", null], Of(await ReadAsync(await client.PostAsJsonAsync(Path, new { query = With("name", "spend") }), HttpStatusCode.OK), "spend"));
+
+        // With the orders read from nowhere, every field that is of the orders is refused, each where it is asked
+        // for, and the name of a customer is not. No customer is shown with no order because the orders were not read.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/semantic/entities/order/mapping")).StatusCode);
+        var unmapped = await ReadAsync(await client.PostAsJsonAsync(Path, new { query = CustomerOrders.Query() }), HttpStatusCode.Conflict);
+        Assert.Equal("NotBound", unmapped["code"]!.GetValue<string>());
+        Assert.Equal(Enumerable.Range(1, 5).Select(at => ("EntityNotMapped", $"$.root.fields[{at}].path", "customers")), InTheWay(unmapped));
+        Assert.Null(unmapped["rows"]);
+        Assert.Equal(["Ada", "Grace", "Edsger"], Of(await ReadAsync(await client.PostAsJsonAsync(Path, new { query = With("name") }), HttpStatusCode.OK), "name"));
     }
 }

@@ -435,7 +435,7 @@ export function EntityFieldDrafts({
               <Expression
                 value={draft.expression}
                 what={what}
-                placeholder="How it is worked out for each one, such as multiply(quantity, unit-price). Left empty, it is read from a column."
+                placeholder="How it is worked out for each one, such as orders.total-amount or multiply(quantity, unit-price). Left empty, it is read from a column."
                 span={span}
                 onChange={(expression) => change({ expression })}
               />

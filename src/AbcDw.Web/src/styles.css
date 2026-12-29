@@ -5476,6 +5476,11 @@ a.list-pane-heading.active .tree-toggle {
   font-size: 13px;
 }
 
+/* One line for each field it leaves out, close together. */
+.tab-note.data-note p + p {
+  margin-top: 4px;
+}
+
 /* A report as it is shown: its elements in the order it gives them. Numbers stand side by
    side while there is room and under one another when there is not, and a table takes the
    whole width. */

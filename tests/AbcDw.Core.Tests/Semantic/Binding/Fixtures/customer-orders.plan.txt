@@ -1,0 +1,53 @@
+node customers: a row for each member, at $.root
+  reads entity 'customer' from crm.account as t0 (account_no, title)
+    key: id = t0.account_no Integer
+    works out for each row, from the members it leads to through orders, as r1
+      reads entity 'order' from warehouse.fact_sale as r1 (account_ref, net, sale_key)
+        key: id = r1.sale_key Integer
+      counts each thing once when
+        warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
+      members
+        leads back to the row by customer: r1.account_ref is t0.account_no
+        is of population orders, which has no condition
+      gives
+        count() Integer, which is attribute 'order-count' of the universal population of entity 'order': zero for a row that leads to no member
+        sum(r1.net) Number, which is attribute 'total-amount' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
+    works out for each row, from the members it leads to through open-orders, as r2
+      reads entity 'order' from warehouse.fact_sale as r2 (account_ref, net, sale_key, state_code)
+        key: id = r2.sale_key Integer
+      counts each thing once when
+        warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
+      members
+        leads back to the row by customer: r2.account_ref is t0.account_no
+        is of population open-orders: equals(r2.state_code, :c0)
+      gives
+        count() Integer, which is attribute 'order-count' of the universal population of entity 'order': zero for a row that leads to no member
+        sum(r2.net) Number, which is attribute 'total-amount' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
+  counts each thing once when
+    crm.account has one row for each (account_no) and none empty: the database holds it to one row for each
+  members
+    starts from every row of the source
+  a row is told by
+    id = t0.account_no, Integer, as :customers.id below, not shown
+  outputs
+    name: Text, may be empty = t0.title
+    orders: Integer = count() of r1
+    direct: Number, may be empty = sum(r1.net) of r1
+    spend: Number, may be empty = sum(r1.net) of r1
+    open-orders: Integer = count() of r2
+    open-amount: Number, may be empty = sum(r2.net) of r2
+  ordered by
+    id, which is not shown ascending, nothing last, to keep one order
+  is read within
+    no row: it is the root
+made from
+  entity customer: 1cb63f4abd48e7c6
+  entity order: a994eabc8889153e
+  mapping customer: df24073d34e81bd6
+  mapping order: 561386fe3713c632
+  population open-orders: b5dfad67b54eb66b
+  population orders: 6f644d171de1feef
+  relation crm.account: account_no Int32, title String
+  relation warehouse.fact_sale: account_ref Int32, net Decimal, sale_key Int64, state_code String
+parameters of stated values
+  :c0 Text

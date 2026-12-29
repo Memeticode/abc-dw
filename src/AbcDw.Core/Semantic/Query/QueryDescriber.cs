@@ -480,13 +480,16 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                 continue;
             }
 
+            // A member has its own key, and a count of the members it leads to, whatever else it lacks.
+            var related = RelatedOf(asked.Entity, steps, id, out var isCount);
             columns.Add(new()
             {
                 Id = field.Id,
                 Kind = result.Kind,
                 Entity = result.Entity,
-                Nullable = !(steps.Length == 1 && asked.Entity.KeyFields.Contains(steps[0])),
+                Nullable = !(steps.Length == 1 && asked.Entity.KeyFields.Contains(steps[0])) && !isCount,
                 Path = field.Path,
+                Related = related,
             });
         }
 
@@ -501,6 +504,45 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                 asked!.Entity.AttributeFields.FirstOrDefault(each => each.Id == key)?.Kind,
                 asked.Entity.RelationFields.FirstOrDefault(each => each.Id == key)?.Target));
         }
+    }
+
+    /// <summary>
+    /// What a field of a member comes to when it is what a population says of the members the
+    /// member itself leads to: the way goes through a field of its entity that leads to a
+    /// population, straight away or once the expressions that work fields out as a way are
+    /// followed. Null for any other field, and for one that reaches such a population only
+    /// by way of another thing.
+    /// </summary>
+    /// <param name="isCount">Whether what the population says is a count, which is a number for every member: zero for one that leads to none.</param>
+    private QueryRelatedDescription? RelatedOf(Entity entity, IReadOnlyList<string> path, string node, out bool isCount)
+    {
+        isCount = false;
+        var way = model.Unfold(entity, path);
+        if (way.Circle is not null
+            || way.Steps is not [var through, var said]
+            || entity.PopulationFields.FirstOrDefault(each => each.Id == through) is not { } many
+            || model.FindPopulation(many.Target) is not { } population
+            || model.FindEntity(population.ComprisedOf) is null
+            || model.ResolvePopulation(PopulationRef.Named(population.Id)).FindAttribute(said) is not { } attribute)
+        {
+            return null;
+        }
+
+        isCount = attribute.Field.Expression is FunctionExpression { Function: "count", Arguments.Count: 0 };
+        return new()
+        {
+            Through = through,
+            Population = population.Id,
+            Attribute = attribute.Field.Id,
+            DeclaredBy = attribute.DeclaredBy,
+            IsWorkedOut = attribute.IsWorkedOut,
+            Members = new()
+            {
+                Entity = population.ComprisedOf,
+                Start = new(node, through),
+                Populations = [PopulationRef.Named(population.Id)],
+            },
+        };
     }
 
     /// <summary>Describes the segments a node tells its members apart by, and gives the IDs of those the population has.</summary>

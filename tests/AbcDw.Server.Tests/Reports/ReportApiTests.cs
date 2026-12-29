@@ -745,4 +745,50 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
             ["CA 5 1", "US 5 3"],
             Rows(await ReadAsync(await PageAsync(consumer, Asked(new() { ["report"] = Id, ["revision"] = 2 }, "geography", "countries")), HttpStatusCode.OK)));
     }
+
+    // What a row has of the members it leads to
+
+    [Fact]
+    public async Task AReportOverWhatCustomersHaveOfTheirOrdersIsCheckedPreviewedAndSavedAsAnyOtherIs()
+    {
+        // The customers and the orders the core's tests keep, and a report whose one table is the query kept with them.
+        var connection = await Api.CreateDatabaseAsync();
+        await using var own = await Api.StartApiAsync(connection);
+        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
+        await CustomerOrders.DefineAsync(own);
+        await CustomerOrders.SeedAsync(Api, own, new NpgsqlConnectionStringBuilder(connection).Database!);
+        var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
+        var report = CustomerOrders.Report();
+
+        // Checked without being saved, it holds, and what its query gives is told with it: the spend of a customer is
+        // what all its orders say of their amounts, and how many open orders it has is never nothing.
+        var holds = await ReadAsync(await consumer.PostAsJsonAsync($"{Path}/describe", new { definition = report }), HttpStatusCode.OK);
+        Assert.True(holds["holds"]!.GetValue<bool>());
+        Assert.Empty(holds["errors"]!.AsArray());
+        var columns = holds["queries"]![0]!["description"]!["root"]!["columns"]!.AsArray();
+        JsonNode Column(string id) => columns.Single(column => column!["id"]!.GetValue<string>() == id)!;
+        Assert.Equal(
+            ("orders", "orders", "total-amount", "order"),
+            (Column("spend")["related"]!["through"]!.GetValue<string>(), Column("spend")["related"]!["population"]!.GetValue<string>(),
+                Column("spend")["related"]!["attribute"]!.GetValue<string>(), Column("spend")["related"]!["members"]!["entity"]!.GetValue<string>()));
+        Assert.Equal(("open-orders", false), (
+            Column("open-orders")["related"]!["population"]!.GetValue<string>(), Column("open-orders")["nullable"]!.GetValue<bool>()));
+
+        // The preview is the page of a definition that is not saved: a row for each customer, Edsger with no order and
+        // nothing that his orders come to.
+        var preview = await ReadAsync(await PageAsync(consumer, new { definition = report, query = "customers", node = "customers" }), HttpStatusCode.OK);
+        Assert.Equal(["Ada", "Grace", "Edsger"], Of(preview, "name"));
+        Assert.Equal(["3", "1", "0"], Of(preview, "orders"));
+        Assert.Equal(["50", "5", null], Of(preview, "spend"));
+        Assert.Equal(["2", "1", "0"], Of(preview, "open-orders"));
+        Assert.Equal(["30", "5", null], Of(preview, "open-amount"));
+        Assert.Empty((await ReadAsync(await consumer.GetAsync(Path), HttpStatusCode.OK)).AsArray());
+
+        // Saved by the same reader, its page is the page the preview showed.
+        Assert.Equal(1, (await ReadAsync(await PutAsync(consumer, report), HttpStatusCode.OK))["revision"]!.GetValue<int>());
+        var saved = await ReadAsync(
+            await PageAsync(consumer, new { report = "customer-orders", revision = 1, query = "customers", node = "customers" }), HttpStatusCode.OK);
+        Assert.True(JsonNode.DeepEquals(preview["rows"], saved["rows"]), "The saved report shows the rows its preview showed.");
+        Assert.True((await ReadAsync(await consumer.GetAsync($"{Path}/customer-orders"), HttpStatusCode.OK))["holds"]!.GetValue<bool>());
+    }
 }

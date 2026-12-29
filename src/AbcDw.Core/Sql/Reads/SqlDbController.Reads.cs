@@ -106,6 +106,23 @@ public abstract partial class SqlDbController
     /// <summary>What the statement returns in one place, said to be of the type its kind is read as, for an engine that asks for that.</summary>
     protected virtual string ReadAsKindSql(string expression, SqlDataKind kind) => expression;
 
+    /// <summary>
+    /// What ends the statement of a read that also counts all its rows, on an engine that has
+    /// to be told so. The page holds a few rows and the count takes every one, so an engine
+    /// that plans a statement by how few rows are wanted plans such a read wrongly unless it
+    /// is told that all of them are. Nothing on an engine that needs no telling.
+    /// </summary>
+    protected virtual string CountedReadEndSql => "";
+
+    /// <summary>
+    /// What ends the one row of checks of a read, on an engine that has to be kept from
+    /// working that row out more than once. The row is named in two places: where the checks
+    /// are returned, and where the rows are joined to them. An engine that puts the row into
+    /// each place that names it works every check out twice, and each check reads a relation.
+    /// Nothing on an engine that works the row out once as it stands.
+    /// </summary>
+    protected virtual string ChecksOnceSql => "";
+
     private async Task<SqlReadResult> ReadPageAsync(ReadQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query.Read);
@@ -218,48 +235,119 @@ public abstract partial class SqlDbController
             SqlReadColumn column => column.IsNullable,
             SqlReadDatePart part => MayBeNothing(part.Of),
             SqlReadRank rank => MayBeNothing(rank.Tile.Of),
+
+            // A count is zero for a row that is joined to no group.
+            SqlReadGroupedValue { Aggregate.Function: SqlReadAggregateFunction.Count } => false,
             _ => true,
         };
 
-        // The names the ranks of ranked rows are read under, which no column read from those rows has.
-        static IReadOnlyList<string> RankNames(SqlReadRanked ranked)
+        // The names of what a set of rows gives beside the columns of its relation: its ranks, what it hands on, or
+        // what its groups come to. None is the name of a column that is read from the same rows.
+        static IReadOnlyList<string> Names(string letter, int count, IEnumerable<SqlColumnName> columns)
         {
-            for (var prefix = "w"; ; prefix += "w")
+            var taken = columns.Select(column => column.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            for (var prefix = letter; ; prefix += letter)
             {
-                var names = ranked.Ranks.Select((_, at) => $"{prefix}{at.ToString(CultureInfo.InvariantCulture)}").ToList();
-                if (!ranked.Columns.Any(column => names.Contains(column.Name, StringComparer.OrdinalIgnoreCase)))
+                var names = Enumerable.Range(0, count).Select(at => $"{prefix}{at.ToString(CultureInfo.InvariantCulture)}").ToList();
+                if (!names.Any(taken.Contains))
                 {
                     return names;
                 }
             }
         }
 
+        static IReadOnlyList<string> RankNames(SqlReadRanked ranked) => Names("w", ranked.Ranks.Count, ranked.Columns);
+        static IReadOnlyList<string> HandedNames(SqlReadRanked ranked) => Names("h", ranked.Handed.Count, ranked.Columns);
+        static IReadOnlyList<string> GroupedNames(SqlReadGrouped grouped) =>
+            Names("m", grouped.Aggregates.Count, grouped.By.Select(column => column.Column));
+
+        static int IndexOf<TItem>(IReadOnlyList<TItem> among, TItem item)
+        {
+            for (var at = 0; at < among.Count; at++)
+            {
+                if (Equals(among[at], item))
+                {
+                    return at;
+                }
+            }
+
+            return -1;
+        }
+
         // A relation under the name it is read by. One whose rows are ranked is read from those
-        // rows: the columns of it that are named, and each rank beside them.
+        // rows: the columns of it that are named, each rank beside them, and what they hand on.
+        // One whose rows are grouped is read from the groups: what they are grouped by, and what
+        // each group comes to.
         string Named(SqlReadSource source)
         {
-            if (source.Ranked is not { } ranked)
+            if (source.Ranked is null && source.Grouped is null)
             {
                 return $"{Quote(source.Relation)} AS {source.Alias}";
             }
 
-            if (ranked.Rows.From.Relation != source.Relation || ranked.Rows.From.Alias != source.Alias)
+            if (source.Ranked is not null && source.Grouped is not null)
             {
-                throw new ArgumentException($"The rows of '{source.Alias}' that are ranked are of another relation, or read under another name.");
+                throw new ArgumentException($"The rows of '{source.Alias}' are said to be ranked and to be grouped. They are one or the other.");
             }
 
-            if (ranked.Ranks.Count == 0)
+            var of = source.Ranked?.Rows ?? source.Grouped!.Rows;
+            if (of.From.Relation != source.Relation || of.From.Alias != source.Alias)
             {
-                throw new ArgumentException($"The rows of '{source.Alias}' are said to be ranked, and are given no rank.");
+                throw new ArgumentException(
+                    $"The rows of '{source.Alias}' that are {(source.Ranked is null ? "grouped" : "ranked")} are of another relation, or read under another name.");
             }
 
-            var names = RankNames(ranked);
-            var rows = Rows(ranked.Rows, () => string.Join(
-                ",\n       ",
-                ranked.Columns.Select(column => $"{source.Alias}.{Quote(column)}")
-                    .Concat(ranked.Ranks.Select((tile, at) => $"{TileSql(tile, ranked.Ties)} AS {names[at]}"))));
-            return $"(\n{Indented(rows)}\n) AS {source.Alias}";
+            if (source.Ranked is { } ranked)
+            {
+                if (ranked.Ranks.Count == 0)
+                {
+                    throw new ArgumentException($"The rows of '{source.Alias}' are said to be ranked, and are given no rank.");
+                }
+
+                var names = RankNames(ranked);
+                var handed = HandedNames(ranked);
+                var rows = Rows(ranked.Rows, () => string.Join(
+                    ",\n       ",
+                    ranked.Columns.Select(column => $"{source.Alias}.{Quote(column)}")
+                        .Concat(ranked.Ranks.Select((tile, at) => $"{TileSql(tile, ranked.Ties)} AS {names[at]}"))
+                        .Concat(ranked.Handed.Select((value, at) => $"{Value(value)} AS {handed[at]}"))));
+                return $"(\n{Indented(rows)}\n) AS {source.Alias}";
+            }
+
+            var grouped = source.Grouped!;
+            if (grouped.By.Count == 0 || grouped.By.Any(column => column.Alias != source.Alias))
+            {
+                throw new ArgumentException($"The rows of '{source.Alias}' are grouped by columns of their own relation, one at least.");
+            }
+
+            if (grouped.Aggregates.Count == 0)
+            {
+                throw new ArgumentException($"The rows of '{source.Alias}' are said to be grouped, and nothing is worked out from the groups.");
+            }
+
+            // What the rows are grouped by is read from a group under its own name. Text the database does not itself
+            // compare exactly is grouped by what it is compared as: every row of a group then has the same text.
+            string By(SqlReadColumn column)
+            {
+                var value = Column(column);
+                return IsText(column) && !IsExact(column) ? $"MIN({value}) AS {Quote(column.Column)}"
+                    : value == $"{column.Alias}.{Quote(column.Column)}" ? value
+                    : $"{value} AS {Quote(column.Column)}";
+            }
+
+            var given = GroupedNames(grouped);
+            var groups = Rows(
+                grouped.Rows,
+                () => string.Join(
+                    ",\n       ",
+                    grouped.By.Select(By).Concat(grouped.Aggregates.Select((aggregate, at) => $"{AggregateSql(aggregate)} AS {given[at]}"))),
+                () => string.Join(", ", grouped.By.Select(column => Grouping(column))));
+            return $"(\n{Indented(groups)}\n) AS {source.Alias}";
         }
+
+        // What is joined to the rows read so far. A join keeps every row. What is joined as rows of its own is set in under the join.
+        string JoinSql(SqlReadJoin join) =>
+            $"\n    LEFT JOIN {Named(join.To).Replace("\n", "\n    ", StringComparison.Ordinal)} ON {Condition(join.On)}";
 
         // Which of so many groups a row falls in. Rows with the same value keep one order, that
         // of what tells them apart. A row with nothing to be ranked by has no rank, and is kept
@@ -321,6 +409,27 @@ public abstract partial class SqlDbController
 
                     throw new ArgumentException($"The read names a rank of '{rank.Alias}', whose rows are not given that rank.");
 
+                case SqlReadGroupedValue given:
+                    // What a group gives is read from the groups, under the name it has there. A row that found no
+                    // group has nothing there, which for a count is none: zero.
+                    if (aliases.TryGetValue(given.Alias, out var groups) && groups.Grouped is { } grouped
+                        && IndexOf(grouped.Aggregates, given.Aggregate) is >= 0 and var found)
+                    {
+                        var name = $"{given.Alias}.{GroupedNames(grouped)[found]}";
+                        return given.Aggregate.Function == SqlReadAggregateFunction.Count ? $"COALESCE({name}, 0)" : name;
+                    }
+
+                    // Or from rows that are ranked, which read it where they were ranked and hand it on.
+                    foreach (var (alias, source) in aliases)
+                    {
+                        if (source.Ranked is { } handing && IndexOf(handing.Handed, given) is >= 0 and var handed)
+                        {
+                            return $"{alias}.{HandedNames(handing)[handed]}";
+                        }
+                    }
+
+                    throw new ArgumentException($"The read names what the groups of '{given.Alias}' come to, and no rows it reads are grouped to give that.");
+
                 case SqlReadParameter parameter:
                     return names.TryGetValue(parameter.Name, out var numbered)
                         ? $"@{numbered}"
@@ -328,8 +437,8 @@ public abstract partial class SqlDbController
 
                 default:
                     throw new NotSupportedException(
-                        "A read takes a column, a value, a part of a date, or a rank there: a condition is no value, and an " +
-                        "aggregate is an output of a grouped read.");
+                        "A read takes a column, a value, a part of a date, a rank, or what a group gives there: a condition is " +
+                        "no value, and an aggregate is an output of a grouped read.");
             }
         }
 
@@ -342,19 +451,51 @@ public abstract partial class SqlDbController
         string Grouping(SqlReadExpression expression) =>
             IsText(expression) && !IsExact(expression) ? CheckTextSql(Value(expression)) : Value(expression);
 
-        // The rows of something read beside the read, written under their own names.
-        string Rows(SqlReadRows rows, Func<string> selected)
+        // The rows of something read beside the read, written under their own names, and grouped where they are.
+        string Rows(SqlReadRows rows, Func<string> selected, Func<string>? groupedBy = null)
         {
             var ofTheRead = aliases;
             aliases = AliasesOf(rows.From, rows.Joins);
             try
             {
-                var joined = string.Concat(rows.Joins.Select(join => $"\n    LEFT JOIN {Named(join.To)} ON {Condition(join.On)}"));
-                return $"SELECT {selected()}\nFROM {Named(rows.From)}{joined}{(rows.Where is null ? "" : $"\nWHERE {Condition(rows.Where)}")}";
+                var joined = string.Concat(rows.Joins.Select(JoinSql));
+                return $"SELECT {selected()}\nFROM {Named(rows.From)}{joined}{(rows.Where is null ? "" : $"\nWHERE {Condition(rows.Where)}")}" +
+                       (groupedBy is null ? "" : $"\nGROUP BY {groupedBy()}");
             }
             finally
             {
                 aliases = ofTheRead;
+            }
+        }
+
+        // One value worked out from the rows of a group.
+        string AggregateSql(SqlReadAggregate aggregate)
+        {
+            // A row the condition does not hold for gives nothing, which no aggregate takes.
+            string Taken(string value) => aggregate.When is null ? value : $"CASE WHEN {Condition(aggregate.When)} THEN {value} END";
+            switch (aggregate)
+            {
+                case { Function: SqlReadAggregateFunction.Count, Of: null }:
+                    return CountSql(aggregate.When is null ? "*" : Taken("1"));
+
+                case { Function: SqlReadAggregateFunction.Count, Of: { } of }:
+                    return CountSql(Taken(Value(of)));
+
+                case { Function: SqlReadAggregateFunction.Sum, Of: { } of } when IsNumber(of.Kind):
+                    return SumSql(Taken(Value(of)), of.Kind);
+
+                // The sum over the count of the rows that have a value, divided as any two
+                // numbers are: the engines' own averages round differently.
+                case { Function: SqlReadAggregateFunction.Average, Of: { } of } when IsNumber(of.Kind):
+                    return DivisionSql(SumSql(Taken(Value(of)), of.Kind), CountSql(Taken(Value(of))), SqlReadAggregate.IsExact(of.Kind));
+
+                case { Function: SqlReadAggregateFunction.Minimum or SqlReadAggregateFunction.Maximum, Of: { } of }
+                    when IsNumber(of.Kind) || of.Kind is SqlDataKind.Date or SqlDataKind.Time or SqlDataKind.DateTime or SqlDataKind.DateTimeOffset:
+                    return $"{(aggregate.Function == SqlReadAggregateFunction.Minimum ? "MIN" : "MAX")}({Taken(Value(of))})";
+
+                default:
+                    throw new NotSupportedException(
+                        $"A read does not work out {aggregate.Function} of {(aggregate.Of is null ? "nothing" : $"a value of kind {aggregate.Of.Kind}")}.");
             }
         }
 
@@ -478,7 +619,7 @@ public abstract partial class SqlDbController
         }
 
         var kinds = read.Outputs.Select(output => output.Kind).ToList();
-        var joins = string.Concat(read.Joins.Select(join => $"\n    LEFT JOIN {Named(join.To)} ON {Condition(join.On)}"));
+        var joins = string.Concat(read.Joins.Select(JoinSql));
         var where = read.Where is null ? "" : $"\nWHERE {Condition(read.Where)}";
         var from = $"{Named(read.From)}{joins}{where}";
         List<string> outputs;
@@ -555,36 +696,6 @@ public abstract partial class SqlDbController
                     "division of two of those.");
             }
 
-            string AggregateSql(SqlReadAggregate aggregate)
-            {
-                // A row the condition does not hold for gives nothing, which no aggregate takes.
-                string Taken(string value) => aggregate.When is null ? value : $"CASE WHEN {Condition(aggregate.When)} THEN {value} END";
-                switch (aggregate)
-                {
-                    case { Function: SqlReadAggregateFunction.Count, Of: null }:
-                        return CountSql(aggregate.When is null ? "*" : Taken("1"));
-
-                    case { Function: SqlReadAggregateFunction.Count, Of: { } of }:
-                        return CountSql(Taken(Value(of)));
-
-                    case { Function: SqlReadAggregateFunction.Sum, Of: { } of } when IsNumber(of.Kind):
-                        return SumSql(Taken(Value(of)), of.Kind);
-
-                    // The sum over the count of the rows that have a value, divided as any two
-                    // numbers are: the engines' own averages round differently.
-                    case { Function: SqlReadAggregateFunction.Average, Of: { } of } when IsNumber(of.Kind):
-                        return DivisionSql(SumSql(Taken(Value(of)), of.Kind), CountSql(Taken(Value(of))), SqlReadAggregate.IsExact(of.Kind));
-
-                    case { Function: SqlReadAggregateFunction.Minimum or SqlReadAggregateFunction.Maximum, Of: { } of }
-                        when IsNumber(of.Kind) || of.Kind is SqlDataKind.Date or SqlDataKind.Time or SqlDataKind.DateTime or SqlDataKind.DateTimeOffset:
-                        return $"{(aggregate.Function == SqlReadAggregateFunction.Minimum ? "MIN" : "MAX")}({Taken(Value(of))})";
-
-                    default:
-                        throw new NotSupportedException(
-                            $"A read does not work out {aggregate.Function} of {(aggregate.Of is null ? "nothing" : $"a value of kind {aggregate.Of.Kind}")}.");
-                }
-            }
-
             string Selected(IEnumerable<SqlReadAggregate> among) => string.Join(
                 ",\n       ",
                 among.Select((aggregate, at) => $"{AggregateSql(aggregate)} AS m{at.ToString(CultureInfo.InvariantCulture)}"));
@@ -659,9 +770,10 @@ public abstract partial class SqlDbController
         // where every one is nothing: what does not hold gives back that row alone.
         var sql = checks.Count == 0
             ? $"SELECT {returned}\nFROM (\n{Indented(numbered)}\n) AS r\nWHERE {page}\nORDER BY r.n"
-            : $"SELECT {returned}\nFROM (\n{Indented($"SELECT {string.Join(",\n       ", checks)}")}\n) AS k\n" +
+            : $"SELECT {returned}\nFROM (\n{Indented($"SELECT {string.Join(",\n       ", checks)}{ChecksOnceSql}")}\n) AS k\n" +
               $"LEFT JOIN (\n{Indented(numbered)}\n) AS r ON {string.Concat(counts.Select(count => $"k.{count} = 0 AND "))}{page}\nORDER BY r.n";
-        return new SqlReadStatement(sql, values, query.KeyChecks.Count, query.RowsRequired.Count, kinds, query.RunAs, query.CountsRows);
+        return new SqlReadStatement(
+            query.CountsRows ? sql + CountedReadEndSql : sql, values, query.KeyChecks.Count, query.RowsRequired.Count, kinds, query.RunAs, query.CountsRows);
     }
 
     /// <summary>

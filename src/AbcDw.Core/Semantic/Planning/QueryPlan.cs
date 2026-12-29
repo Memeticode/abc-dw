@@ -75,7 +75,8 @@ public sealed class PlannedNode
     /// <summary>
     /// What has to hold of the relations the node reads for each thing to be counted once:
     /// one for the source, and one for each join. Each says whether the database holds the
-    /// relation to it, or it is to be checked as the node is read.
+    /// relation to it, or it is to be checked as the node is read. What is worked out from
+    /// the members a row leads to says its own, as <see cref="PlannedRelated.KeyChecks"/>.
     /// </summary>
     public required IReadOnlyList<PlannedKeyCheck> KeyChecks { get; init; }
 

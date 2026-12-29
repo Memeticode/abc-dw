@@ -23,7 +23,7 @@ import { FilterBar } from '../referenceData/FilterBar'
 import { isNumeric } from '../referenceData/values'
 import type { SaidField } from './fieldOrder'
 import { valueText } from './mapping'
-import { columnsOf, filterOf, memberNode, under, type PickedSegment } from './memberQuery'
+import { columnsOf, filterOf, memberNode, notReadOf, under, type PickedSegment } from './memberQuery'
 import { PopulationValues, type Choice } from './PopulationValues'
 
 /** The kind of column that holds values of a kind, which says how they are compared and set in a cell. */
@@ -57,6 +57,11 @@ function reasonsOf(error: unknown): string[] {
  * chosen by its heading, all of them or those that meet the filters that are set. A field
  * that leads to another entity shows what stands for the thing it leads to, where that entity
  * names a representation field, and is ordered and filtered by that.
+ *
+ * A field that a formula works out is a column like any other where the data can be asked for
+ * it: what a customer's orders come to is shown, ordered by, and filtered by as its name is.
+ * Whether it can is the server's to say. Where it cannot read some of them, those are left
+ * out, each with why, and the rest is read without them.
  *
  * Over the members stands what the population says of them, each population field in its
  * place: the two levels of the same definition. An attribute has one value for all of them. A
@@ -103,7 +108,11 @@ export function MembersTab({
     setPage(0)
   }
 
-  const columns = columnsOf(entity, layer)
+  // The fields a formula works out that the server said it cannot read from the data, each with why. They are
+  // left out of what is asked from then on, for as long as the layer is what it was when it said so.
+  const [refused, setRefused] = useState<{ by: SemanticLayer; fields: Record<string, string> }>({ by: layer, fields: {} })
+  const notRead = refused.by === layer ? refused.fields : {}
+  const columns = columnsOf(entity, layer).filter((column) => notRead[column.id] === undefined)
   const asked = under(source, picked, memberNode(source, columns, filters, sort))
   const members = useQuery({
     queryKey: semanticKeys.members(source, asked, page * pageSize, pageSize),
@@ -122,6 +131,12 @@ export function MembersTab({
         Change, to read them here.
       </EmptyState>
     )
+  }
+
+  // A page that was refused for fields a formula works out, and for nothing else, is asked for again without them.
+  const leftOut = members.isError ? notReadOf(members.error, columns) : null
+  if (leftOut !== null) {
+    setRefused({ by: layer, fields: { ...notRead, ...leftOut } })
   }
 
   // Rows can go while a later page is open: a page past the last row says no total, and the first page is read again.
@@ -152,7 +167,6 @@ export function MembersTab({
     const stands = standsFor.get(id)
     return stands !== undefined && stands.notShown === undefined ? (stands.kind ?? 'text') : (kindRead.get(id) ?? declared)
   }
-  const worked = entity.attributeFields.some((field) => field.expression !== undefined)
 
   // What the values over the members are of, in words: all of them, or those the segments and the filters leave.
   const withValues = segments.map((field) => `${labelOf(field)} ${chosen[field.id].label}`)
@@ -166,7 +180,15 @@ export function MembersTab({
   return (
     <div className="tab-content">
       <PopulationValues source={source} fields={fields} filter={filterOf(columns, filters)} chosen={chosen} onChoose={choose} of={of} />
-      {worked && <p className="tab-note data-note muted">A field that a formula works out is not shown here yet.</p>}
+      {Object.keys(notRead).length > 0 && (
+        <div className="tab-note data-note muted">
+          {Object.entries(notRead).map(([field, why]) => (
+            <p key={field}>
+              <span className="mono">{field}</span> is not shown. {why}
+            </p>
+          ))}
+        </div>
+      )}
 
       {offerFilters && (
         <div className="toolbar">
@@ -237,6 +259,11 @@ export function MembersTab({
                       <button type="button" className="th-button" title={`Sort by ${column.id}`} onClick={() => toggleSort(column.id)}>
                         <span className="mono">{column.id}</span>
                         {column.isKey && <span className="th-kind">key</span>}
+                        {column.formula !== undefined && (
+                          <span className="th-kind" title={`Worked out as ${column.formula}`}>
+                            formula
+                          </span>
+                        )}
                         {stands !== undefined &&
                           (stands.notShown === undefined ? (
                             <span className="th-kind" title={`Shown by the ${stands.field} of what it leads to`}>

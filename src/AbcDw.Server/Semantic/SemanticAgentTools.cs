@@ -87,8 +87,11 @@ internal static class SemanticAgentTools
                         .. Named, Kind, FormsOf,
                         ("expression", Text(
                             "How the value is worked out for each one from its other fields and what they lead to, written as " +
-                            "the expressions of a population are: multiply(quantity, unit-price), customer.country. Numbers are " +
-                            "worked out with add, subtract, multiply, and divide. Left out, the field is read from a mapping: a " +
+                            "the expressions of a population are: multiply(quantity, unit-price), customer.country, or " +
+                            "orders.total-amount for what the population a population field leads to says of the members each " +
+                            "one leads to. Numbers are worked out with add, subtract, multiply, and divide. A query reads the " +
+                            "field from the data where its expression is the way to another field, as the last two are, and " +
+                            "not yet where it is a calculation. Left out, the field is read from a mapping: a " +
                             "field has one source, so one that is worked out is not mapped too, and a key field is never worked out.")),
                     ],
                     "id",
@@ -251,11 +254,15 @@ internal static class SemanticAgentTools
                         "The query: an object with 'root', a node. A node has 'id', 'kind' ('members' for a row for each member, " +
                         "'aggregate' for a row for each combination of segment values), and 'source', which population it asks, written " +
                         "{\"universalOf\": \"entity ID\"} for every thing of an entity or {\"population\": \"population ID\"}. A members " +
-                        "node has 'fields', each {\"id\", \"path\"} with the way to a field such as status or customer.country. An " +
+                        "node has 'fields', each {\"id\", \"path\"} with the way to a field such as status or customer.country, or to " +
+                        "what the population a population field leads to says of the members each row leads to, such as " +
+                        "orders.order-count or orders.total-amount: one value for the row, a count of 0 where it leads to none, and " +
+                        "nothing for what they come to there. A field that is worked out as such a way is asked for by its own ID. An " +
                         "aggregate node has 'segments', each {\"id\", \"segment\"}, and 'attributes', each {\"id\", \"attribute\"}. " +
                         "Either can say 'filter', a condition on one member written as an expression, such as " +
-                        "and(equals(status, \"open\"), contains(customer.name, \"acme\")), and 'sorts', each {\"output\", \"direction\"} " +
-                        "with ascending or descending. How a query is written in full is said with report_describe.")),
+                        "and(equals(status, \"open\"), contains(customer.name, \"acme\")) or greater-than(orders.total-amount, 100), " +
+                        "and 'sorts', each {\"output\", \"direction\"} with ascending or descending. How a query is written in " +
+                        "full is said with report_describe.")),
                     ("node", Text("The ID of the node whose rows to read. Left out, the root.")),
                     ("total", new JsonObject
                     {

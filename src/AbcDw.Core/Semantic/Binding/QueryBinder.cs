@@ -261,28 +261,96 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         public SortedSet<string> Columns { get; } = new(StringComparer.Ordinal);
     }
 
-    private sealed class Scope(QueryBinder binder, BoundEntity root, string node)
+    /// <summary>
+    /// The members a row leads to through one field that leads to a population, as they are
+    /// found while a node is bound: their relation under names of its own, what sets them
+    /// against the row, the conditions they meet, and what is worked out from them so far.
+    /// </summary>
+    private sealed class RelatedInput
+    {
+        public required string Alias { get; init; }
+
+        public required EntityPopulationField Through { get; init; }
+
+        public required Population Population { get; init; }
+
+        /// <summary>The relation of the members and what is joined to it, read under names that start with <see cref="Alias"/>.</summary>
+        public required Scope Inner { get; init; }
+
+        public required IReadOnlyList<PlannedKeyColumn> Key { get; init; }
+
+        public required PlannedColumn Owner { get; init; }
+
+        public required PlannedColumn Back { get; init; }
+
+        public required IReadOnlyList<PlannedPredicate> Predicates { get; init; }
+
+        public List<PlannedRelatedMeasure> Measures { get; } = [];
+
+        public PlannedRelated Planned => new()
+        {
+            Alias = Alias,
+            Through = Through.Id,
+            Population = Population.Id,
+            Relation = Through.Relation,
+            Source = new()
+            {
+                Entity = Inner.Root.Entity.Id,
+                Relation = Inner.Root.Relation.Name,
+                Alias = Alias,
+                Key = Key,
+                Columns = Inner.Columns,
+                Joins = Inner.Joins,
+
+                // What the members themselves lead to, where something asked of them is worked out from that.
+                Related = Inner.Related,
+            },
+            KeyChecks = [.. Inner.KeyChecks],
+            Owner = Owner,
+            Back = Back,
+            Predicates = Predicates,
+            Measures = [.. Measures],
+        };
+    }
+
+    /// <remarks>
+    /// A scope is the same thing at every depth: a relation with one row for each thing, what
+    /// is joined to it, and what is worked out beside each of its rows from the members that
+    /// row leads to, which are a scope of their own. Nothing in how a scope is built takes
+    /// what an aggregate adds up to be a column: it is whatever the scope binds an expression
+    /// to. That one such field is followed, from the row itself, and that what it gives is
+    /// not made one of again, are rules of what a query reads so far, and are told in
+    /// <see cref="Walk"/> where a path is gone. They are no part of the shape.
+    /// </remarks>
+    /// <param name="alias">The name the relation of the scope is read under. What is joined to it, and what is worked out beside it, is named after it, so that no two scopes of a node share a name.</param>
+    /// <param name="isOfRelated">Whether the scope is of the members a row leads to, read for what a population says of them. For now nothing in it follows a field that leads to a population again.</param>
+    private sealed class Scope(QueryBinder binder, BoundEntity root, string node, string alias = Scope.RootAlias, bool isOfRelated = false)
     {
         public const string RootAlias = "t0";
 
         private readonly SortedSet<string> _columns = new(StringComparer.Ordinal);
         private readonly List<Join> _joins = [];
+        private readonly List<RelatedInput> _related = [];
 
         public BoundEntity Root => root;
 
         public List<PlannedKeyCheck> KeyChecks { get; } = [];
 
-        /// <summary>Where the source stands now: what is joined to it, and the keys it makes sure of.</summary>
-        public (int Joins, int KeyChecks) Mark() => (_joins.Count, KeyChecks.Count);
+        /// <summary>Where the source stands now: what is joined to it, the keys it makes sure of, and what is worked out beside it.</summary>
+        public (int Joins, int KeyChecks, int Related) Mark() => (_joins.Count, KeyChecks.Count, _related.Count);
 
-        /// <summary>Takes back what was joined and made sure of since a mark, for something that was tried and could not be read.</summary>
-        public void Rewind((int Joins, int KeyChecks) mark)
+        /// <summary>Takes back what was joined, made sure of, and worked out beside the source since a mark, for something that was tried and could not be read.</summary>
+        public void Rewind((int Joins, int KeyChecks, int Related) mark)
         {
             _joins.RemoveRange(mark.Joins, _joins.Count - mark.Joins);
             KeyChecks.RemoveRange(mark.KeyChecks, KeyChecks.Count - mark.KeyChecks);
+            _related.RemoveRange(mark.Related, _related.Count - mark.Related);
         }
 
         public IReadOnlyList<SqlColumnName> Columns => _columns.Select(name => new SqlColumnName(name)).ToArray();
+
+        /// <summary>What is worked out for each row from the members it leads to, one for each field that leads to a population.</summary>
+        public IReadOnlyList<PlannedRelated> Related => _related.Select(each => each.Planned).ToArray();
 
         public IReadOnlyList<PlannedJoin> Joins => _joins
             .Select(join => new PlannedJoin
@@ -299,15 +367,63 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             .ToArray();
 
         /// <summary>
-        /// Finds the column at the end of a path from the node's entity, joining what the way
-        /// goes through. The same way is joined once, however often it is gone.
+        /// Finds the column at the end of a path from the scope's entity, where a column is
+        /// what is needed and nothing else will do: what tells a row from another, and what
+        /// holds the key of a thing a row leads to. A field an expression works out is none.
         /// </summary>
-        public PlannedColumn? Path(IReadOnlyList<string> steps, string where)
+        public PlannedColumn? Column(IReadOnlyList<string> steps, string where) =>
+            Walk(steps, string.Join('.', steps), kindAs: null, where, isColumn: true, isAggregated: false) as PlannedColumn;
+
+        /// <summary>
+        /// Finds what is at the end of a path from the scope's entity, as the data gives it: a
+        /// column, reached by joining what the way goes through, or what a population says of
+        /// the members a row leads to. A field on the way that an expression works out as the
+        /// way to another field is followed to that field, however many follow one another.
+        /// </summary>
+        /// <param name="isAggregated">Whether what is found is made one of over all the members together, as what a sum adds up is.</param>
+        public PlannedExpression? Value(IReadOnlyList<string> steps, string where, bool isAggregated = false)
+        {
+            var asked = string.Join('.', steps);
+            var way = binder._model.Unfold(root.Entity, steps);
+            if (way.Circle is { } circle)
+            {
+                binder.Tell(
+                    BindingDiagnosticCode.CircularDefinition, where, node, $"the path '{asked}' of entity '{root.Entity.Id}'",
+                    $"The path '{asked}' cannot be read. {circle} Change the expression of one of them.");
+                return null;
+            }
+
+            if (!way.Steps.SequenceEqual(steps))
+            {
+                // What the expressions come to is a path of its own, which a model that was never checked may not let it be.
+                try
+                {
+                    binder._model.ResultOf(root.Entity, new FieldExpression { Path = way.Steps });
+                }
+                catch (ArgumentException refusal)
+                {
+                    binder.Tell(
+                        BindingDiagnosticCode.UnsupportedExpression, where, node, $"the path '{asked}' of entity '{root.Entity.Id}'",
+                        $"The path '{asked}' comes to '{string.Join('.', way.Steps)}' once the expressions that work its fields out " +
+                        $"are followed, and that cannot be read. {refusal.Message}");
+                    return null;
+                }
+            }
+
+            return Walk(way.Steps, asked, way.DeclaredKind, where, isColumn: false, isAggregated);
+        }
+
+        /// <summary>Goes the way a path names, joining what it goes through. The same way is joined once, however often it is gone.</summary>
+        /// <param name="steps">The way, with no field on it that an expression works out as another way.</param>
+        /// <param name="asked">The path as it was asked, which messages name.</param>
+        /// <param name="kindAs">The kind of what is found, when the field that was asked for declares it. Otherwise the kind of the field the way ends at.</param>
+        private PlannedExpression? Walk(IReadOnlyList<string> steps, string asked, ValueKind? kindAs, string where, bool isColumn, bool isAggregated)
         {
             var at = root;
-            var alias = RootAlias;
+            var from = alias;
             var columns = _columns;
             var joined = false;
+            var way = string.Join('.', steps);
             for (var step = 0; step < steps.Count; step++)
             {
                 var id = steps[step];
@@ -326,8 +442,12 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     {
                         binder.Tell(
                             BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{id}' of {of}",
-                            $"Field '{id}' of {of} is worked out by an expression, and has no column to read. A query cannot " +
-                            "work the fields of an entity out from the data yet.");
+                            isColumn
+                                ? $"Field '{id}' of {of} is worked out by an expression, and has no column to read. What tells one " +
+                                  "row from another, and what holds the key of a thing a row leads to, is read from a column."
+                                : $"Field '{id}' of {of} is worked out by an expression, and has no column to read. A query reads " +
+                                  "such a field where its expression is the way to another field, and cannot work a calculation " +
+                                  "or a comparison out from the data yet.");
                         return null;
                     }
 
@@ -337,13 +457,13 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     }
 
                     columns.Add(column.Name);
-                    return new()
+                    return new PlannedColumn
                     {
-                        Kind = attribute.Kind,
-                        Alias = alias,
+                        Kind = kindAs ?? attribute.Kind,
+                        Alias = from,
                         Column = new(column.Name),
                         DataKind = column.DataKind,
-                        Path = string.Join('.', steps),
+                        Path = way,
                         IsNullable = joined || column.IsNullable,
                     };
                 }
@@ -361,38 +481,227 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     if (step == steps.Count - 1)
                     {
                         // The thing itself is asked for: it is told by its key, which this row holds.
-                        return new()
+                        return new PlannedColumn
                         {
                             Kind = kind,
                             Entity = target.Id,
-                            Alias = alias,
+                            Alias = from,
                             Column = new(column.Name),
                             DataKind = column.DataKind,
-                            Path = string.Join('.', steps),
+                            Path = way,
                             IsNullable = joined || column.IsNullable,
                         };
                     }
 
-                    if (JoinFor(steps.Take(step + 1).ToArray(), alias, new(column.Name), target, kind, where) is not { } join)
+                    if (JoinFor(steps.Take(step + 1).ToArray(), from, new(column.Name), target, kind, where) is not { } join)
                     {
                         return null;
                     }
 
                     at = join.Target;
-                    alias = join.Alias;
+                    from = join.Alias;
                     columns = join.Columns;
                     joined = true;
                     continue;
                 }
 
+                if (at.Entity.PopulationFields.FirstOrDefault(each => each.Id == id) is { } many)
+                {
+                    var reference = $"field '{id}' of {of}";
+                    if (isColumn || step != steps.Count - 2)
+                    {
+                        // Neither a model that was checked nor a query that was described asks for this.
+                        binder.Tell(
+                            BindingDiagnosticCode.UnsupportedExpression, where, node, reference,
+                            $"The path '{way}' cannot be read at {reference}, which leads to a population: " +
+                            (isColumn ? "a column is read there." : "what comes after it is one thing the population says of its members, and the path ends there."));
+                        return null;
+                    }
+
+                    // What a query reads so far, as rules and not as the shape of a plan: one such field is followed, from the
+                    // row itself, and what it gives is a value of the row that is not made one of again. A plan can hold more: the
+                    // members a row leads to are a scope like any other, and what an aggregate adds up is any expression of it.
+                    // The rest is told, and never read as something else.
+                    var refusal =
+                        isOfRelated
+                            ? "while the members another such field leads to are read. A query follows one field that leads to a " +
+                              "population from a row, and not a second one from the members it finds there, yet."
+                        : isAggregated
+                            ? "in what is worked out over all the members together. A query does not add up, count, or average what a " +
+                              "population says of the members each one leads to yet."
+                        : joined
+                            ? "after going on from the member to another thing. A query reads what a population says of the members " +
+                              "a row itself leads to, and not of those that a thing the row leads to has, yet."
+                        : null;
+                    if (refusal is not null)
+                    {
+                        var path = asked == way ? $"The path '{asked}'" : $"The path '{asked}', which comes to '{way}',";
+                        binder.Tell(
+                            BindingDiagnosticCode.UnsupportedExpression, where, node, reference,
+                            $"{path} goes through {reference}, which leads to a population, {refusal}");
+                        return null;
+                    }
+
+                    return RelatedFor(many, where) is { } input ? RelatedValue(input, steps[step + 1], kindAs, way, where) : null;
+                }
+
+                // Neither a model that was checked nor a query that was described names such a way.
                 binder.Tell(
                     BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{id}' of {of}",
-                    $"The path '{string.Join('.', steps)}' goes through field '{id}' of {of}, which leads to a population. What " +
-                    "a population says of the things one member has is not worked out by a query yet.");
+                    $"The path '{way}' cannot be followed: {of} has no field '{id}'.");
                 return null;
             }
 
             throw new InvalidOperationException("A path that was described ends at a field.");
+        }
+
+        /// <summary>
+        /// The members a row leads to through a field that leads to a population, found in the
+        /// data once for the node however many things are asked of them: the relation their
+        /// entity is mapped to, the key that keeps each from being counted twice, the column
+        /// by which a member names its row, and the condition of the population.
+        /// </summary>
+        private RelatedInput? RelatedFor(EntityPopulationField many, string where)
+        {
+            if (_related.FirstOrDefault(each => each.Through.Id == many.Id) is { } known)
+            {
+                return known;
+            }
+
+            // A model that was checked has the population, and the entity it is comprised of.
+            if (binder._model.FindPopulation(many.Target) is not { } population || binder._model.FindEntity(population.ComprisedOf) is null)
+            {
+                binder.Tell(
+                    BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{many.Id}' of entity '{root.Entity.Id}'",
+                    $"Field '{many.Id}' of entity '{root.Entity.Id}' leads to population '{many.Target}', which the model does not have, " +
+                    "or which is comprised of an entity the model does not have.");
+                return null;
+            }
+
+            if (binder.EntityOf(population.ComprisedOf, where, node) is not { } members)
+            {
+                return null;
+            }
+
+            // What is worked out beside the rows of a node is r1, r2, and so on. Beside the rows of another scope it is named after that scope.
+            var input = alias == RootAlias ? $"r{_related.Count + 1}" : $"{alias}r{_related.Count + 1}";
+            var inner = new Scope(binder, members, node, input, isOfRelated: true);
+            var isWhole = true;
+
+            // What tells one member from another, which is what keeps each from being counted twice.
+            var key = new List<PlannedKeyColumn>();
+            foreach (var field in members.Entity.KeyFields)
+            {
+                if (inner.Column([field], where) is { } column)
+                {
+                    key.Add(new(field, column.Column, column.Kind, column.DataKind));
+                }
+                else
+                {
+                    isWhole = false;
+                }
+            }
+
+            if (isWhole && binder.ProofOf(members, key.Select(each => each.Column).ToArray(), where, node) is { } proof)
+            {
+                inner.KeyChecks.Insert(0, new(members.Entity.Id, members.Relation.Name, key.Select(each => each.Column).ToArray(), proof));
+            }
+            else
+            {
+                isWhole = false;
+            }
+
+            // A member names its row by the relation field that leads back to it, which holds the one value
+            // that tells the row. Where more than one value tells a row, that field is not followed, and says so.
+            var back = inner.Column([many.Relation], where);
+            var owner = back is not null && root.Entity.KeyFields is [var only] ? Column([only], where) : null;
+
+            // Every member is of the population the field leads to, by the condition the model states for it once.
+            binder.Depend("population", population.Id, SemanticDocument.Write(population));
+            var predicates = new List<PlannedPredicate>();
+            if (population.Condition is { } condition)
+            {
+                if (inner.Bind(condition, where, $"the condition of population '{population.Id}'") is { } met)
+                {
+                    predicates.Add(new(PredicateOrigin.Population, population.Id, met));
+                }
+                else
+                {
+                    isWhole = false;
+                }
+            }
+
+            if (!isWhole || back is null || owner is null)
+            {
+                return null;
+            }
+
+            var found = new RelatedInput
+            {
+                Alias = input,
+                Through = many,
+                Population = population,
+                Inner = inner,
+                Key = key,
+                Owner = owner,
+                Back = back,
+                Predicates = predicates,
+            };
+            _related.Add(found);
+            return found;
+        }
+
+        /// <summary>
+        /// One thing the population says of the members a row leads to, as a value of the
+        /// row: the attribute as the population has it, its own or inherited, worked out by
+        /// the one aggregate its expression is. The same attribute is worked out once,
+        /// however often and by whatever way it is asked.
+        /// </summary>
+        private PlannedRelatedValue? RelatedValue(RelatedInput input, string said, ValueKind? kindAs, string way, string where)
+        {
+            var population = input.Population.Id;
+            if (binder._model.ResolvePopulation(PopulationRef.Named(population)).FindAttribute(said) is not { } found)
+            {
+                binder.Tell(
+                    BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{said}' of population '{population}'",
+                    $"The path '{way}' ends at field '{said}' of population '{population}', which leads to things. A query reads " +
+                    "a value that a population says of the members a row leads to, and no thing, yet.");
+                return null;
+            }
+
+            if (input.Measures.FirstOrDefault(each => each.Attribute == said && each.DeclaredBy == found.DeclaredBy) is not { } measure)
+            {
+                if (binder.AggregateOf(found.Field, found.DeclaredBy, where, node) is not { } applied)
+                {
+                    return null;
+                }
+
+                PlannedExpression? argument = null;
+                if (applied.Arguments.Count == 1)
+                {
+                    argument = input.Inner.Bind(
+                        applied.Arguments[0], where, $"attribute '{said}' of {found.DeclaredBy.InWords}", isAggregated: true);
+                    if (argument is null)
+                    {
+                        return null;
+                    }
+                }
+
+                measure = new()
+                {
+                    Attribute = said,
+                    DeclaredBy = found.DeclaredBy,
+                    Aggregate = applied.Function,
+                    Argument = argument,
+                    Kind = found.Field.Kind,
+
+                    // A count is a number whatever it counts, also where it counts nothing.
+                    IsNullable = applied.Function is not "count",
+                };
+                input.Measures.Add(measure);
+            }
+
+            return new() { Kind = kindAs ?? measure.Kind, Input = input.Alias, Measure = measure, Path = way };
         }
 
         private Join? JoinFor(
@@ -413,7 +722,9 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             var join = new Join
             {
                 Path = path,
-                Alias = $"j{_joins.Count + 1}",
+
+                // What is joined to the relation of a node is j1, j2, and so on. What is joined to another relation is named after it.
+                Alias = alias == RootAlias ? $"j{_joins.Count + 1}" : $"{alias}j{_joins.Count + 1}",
                 FromAlias = fromAlias,
                 FromColumn = fromColumn,
                 Target = bound,
@@ -430,12 +741,13 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         /// For the expression of a segment: the node that tells its members apart by it, whose
         /// members a rank is among. Null for anything else, where the description lets no rank stand.
         /// </param>
-        public PlannedExpression? Bind(Expression expression, string where, string what, Ranked? ranked = null)
+        /// <param name="isAggregated">Whether what the expression gives is made one of over all the members together, as what a sum adds up is.</param>
+        public PlannedExpression? Bind(Expression expression, string where, string what, Ranked? ranked = null, bool isAggregated = false)
         {
             switch (expression)
             {
                 case FieldExpression field:
-                    return Path(field.Path, where);
+                    return Value(field.Path, where, isAggregated);
 
                 case ValueExpression value:
                     var parameter = $"c{binder._constants.Count}";
@@ -483,7 +795,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
                         // What the members are put in the order of is something each has by itself, and the
                         // members are those of the node, found in this node's source.
-                        var value = Bind(applied.Arguments[0], where, what);
+                        var value = Bind(applied.Arguments[0], where, what, isAggregated: isAggregated);
                         var among = ranked.Members();
                         return value is null || among is null
                             ? null
@@ -498,7 +810,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                             };
                     }
 
-                    var arguments = applied.Arguments.Select(argument => Bind(argument, where, what, ranked)).ToArray();
+                    var arguments = applied.Arguments.Select(argument => Bind(argument, where, what, ranked, isAggregated)).ToArray();
                     return arguments.Any(argument => argument is null)
                         ? null
                         : new PlannedFunction
@@ -549,7 +861,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         _tried = [];
         try
         {
-            if (scope.Path([.. way, field], where) is { } shown)
+            if (scope.Value([.. way, field], where) is { } shown)
             {
                 return With(output, field, shown, notShown: null);
             }
@@ -627,7 +939,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         var key = new List<PlannedKeyColumn>();
         foreach (var field in entity.KeyFields)
         {
-            if (scope.Path([field], $"{path}.source") is { } column)
+            if (scope.Column([field], $"{path}.source") is { } column)
             {
                 key.Add(new(field, column.Column, column.Kind, column.DataKind));
             }
@@ -655,7 +967,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         {
             foreach (var part in described.Identity)
             {
-                if (scope.Path([part.Field!], $"{path}.source") is { } column)
+                if (scope.Column([part.Field!], $"{path}.source") is { } column)
                 {
                     identity.Add(new(part.Field!, $"{id}.{part.Field}", column, IsNullable: false, part.Output));
                 }
@@ -665,7 +977,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             {
                 var column = described.Columns[at];
                 var way = column.Path!.Split('.');
-                if (scope.Path(way, $"{path}.fields[{at}].path") is { } value)
+                if (scope.Value(way, $"{path}.fields[{at}].path") is { } value)
                 {
                     outputs.Add(Represented(
                         new() { Id = column.Id, Kind = value.Kind, Entity = value.Entity, IsNullable = column.Nullable, Value = value },
@@ -782,6 +1094,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     Key = key,
                     Columns = scope.Columns,
                     Joins = scope.Joins,
+                    Related = scope.Related,
                 },
                 KeyChecks = [.. scope.KeyChecks],
                 Members = members!,
@@ -828,32 +1141,15 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
 
         var members = BindMembers(measure.Members, scope, where, node, out var isPerRow);
-        if (declared.Expression is null)
+        if (AggregateOf(declared, measure.DeclaredBy, where, node) is not { } applied)
         {
-            Tell(
-                BindingDiagnosticCode.AttributeNotWorkedOut, where, node, reference,
-                $"Attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords} has no expression: a mapped dataset holds it " +
-                "for the combinations of segment values it was worked out for, and a query does not add such rows up. Give " +
-                "the attribute an expression for a query to work it out, or ask the dataset through its mapping.");
-            return null;
-        }
-
-        if (declared.Expression is not FunctionExpression { Function: "count" or "sum" or "average" or "minimum" or "maximum" } applied
-            || !declared.IsSingle
-            || applied.Arguments.Count != (applied.Function is "count" ? 0 : 1))
-        {
-            Tell(
-                BindingDiagnosticCode.UnsupportedExpression, where, node, reference,
-                $"Attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords} is worked out by something other than one " +
-                "count, sum, average, minimum, or maximum of one thing each member has. A query works out only those from " +
-                "the data yet.");
             return null;
         }
 
         PlannedExpression? argument = null;
         if (applied.Arguments.Count == 1)
         {
-            argument = scope.Bind(applied.Arguments[0], where, reference);
+            argument = scope.Bind(applied.Arguments[0], where, reference, isAggregated: true);
             if (argument is null)
             {
                 return null;
@@ -873,6 +1169,40 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 Members = members,
                 IsPerRow = isPerRow,
             };
+    }
+
+    /// <summary>
+    /// The one aggregate an attribute is worked out by, where it is one a query works out from
+    /// the data: a count, or the sum, average, smallest, or largest of one thing each member
+    /// has. The same holds whether the attribute is asked of the members of a row or of the
+    /// members a row leads to.
+    /// </summary>
+    private FunctionExpression? AggregateOf(PopulationAttributeField declared, PopulationRef declaredBy, string where, string node)
+    {
+        var reference = $"attribute '{declared.Id}' of {declaredBy.InWords}";
+        if (declared.Expression is null)
+        {
+            Tell(
+                BindingDiagnosticCode.AttributeNotWorkedOut, where, node, reference,
+                $"Attribute '{declared.Id}' of {declaredBy.InWords} has no expression: a mapped dataset holds it " +
+                "for the combinations of segment values it was worked out for, and a query does not add such rows up. Give " +
+                "the attribute an expression for a query to work it out, or ask the dataset through its mapping.");
+            return null;
+        }
+
+        if (declared.Expression is not FunctionExpression { Function: "count" or "sum" or "average" or "minimum" or "maximum" } applied
+            || !declared.IsSingle
+            || applied.Arguments.Count != (applied.Function is "count" ? 0 : 1))
+        {
+            Tell(
+                BindingDiagnosticCode.UnsupportedExpression, where, node, reference,
+                $"Attribute '{declared.Id}' of {declaredBy.InWords} is worked out by something other than one " +
+                "count, sum, average, minimum, or maximum of one thing each member has. A query works out only those from " +
+                "the data yet.");
+            return null;
+        }
+
+        return applied;
     }
 
     // Which rows count
@@ -980,7 +1310,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             {
                 foreach (var field in _model.FindEntity(above.Entity)!.KeyFields)
                 {
-                    if (scope.Path([field], where) is { } column)
+                    if (scope.Column([field], where) is { } column)
                     {
                         values.Add(new(field, column, $"{row.Node}.{field}"));
                     }
@@ -1041,7 +1371,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         if (parent.PopulationFields.FirstOrDefault(each => each.Id == from.Through) is { } many)
         {
             // The members name the row above by the relation field that leads back to it.
-            return scope.Path([many.Relation], where) is { } back
+            return scope.Column([many.Relation], where) is { } back
                 ? new()
                 {
                     Node = from.Node,
@@ -1058,7 +1388,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         if (KeyKindOf(child, from.Through, $"entity '{parent.Id}'", where, node) is not { } kind
             || EntityOf(parent.Id, $"{abovePath}.source", from.Node) is not { } boundParent
             || ColumnOf(boundParent, relation.Id, kind, where, node) is not { } holds
-            || scope.Path([child.KeyFields[0]], where) is not { } own)
+            || scope.Column([child.KeyFields[0]], where) is not { } own)
         {
             return null;
         }

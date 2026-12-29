@@ -255,6 +255,10 @@ public sealed class SqlServerFixture : SqlEngineFixture
     /// <param name="database">The database to run it in, or null for the one every class shares.</param>
     public override string DropRunAsRoutineSql(SqlRunAs runAs) => $"DROP PROCEDURE {runAs.Routine.Schema}.{runAs.Routine.Name}";
 
+    // The consumer reads every table of a schema it was given, so one of them is refused by name.
+    public override string RefuseReadSql(SqlObjectName relation, string role) =>
+        $"DENY SELECT ON {relation.Schema}.{relation.Name} TO {role}";
+
     public override Task RunSqlAsync(ISqlDbController database, string sql) => ExecuteAsync(sql, database.Connection.Database);
 
     public async Task ExecuteAsync(string sql, string? database = null)

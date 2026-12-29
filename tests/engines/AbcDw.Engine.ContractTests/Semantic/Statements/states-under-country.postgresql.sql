@@ -3,6 +3,7 @@ SELECT k.k0::bigint, k.k1::bigint, r.n::bigint, r.c0::text, r.c1::bigint, r.c2::
 FROM (
     SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS k GROUP BY k."party_key" HAVING count(*) > 1 OR count(k."party_key") < count(*)) AS broken) AS k0,
            CASE WHEN EXISTS (SELECT 1 FROM "reference"."contact" AS t0 LEFT JOIN "source_crm"."party" AS j1 ON j1."party_key" = t0."callee_ref" WHERE j1."nation" = @p1) THEN 0 ELSE 1 END AS k1
+    OFFSET 0
 ) AS k
 LEFT JOIN (
     SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C") AS n,

@@ -1,0 +1,28 @@
+{
+  "about": "The rows customer-orders.query.json is to give over the three customers and five orders below, in the order of the customers' key. A test of the core works the numbers out again from the orders, so that the two cannot come apart, and each engine is asked the same query of the same customers and orders and held to these rows.",
+  "customers": [
+    { "id": 1, "name": "Ada" },
+    { "id": 2, "name": "Grace" },
+    { "id": 3, "name": "Edsger" }
+  ],
+  "orders": [
+    { "id": 101, "status": "open", "amount": 10.00, "customer": 1 },
+    { "id": 102, "status": "open", "amount": 20.00, "customer": 1 },
+    { "id": 103, "status": "shipped", "amount": 20.00, "customer": 1 },
+    { "id": 104, "status": "open", "amount": 5.00, "customer": 2 },
+    { "id": 105, "status": "open", "amount": 7.00, "customer": null }
+  ],
+  "rows": [
+    { "name": "Ada", "orders": 3, "direct": 50.00, "spend": 50.00, "open-orders": 2, "open-amount": 30.00 },
+    { "name": "Grace", "orders": 1, "direct": 5.00, "spend": 5.00, "open-orders": 1, "open-amount": 5.00 },
+    { "name": "Edsger", "orders": 0, "direct": null, "spend": null, "open-orders": 0, "open-amount": null }
+  ],
+  "alsoHolds": [
+    "A customer with no order has a row: a count of zero, and nothing for a sum.",
+    "Order 105 names no customer, and is among the orders of none.",
+    "The spend of a customer and the total of its orders are one value, read by two ways.",
+    "Ada is one row, whatever number of orders and of open orders she has.",
+    "With the customers narrowed to those that spent more than ten, Ada is the one row, and her orders are still all three.",
+    "With the customers narrowed to those with no purchase, Edsger is the one row."
+  ]
+}

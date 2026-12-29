@@ -106,7 +106,8 @@ public sealed record SqlRead
     /// What the rows read are grouped by, or null when each row read is a row of the answer.
     /// With it, the answer has a row for each combination of these values, nothing being a
     /// value of its own, and one row when the list is empty. Text is grouped character for
-    /// character. A group is a column, a part of a date, or a rank.
+    /// character. A group is a column, a part of a date, a rank, or what the rows a
+    /// relation is grouped into give for the row.
     /// </summary>
     public IReadOnlyList<SqlReadExpression>? GroupBy { get; init; }
 
@@ -133,6 +134,15 @@ public sealed record SqlReadSource(SqlObjectName Relation, string Alias)
     /// it stands.
     /// </summary>
     public SqlReadRanked? Ranked { get; init; }
+
+    /// <summary>
+    /// The rows that are read under the alias in place of every row of the relation, when the
+    /// rows of the relation are taken together by some of their columns: one row for each
+    /// combination of values of those columns, with what is worked out from the rows that
+    /// have it. Null when the relation is read as it stands. A relation is ranked or
+    /// grouped, never both.
+    /// </summary>
+    public SqlReadGrouped? Grouped { get; init; }
 }
 
 /// <summary>A relation joined to what is read before it.</summary>

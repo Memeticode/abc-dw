@@ -41,8 +41,12 @@ internal static class QueryPlanText
         PlannedFunction function => $"{function.Function}({string.Join(", ", function.Arguments.Select(Said))})",
         PlannedRank rank =>
             $"{rank.Function}({Said(rank.Value)}{(rank.Function is "ntile" ? $", {rank.Groups}" : "")}) among the members of {rank.Node}",
+        PlannedRelatedValue related => $"{Said(related.Measure)} of {related.Input}",
         _ => "?",
     };
+
+    private static string Said(PlannedRelatedMeasure measure) =>
+        $"{measure.Aggregate}({(measure.Argument is { } argument ? Said(argument) : "")})";
 
     private static string Kind(ValueKind kind, string? entity, bool isNullable) =>
         (entity is null ? kind.ToString() : $"entity '{entity}' by {kind}") + (isNullable ? ", may be empty" : "");
@@ -52,20 +56,66 @@ internal static class QueryPlanText
         var pad = new string(' ', depth * 2);
         void Line(int indent, string line) => text.Append(pad).Append(new string(' ', indent * 2)).Append(line).Append('\n');
 
-        Line(0, $"node {node.Id}: {(node.Kind is QueryNodeKind.Members ? "a row for each member" : node.Identity.Count > 0 ? "a row for each combination of segment values" : "one row")}, at {node.Path}");
-        Line(1, $"reads entity '{node.Source.Entity}' from {Named(node.Source.Relation)} as {node.Source.Alias} ({Columns(node.Source.Columns)})");
-        Line(2, $"key: {string.Join(", ", node.Source.Key.Select(key => $"{key.Field} = {node.Source.Alias}.{key.Column.Name} {key.Kind}"))}");
-        foreach (var join in node.Source.Joins)
+        // A relation as it is read, with its key and what is joined to it.
+        void Reads(int indent, PlannedSource source)
         {
-            Line(2, $"joins entity '{join.Entity}' by way of {string.Join('.', join.Path)} from {Named(join.Relation)} as {join.Alias}, where " +
-                    $"{join.FromAlias}.{join.FromColumn.Name} = {join.Alias}.{join.KeyColumn.Name}; a row with none keeps its place ({Columns(join.Columns)})");
+            Line(indent, $"reads entity '{source.Entity}' from {Named(source.Relation)} as {source.Alias} ({Columns(source.Columns)})");
+            Line(indent + 1, $"key: {string.Join(", ", source.Key.Select(key => $"{key.Field} = {source.Alias}.{key.Column.Name} {key.Kind}"))}");
+            foreach (var join in source.Joins)
+            {
+                Line(indent + 1, $"joins entity '{join.Entity}' by way of {string.Join('.', join.Path)} from {Named(join.Relation)} as {join.Alias}, where " +
+                                 $"{join.FromAlias}.{join.FromColumn.Name} = {join.Alias}.{join.KeyColumn.Name}; a row with none keeps its place ({Columns(join.Columns)})");
+            }
         }
 
-        Line(1, "counts each thing once when");
-        foreach (var check in node.KeyChecks)
+        void CountsOnce(int indent, IReadOnlyList<PlannedKeyCheck> checks)
         {
-            Line(2, $"{Named(check.Relation)} has one row for each ({Columns(check.Columns)}) and none empty: {Proof(check.Proof)}");
+            Line(indent, "counts each thing once when");
+            foreach (var check in checks)
+            {
+                Line(indent + 1, $"{Named(check.Relation)} has one row for each ({Columns(check.Columns)}) and none empty: {Proof(check.Proof)}");
+            }
         }
+
+        Line(0, $"node {node.Id}: {(node.Kind is QueryNodeKind.Members ? "a row for each member" : node.Identity.Count > 0 ? "a row for each combination of segment values" : "one row")}, at {node.Path}");
+        Reads(1, node.Source);
+
+        // What a population says of the members each row of a source leads to: where they are read, what sets them
+        // against the row, which of them count, and what is worked out from them. The members are a source of their
+        // own, so what is worked out for each of them from the members it leads to is said the same way, one level in.
+        void WorksOut(int indent, PlannedSource source)
+        {
+            foreach (var related in source.Related)
+            {
+                Line(indent, $"works out for each row, from the members it leads to through {related.Through}, as {related.Alias}");
+                Reads(indent + 1, related.Source);
+                WorksOut(indent + 2, related.Source);
+                CountsOnce(indent + 1, related.KeyChecks);
+                Line(indent + 1, "members");
+                Line(indent + 2, $"leads back to the row by {related.Relation}: {Said(related.Back)} is {Said(related.Owner)}");
+                if (related.Predicates.Count == 0)
+                {
+                    Line(indent + 2, $"is of population {related.Population}, which has no condition");
+                }
+
+                foreach (var predicate in related.Predicates)
+                {
+                    Line(indent + 2, $"is of population {predicate.Reference}: {Said(predicate.Condition)}");
+                }
+
+                Line(indent + 1, "gives");
+                foreach (var measure in related.Measures)
+                {
+                    Line(indent + 2, $"{Said(measure)} {measure.Kind}, which is attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}: " +
+                                     (measure.IsNullable
+                                         ? "nothing for a row that leads to no member, or to none that has a value"
+                                         : "zero for a row that leads to no member"));
+                }
+            }
+        }
+
+        WorksOut(2, node.Source);
+        CountsOnce(1, node.KeyChecks);
 
         Line(1, "members");
         Write(text, node.Members, depth + 2);

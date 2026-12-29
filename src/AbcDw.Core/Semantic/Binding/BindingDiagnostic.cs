@@ -53,4 +53,10 @@ public static class BindingDiagnosticCode
 
     /// <summary>A segment has no expression to tell from each member which value it has.</summary>
     public const string SegmentNotWorkedOut = "SegmentNotWorkedOut";
+
+    /// <summary>
+    /// A field is worked out from itself, by way of the expressions of other fields. A model
+    /// that was checked holds no such field: this is told of one that was not.
+    /// </summary>
+    public const string CircularDefinition = "CircularDefinition";
 }

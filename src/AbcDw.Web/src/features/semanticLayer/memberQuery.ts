@@ -1,3 +1,4 @@
+import { ApiError } from '../../api/client'
 import type { Filter, Sort } from '../../api/references'
 import type { AskedQuery, Entity, PopulationRef, SemanticLayer, SemanticValue, ValueKind } from '../../api/semantic'
 import { entityFieldsOf } from './fieldOrder'
@@ -15,6 +16,8 @@ export interface MemberColumn {
   kind: ValueKind
   /** For a field that leads to another entity, that entity. */
   leadsTo?: Entity
+  /** For a field that a formula works out, the formula as it is written. Such a field has no column of its own. */
+  formula?: string
   /**
    * The way to what a filter compares: the field itself, and for a field that leads to
    * another entity the field that stands for the thing, or the one that tells it apart.
@@ -24,10 +27,12 @@ export interface MemberColumn {
 }
 
 /**
- * The columns of the members of an entity: every field its dataset holds a column for that a
- * query can read, in the order the entity names for its fields. A field that a formula works out, one
- * that holds a list or a map, and one that holds JSON are left out: a query does not read
- * those yet.
+ * The columns of the members of an entity: every field its dataset holds a column for, and
+ * every field a formula works out, in the order the entity names for its fields. A field that
+ * holds a list or a map and one that holds JSON are left out: a query does not read those yet.
+ *
+ * A field a formula works out is asked for as any other. Whether its formula is one the data
+ * can be asked for is the server's to say, and `notReadOf` reads its answer.
  */
 export function columnsOf(entity: Entity, layer: SemanticLayer): MemberColumn[] {
   const mapping = layer.entityMappings.find((each) => each.entity === entity.id)
@@ -36,15 +41,22 @@ export function columnsOf(entity: Entity, layer: SemanticLayer): MemberColumn[] 
   const columns: MemberColumn[] = []
   for (const each of entityFieldsOf(entity)) {
     const field = each.id
-    if (!read.has(field) || each.type === 'population') continue
+    if (each.type === 'population') continue
     if (each.type === 'attribute') {
-      if (each.forms.length === 0 && each.kind !== 'json' && each.expression === undefined) {
-        columns.push({ id: field, isKey: keys.has(field), kind: each.kind, compared: { path: field, kind: each.kind } })
+      if ((read.has(field) || each.expression !== undefined) && each.forms.length === 0 && each.kind !== 'json') {
+        columns.push({
+          id: field,
+          isKey: keys.has(field),
+          kind: each.kind,
+          compared: { path: field, kind: each.kind },
+          ...(each.expression === undefined ? {} : { formula: each.expression }),
+        })
       }
 
       continue
     }
 
+    if (!read.has(field)) continue
     const target = layer.entities.find((other) => other.id === each.target)
     if (target === undefined) continue
 
@@ -67,6 +79,30 @@ export function columnsOf(entity: Entity, layer: SemanticLayer): MemberColumn[] 
   }
 
   return columns
+}
+
+/**
+ * The fields a formula works out that a page of members was refused for, each with why, when
+ * they are all that stands between the query and the data: the server names every field it
+ * cannot read by where the query asks for it. Nothing when the page was refused for anything
+ * else, which is then told as it is.
+ *
+ * @param columns The columns that were asked for, in the order the query listed them.
+ */
+export function notReadOf(error: unknown, columns: MemberColumn[]): Record<string, string> | null {
+  const told = error instanceof ApiError && error.code === 'NotBound' ? error.problem?.diagnostics : undefined
+  if (!Array.isArray(told) || told.length === 0) return null
+
+  const fields: Record<string, string> = {}
+  for (const each of told) {
+    // Where a field is asked for is written $.root.fields[2].path, or further down when the members hang under a row.
+    const at = each?.node === 'members' && typeof each.path === 'string' ? /\.fields\[(\d+)\]\.path$/.exec(each.path) : null
+    const column = at === null ? undefined : columns[Number(at[1])]
+    if (column?.formula === undefined || typeof each.message !== 'string') return null
+    fields[column.id] ??= each.message
+  }
+
+  return fields
 }
 
 /** A text as a formula states it: between double quotes, with a quote and a backslash in it marked. */

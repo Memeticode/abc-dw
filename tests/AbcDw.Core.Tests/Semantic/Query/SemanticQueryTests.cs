@@ -434,6 +434,229 @@ public sealed class SemanticQueryTests
         Assert.Empty(Child(customers, "orders").Members.Context);
     }
 
+    // What a population says of the members a member leads to
+
+    private static readonly string CustomerOrders = QueryFixtures.Read("customer-orders.query.json");
+
+    private static string OfCustomers(string rest, string source = """{ "universalOf": "customer" }""") =>
+        $$"""{ "root": { "id": "customers", "kind": "members", "source": {{source}}, {{rest}} } }""";
+
+    [Fact]
+    public void TheCustomersWithWhatTheyHaveOfTheirOrdersAreReadWrittenAndDescribedAsTheirFixturesSay()
+    {
+        QueryFixtures.Spending.Check();
+        var query = QueryFixtures.Parse(CustomerOrders);
+
+        var description = query.Describe(QueryFixtures.Spending);
+
+        Assert.Equal(CustomerOrders, SemanticQueryDocument.Write(query));
+        Assert.True(description.IsValid);
+        Assert.Equal(QueryFixtures.Read("customer-orders.description.json"), SemanticQueryDocument.Write(description));
+    }
+
+    [Fact]
+    public void WhatAPopulationSaysOfTheMembersAMemberLeadsToIsAColumnOfThatMember()
+    {
+        var customers = Described(CustomerOrders, QueryFixtures.Spending);
+
+        // A row for each customer, told by its key, which no field shows.
+        Assert.Equal((QueryRows.EachMember, "customer"), (customers.Rows, customers.Entity));
+        Assert.Equal(new QueryIdentity(null, null, "id", ValueKind.Integer, null), Assert.Single(customers.Identity));
+
+        // Each is one value of the kind the population gives it. A count is a number for every customer, zero for one
+        // with no order, and a sum may be nothing.
+        Assert.Equal(
+            [
+                ("name", ValueKind.Text, true), ("orders", ValueKind.Integer, false), ("direct", ValueKind.Number, true),
+                ("spend", ValueKind.Number, true), ("open-orders", ValueKind.Integer, false), ("open-amount", ValueKind.Number, true),
+            ],
+            customers.Columns.Select(column => (column.Id, column.Kind!.Value, column.Nullable)));
+        Assert.All(customers.Columns, column => Assert.Empty(column.Forms));
+
+        // The way through the field, and the field of the customer that is worked out as that way, come to one thing:
+        // the total that all orders declare, over the orders of the customer.
+        var direct = Column(customers, "direct").Related!;
+        var spend = Column(customers, "spend").Related!;
+        Assert.Equal(
+            ("orders", "orders", "total-amount", PopulationRef.Universal("order"), true),
+            (direct.Through, direct.Population, direct.Attribute, direct.DeclaredBy, direct.IsWorkedOut));
+        Assert.Equal(
+            (direct.Through, direct.Population, direct.Attribute, direct.DeclaredBy, direct.IsWorkedOut),
+            (spend.Through, spend.Population, spend.Attribute, spend.DeclaredBy, spend.IsWorkedOut));
+        Assert.Equal(("orders.total-amount", "spend"), (Column(customers, "direct").Path, Column(customers, "spend").Path));
+
+        // Its members are those of the population the field leads to that lead back to the row.
+        Assert.All(new[] { direct, spend }, related =>
+        {
+            Assert.Equal(("order", new QueryStart("customers", "orders")), (related.Members.Entity, related.Members.Start));
+            Assert.Equal([PopulationRef.Named("orders")], related.Members.Populations);
+        });
+
+        // Another field leads to another population of the same entity, which is other members.
+        var open = Column(customers, "open-orders").Related!;
+        Assert.Equal(("open-orders", "open-orders", "order-count"), (open.Through, open.Population, open.Attribute));
+        Assert.Equal(new QueryStart("customers", "open-orders"), open.Members.Start);
+        Assert.Equal([PopulationRef.Named("open-orders")], open.Members.Populations);
+
+        // A field that is read from the customer itself comes to nothing of the kind.
+        Assert.Null(Column(customers, "name").Related);
+    }
+
+    [Fact]
+    public void WhatNarrowsTheMembersOfANodeNarrowsNoneOfTheMembersTheyLeadTo()
+    {
+        var context = new QueryContext
+        {
+            Restrictions = [new("without", "customer", CallFixture.Apply("equals", CallFixture.Field("purchases"), CallFixture.Value(ValueKind.Integer, "0")))],
+            Filters = [new("named", "customer", CallFixture.Apply("not-equals", CallFixture.Field("name"), CallFixture.Value(ValueKind.Text, "")))],
+        };
+
+        var buyers = Described(
+            OfCustomers(
+                """
+                "filter": "greater-than(spend, 10)",
+                "fields": [{ "id": "spend", "path": "spend" }, { "id": "purchases", "path": "purchases" }, { "id": "march", "path": "march-orders.total-amount" }],
+                "sorts": [{ "output": "spend", "direction": "descending" }]
+                """,
+                """{ "population": "buyers" }"""),
+            QueryFixtures.Spending,
+            context);
+
+        // The customers are the buyers the application lets through, that the person and the node filtered to.
+        Assert.Equal([PopulationRef.Named("buyers")], buyers.Members.Populations);
+        Assert.Equal(["without", "named"], buyers.Members.Context);
+        Assert.Equal(["customers"], buyers.Members.Filters);
+
+        // The orders of each are still all its orders: a condition on customers says which customers there are.
+        Assert.All(buyers.Columns, column =>
+        {
+            var members = column.Related!.Members;
+            Assert.Empty(members.Context);
+            Assert.Empty(members.Filters);
+            Assert.Empty(Within(members));
+            Assert.Equal([PopulationRef.Named(column.Related.Population)], members.Populations);
+        });
+        Assert.Equal(["orders", "orders", "march-orders"], buyers.Columns.Select(column => column.Related!.Population));
+
+        // A field worked out as a count is a number for every customer too, and the rows are ordered by what they show.
+        Assert.Equal((ValueKind.Integer, false), (Column(buyers, "purchases").Kind, Column(buyers, "purchases").Nullable));
+        Assert.Equal(new QuerySort("spend", QuerySortDirection.Descending), Assert.Single(buyers.Sorts));
+    }
+
+    [Fact]
+    public void WhatNarrowsAQueryFromOutsideIsAboutItsRootAlsoWhereTheQueryReadsWhatItsMembersLeadTo()
+    {
+        var open = CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "open"));
+
+        // A condition on orders is not one on customers, and is not taken for one on the orders a customer leads to:
+        // the query is refused, as a restriction and as a filter, and nothing is read wider than was meant.
+        var restricted = QueryFixtures.Parse(CustomerOrders).Describe(QueryFixtures.Spending, new() { Restrictions = [new("open", "order", open)] });
+        var filtered = QueryFixtures.Parse(CustomerOrders).Describe(QueryFixtures.Spending, new() { Filters = [new("open", "order", open)] });
+
+        Assert.Null(restricted.Root);
+        Assert.Null(filtered.Root);
+        Assert.Equal((QueryErrorCode.IncompatibleContext, "$context.restrictions[0].entity"), (Assert.Single(restricted.Errors).Code, restricted.Errors[0].Path));
+        Assert.Equal((QueryErrorCode.IncompatibleContext, "$context.filters[0].entity"), (Assert.Single(filtered.Errors).Code, filtered.Errors[0].Path));
+        Assert.Equal(
+            "The restriction 'open' of the context is about entity 'order', and the query starts from entity 'customer'. For now, " +
+            "what narrows a query from outside is about the entity its root asks.",
+            restricted.Errors[0].Message);
+    }
+
+    [Fact]
+    public void AWayThroughAFieldThatLeadsToAPopulationEndsAtOneValueThatPopulationSays()
+    {
+        var query = QueryFixtures.Parse(OfCustomers(
+            """
+            "fields": [
+              { "id": "bare", "path": "orders" }, { "id": "unknown", "path": "orders.margin" }, { "id": "segment", "path": "orders.status" },
+              { "id": "past", "path": "orders.order-count.digits" }, { "id": "second", "path": "orders.customer.name" },
+              { "id": "ok", "path": "orders.order-count" }
+            ]
+            """));
+
+        var errors = query.Describe(QueryFixtures.Spending).Errors;
+
+        Assert.Equal(
+            Enumerable.Range(0, 5).Select(at => (QueryErrorCode.InvalidPath, $"$.root.fields[{at}].path", "customers")),
+            errors.Select(error => (error.Code, error.Path, error.Node!)));
+        Assert.Equal(
+            [
+                "Field 'bare' of node 'customers' cannot be read. The path 'orders' ends at field 'orders' of entity 'customer', which " +
+                "leads to a population. Go on to something population 'orders' says of all its members.",
+                "Field 'unknown' of node 'customers' cannot be read. The path 'orders.margin' cannot be followed: population 'orders' " +
+                "has no field 'margin'.",
+                "Field 'segment' of node 'customers' cannot be read. The path 'orders.status' cannot be followed: field 'status' of " +
+                "population 'orders' is a segment, which each member has, and not something the population says of all its members.",
+                "Field 'past' of node 'customers' cannot be read. The path 'orders.order-count.digits' goes on after field " +
+                "'order-count' of population 'orders'. What a population says of all its members is where a path ends.",
+                "Field 'second' of node 'customers' cannot be read. The path 'orders.customer.name' goes on after field 'customer' of " +
+                "population 'orders'. What a population says of all its members is where a path ends.",
+            ],
+            errors.Select(error => error.Message));
+    }
+
+    [Fact]
+    public void AFieldThatLeadsToAPopulationTheModelDoesNotHaveIsRefused()
+    {
+        // A model that was never checked: what is saved never names a population that is not there.
+        var model = new SemanticModel { Entities = QueryFixtures.Spending.Entities, Populations = [] };
+
+        var error = Assert.Single(QueryFixtures.Parse(OfCustomers(""" "fields": [{ "id": "orders", "path": "orders.order-count" }] """)).Describe(model).Errors);
+
+        Assert.Equal((QueryErrorCode.InvalidPath, "$.root.fields[0].path", "customers"), (error.Code, error.Path, error.Node));
+        Assert.Equal(
+            "Field 'orders' of node 'customers' cannot be read. The path 'orders.order-count' cannot be followed: field 'orders' of " +
+            "entity 'customer' leads to population 'orders', which the model does not have.",
+            error.Message);
+    }
+
+    [Fact]
+    public void TheRowsKeptForTheCustomersAreWhatTheirOwnOrdersComeTo()
+    {
+        using var kept = JsonDocument.Parse(QueryFixtures.Read("customer-orders.rows.json"));
+        var customers = kept.RootElement.GetProperty("customers").EnumerateArray()
+            .Select(customer => (Id: customer.GetProperty("id").GetInt32(), Name: customer.GetProperty("name").GetString()!))
+            .ToArray();
+        var orders = kept.RootElement.GetProperty("orders").EnumerateArray()
+            .Select(order => (
+                Status: order.GetProperty("status").GetString()!,
+                Amount: order.GetProperty("amount").GetDecimal(),
+                Customer: order.GetProperty("customer").ValueKind is JsonValueKind.Null ? (int?)null : order.GetProperty("customer").GetInt32()))
+            .ToArray();
+        static decimal? Number(JsonElement row, string name) => row.GetProperty(name).ValueKind is JsonValueKind.Null ? null : row.GetProperty(name).GetDecimal();
+        static decimal? Total(IReadOnlyCollection<decimal> amounts) => amounts.Count == 0 ? null : amounts.Sum();
+
+        // A customer in the order of its key: its orders counted and added up, and its open ones. One with no
+        // order has a count of zero and no sum, and an order that names no customer is among the orders of none.
+        var worked = customers.OrderBy(customer => customer.Id).Select(customer =>
+        {
+            var own = orders.Where(order => order.Customer == customer.Id).ToArray();
+            var open = own.Where(order => order.Status == "open").ToArray();
+            return (
+                customer.Name, Orders: own.Length, Direct: Total(own.Select(order => order.Amount).ToArray()),
+                Open: open.Length, OpenAmount: Total(open.Select(order => order.Amount).ToArray()));
+        }).ToArray();
+        var rows = kept.RootElement.GetProperty("rows").EnumerateArray().ToArray();
+        Assert.Equal(
+            worked.Select(row => (row.Name, row.Orders, row.Direct, row.Direct, row.Open, row.OpenAmount)),
+            rows.Select(row => (
+                row.GetProperty("name").GetString()!, row.GetProperty("orders").GetInt32(), Number(row, "direct"), Number(row, "spend"),
+                row.GetProperty("open-orders").GetInt32(), Number(row, "open-amount"))));
+
+        // What is said beside the rows: no order is counted twice, none of no customer at all, and a condition on
+        // what a customer has of its orders picks customers.
+        Assert.Equal(orders.Count(order => order.Customer is not null), worked.Sum(row => row.Orders));
+        Assert.Equal(["Ada"], worked.Where(row => row.Direct > 10).Select(row => row.Name));
+        Assert.Equal(["Edsger"], worked.Where(row => row.Orders == 0).Select(row => row.Name));
+        Assert.Equal(3, worked.Single(row => row.Name == "Ada").Orders);
+
+        // The rows are of the columns the description gives, by the same IDs.
+        Assert.Equal(
+            Described(CustomerOrders, QueryFixtures.Spending).Columns.Select(column => column.Id),
+            rows[0].EnumerateObject().Select(member => member.Name));
+    }
+
     // What is refused
 
     private static string OfCalls(string rest, string kind = "aggregate", string source = """{ "universalOf": "call" }""") =>

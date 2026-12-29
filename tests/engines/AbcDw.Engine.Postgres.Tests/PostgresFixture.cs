@@ -219,6 +219,9 @@ public sealed class PostgresFixture : SqlEngineFixture
     public override string DropRunAsRoutineSql(SqlRunAs runAs) =>
         $"DROP FUNCTION {runAs.Routine.Schema}.{runAs.Routine.Name}(text, text[])";
 
+    public override string RefuseReadSql(SqlObjectName relation, string role) =>
+        $"REVOKE SELECT ON {relation.Schema}.{relation.Name} FROM {role}";
+
     public override Task RunSqlAsync(ISqlDbController database, string sql) => ExecuteAsync(sql, database.Connection.Database);
 
     public async Task ExecuteAsync(string sql, string? database = null)

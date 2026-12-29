@@ -121,13 +121,21 @@ public sealed class QueryColumn
 
     /// <summary>
     /// Whether a row can have nothing here. False only where the model tells that it cannot:
-    /// a key field of the member itself, and a count. Everything else may be empty, a field
-    /// because the model does not say that it is always filled.
+    /// a key field of the member itself, and a count, of the members of a row or of the
+    /// members the member itself leads to. Everything else may be empty, a field because the
+    /// model does not say that it is always filled.
     /// </summary>
     public required bool Nullable { get; init; }
 
     /// <summary>The way to the field, when the column is a field of a member.</summary>
     public string? Path { get; init; }
+
+    /// <summary>
+    /// What the field comes to, when it is what a population says of the members the member
+    /// itself leads to: the way goes through a field that leads to a population, or the
+    /// field is one an expression works out as such a way. Null for any other field.
+    /// </summary>
+    public QueryRelatedDescription? Related { get; init; }
 
     /// <summary>The segment, when the column is one.</summary>
     public QuerySegmentDescription? Segment { get; init; }
@@ -168,6 +176,37 @@ public sealed class QueryMeasureDescription
     public required bool IsWorkedOut { get; init; }
 
     /// <summary>The members it is worked out over.</summary>
+    public required QueryMembers Members { get; init; }
+}
+
+/// <summary>
+/// What a population says of the members one member leads to, as a column of that member
+/// reads it: which field leads to them, which attribute, where it is declared, and over
+/// which members it is worked out.
+/// </summary>
+/// <remarks>
+/// The members are those of the population the field leads to that lead back to the member,
+/// and nothing else narrows them: not the population the node asks, not its filter, and not
+/// what narrows the query from outside, all of which say which members the node has rows for.
+/// </remarks>
+public sealed class QueryRelatedDescription
+{
+    /// <summary>The ID of the field of the member's entity that leads to the population.</summary>
+    public required string Through { get; init; }
+
+    /// <summary>The ID of the population the field leads to.</summary>
+    public required string Population { get; init; }
+
+    /// <summary>The ID of the attribute of that population.</summary>
+    public required string Attribute { get; init; }
+
+    /// <summary>The population that declares the attribute: the one the field leads to, or the universal population of its entity.</summary>
+    public required PopulationRef DeclaredBy { get; init; }
+
+    /// <summary>Whether the attribute has an expression that works it out. One with none has to be read from a mapping.</summary>
+    public required bool IsWorkedOut { get; init; }
+
+    /// <summary>The members it is worked out over: they start from the row of the node, through the field.</summary>
     public required QueryMembers Members { get; init; }
 }
 

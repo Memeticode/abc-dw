@@ -36,6 +36,12 @@ public sealed partial class SqlServerSqlDbController
     // SQL Server numbers rows only in an order, and takes one that says nothing.
     protected override string NoOrderSql => "(ORDER BY (SELECT NULL))";
 
+    // A page is cut from numbered rows, which SQL Server takes as a wish for few rows, and plans for: a loop that
+    // looks up what is joined row by row. Where the read also counts all its rows, every row is read, and such a
+    // plan looks up every one of them. Measured over 100,000 rows that each lead to ten: four seconds, against a
+    // third of one with the hint.
+    protected override string CountedReadEndSql => "\nOPTION (USE HINT('DISABLE_OPTIMIZER_ROWGOAL'))";
+
     protected override bool IsFixedWidthText(string typeName) => typeName is "char" or "nchar";
 
     // SQL Server returns a column of a fixed width with the spaces it is filled with.

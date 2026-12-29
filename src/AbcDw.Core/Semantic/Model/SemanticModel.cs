@@ -274,6 +274,76 @@ public sealed class SemanticModel
     }
 
     /// <summary>
+    /// The way a path comes to in the data: the path with every field on it that an expression
+    /// works out as the way to another field put back to that way, however many such fields
+    /// follow one another. The country of a line that is worked out as <c>customer.country</c>
+    /// is the path <c>customer.country</c>, and the spend of a customer that is worked out as
+    /// <c>orders.total-amount</c> is that path.
+    /// </summary>
+    /// <param name="from">The entity the path starts from.</param>
+    /// <param name="path">The path, as it is asked.</param>
+    /// <returns>
+    /// The way, the kind the field that was asked for is declared to be when an expression
+    /// works it out, and the circle when a field is worked out from itself.
+    /// </returns>
+    /// <remarks>
+    /// Only an expression that is a path and nothing else is followed: one that calculates or
+    /// compares stays the field it is, which is for whatever reads the way to deal with. What
+    /// a population says is where a way ends, so nothing of a population is looked into.
+    /// Nothing is checked here: a path that cannot be followed comes back as far as it could
+    /// be, with the rest as it was written.
+    /// </remarks>
+    internal UnfoldedPath Unfold(Entity from, IReadOnlyList<string> path)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(path);
+        var steps = new List<string>();
+        var underWay = new List<string>();
+        ValueKind? declared = null;
+        string? circle = null;
+
+        void Walk(Entity entity, IReadOnlyList<string> way)
+        {
+            for (var at = 0; at < way.Count; at++)
+            {
+                var id = way[at];
+                if (at == way.Count - 1
+                    && entity.AttributeFields.FirstOrDefault(field => field.Id == id) is { Expression: FieldExpression formula } worked)
+                {
+                    var what = FieldOfEntity(entity, id);
+                    if (underWay.Contains(what))
+                    {
+                        circle = $"Nothing can be worked out from itself: {string.Join(", which reads ", underWay.Skip(underWay.IndexOf(what)).Append(what))}.";
+                        steps.Add(id);
+                        return;
+                    }
+
+                    // The field that was asked for is what it is declared to be, whatever it comes to.
+                    declared ??= worked.Kind;
+                    underWay.Add(what);
+                    Walk(entity, formula.Path);
+                    underWay.RemoveAt(underWay.Count - 1);
+                    return;
+                }
+
+                steps.Add(id);
+                if (entity.RelationFields.FirstOrDefault(field => field.Id == id) is { } relation && FindEntity(relation.Target) is { } target)
+                {
+                    entity = target;
+                    continue;
+                }
+
+                // A value, a field that leads to a population, or no field at all: the rest is as it was written.
+                steps.AddRange(way.Skip(at + 1));
+                return;
+            }
+        }
+
+        Walk(from, path);
+        return new(steps, declared, circle);
+    }
+
+    /// <summary>
     /// Reads every expression the definitions carry, those of the fields of each entity,
     /// those of its universal population, and those of each named population: that each can
     /// be read, that it gives what it stands for, and that nothing is worked out from itself.
@@ -582,3 +652,16 @@ public sealed class SemanticModel
         }
     }
 }
+
+/// <summary>A path as the data is reached by it, which <see cref="SemanticModel.Unfold"/> gives.</summary>
+/// <param name="Steps">
+/// The IDs of the fields to go through, with no field among them that an expression works out
+/// as the way to another field: each such field is put back to that way.
+/// </param>
+/// <param name="DeclaredKind">
+/// The kind the field that was asked for is declared to be, when an expression works it out as
+/// a way. What is shown for it is of that kind, whatever the way ends at. Null when the path
+/// was already the way.
+/// </param>
+/// <param name="Circle">Why the path has no way, when a field on it is worked out from itself. Null otherwise.</param>
+internal sealed record UnfoldedPath(IReadOnlyList<string> Steps, ValueKind? DeclaredKind, string? Circle);

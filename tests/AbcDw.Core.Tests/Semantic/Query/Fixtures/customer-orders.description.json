@@ -1,0 +1,197 @@
+{
+  "root": {
+    "id": "customers",
+    "kind": "members",
+    "source": {
+      "universalOf": "customer"
+    },
+    "entity": "customer",
+    "rows": "eachMember",
+    "rowPath": [
+      "customers"
+    ],
+    "identity": [
+      {
+        "field": "id",
+        "kind": "integer"
+      }
+    ],
+    "members": {
+      "entity": "customer",
+      "populations": [
+        {
+          "universalOf": "customer"
+        }
+      ],
+      "context": [],
+      "filters": [],
+      "within": []
+    },
+    "columns": [
+      {
+        "id": "name",
+        "kind": "text",
+        "forms": [],
+        "nullable": true,
+        "path": "name"
+      },
+      {
+        "id": "orders",
+        "kind": "integer",
+        "forms": [],
+        "nullable": false,
+        "path": "orders.order-count",
+        "related": {
+          "through": "orders",
+          "population": "orders",
+          "attribute": "order-count",
+          "declaredBy": {
+            "universalOf": "order"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "order",
+            "start": {
+              "node": "customers",
+              "through": "orders"
+            },
+            "populations": [
+              {
+                "population": "orders"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      },
+      {
+        "id": "direct",
+        "kind": "number",
+        "forms": [],
+        "nullable": true,
+        "path": "orders.total-amount",
+        "related": {
+          "through": "orders",
+          "population": "orders",
+          "attribute": "total-amount",
+          "declaredBy": {
+            "universalOf": "order"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "order",
+            "start": {
+              "node": "customers",
+              "through": "orders"
+            },
+            "populations": [
+              {
+                "population": "orders"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      },
+      {
+        "id": "spend",
+        "kind": "number",
+        "forms": [],
+        "nullable": true,
+        "path": "spend",
+        "related": {
+          "through": "orders",
+          "population": "orders",
+          "attribute": "total-amount",
+          "declaredBy": {
+            "universalOf": "order"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "order",
+            "start": {
+              "node": "customers",
+              "through": "orders"
+            },
+            "populations": [
+              {
+                "population": "orders"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      },
+      {
+        "id": "open-orders",
+        "kind": "integer",
+        "forms": [],
+        "nullable": false,
+        "path": "open-orders.order-count",
+        "related": {
+          "through": "open-orders",
+          "population": "open-orders",
+          "attribute": "order-count",
+          "declaredBy": {
+            "universalOf": "order"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "order",
+            "start": {
+              "node": "customers",
+              "through": "open-orders"
+            },
+            "populations": [
+              {
+                "population": "open-orders"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      },
+      {
+        "id": "open-amount",
+        "kind": "number",
+        "forms": [],
+        "nullable": true,
+        "path": "open-orders.total-amount",
+        "related": {
+          "through": "open-orders",
+          "population": "open-orders",
+          "attribute": "total-amount",
+          "declaredBy": {
+            "universalOf": "order"
+          },
+          "workedOut": true,
+          "members": {
+            "entity": "order",
+            "start": {
+              "node": "customers",
+              "through": "open-orders"
+            },
+            "populations": [
+              {
+                "population": "open-orders"
+              }
+            ],
+            "context": [],
+            "filters": [],
+            "within": []
+          }
+        }
+      }
+    ],
+    "sorts": [],
+    "children": []
+  }
+}

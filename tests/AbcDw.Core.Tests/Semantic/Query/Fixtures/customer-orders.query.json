@@ -1,0 +1,35 @@
+{
+  "root": {
+    "id": "customers",
+    "kind": "members",
+    "source": {
+      "universalOf": "customer"
+    },
+    "fields": [
+      {
+        "id": "name",
+        "path": "name"
+      },
+      {
+        "id": "orders",
+        "path": "orders.order-count"
+      },
+      {
+        "id": "direct",
+        "path": "orders.total-amount"
+      },
+      {
+        "id": "spend",
+        "path": "spend"
+      },
+      {
+        "id": "open-orders",
+        "path": "open-orders.order-count"
+      },
+      {
+        "id": "open-amount",
+        "path": "open-orders.total-amount"
+      }
+    ]
+  }
+}

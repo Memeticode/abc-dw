@@ -2,6 +2,7 @@
 SELECT k.k0::bigint, r.n::bigint, r.c0::text, r.c1::bigint, r.c2::numeric, r.c3::numeric
 FROM (
     SELECT CASE WHEN EXISTS (SELECT 1 FROM "reference"."account" AS t0 WHERE t0."account_no" = @p0) THEN 0 ELSE 1 END AS k0
+    OFFSET 0
 ) AS k
 LEFT JOIN (
     SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C") AS n,

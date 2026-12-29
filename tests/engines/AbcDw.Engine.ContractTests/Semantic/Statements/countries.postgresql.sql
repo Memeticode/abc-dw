@@ -2,6 +2,7 @@
 SELECT k.k0::bigint, r.n::bigint, r.c0::text, r.c1::bigint, r.c2::bigint, r.c3::numeric
 FROM (
     SELECT (SELECT count(*) FROM (SELECT 1 AS one FROM "source_crm"."party" AS k GROUP BY k."party_key" HAVING count(*) > 1 OR count(k."party_key") < count(*)) AS broken) AS k0
+    OFFSET 0
 ) AS k
 LEFT JOIN (
     SELECT ROW_NUMBER() OVER (ORDER BY (g.g0) COLLATE "C") AS n,

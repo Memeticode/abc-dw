@@ -23,6 +23,8 @@
   <ItemGroup>
     <!-- The model of the calls that the core's tests of the semantic layer and of reports are written over. -->
     <Compile Include="..\AbcDw.Core.Tests\Semantic\CallFixture.cs" Link="Semantic\CallFixture.cs" />
+    <!-- The models the core's tests of queries are asked of, and the queries and rows they keep as files. -->
+    <Compile Include="..\AbcDw.Core.Tests\Semantic\Query\QueryFixtures.cs" Link="Semantic\QueryFixtures.cs" />
   </ItemGroup>
 
   <ItemGroup>

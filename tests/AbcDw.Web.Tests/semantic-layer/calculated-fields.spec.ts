@@ -1,0 +1,286 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import type { APIRequestContext, Page } from '@playwright/test'
+import { expect, test } from '../support/app.ts'
+import { readEnvironment, repoRoot, sql } from '../support/environment.ts'
+
+// What a thing has of the members it leads to, as a field of the thing: how many orders a
+// customer has, and what they come to. The customers and the orders are those the core's
+// tests keep with the rows a query is to give over them, so the pages are held to the same
+// rows as the core, each engine, and the API.
+
+/** A file the core's tests keep beside their queries. */
+const kept = (name: string) =>
+  JSON.parse(readFileSync(path.join(repoRoot, 'tests', 'AbcDw.Core.Tests', 'Semantic', 'Query', 'Fixtures', name), 'utf8'))
+
+interface Kept {
+  customers: { id: number; name: string }[]
+  orders: { id: number; status: string; amount: number; customer: number | null }[]
+  rows: { name: string; orders: number; spend: number | null }[]
+}
+
+/** The customers and the orders of the fixture as two tables the consumer may read, whose columns are named nothing like the fields. */
+function tables({ customers, orders }: Kept) {
+  return `
+    CREATE TABLE reference.account (account_no int NOT NULL PRIMARY KEY, title varchar(40));
+    CREATE TABLE reference.sale (sale_key int NOT NULL PRIMARY KEY, state varchar(10), net decimal(12, 2), account_ref int);
+    GRANT SELECT ON reference.account, reference.sale TO abcdw_consumer;
+    INSERT INTO reference.account VALUES ${customers.map((each) => `(${each.id}, '${each.name}')`).join(', ')};
+    INSERT INTO reference.sale VALUES ${orders
+      .map((each) => `(${each.id}, '${each.status}', ${each.amount}, ${each.customer ?? 'NULL'})`)
+      .join(', ')};
+  `
+}
+
+async function put(request: APIRequestContext, address: string, data: unknown) {
+  const answer = await request.put(`/api/semantic${address}`, { data })
+  expect(answer.status(), await answer.text()).toBe(200)
+}
+
+const mapped = (entity: string, table: string, fields: [string, string][]) => ({
+  entity,
+  core: { dataset: { schema: 'reference', name: table }, fields: fields.map(([field, column]) => ({ field, column: { name: column } })) },
+})
+
+/**
+ * Puts the customers and the orders in the database, and defines and maps them. A customer's
+ * purchases and its spend are what all its orders say of their count and of their amounts,
+ * each worked out by a formula that is the way there. A third field is worked out by a
+ * calculation, which the data is not asked for yet. All customers are told apart by the
+ * quarter their spend falls in, and the buyers are those that spent more than ten.
+ */
+async function define(request: APIRequestContext, database: string) {
+  sql(readEnvironment(), tables(kept('customer-orders.rows.json')), database)
+  const plain = [
+    { id: 'id', kind: 'integer' },
+    { id: 'name', kind: 'text' },
+  ]
+  // A customer leads to its orders and an order back to its customer, so the customer comes first without what it has of its orders.
+  await put(request, '/entities/customer', {
+    definition: { id: 'customer', name: 'Customer', attributeFields: plain, keyFields: ['id'] },
+    mapping: mapped('customer', 'account', [
+      ['id', 'account_no'],
+      ['name', 'title'],
+    ]),
+  })
+  await put(request, '/entities/order', {
+    definition: {
+      id: 'order',
+      name: 'Order',
+      attributeFields: [
+        { id: 'id', kind: 'integer' },
+        { id: 'status', kind: 'text' },
+        { id: 'amount', kind: 'number' },
+      ],
+      relationFields: [{ id: 'customer', target: 'customer' }],
+      keyFields: ['id'],
+      universalPopulation: {
+        name: 'Orders',
+        attributeFields: [
+          { id: 'order-count', kind: 'integer', expression: 'count()' },
+          { id: 'total-amount', kind: 'number', expression: 'sum(amount)' },
+        ],
+      },
+    },
+    mapping: mapped('order', 'sale', [
+      ['id', 'sale_key'],
+      ['status', 'state'],
+      ['amount', 'net'],
+      ['customer', 'account_ref'],
+    ]),
+  })
+  await put(request, '/populations/orders', { definition: { id: 'orders', comprisedOf: 'order' } })
+  await put(request, '/populations/open-orders', {
+    definition: { id: 'open-orders', comprisedOf: 'order', condition: 'equals(status, "open")' },
+  })
+  await put(request, '/entities/customer', {
+    definition: {
+      id: 'customer',
+      name: 'Customer',
+      attributeFields: [
+        ...plain,
+        { id: 'purchases', kind: 'integer', expression: 'orders.order-count' },
+        { id: 'spend', kind: 'number', expression: 'orders.total-amount' },
+        { id: 'twice', kind: 'number', expression: 'add(spend, spend)' },
+      ],
+      populationFields: [
+        { id: 'orders', target: 'orders', relation: 'customer' },
+        { id: 'open-orders', target: 'open-orders', relation: 'customer' },
+      ],
+      keyFields: ['id'],
+      universalPopulation: {
+        name: 'Customers',
+        segmentFields: [{ id: 'spend-band', kind: 'integer', expression: 'quartile(spend)' }],
+        attributeFields: [{ id: 'customer-count', kind: 'integer', expression: 'count()' }],
+      },
+    },
+  })
+  await put(request, '/populations/buyers', {
+    definition: { id: 'buyers', name: 'Buyers', comprisedOf: 'customer', condition: 'greater-than(spend, 10)' },
+  })
+}
+
+/** What the cells of each row of a table of members say. */
+async function expectRows(page: Page, table: string, expected: string[][]) {
+  const rows = page.getByRole('table', { name: table }).locator('tbody tr')
+  await expect(rows).toHaveCount(expected.length)
+  for (const [at, cells] of expected.entries()) {
+    await expect(rows.nth(at).locator('td')).toHaveText(cells)
+  }
+}
+
+test('what a customer has of its orders is a field of the customer: shown, ordered by, filtered by, and ranked by', async ({
+  app,
+  page,
+  request,
+}) => {
+  test.slow()
+  await define(request, app.database)
+  // Every page of members that is asked for, with how it was answered.
+  const answered: number[] = []
+  page.on('response', (response) => {
+    if (response.url().endsWith('/api/semantic/queries/pages')) answered.push(response.status())
+  })
+
+  // The fields a formula works out as the way to what its orders say stand among the others, each marked as
+  // worked out. The rows are those the core's tests keep: no order is 0, and what no order comes to is nothing.
+  await page.goto('/semantic-layer/entities/customer')
+  const customers = page.getByRole('table', { name: 'The Customers' })
+  await expect(customers.locator('thead th')).toHaveText([/^id\s*key$/, 'name', /^purchases\s*formula$/, /^spend\s*formula$/])
+  await expect(customers.locator('thead th').nth(3).getByText('formula')).toHaveAttribute('title', 'Worked out as orders.total-amount')
+  const fixture: Kept = kept('customer-orders.rows.json')
+  await expectRows(
+    page,
+    'The Customers',
+    fixture.rows.map((row, at) => [String(fixture.customers[at].id), row.name, String(row.orders), row.spend === null ? 'null' : String(row.spend)]),
+  )
+  await expectRows(page, 'The Customers', [
+    ['1', 'Ada', '3', '50'],
+    ['2', 'Grace', '1', '5'],
+    ['3', 'Edsger', '0', 'null'],
+  ])
+  await expect(page.getByText('1–3 of 3 Customers')).toBeVisible()
+
+  // A field that a calculation works out is not read from the data yet. It is left out, and the page says why in
+  // the words the server gave when it was asked for.
+  await expect(page.getByText(/^twice is not shown\. Field 'twice' of entity 'customer' is worked out by an expression/)).toBeVisible()
+
+  // The rows are put in the order of what a customer spent when its heading is chosen: the smallest first, then
+  // the largest first, and the customer with nothing last either way.
+  const names = customers.locator('tbody tr td:nth-child(2)')
+  const spend = customers.getByRole('button', { name: /^spend/ })
+  await spend.click()
+  await expect(names).toHaveText(['Grace', 'Ada', 'Edsger'])
+  await spend.click()
+  await expect(names).toHaveText(['Ada', 'Grace', 'Edsger'])
+  await spend.click()
+  await expect(names).toHaveText(['Ada', 'Grace', 'Edsger'])
+  await expect(customers.locator('thead th').nth(3)).not.toHaveAttribute('aria-sort')
+
+  // They are narrowed by it as by any field, and what is said of all customers follows: one spent more than ten,
+  // with all three of her orders still hers, and one made no purchase.
+  const fieldValues = page.getByRole('group', { name: 'Population fields' })
+  const filter = page.getByRole('form', { name: 'Add a filter' })
+  await expect(fieldValues.locator('figure')).toHaveText([/customer-count\s*3/])
+  await expect(filter.getByLabel('Column to filter on').locator('option')).toHaveText(['id', 'name', 'purchases', 'spend'])
+  await filter.getByLabel('Column to filter on').selectOption('spend')
+  await filter.getByLabel('How to compare').selectOption({ label: 'is greater than' })
+  await filter.getByLabel('Value to compare with').fill('10')
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expectRows(page, 'The Customers', [['1', 'Ada', '3', '50']])
+  await expect(page.getByText('1–1 of 1 Customers')).toBeVisible()
+  await expect(fieldValues.locator('figure')).toHaveText([/customer-count\s*1/])
+  await page.getByRole('button', { name: 'Remove the filter on spend' }).click()
+  await filter.getByLabel('Column to filter on').selectOption('purchases')
+  await filter.getByLabel('How to compare').selectOption({ label: 'is' })
+  await filter.getByLabel('Value to compare with').fill('0')
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expectRows(page, 'The Customers', [['3', 'Edsger', '0', 'null']])
+  await page.getByRole('button', { name: 'Remove the filter on purchases' }).click()
+  await expect(page.getByText('1–3 of 3 Customers')).toBeVisible()
+
+  // The customers are told apart by the quarter their spend falls in. Two of them spent something, so they are one
+  // to a quarter from the first on, and the customer with no order has no rank: it is with those that have none.
+  const band = fieldValues.getByLabel('spend-band')
+  await expect(band.locator('option')).toHaveText(['All', '1', '2', '(none)'])
+  await band.selectOption({ label: '2' })
+  await expectRows(page, 'The Customers', [['1', 'Ada', '3', '50']])
+  await band.selectOption({ label: '(none)' })
+  await expectRows(page, 'The Customers', [['3', 'Edsger', '0', 'null']])
+  await expect(fieldValues.locator('figure')).toHaveText([/customer-count\s*1/])
+  await fieldValues.getByRole('button', { name: 'Show all' }).click()
+  await expect(page.getByText('1–3 of 3 Customers')).toBeVisible()
+
+  // The server refused one page, the first, for the field it cannot read, and was asked for nothing it had refused again.
+  expect(answered.filter((status) => status !== 200)).toEqual([409])
+
+  // A population of customers that is defined by what they spent has those members, with the same fields.
+  await page.goto('/semantic-layer/populations/buyers')
+  await expectRows(page, 'The Buyers', [['1', 'Ada', '3', '50']])
+  await expect(page.getByText('1–1 of 1 Buyers')).toBeVisible()
+
+  // With the orders read from nowhere, what a customer has of them is not read, and is not shown as none: the
+  // customers are listed with the fields their own dataset holds, and each field that is left out says why.
+  expect((await request.delete('/api/semantic/entities/order/mapping')).status()).toBe(204)
+  await page.goto('/semantic-layer/entities/customer')
+  await expect(customers.locator('thead th')).toHaveText([/^id\s*key$/, 'name'])
+  await expectRows(page, 'The Customers', [
+    ['1', 'Ada'],
+    ['2', 'Grace'],
+    ['3', 'Edsger'],
+  ])
+  for (const field of ['purchases', 'spend']) {
+    await expect(page.getByText(new RegExp(`^${field} is not shown\\. Entity 'order' has no mapping, so its things cannot be read\\.`))).toBeVisible()
+  }
+  await expect(page.getByText(/^twice is not shown\./)).toBeVisible()
+})
+
+test('a report over what customers have of their orders shows no order as 0 and what none comes to as nothing', async ({
+  app,
+  page,
+  request,
+}) => {
+  await define(request, app.database)
+
+  // The query the core's tests keep, as the one table of a report that is written and looked at before it is saved.
+  const report = {
+    schemaVersion: 1,
+    id: 'customer-orders',
+    title: 'Customers and their orders',
+    queries: [{ id: 'customers', query: kept('customer-orders.query.json') }],
+    root: {
+      id: 'customers',
+      kind: 'table',
+      title: 'Customers',
+      query: 'customers',
+      levels: [
+        {
+          node: 'customers',
+          columns: [
+            { output: 'name', label: 'Customer' },
+            { output: 'orders', label: 'Orders', format: 'integer' },
+            { output: 'spend', label: 'Spend' },
+            { output: 'open-orders', label: 'Open orders', format: 'integer' },
+            { output: 'open-amount', label: 'Open amount' },
+          ],
+        },
+      ],
+    },
+  }
+  await page.goto('/reports')
+  await page.getByRole('complementary', { name: 'Reports' }).getByRole('button', { name: 'New', exact: true }).click()
+  await page.getByLabel('Definition').fill(JSON.stringify(report, null, 2))
+  await page.getByRole('button', { name: 'Preview' }).click()
+  const rows = page.locator('.report-editor .report').getByRole('table', { name: 'Customers', exact: true }).locator(':scope > tbody > tr')
+  await expect(rows).toHaveCount(3)
+  for (const [at, cells] of [
+    ['Ada', '3', '50', '2', '30'],
+    ['Grace', '1', '5', '1', '5'],
+    ['Edsger', '0', '—', '0', '—'],
+  ].entries()) {
+    await expect(rows.nth(at).locator('td')).toHaveText(cells)
+  }
+
+  // Looking at it saved nothing.
+  expect(await (await request.get('/api/reports')).json()).toEqual([])
+})

@@ -134,11 +134,16 @@ public sealed class ExpressionFunction
             (f, a) => Aggregate(f, a, numbers: false)),
         new("ntile",
             "Which of so many groups of equal size a member falls in when the members are put in the order of a number " +
-            "or a date each has: 1 for the smallest. The number of groups is stated, as in ntile(amount, 5). For a segment.",
+            "or a date each has: 1 for the smallest. The number of groups is stated, as in ntile(amount, 5). Fewer members " +
+            "than groups are one to a group from 1 on, and the groups after them have none. For a segment.",
             false, (f, a) => Rank(f, a, groups: null)),
-        new("decile", "Which tenth of the members a member falls in by a number or a date each has: 1 for the smallest, 10 for the largest. For a segment.",
+        new("decile",
+            "Which tenth of the members a member falls in by a number or a date each has: 1 for the smallest, and 10 for the " +
+            "largest where there are ten members or more. Fewer are one to a group from 1 on. For a segment.",
             false, (f, a) => Rank(f, a, groups: 10)),
-        new("quartile", "Which quarter of the members a member falls in by a number or a date each has: 1 for the smallest, 4 for the largest. For a segment.",
+        new("quartile",
+            "Which quarter of the members a member falls in by a number or a date each has: 1 for the smallest, and 4 for the " +
+            "largest where there are four members or more. Fewer are one to a group from 1 on. For a segment.",
             false, (f, a) => Rank(f, a, groups: 4)),
     ];
 

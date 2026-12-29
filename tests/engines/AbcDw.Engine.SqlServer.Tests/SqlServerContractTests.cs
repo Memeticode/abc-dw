@@ -152,7 +152,26 @@ public sealed class SqlServerPopulationCubeTests(SqlServerFixture sqlServer) : P
 
 public sealed class SqlServerEntityMappingTests(SqlServerFixture sqlServer) : EntityMappingContractTests(sqlServer);
 
-public sealed class SqlServerReadTests(SqlServerFixture sqlServer) : ReadContractTests(sqlServer);
+public sealed class SqlServerReadTests(SqlServerFixture sqlServer) : ReadContractTests(sqlServer)
+{
+    /// <summary>
+    /// A page is cut from numbered rows, which SQL Server takes as a wish for few rows and
+    /// plans for. A read that also counts all its rows reads every one of them, and says so,
+    /// so that it is not planned as a loop that looks up what is joined row by row.
+    /// </summary>
+    [Fact]
+    public async Task AReadThatCountsAllItsRowsTellsTheServerThatEveryRowIsRead()
+    {
+        var read = new SqlRead { From = new(new("warehouse", "any"), "t0"), Outputs = [new SqlReadColumn("t0", new("id"), SqlDataKind.Int32)] };
+        async Task<string> StatementAsync(bool countsRows) => (await Controller.QueryAsync(new GetReadStatementQuery(
+            new ReadQuery { Read = read, Limit = 10, RunAs = AbcDwRoles.ConsumerReads, CountsRows = countsRows }))).Sql;
+
+        Assert.EndsWith("ORDER BY r.n\nOPTION (USE HINT('DISABLE_OPTIMIZER_ROWGOAL'))", await StatementAsync(countsRows: true));
+        Assert.EndsWith("ORDER BY r.n", await StatementAsync(countsRows: false));
+    }
+}
+
+public sealed class SqlServerRelatedPopulationTests(SqlServerFixture sqlServer) : RelatedPopulationContractTests(sqlServer);
 
 public sealed class SqlServerSemanticQueryTests(SqlServerFixture sqlServer) : SemanticQueryContractTests(sqlServer)
 {

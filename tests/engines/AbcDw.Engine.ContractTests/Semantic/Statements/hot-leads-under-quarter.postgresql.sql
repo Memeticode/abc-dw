@@ -2,6 +2,7 @@
 SELECT k.k0::bigint, r.n::bigint, r.c0::bigint
 FROM (
     SELECT CASE WHEN EXISTS (SELECT 1 FROM (SELECT CASE WHEN t0."seconds" IS NOT NULL THEN NTILE(4) OVER (PARTITION BY CASE WHEN t0."seconds" IS NULL THEN 1 ELSE 0 END ORDER BY t0."seconds", t0."contact_key") END AS w0 FROM "reference"."contact" AS t0) AS t0 WHERE t0.w0 = @p1) THEN 0 ELSE 1 END AS k0
+    OFFSET 0
 ) AS k
 LEFT JOIN (
     SELECT ROW_NUMBER() OVER (ORDER BY t0."contact_key") AS n,

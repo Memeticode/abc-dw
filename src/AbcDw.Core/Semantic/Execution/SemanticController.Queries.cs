@@ -72,7 +72,9 @@ public sealed partial class SemanticController
         catch (SqlNumberOutOfRangeException)
         {
             var worked = read.Node.Outputs
-                .Where(output => output.Divide is not null || output.Measure is { Aggregate: "sum" })
+                .Where(output => output.Divide is not null
+                    || output.Measure is { Aggregate: "sum" or "average" }
+                    || output.Value is PlannedRelatedValue { Measure.Aggregate: "sum" or "average" })
                 .Select(output => $"'{output.Id}'");
             return Refused(
                 QueryPageFailureCode.NumberOutOfRange,

@@ -677,6 +677,213 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
             () => ReadAsync(new SqlRead { From = new(marks, "t0"), Outputs = [new SqlReadDatePart(SqlReadDatePartOf.Year, points)] }));
     }
 
+    // Rows of another relation that belong to a row
+
+    [Fact]
+    public async Task RowsOfAnotherRelationAreTakenTogetherByWhatNamesTheirRowAndReadBesideIt()
+    {
+        // Owners, and the things that name their owner by its number and by its code. A thing can name none.
+        var owners = await MakeAsync("owners", "id int NOT NULL PRIMARY KEY, code varchar(10)");
+        var things = await MakeAsync("things", "id int NOT NULL PRIMARY KEY, owner_id int, owner_code varchar(10), worth decimal(9, 2), day date");
+        await InsertAsync(owners, ["id", "code"], [1, "ma"], [2, "MA"], [3, "MA "], [4, null]);
+        await InsertAsync(
+            things,
+            ["id", "owner_id", "owner_code", "worth", "day"],
+            [1, 1, "ma", 10.00m, new DateOnly(2026, 1, 5)],
+            [2, 1, "ma", 20.00m, new DateOnly(2026, 2, 1)],
+            [3, 1, "MA", null, null],
+            [4, 2, "MA", 5.00m, new DateOnly(2026, 3, 1)],
+            [5, null, "MA ", 7.00m, new DateOnly(2026, 3, 2)],
+            [6, 3, null, null, null]);
+        var id = Column("t0", "id", SqlDataKind.Int32) with { IsNullable = false };
+        var ownerId = Column("r1", "owner_id", SqlDataKind.Int32);
+        var worth = Column("r1", "worth", SqlDataKind.Decimal);
+        var day = Column("r1", "day", SqlDataKind.Date);
+        var count = Count();
+        var total = Sum(worth);
+        var average = new SqlReadAggregate(SqlReadAggregateFunction.Average, worth);
+        var first = new SqlReadAggregate(SqlReadAggregateFunction.Minimum, day);
+        var last = new SqlReadAggregate(SqlReadAggregateFunction.Maximum, day);
+        static SqlReadGroupedValue Of(SqlReadAggregate aggregate) => new("r1", aggregate);
+        SqlReadJoin Things(SqlReadExpression? where, params SqlReadAggregate[] aggregates) => new(
+            new SqlReadSource(things, "r1") { Grouped = new(new(new(things, "r1"), [], where), [ownerId], aggregates) },
+            Compare(SqlReadComparisonOperator.Equal, ownerId, id));
+        var read = new SqlRead
+        {
+            From = new(owners, "t0"),
+            Joins = [Things(null, count, total, average, first, last)],
+            Outputs = [id, Of(count), Of(total), Of(average), Of(first), Of(last)],
+            OrderBy = [new(0)],
+        };
+
+        var page = await ReadAsync(read);
+
+        // Every owner is one row, whatever number of things it has. An owner with none has a count of zero and nothing
+        // else. A thing with no worth is counted and adds nothing, and one that names no owner is among the things of none.
+        Assert.Equal<object?[]>(
+            [
+                [1, 3L, 30.00m, 15m, new DateOnly(2026, 1, 5), new DateOnly(2026, 2, 1)],
+                [2, 1L, 5.00m, 5m, new DateOnly(2026, 3, 1), new DateOnly(2026, 3, 1)],
+                [3, 1L, null, null, null, null],
+                [4, 0L, null, null, null, null],
+            ],
+            page.Rows.Select(row => row.ToArray()));
+        Assert.Equal("15.0000000000", Written(page.Rows[0][3]));
+
+        // What the things come to is a value of the owner: a condition asks about it, rows are ordered by it with
+        // nothing last, and they are grouped by it.
+        var least = Named("least", SqlDataKind.Decimal);
+        var rich = await ReadAsync(
+            read with { Where = Compare(SqlReadComparisonOperator.GreaterThan, Of(total), least), OrderBy = [new(2, Descending: true)] },
+            values: new SqlReadValue("least", SqlDataKind.Decimal, 1m));
+        Assert.Equal(new object?[] { 1, 2 }, rich.Rows.Select(row => row[0]));
+        var byTotal = await ReadAsync(read with { OrderBy = [new(2, Descending: true), new(0)] });
+        Assert.Equal(new object?[] { 1, 2, 3, 4 }, byTotal.Rows.Select(row => row[0]));
+        var none = await ReadAsync(
+            read with { Where = Compare(SqlReadComparisonOperator.Equal, Of(count), Named("none", SqlDataKind.Int64)) },
+            values: new SqlReadValue("none", SqlDataKind.Int64, 0L));
+        Assert.Equal(new object?[] { 4 }, none.Rows.Select(row => row[0]));
+        var byCount = await ReadAsync(new SqlRead
+        {
+            From = new(owners, "t0"), Joins = [Things(null, count)], GroupBy = [Of(count)], Outputs = [Of(count), Count()], OrderBy = [new(0)],
+        });
+        Assert.Equal<object?[]>([[0L, 1L], [1L, 2L], [3L, 1L]], byCount.Rows.Select(row => row.ToArray()));
+
+        // The things that count are narrowed before they are taken together, which narrows no owner away.
+        var dated = await ReadAsync(read with
+        {
+            Joins = [Things(new SqlReadLogic(SqlReadLogicOperator.Not, [new SqlReadIsNothing(day)]), count, total)],
+            Outputs = [id, Of(count), Of(total)],
+        });
+        Assert.Equal<object?[]>([[1, 2L, 30.00m], [2, 1L, 5.00m], [3, 0L, null], [4, 0L, null]], dated.Rows.Select(row => row.ToArray()));
+
+        // By a text, an owner has the things that name it character for character. An owner with no code has none,
+        // and so has a thing that names none.
+        var code = Column("t0", "code", SqlDataKind.String);
+        var ownerCode = Column("r1", "owner_code", SqlDataKind.String);
+        var byCode = await ReadAsync(new SqlRead
+        {
+            From = new(owners, "t0"),
+            Joins =
+            [
+                new(
+                    new SqlReadSource(things, "r1") { Grouped = new(new(new(things, "r1"), [], null), [ownerCode], [count]) },
+                    Compare(SqlReadComparisonOperator.Equal, ownerCode, code)),
+            ],
+            Outputs = [id, Of(count)],
+            OrderBy = [new(0)],
+        });
+        Assert.Equal<object?[]>([[1, 2L], [2, 2L], [3, 1L], [4, 0L]], byCode.Rows.Select(row => row.ToArray()));
+
+        // Rows that are ranked by it read it where they are ranked and hand it on, so the things are read once.
+        var half = new SqlReadTile(Of(total), 2);
+        var ranked = new SqlRead
+        {
+            From = new(owners, "t0")
+            {
+                Ranked = new(new(new(owners, "t0"), [Things(null, total, count)], null), [new("id")], [half], [id]) { Handed = [Of(total), Of(count)] },
+            },
+            Outputs = [id, new SqlReadRank("t0", half), Of(total), Of(count)],
+            OrderBy = [new(0)],
+        };
+        Assert.Equal<object?[]>(
+            [[1, 2L, 30.00m, 3L], [2, 1L, 5.00m, 1L], [3, null, null, 1L], [4, null, null, 0L]],
+            (await ReadAsync(ranked)).Rows.Select(row => row.ToArray()));
+        var statement = await Controller.QueryAsync(new GetReadStatementQuery(new ReadQuery { Read = ranked, Limit = 10, RunAs = AbcDwRoles.ConsumerReads }));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(statement.Sql, things.Name));
+        Assert.Contains(" AS h0", statement.Sql);
+        Assert.Contains("COALESCE(r1.m1, 0) AS h1", statement.Sql);
+
+        // What cannot be written is refused before anything is asked: rows grouped by nothing, by a column of another
+        // relation, or for nothing, rows both ranked and grouped, and what groups come to where no rows are grouped to give it.
+        SqlRead With(SqlReadGrouped grouped) => read with { Joins = [new(new SqlReadSource(things, "r1") { Grouped = grouped }, Compare(SqlReadComparisonOperator.Equal, ownerId, id))] };
+        var rows = new SqlReadRows(new(things, "r1"), [], null);
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(With(new(rows, [], [count, total, average, first, last]))));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(With(new(rows, [id], [count, total, average, first, last]))));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(With(new(rows, [ownerId], []))));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(With(new(new(new(things, "r2"), [], null), [ownerId], [count]))));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(read with { Outputs = [id, Of(new SqlReadAggregate(SqlReadAggregateFunction.Maximum, worth))] }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(read with { Joins = [] }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(read with
+        {
+            From = new(owners, "t0")
+            {
+                Ranked = new(new(new(owners, "t0"), [], null), [new("id")], [new SqlReadTile(id, 2)], [id]),
+                Grouped = new(new(new(owners, "t0"), [], null), [id], [count]),
+            },
+            Joins = [],
+            Outputs = [id],
+        }));
+    }
+
+    [Fact]
+    public async Task WhatRowsComeToIsMadeOneOfAgainAtTheGrainOfEachLevel()
+    {
+        // Owners, the things of an owner, and the parts of a thing. A thing can have no parts, and a thing or a part
+        // can belong to nothing.
+        var owners = await MakeAsync("owners", "id int NOT NULL PRIMARY KEY");
+        var things = await MakeAsync("things", "id int NOT NULL PRIMARY KEY, owner_id int");
+        var parts = await MakeAsync("parts", "id int NOT NULL PRIMARY KEY, thing_id int, worth decimal(9, 2)");
+        await InsertAsync(owners, ["id"], [1], [2], [3]);
+        await InsertAsync(things, ["id", "owner_id"], [1, 1], [2, 1], [3, 2], [4, null]);
+        await InsertAsync(parts, ["id", "thing_id", "worth"], [1, 1, 4.00m], [2, 1, 6.00m], [3, 3, 5.00m], [4, 4, 100.00m], [5, null, 1000.00m]);
+        var id = Column("t0", "id", SqlDataKind.Int32) with { IsNullable = false };
+        var thingId = Column("r1", "id", SqlDataKind.Int32) with { IsNullable = false };
+        var ownerId = Column("r1", "owner_id", SqlDataKind.Int32);
+        var partOf = Column("r1r1", "thing_id", SqlDataKind.Int32);
+        var worth = Column("r1r1", "worth", SqlDataKind.Decimal);
+
+        // What the parts of a thing come to, which is one value for each thing.
+        var partCount = new SqlReadGroupedValue("r1r1", Count());
+        var partWorth = new SqlReadGroupedValue("r1r1", Sum(worth));
+        var ofThing = new SqlReadJoin(
+            new SqlReadSource(parts, "r1r1") { Grouped = new(new(new(parts, "r1r1"), [], null), [partOf], [partCount.Aggregate, partWorth.Aggregate]) },
+            Compare(SqlReadComparisonOperator.Equal, partOf, thingId));
+
+        // What the things of an owner come to, where what a thing gives is a column, or what its own parts came to.
+        var thingCount = Count();
+        var totalWorth = Sum(partWorth);
+        var totalParts = Sum(partCount);
+        var partsForEach = new SqlReadAggregate(SqlReadAggregateFunction.Average, partCount);
+        var largest = new SqlReadAggregate(SqlReadAggregateFunction.Maximum, partWorth);
+        var ofOwner = new SqlReadJoin(
+            new SqlReadSource(things, "r1")
+            {
+                Grouped = new(new(new(things, "r1"), [ofThing], null), [ownerId], [thingCount, totalWorth, totalParts, partsForEach, largest]),
+            },
+            Compare(SqlReadComparisonOperator.Equal, ownerId, id));
+        static SqlReadGroupedValue Of(SqlReadAggregate aggregate) => new("r1", aggregate);
+
+        var page = await ReadAsync(new SqlRead
+        {
+            From = new(owners, "t0"),
+            Joins = [ofOwner],
+            Outputs = [id, Of(thingCount), Of(totalWorth), Of(totalParts), Of(partsForEach), Of(largest)],
+            OrderBy = [new(0)],
+        });
+
+        // Each level is taken together at its own grain before the next. The first owner has two things, however many
+        // parts they have: the parts of each thing are one row of that thing first. A thing with no parts is a thing
+        // with none: it is counted, has zero parts in the average over things, and adds nothing to what parts are
+        // worth. The thing of no owner and the part of no thing are part of nothing.
+        Assert.Equal<object?[]>(
+            [[1, 2L, 10.00m, 2m, 1m, 10.00m], [2, 1L, 5.00m, 1m, 1m, 5.00m], [3, 0L, null, null, null, null]],
+            page.Rows.Select(row => row.ToArray()));
+
+        // What comes of two levels is a value of the row like any other.
+        var worthy = await ReadAsync(
+            new SqlRead
+            {
+                From = new(owners, "t0"),
+                Joins = [ofOwner],
+                Where = Compare(SqlReadComparisonOperator.GreaterThan, Of(totalWorth), Named("least", SqlDataKind.Decimal)),
+                Outputs = [id, Of(totalWorth)],
+                OrderBy = [new(1, Descending: true)],
+            },
+            values: new SqlReadValue("least", SqlDataKind.Decimal, 1m));
+        Assert.Equal<object?[]>([[1, 10.00m], [2, 5.00m]], worthy.Rows.Select(row => row.ToArray()));
+    }
+
     // What has to be there, and what a row leads to
 
     [Fact]

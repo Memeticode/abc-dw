@@ -819,6 +819,20 @@ public static class SemanticQueryDocument
             Texts(writer, "forms", column.Forms.Select(Word).ToArray());
             writer.WriteBoolean("nullable", column.Nullable);
             Said(writer, "path", column.Path);
+            if (column.Related is { } related)
+            {
+                writer.WriteStartObject("related");
+                writer.WriteString("through", related.Through);
+                writer.WriteString("population", related.Population);
+                writer.WriteString("attribute", related.Attribute);
+                writer.WritePropertyName("declaredBy");
+                Write(writer, related.DeclaredBy);
+                writer.WriteBoolean("workedOut", related.IsWorkedOut);
+                writer.WritePropertyName("members");
+                Write(writer, related.Members);
+                writer.WriteEndObject();
+            }
+
             if (column.Segment is { } segment)
             {
                 writer.WriteStartObject("segment");

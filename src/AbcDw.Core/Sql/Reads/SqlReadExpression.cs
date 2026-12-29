@@ -2,8 +2,9 @@ namespace AbcDw;
 
 /// <summary>
 /// A piece of a <see cref="ReadQuery"/> that gives a value for each row: a column, a value
-/// sent with the query, a comparison, a combination of conditions, a part of a date, or the
-/// rank of the row among the rows that are read.
+/// sent with the query, a comparison, a combination of conditions, a part of a date, the
+/// rank of the row among the rows that are read, or what the rows of another relation that
+/// belong to the row come to together.
 /// </summary>
 /// <remarks>The set is closed, and holds what the reads that exist need and nothing more.</remarks>
 public abstract record SqlReadExpression
@@ -247,7 +248,56 @@ public sealed record SqlReadRows(SqlReadSource From, IReadOnlyList<SqlReadJoin> 
 /// is asked: columns of the relation that tell its rows apart.
 /// </param>
 public sealed record SqlReadRanked(
-    SqlReadRows Rows, IReadOnlyList<SqlColumnName> Columns, IReadOnlyList<SqlReadTile> Ranks, IReadOnlyList<SqlReadColumn> Ties);
+    SqlReadRows Rows, IReadOnlyList<SqlColumnName> Columns, IReadOnlyList<SqlReadTile> Ranks, IReadOnlyList<SqlReadColumn> Ties)
+{
+    /// <summary>
+    /// What is joined to the rows that are ranked gives for each of them, where what reads
+    /// these rows names it too: each <see cref="SqlReadGroupedValue"/> here is read where the
+    /// rows are ranked and handed on with them, so that the rows it is worked out from are
+    /// read once and not again beside the ranked rows.
+    /// </summary>
+    public IReadOnlyList<SqlReadGroupedValue> Handed { get; init; } = [];
+}
+
+/// <summary>
+/// Rows of a relation taken together by the values of some of their columns before anything
+/// else is asked of them: the rows that meet a condition give one row for each combination of
+/// values of those columns, with what is worked out from the rows that have it. What reads
+/// the relation under its alias reads these rows in place of every row of the relation.
+/// </summary>
+/// <remarks>
+/// It is how what many rows say of one thing is read beside that thing. Joined on the columns
+/// it is grouped by, it gives at most one row for each row it is joined to, so it never
+/// repeats one, and a row that finds no group keeps its place. Rows that have nothing in a
+/// column they are grouped by are a group that is joined to no row.
+/// </remarks>
+/// <param name="Rows">
+/// The rows that are grouped: of the same relation under the same alias, with what is joined
+/// to it for what is worked out, and the condition a row meets to be among them.
+/// </param>
+/// <param name="By">
+/// The columns of the relation the rows are grouped by, one at least, which are read from the
+/// groups under their own names. Text is grouped character for character.
+/// </param>
+/// <param name="Aggregates">What is worked out from the rows of each group, each once. One is read by a <see cref="SqlReadGroupedValue"/>.</param>
+public sealed record SqlReadGrouped(SqlReadRows Rows, IReadOnlyList<SqlReadColumn> By, IReadOnlyList<SqlReadAggregate> Aggregates);
+
+/// <summary>
+/// What the group a row is joined to gives for one aggregate, among the groups its relation
+/// is read as: one of <see cref="SqlReadGrouped.Aggregates"/> of the relation under the
+/// alias, or one that rows that are ranked hand on.
+/// </summary>
+/// <param name="Alias">The alias of the relation whose rows are <see cref="SqlReadSource.Grouped"/>.</param>
+/// <param name="Aggregate">Which of what those groups give.</param>
+/// <remarks>
+/// A row that is joined to no group has zero for a count, and nothing for a sum, an average,
+/// a smallest, or a largest. It is a value of the row like a column is: it is returned,
+/// compared, ordered by, grouped by, ranked by, and a date among them is taken a part of.
+/// </remarks>
+public sealed record SqlReadGroupedValue(string Alias, SqlReadAggregate Aggregate) : SqlReadExpression
+{
+    public override SqlDataKind Kind => Aggregate.Kind;
+}
 
 /// <summary>
 /// One value worked out once for all the rows of a grouped read, from rows of its own: a

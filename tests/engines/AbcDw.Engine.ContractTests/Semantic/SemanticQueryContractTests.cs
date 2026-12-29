@@ -22,47 +22,19 @@ namespace AbcDw.Engine.ContractTests;
 /// layer, and a query is read as the consumer, through what setting a database up makes.
 /// </para>
 /// </remarks>
-public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlContractTests(engine), IAsyncLifetime
+public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SemanticQueryContractBase(engine)
 {
-    private ISqlDbController? _database;
+    protected override string Database => nameof(SemanticQueryContractTests);
 
-    protected override ISqlDbController Controller =>
-        _database ?? throw new InvalidOperationException("The test has not been initialized.");
-
-    protected SemanticController Semantic => new(Controller);
-
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await Engine.GetOwnDatabaseAsync(nameof(SemanticQueryContractTests));
+        await base.InitializeAsync();
         await Semantic.SaveAsync(CallFixture.Person);
         await Semantic.SaveAsync(CallFixture.Call(CallFixture.OfAllCalls));
         await Semantic.SaveAsync(CallFixture.HotLeads());
     }
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
     // The fixtures
-
-    protected static string Fixture(string name)
-    {
-        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
-        {
-            if (File.Exists(Path.Combine(folder.FullName, "AbcDw.slnx")))
-            {
-                return File.ReadAllText(
-                    Path.Combine(folder.FullName, "tests", "AbcDw.Core.Tests", "Semantic", "Query", "Fixtures", name));
-            }
-        }
-
-        throw new InvalidOperationException("No folder above the one the tests run in holds AbcDw.slnx.");
-    }
-
-    protected static SemanticQuery Query(string json)
-    {
-        var query = SemanticQueryDocument.ReadQuery(json, out var errors);
-        Assert.Empty(errors);
-        return query!;
-    }
 
     /// <summary>A call of the fixture: its ID, where the person called is, and its status.</summary>
     private sealed record FixtureCall(long Id, string Country, string State, string Status);
@@ -131,32 +103,6 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         await Semantic.SaveAsync(Mapped("person", people, ("id", "party_key"), ("name", "full_name"), ("country", "nation"), ("state", "region")));
         return new(calls, peopleTable, people);
     }
-
-    protected static EntityMapping Mapped(string entity, SqlObjectName dataset, params (string Field, string Column)[] fields) => new()
-    {
-        Entity = entity,
-        Core = new() { Dataset = dataset, Fields = fields.Select(field => new FieldColumn(field.Field, new(field.Column))).ToArray() },
-    };
-
-    protected Task InsertAsync(SqlObjectName table, string[] columns, params object?[][] rows) =>
-        Controller.ExecuteAsync(new InsertRowsCommand(table, columns.Select(column => new SqlColumnName(column)).ToArray(), rows));
-
-    protected Task<QueryPage> PageAsync(
-        string json, QueryContext? context = null, string? node = null, int limit = 100, long offset = 0, params QueryRowKey[] ancestors) =>
-        Semantic.ExecuteAsync(
-            Query(json),
-            context,
-            new QueryPageRequest
-            {
-                Node = node ?? JsonDocument.Parse(json).RootElement.GetProperty("root").GetProperty("id").GetString()!,
-                Ancestors = ancestors,
-                Limit = limit,
-                Offset = offset,
-            });
-
-    private static object?[] Of(QueryPage page, string output) => page.Rows.Select(row => row.Values[output]).ToArray();
-
-    private static QueryCondition Condition(string id, string entity, Expression condition) => new(id, entity, condition);
 
     private static Expression CountryIs(string country) =>
         CallFixture.Apply("equals", CallFixture.Field("person", "country"), CallFixture.Value(ValueKind.Text, country));
@@ -550,9 +496,6 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         }
         """;
 
-    private static object?[][] Shown(QueryPage page, params string[] outputs) =>
-        page.Rows.Select(row => outputs.Select(output => row.Values[output]).ToArray()).ToArray();
-
     [Fact]
     public async Task TheCountriesOfTheFixtureAreCountedWithTheirHotLeadsAndTheRateOfThem()
     {
@@ -880,16 +823,6 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
     // The rows under a row
 
     /// <summary>A row of a page as the row a page below is asked under.</summary>
-    private static QueryRowKey Row(QueryPage page, string value, string? output = null) => new(
-        page.Node, page.Rows.Single(row => Equals(row.Values[output ?? "label"], value)).Identity);
-
-    private static QueryRowKey Row(string node, string component, object? value) =>
-        new(node, new Dictionary<string, object?> { [component] = value });
-
-    private Task<QueryPage> OpenAsync(
-        string json, string node, QueryRowKey[] under, QueryContext? context = null, string? version = null, int limit = 100, long offset = 0) =>
-        Semantic.ExecuteAsync(Query(json), context, new() { Node = node, Ancestors = under, Version = version, Limit = limit, Offset = offset });
-
     [Fact]
     public async Task TheStatesUnderACountryAndTheCallsUnderAStateAreReadWhenTheirRowIsOpenedAndAreWhatTheFixtureKeeps()
     {
@@ -1247,6 +1180,89 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         AssertStatement("buyer-of-order", await StatementAsync(named, ordersWithTheirBuyer, null, "buyer", Row("orders", "id", 104L)));
     }
 
+    // What a field that is worked out comes to
+
+    [Fact]
+    public async Task AFieldWorkedOutAsTheWayToAnotherFieldIsReadFromTheColumnThatWayEndsAt()
+    {
+        // Clients and their purchases, which are no entities of another test: what is defined here reads from one
+        // entity into the other, and stays in the layer the tests share.
+        var clients = new SqlObjectName("reference", Unique("client"));
+        var purchases = new SqlObjectName("reference", Unique("purchase"));
+        await Engine.RunSqlAsync(Controller, $"CREATE TABLE reference.{clients.Name} (client_no int NOT NULL PRIMARY KEY, title varchar(40))");
+        await Engine.RunSqlAsync(
+            Controller, $"CREATE TABLE reference.{purchases.Name} (purchase_key int NOT NULL PRIMARY KEY, net decimal(12, 2), client_ref int)");
+        await Engine.RunSqlAsync(Controller, $"GRANT SELECT ON reference.{clients.Name} TO abcdw_consumer");
+        await Engine.RunSqlAsync(Controller, $"GRANT SELECT ON reference.{purchases.Name} TO abcdw_consumer");
+        await InsertAsync(clients, ["client_no", "title"], [1, "Ada"], [2, "Grace"]);
+        await InsertAsync(
+            purchases, ["purchase_key", "net", "client_ref"], [101, 10.00m, 1], [102, 20.00m, 1], [103, 20.00m, 1], [104, 5.00m, 2], [105, 7.00m, null]);
+
+        // A client's label is its name, and stands for the client. A purchase has the label of its client as a field
+        // of its own, what it is worth is its amount, and its number is its key as a number: each is worked out as
+        // the way to another field.
+        await Semantic.SaveAsync(new Entity
+        {
+            Id = "client",
+            AttributeFields =
+            [
+                new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text },
+                new() { Id = "label", Kind = ValueKind.Text, Expression = CallFixture.Field("name") },
+            ],
+            KeyFields = ["id"],
+            RepresentationField = "label",
+        });
+        await Semantic.SaveAsync(new Entity
+        {
+            Id = "purchase",
+            AttributeFields =
+            [
+                new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "amount", Kind = ValueKind.Number },
+                new() { Id = "buyer", Kind = ValueKind.Text, Expression = CallFixture.Field("client", "label") },
+                new() { Id = "worth", Kind = ValueKind.Number, Expression = CallFixture.Field("amount") },
+                new() { Id = "number", Kind = ValueKind.Number, Expression = CallFixture.Field("id") },
+            ],
+            RelationFields = [new() { Id = "client", Target = "client" }],
+            KeyFields = ["id"],
+        });
+        await Semantic.SaveAsync(Mapped("client", clients, ("id", "client_no"), ("name", "title")));
+        await Semantic.SaveAsync(Mapped("purchase", purchases, ("id", "purchase_key"), ("amount", "net"), ("client", "client_ref")));
+        static string Purchases(string rest) =>
+            $$"""
+            {
+              "root": {
+                "id": "purchases", "kind": "members", "source": { "universalOf": "purchase" },
+                "fields": [
+                  { "id": "buyer", "path": "buyer" }, { "id": "worth", "path": "worth" }, { "id": "number", "path": "number" },
+                  { "id": "client", "path": "client" }
+                ]{{rest}}
+              }
+            }
+            """;
+
+        // Every purchase, by the label of its buyer and then by what it is worth. The one with no client has no buyer, and comes last.
+        var page = await PageAsync(Purchases(""", "sorts": [{ "output": "buyer", "direction": "descending" }, { "output": "worth" }]"""));
+        Assert.True(page.IsRead, page.Failure?.Message);
+        Assert.Equal<object?[]>(
+            [["Grace", 5.00m, 104m], ["Ada", 10.00m, 101m], ["Ada", 20.00m, 102m], ["Ada", 20.00m, 103m], [null, 7.00m, 105m]],
+            Shown(page, "buyer", "worth", "number"));
+
+        // Each is of the kind the field that was asked for declares, whatever its column holds.
+        Assert.Equal([ValueKind.Text, ValueKind.Number, ValueKind.Number, null], page.Columns.Select(column => column.Kind));
+        Assert.All(page.Rows, row => Assert.IsType<decimal>(row.Values["number"]));
+
+        // The client of a purchase is shown as its label, which is read where its name is.
+        Assert.Equal([new QueryPageRepresentation("client", "client", "label", ValueKind.Text, null)], page.Representations);
+        Assert.Equal(new object?[] { "Grace", "Ada", "Ada", "Ada", null }, page.Rows.Select(row => row.Shown["client"]));
+        Assert.Equal(new object?[] { 2L, 1L, 1L, 1L, null }, Of(page, "client"));
+
+        // A condition compares it where the way leads. A purchase with no buyer is not one whose buyer is another.
+        var notGrace = await PageAsync(Purchases(""", "filter": "and(not-equals(buyer, \"Grace\"), greater-than(worth, 10))" """));
+        Assert.True(notGrace.IsRead, notGrace.Failure?.Message);
+        Assert.Equal<object?[]>([["Ada", 20.00m], ["Ada", 20.00m]], Shown(notGrace, "buyer", "worth"));
+        Assert.Equal(new object?[] { 102L, 103L }, notGrace.Rows.Select(row => row.Identity["id"]));
+    }
+
     // Segments that are worked out: a part of a date, and a rank among the members
 
     /// <summary>
@@ -1293,8 +1309,6 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
           }
         }
         """;
-
-    private static QueryRowKey RowAt(QueryPage page, int at) => new(page.Node, page.Rows[at].Identity);
 
     [Fact]
     public async Task ASegmentThatIsAPartOfADateIsWorkedOutForEachMemberAndGroupedBy()
@@ -1395,7 +1409,10 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
         // A segment that is a condition of its own is still not read, which is said and is no page with no rows.
         var notYet = await PageAsync(CallsBy("is-long"));
         Assert.Equal(QueryPageFailureCode.NotReadYet, notYet.Failure?.Code);
-        Assert.Contains("A field, a part of a date, a rank, a measure, and a division of two measures are read.", notYet.Failure!.Message);
+        Assert.Contains(
+            "A field, a part of a date, a rank, what a population says of the members a row leads to, a measure, and a division of two " +
+            "measures are read.",
+            notYet.Failure!.Message);
     }
 
     [Fact]
@@ -1560,53 +1577,9 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : SqlC
 
     // What is asked of the database
 
-    /// <summary>
-    /// The statement of a page as the engine writes it, with the kinds of its values in a
-    /// first line, and the names a test gave its relations put back to plain ones.
-    /// </summary>
+    /// <summary>The statement of a page of the calls, with the names a test gave the calls and the people put back to plain ones.</summary>
     private Task<string> StatementAsync(Data data, string json, QueryContext? context = null, string? node = null, params QueryRowKey[] ancestors) =>
         StatementAsync([(data.Calls.Name, "contact"), (data.People.Schema, "source_crm")], json, context, node, ancestors);
-
-    private async Task<string> StatementAsync(
-        (string Given, string Plain)[] names, string json, QueryContext? context, string? node, params QueryRowKey[] ancestors)
-    {
-        var statement = await Semantic.GetStatementAsync(
-            Query(json),
-            context,
-            new() { Node = node ?? JsonDocument.Parse(json).RootElement.GetProperty("root").GetProperty("id").GetString()!, Ancestors = ancestors });
-        Assert.NotNull(statement);
-        var text = $"-- values: {string.Join(", ", statement.Parameters.Select((kind, at) => $"p{at} {kind}"))}\n{statement.Sql}".Replace("\r\n", "\n");
-        return names.Aggregate(text, (written, name) => written.Replace(name.Given, name.Plain));
-    }
-
-    /// <summary>
-    /// Sets a statement against the one kept for this engine in the Statements folder beside
-    /// this file, so that what an engine is asked is read where it is reviewed, and a change
-    /// to it is seen.
-    /// </summary>
-    private void AssertStatement(string name, string actual)
-    {
-        var engine = Controller.EngineName.Replace(" ", "").ToLowerInvariant();
-        var file = $"{name}.{engine}.sql";
-        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
-        {
-            if (File.Exists(Path.Combine(folder.FullName, "AbcDw.slnx")))
-            {
-                var kept = Path.Combine(folder.FullName, "tests", "engines", "AbcDw.Engine.ContractTests", "Semantic", "Statements", file);
-                var expected = File.Exists(kept) ? File.ReadAllText(kept).Replace("\r\n", "\n").TrimEnd('\n') : "";
-                if (expected != actual)
-                {
-                    // What was written is left beside the tests that ran, to be read and, where it is right, kept.
-                    File.WriteAllText(Path.Combine(AppContext.BaseDirectory, file), actual + "\n");
-                }
-
-                Assert.Equal(expected, actual);
-                return;
-            }
-        }
-
-        Assert.Fail("No folder above the one the tests run in holds AbcDw.slnx.");
-    }
 
     [Fact]
     public async Task TheStatementOfAPageIsTheOneKeptForTheEngineAndHoldsNoValue()

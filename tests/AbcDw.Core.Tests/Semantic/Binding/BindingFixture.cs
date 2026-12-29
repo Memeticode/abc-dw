@@ -51,4 +51,31 @@ internal static class BindingFixture
     };
 
     public static BindingCatalog Catalog(params CatalogRelation[] relations) => new() { Relations = relations.Length > 0 ? relations : [Calls, People] };
+
+    // Customers and their orders, in relations whose columns are named nothing like the fields
+
+    public static readonly EntityMapping CustomerMapping = Mapped("customer", "crm", "account", ("id", "account_no"), ("name", "title"));
+
+    public static readonly EntityMapping OrderMapping = Mapped(
+        "order", "warehouse", "fact_sale",
+        ("id", "sale_key"), ("status", "state_code"), ("amount", "net"), ("placed-on", "booked"), ("customer", "account_ref"));
+
+    /// <summary>The customers in the table of a reference, which the database holds to its key.</summary>
+    public static readonly CatalogRelation Accounts = Relation(
+        "crm", "account", CatalogRelationKind.Reference, ["account_no"], ("account_no", SqlDataKind.Int32, false), ("title", SqlDataKind.String, true));
+
+    /// <summary>The orders in a table a transformation publishes. An order need not name a customer.</summary>
+    public static readonly CatalogRelation Sales = Relation(
+        "warehouse", "fact_sale", CatalogRelationKind.Transformation, ["sale_key"],
+        ("sale_key", SqlDataKind.Int64, false), ("state_code", SqlDataKind.String, true), ("net", SqlDataKind.Decimal, true),
+        ("booked", SqlDataKind.Date, true), ("account_ref", SqlDataKind.Int32, true));
+
+    /// <summary>The model of customers and what they have of their orders, with both entities mapped.</summary>
+    public static SemanticLayer SpendingLayer(SemanticModel? model = null, params EntityMapping[] mappings) => new()
+    {
+        Model = model ?? Query.QueryFixtures.Spending,
+        EntityMappings = mappings.Length > 0 ? mappings : [CustomerMapping, OrderMapping],
+    };
+
+    public static BindingCatalog SpendingCatalog(params CatalogRelation[] relations) => new() { Relations = relations.Length > 0 ? relations : [Accounts, Sales] };
 }

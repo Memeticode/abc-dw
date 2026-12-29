@@ -34,6 +34,7 @@ public sealed class QueryBindingTests
         PlannedConstant constant => $":{constant.Parameter}",
         PlannedFunction function => $"{function.Function}({string.Join(", ", function.Arguments.Select(Said))})",
         PlannedRank rank => $"{rank.Function}({Said(rank.Value)}) in {rank.Groups} among {rank.Node}",
+        PlannedRelatedValue related => $"{related.Measure.Aggregate}({Said(related.Measure.Argument)}) of {related.Input}",
         _ => "",
     };
 
@@ -58,6 +59,14 @@ public sealed class QueryBindingTests
         var plan = Bound(QueryFixtures.Read($"{name}.query.json"));
 
         Assert.Equal(Fixture($"{name}.plan.txt"), plan.ToText());
+    }
+
+    [Fact]
+    public void TheCustomersWithWhatTheyHaveOfTheirOrdersAreBoundAsTheirPlanSays()
+    {
+        var plan = Spending(QueryFixtures.Read("customer-orders.query.json"));
+
+        Assert.Equal(Fixture("customer-orders.plan.txt"), plan.ToText());
     }
 
     [Fact]
@@ -720,5 +729,496 @@ public sealed class QueryBindingTests
         Assert.Equal(
             ["population hot-leads"],
             plan.Dependencies.Zip(redefined.Dependencies).Where(pair => pair.First != pair.Second).Select(pair => $"{pair.First.Kind} {pair.First.Id}"));
+    }
+
+    // What a population says of the members a row leads to
+
+    private static QueryPlan Spending(string json, SemanticModel? model = null, QueryContext? context = null, BindingCatalog? catalog = null) =>
+        Bound(json, SpendingLayer(model), catalog ?? SpendingCatalog(), context);
+
+    private static string OfCustomers(string rest, string kind = "members", string source = """{ "universalOf": "customer" }""") =>
+        $$"""{ "root": { "id": "customers", "kind": "{{kind}}", "source": {{source}}, {{rest}} } }""";
+
+    private static PlannedRelated Related(PlannedNode node, string through) => node.Source.Related.Single(related => related.Through == through);
+
+    private static string Said(PlannedRelatedMeasure measure) => $"{measure.Aggregate}({Said(measure.Argument)})";
+
+    private static string[] Checks(IEnumerable<PlannedKeyCheck> checks) =>
+        checks.Select(check => $"{check.Entity} in {check.Relation.Schema}.{check.Relation.Name} ({string.Join(", ", check.Columns.Select(column => column.Name))}): {check.Proof}").ToArray();
+
+    [Fact]
+    public void WhatAPopulationSaysOfTheMembersARowLeadsToIsWorkedOutBesideTheRow()
+    {
+        var customers = Spending(QueryFixtures.Read("customer-orders.query.json")).Root;
+
+        // The customers are read as ever: from their own relation, told by their key, which no field shows.
+        Assert.Equal(("customer", new SqlObjectName("crm", "account"), "t0"), (customers.Source.Entity, customers.Source.Relation, customers.Source.Alias));
+        Assert.Equal(["account_no", "title"], customers.Source.Columns.Select(column => column.Name));
+        Assert.Empty(customers.Source.Joins);
+        Assert.Equal(("id", "t0.account_no", null), (customers.Identity[0].Component, Said(customers.Identity[0].Expression), customers.Identity[0].Output));
+
+        // The orders of a customer are read beside it, once for each field that leads to them, under names of their own.
+        Assert.Equal(["orders as r1", "open-orders as r2"], customers.Source.Related.Select(related => $"{related.Through} as {related.Alias}"));
+        var all = Related(customers, "orders");
+        Assert.Equal(
+            ("orders", "customer", "order", new SqlObjectName("warehouse", "fact_sale"), "r1"),
+            (all.Population, all.Relation, all.Source.Entity, all.Source.Relation, all.Source.Alias));
+        Assert.Equal(new PlannedKeyColumn("id", new("sale_key"), ValueKind.Integer, SqlDataKind.Int64), Assert.Single(all.Source.Key));
+        Assert.Equal(["account_ref", "net", "sale_key"], all.Source.Columns.Select(column => column.Name));
+
+        // What sets an order against its customer: the column that holds the customer's key, and that key in the customer's row.
+        Assert.Equal(("r1.account_ref", "t0.account_no"), (Said(all.Back), Said(all.Owner)));
+        Assert.Equal(("customer", ValueKind.Integer, SqlDataKind.Int32, true), (all.Back.Entity, all.Back.Kind, all.Back.DataKind, all.Back.IsNullable));
+        Assert.False(all.Owner.IsNullable);
+
+        // Every order is of the population the field leads to, which states no condition. The open ones meet theirs,
+        // in the same relation read a second time: the two are kept apart.
+        Assert.Empty(all.Predicates);
+        var open = Related(customers, "open-orders");
+        Assert.Equal((new SqlObjectName("warehouse", "fact_sale"), "r2", "r2.account_ref", "t0.account_no"), (open.Source.Relation, open.Source.Alias, Said(open.Back), Said(open.Owner)));
+        Assert.Equal(
+            ["Population open-orders: equals(r2.state_code, :c0)"],
+            open.Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}: {Said(predicate.Condition)}"));
+        Assert.Equal(["account_ref", "net", "sale_key", "state_code"], open.Source.Columns.Select(column => column.Name));
+
+        // What is worked out from them: the count and the total that all orders declare, each once, with what a
+        // customer that has no order gets for it.
+        Assert.Equal(
+            [("order-count", "count()", ValueKind.Integer, false), ("total-amount", "sum(r1.net)", ValueKind.Number, true)],
+            all.Measures.Select(measure => (measure.Attribute, Said(measure), measure.Kind, measure.IsNullable)));
+        Assert.Equal(["count()", "sum(r2.net)"], open.Measures.Select(Said));
+        Assert.All(all.Measures.Concat(open.Measures), measure => Assert.Equal(PopulationRef.Universal("order"), measure.DeclaredBy));
+
+        // Each output is a value of the row, of the kind and with the emptiness the description gives.
+        Assert.Equal(
+            ["t0.title", "count() of r1", "sum(r1.net) of r1", "sum(r1.net) of r1", "count() of r2", "sum(r2.net) of r2"],
+            customers.Outputs.Select(output => Said(output.Value)));
+        Assert.Equal(
+            [(ValueKind.Text, true), (ValueKind.Integer, false), (ValueKind.Number, true), (ValueKind.Number, true), (ValueKind.Integer, false), (ValueKind.Number, true)],
+            customers.Outputs.Select(output => (output.Kind, output.IsNullable)));
+
+        // The total by way of the field, and by way of the customer's own field that is worked out as that way, is
+        // one thing worked out once: the two cannot come apart.
+        var direct = Assert.IsType<PlannedRelatedValue>(Output(customers, "direct").Value);
+        var spend = Assert.IsType<PlannedRelatedValue>(Output(customers, "spend").Value);
+        Assert.Same(direct.Measure, spend.Measure);
+        Assert.Same(all.Measures[1], spend.Measure);
+        Assert.Equal(("r1", "orders.total-amount", "orders.total-amount", true), (spend.Input, direct.Path, spend.Path, spend.IsNullable));
+        Assert.False(Assert.IsType<PlannedRelatedValue>(Output(customers, "orders").Value).IsNullable);
+
+        // The key of the orders keeps each from being counted twice, and is said with them. The node's own is the customers'.
+        Assert.Equal(["order in warehouse.fact_sale (sale_key): EnforcedByDatabase"], Checks(all.KeyChecks));
+        Assert.Equal(["order in warehouse.fact_sale (sale_key): EnforcedByDatabase"], Checks(open.KeyChecks));
+        Assert.Equal(["customer in crm.account (account_no): EnforcedByDatabase"], Checks(customers.KeyChecks));
+
+        // Orders in a view, which nothing holds to its key, are checked as the node is read, like any relation a node reads.
+        var view = Spending(
+            QueryFixtures.Read("customer-orders.query.json"),
+            catalog: SpendingCatalog(Accounts, new CatalogRelation { Name = Sales.Name, Kind = CatalogRelationKind.SourceDataset, Columns = Sales.Columns })).Root;
+        Assert.Equal(["order in warehouse.fact_sale (sale_key): CheckedAtExecution"], Checks(Related(view, "orders").KeyChecks));
+    }
+
+    [Fact]
+    public void AnAttributeThePopulationDeclaresItselfIsWorkedOutAsOneItInheritsIs()
+    {
+        // The open orders say for themselves what they come to at most, beside what all orders say.
+        var model = new SemanticModel
+        {
+            Entities = QueryFixtures.Spending.Entities,
+            Populations =
+            [
+                .. QueryFixtures.Spending.Populations.Where(population => population.Id != "open-orders"),
+                new()
+                {
+                    Id = "open-orders",
+                    ComprisedOf = "order",
+                    Condition = CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "open")),
+                    AttributeFields = [new() { Id = "largest-open", Kind = ValueKind.Number, Expression = CallFixture.Apply("maximum", CallFixture.Field("amount")) }],
+                },
+            ],
+        };
+        model.Check();
+
+        var plan = Spending(
+            OfCustomers(""" "fields": [{ "id": "largest", "path": "open-orders.largest-open" }, { "id": "open", "path": "open-orders.order-count" }] """), model);
+        var open = Related(plan.Root, "open-orders");
+
+        // Each is worked out over the same open orders, and says which population declares it.
+        Assert.Equal(
+            [("largest-open", "maximum(r1.net)", PopulationRef.Named("open-orders")), ("order-count", "count()", PopulationRef.Universal("order"))],
+            open.Measures.Select(measure => (measure.Attribute, Said(measure), measure.DeclaredBy)));
+        Assert.Equal(["maximum(r1.net) of r1", "count() of r1"], plan.Root.Outputs.Select(output => Said(output.Value)));
+        Assert.Contains("population open-orders", plan.Dependencies.Select(dependency => $"{dependency.Kind} {dependency.Id}"));
+        Assert.Contains("maximum(r1.net) Number, which is attribute 'largest-open' of population 'open-orders': nothing for a row", plan.ToText());
+    }
+
+    [Fact]
+    public void ItIsAConditionOnTheRowsWhereverOneIsStated()
+    {
+        var context = new QueryContext
+        {
+            Restrictions = [new("without", "customer", CallFixture.Apply("equals", CallFixture.Field("purchases"), CallFixture.Value(ValueKind.Integer, "0")))],
+            Filters =
+            [
+                new(
+                    "recent", "customer",
+                    CallFixture.Apply("greater-than-or-equals", CallFixture.Apply("year", CallFixture.Field("orders", "last-order")), CallFixture.Value(ValueKind.Integer, "2026"))),
+            ],
+        };
+
+        var buyers = Spending(
+            OfCustomers(
+                """
+                "filter": "greater-than(open-orders.total-amount, 5)",
+                "fields": [{ "id": "name", "path": "name" }, { "id": "spend", "path": "spend" }],
+                "sorts": [{ "output": "spend", "direction": "descending" }]
+                """,
+                source: """{ "population": "buyers" }"""),
+            context: context).Root;
+
+        // The condition of a named population of customers, what the application requires, what the person filtered,
+        // and the node's own filter each compare what a customer has of its orders, as they would a column.
+        Assert.Equal(
+            [
+                "Population buyers: greater-than(sum(r1.net) of r1, :c)",
+                "Restriction without: equals(count() of r1, :c)",
+                "Filter recent: greater-than-or-equals(year(maximum(r1.booked) of r1), :c)",
+                "NodeFilter customers: greater-than(sum(r2.net) of r2, :c)",
+            ],
+            Conditions(buyers.Members));
+
+        // One read of a customer's orders serves everything that is asked of them, shown or compared.
+        Assert.Equal(["orders as r1", "open-orders as r2"], buyers.Source.Related.Select(related => $"{related.Through} as {related.Alias}"));
+        Assert.Equal(["sum(r1.net)", "count()", "maximum(r1.booked)"], Related(buyers, "orders").Measures.Select(Said));
+        Assert.Same(
+            ((PlannedRelatedValue)Output(buyers, "spend").Value!).Measure,
+            ((PlannedRelatedValue)((PlannedFunction)buyers.Members.Predicates[0].Condition).Arguments[0]).Measure);
+
+        // None of it narrows the orders: they meet the condition of their own population and nothing else.
+        Assert.Empty(Related(buyers, "orders").Predicates);
+        Assert.Equal([PredicateOrigin.Population], Related(buyers, "open-orders").Predicates.Select(predicate => predicate.Origin));
+
+        // The rows are ordered by it as by anything a row shows, and then by the key.
+        Assert.Equal(
+            [new PlannedSort("spend", null, QuerySortDirection.Descending, false), new PlannedSort(null, "id", QuerySortDirection.Ascending, true)],
+            buyers.Sorts);
+
+        // A measure counts among the customers of a named population by the same condition.
+        var counted = Spending(
+            """
+            {
+              "root": {
+                "id": "all", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "calculations": [
+                  { "id": "customers", "measure": { "attribute": "customer-count", "scope": "current" } },
+                  { "id": "buyers", "measure": { "attribute": "customer-count", "scope": "current", "population": "buyers" } }
+                ]
+              }
+            }
+            """).Root;
+        Assert.Empty(Predicates(Output(counted, "customers").Measure!.Members));
+        Assert.Equal(["Population buyers: greater-than(sum(r1.net) of r1, :c)"], Conditions(Output(counted, "buyers").Measure!.Members));
+        Assert.Equal(["sum(r1.net)"], Related(counted, "orders").Measures.Select(Said));
+    }
+
+    [Fact]
+    public void ARankByItIsAmongTheRowsThatAreLeftAfterEverythingThatNarrowsThem()
+    {
+        var context = new QueryContext
+        {
+            Restrictions = [new("paying", "customer", CallFixture.Apply("greater-than", CallFixture.Field("spend"), CallFixture.Value(ValueKind.Integer, "0")))],
+        };
+
+        var plan = Spending(
+            """
+            {
+              "root": {
+                "id": "bands", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "segments": [{ "id": "band", "segment": "spend-band" }],
+                "attributes": [{ "id": "customers", "attribute": "customer-count" }],
+                "children": [{ "scope": "parentMembers", "node": {
+                  "id": "customers", "kind": "members", "source": { "universalOf": "customer" },
+                  "fields": [{ "id": "name", "path": "name" }, { "id": "spend", "path": "spend" }] } }]
+              }
+            }
+            """,
+            context: context);
+        var bands = plan.Root;
+        var customers = Child(bands, "customers");
+
+        // The customers are put in quarters by what their orders come to, among those the application lets through.
+        var band = Assert.IsType<PlannedRank>(bands.Identity[0].Expression);
+        Assert.Equal(("quartile", 4, "bands", "sum(r1.net) of r1"), (band.Function, band.Groups, band.Node, Said(band.Value)));
+        Assert.Same(bands.Members, band.Among);
+        Assert.Equal(["Restriction paying: greater-than(sum(r1.net) of r1, :c)"], Conditions(band.Among));
+
+        // The customers of a band are read within its row. The rank is still the one the node above gave, among that
+        // node's customers, found in the source of the node below, which reads the orders for itself.
+        var within = Assert.IsType<PlannedRank>(Assert.Single(customers.Members.Rows).Values[0].Expression);
+        Assert.Equal(("bands", "sum(r1.net) of r1"), (within.Node, Said(within.Value)));
+        Assert.Equal(["Restriction paying: greater-than(sum(r1.net) of r1, :c)"], Conditions(within.Among));
+        Assert.Empty(within.Among.Rows);
+        Assert.Equal("orders as r1", Assert.Single(customers.Source.Related.Select(related => $"{related.Through} as {related.Alias}")));
+        Assert.Equal("sum(r1.net) of r1", Said(Output(customers, "spend").Value));
+        Assert.NotSame(Related(bands, "orders"), Related(customers, "orders"));
+
+        Assert.Contains(
+            "spend-band = quartile(sum(r1.net) of r1) among the members of bands, Integer, may be empty, as :bands.spend-band below, shown as band",
+            plan.ToText());
+    }
+
+    [Fact]
+    public void ASegmentTellsTheRowsApartByItAsByAnyValueEachRowHas()
+    {
+        var spending = QueryFixtures.Spending;
+        var customer = spending.Entities[0];
+        var model = new SemanticModel
+        {
+            Entities =
+            [
+                customer.With(new UniversalPopulation
+                {
+                    SegmentFields =
+                    [
+                        .. customer.UniversalPopulation!.SegmentFields,
+                        new() { Id = "purchases", Kind = ValueKind.Integer, Expression = CallFixture.Field("purchases") },
+                        new() { Id = "last-year", Kind = ValueKind.Integer, Expression = CallFixture.Apply("year", CallFixture.Field("orders", "last-order")) },
+                    ],
+                    AttributeFields = customer.UniversalPopulation.AttributeFields,
+                }),
+                spending.Entities[1],
+            ],
+            Populations = spending.Populations,
+        };
+        model.Check();
+
+        var groups = Spending(
+            """
+            {
+              "root": {
+                "id": "groups", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "segments": [{ "id": "purchases", "segment": "purchases" }, { "id": "year", "segment": "last-year" }],
+                "attributes": [{ "id": "customers", "attribute": "customer-count" }]
+              }
+            }
+            """,
+            model).Root;
+
+        // The customers by how many orders each has, and by the year of its last one: each a value of the customer
+        // that is worked out before the customers are told apart by it.
+        Assert.Equal(
+            [("purchases", "count() of r1", ValueKind.Integer), ("last-year", "year(maximum(r1.booked) of r1)", ValueKind.Integer)],
+            groups.Identity.Select(part => (part.Component, Said(part.Expression), part.Expression.Kind)));
+        Assert.Equal(["count()", "maximum(r1.booked)"], Related(groups, "orders").Measures.Select(Said));
+        Assert.Equal("count", Output(groups, "customers").Measure!.Aggregate);
+    }
+
+    [Fact]
+    public void TheSmallestTheLargestAndTheAverageAreWorkedOutAsTheCountAndTheSumAre()
+    {
+        var plan = Spending(OfCustomers(
+            """
+            "fields": [
+              { "id": "first", "path": "orders.first-order" }, { "id": "last", "path": "orders.last-order" },
+              { "id": "average", "path": "orders.average-amount" }, { "id": "march", "path": "march-orders.total-amount" }
+            ]
+            """));
+        var customers = plan.Root;
+
+        Assert.Equal(
+            [
+                ("minimum(r1.booked) of r1", ValueKind.Date, true), ("maximum(r1.booked) of r1", ValueKind.Date, true),
+                ("average(r1.net) of r1", ValueKind.Number, true), ("sum(r2.net) of r2", ValueKind.Number, true),
+            ],
+            customers.Outputs.Select(output => (Said(output.Value), output.Kind, output.IsNullable)));
+
+        // The orders of a period are a population of their own: its condition says the period, both ends of it, and
+        // each day is a value held apart from the plan.
+        Assert.Equal(
+            ["Population march-orders: and(greater-than-or-equals(r2.booked, :c0), less-than(r2.booked, :c1))"],
+            Related(customers, "march-orders").Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}: {Said(predicate.Condition)}"));
+        Assert.Equal(
+            [new PlannedConstantValue("c0", ValueKind.Date, "2026-03-01"), new PlannedConstantValue("c1", ValueKind.Date, "2026-04-01")], plan.Constants);
+        Assert.DoesNotContain("2026", plan.ToText());
+        Assert.Empty(Related(customers, "orders").Predicates);
+    }
+
+    [Fact]
+    public void WhatIsJoinedForTheMembersARowLeadsToIsNamedAfterThem()
+    {
+        // What all orders say goes through the customer of each order, which is joined to the orders and not to the row.
+        var model = QueryFixtures.SpendingModel(
+            ofAllOrders: [new() { Id = "latest-buyer", Kind = ValueKind.Integer, Expression = CallFixture.Apply("maximum", CallFixture.Field("customer", "id")) }]);
+
+        var plan = Spending(OfCustomers(""" "fields": [{ "id": "name", "path": "name" }, { "id": "buyer", "path": "orders.latest-buyer" }] """), model);
+        var customers = plan.Root;
+        var orders = Related(customers, "orders");
+
+        var join = Assert.Single(orders.Source.Joins);
+        Assert.Equal(
+            ("r1j1", "r1", "account_ref", "customer", new SqlObjectName("crm", "account"), "account_no"),
+            (join.Alias, join.FromAlias, join.FromColumn.Name, join.Entity, join.Relation, join.KeyColumn.Name));
+        Assert.Equal("maximum(r1j1.account_no) of r1", Said(Output(customers, "buyer").Value));
+        Assert.Equal(
+            ["order in warehouse.fact_sale (sale_key): EnforcedByDatabase", "customer in crm.account (account_no): EnforcedByDatabase"],
+            Checks(orders.KeyChecks));
+
+        // Nothing is joined to the row for it, and no name is used twice in the node.
+        Assert.Empty(customers.Source.Joins);
+        Assert.Equal(("t0", "r1", "r1j1"), (customers.Source.Alias, orders.Alias, join.Alias));
+        Assert.Contains(
+            "joins entity 'customer' by way of customer from crm.account as r1j1, where r1.account_ref = r1j1.account_no; a row with none keeps its place (account_no)",
+            plan.ToText());
+    }
+
+    [Fact]
+    public void AFieldWorkedOutAsTheWayToAnotherFieldIsReadWhereThatWayLeads()
+    {
+        var model = QueryFixtures.SpendingModel(
+            ofCustomer: [new() { Id = "label", Kind = ValueKind.Text, Expression = CallFixture.Field("name") }],
+            ofOrder:
+            [
+                // By way of another field that is worked out as a way, of what the order leads to.
+                new() { Id = "buyer", Kind = ValueKind.Text, Expression = CallFixture.Field("customer", "label") },
+                new() { Id = "worth", Kind = ValueKind.Number, Expression = CallFixture.Field("amount") },
+
+                // A number, worked out as the way to a field that holds whole numbers.
+                new() { Id = "number", Kind = ValueKind.Number, Expression = CallFixture.Field("id") },
+            ]);
+        model.Check();
+
+        var orders = Spending(
+            """
+            {
+              "root": {
+                "id": "orders", "kind": "members", "source": { "universalOf": "order" },
+                "filter": "and(equals(buyer, \"Ada\"), greater-than(worth, 5))",
+                "fields": [
+                  { "id": "buyer", "path": "buyer" }, { "id": "worth", "path": "worth" }, { "id": "number", "path": "number" },
+                  { "id": "label", "path": "customer.label" }
+                ],
+                "sorts": [{ "output": "buyer" }]
+              }
+            }
+            """,
+            model).Root;
+
+        // Each is followed to the column the way ends at, through the one join the way goes through.
+        var join = Assert.Single(orders.Source.Joins);
+        Assert.Equal(("customer", "j1", "account_ref", "account_no"), (string.Join('.', join.Path), join.Alias, join.FromColumn.Name, join.KeyColumn.Name));
+        Assert.Equal(["j1.title", "t0.net", "t0.sale_key", "j1.title"], orders.Outputs.Select(output => Said(output.Value)));
+        Assert.Equal(["customer.name", "amount", "id", "customer.name"], orders.Outputs.Select(output => ((PlannedColumn)output.Value!).Path));
+
+        // What is shown is of the kind the field that was asked for declares, whatever its column holds.
+        Assert.Equal([ValueKind.Text, ValueKind.Number, ValueKind.Number, ValueKind.Text], orders.Outputs.Select(output => output.Kind));
+        var number = (PlannedColumn)Output(orders, "number").Value!;
+        Assert.Equal((ValueKind.Number, SqlDataKind.Int64), (number.Kind, number.DataKind));
+
+        // A condition compares it where the way leads too, and nothing is worked out beside the row for any of it.
+        Assert.Equal(["NodeFilter orders: and(equals(j1.title, :c0), greater-than(t0.net, :c1))"], Predicates(orders.Members));
+        Assert.Empty(orders.Source.Related);
+        Assert.Equal(["account_ref", "net", "sale_key"], orders.Source.Columns.Select(column => column.Name));
+    }
+
+    [Fact]
+    public void WhatStandsForAThingIsReadThroughAFieldWorkedOutAsAWayToo()
+    {
+        var customer = new Entity
+        {
+            Id = "customer",
+            AttributeFields =
+            [
+                new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text },
+                new() { Id = "label", Kind = ValueKind.Text, Expression = CallFixture.Field("name") },
+            ],
+            KeyFields = ["id"],
+            RepresentationField = "label",
+        };
+        var order = new Entity
+        {
+            Id = "order",
+            AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }],
+            RelationFields = [new() { Id = "customer", Target = "customer" }],
+            KeyFields = ["id"],
+        };
+        var model = new SemanticModel { Entities = [customer, order] };
+        model.Check();
+
+        var orders = Bound(
+            """{ "root": { "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "buyer", "path": "customer" }] } }""",
+            SpendingLayer(model, CustomerMapping, Mapped("order", "warehouse", "fact_sale", ("id", "sale_key"), ("customer", "account_ref"))),
+            SpendingCatalog()).Root;
+
+        // The customer of an order is its key, and is shown as its label, which is its name.
+        var buyer = Output(orders, "buyer");
+        Assert.Equal(("t0.account_ref", "j1.title", "label", null), (Said(buyer.Value), Said(buyer.Shown), buyer.ShownField, buyer.NotShown));
+    }
+
+    [Fact]
+    public void APlanThatReadsWhatAPopulationSaysIsMadeFromThatPopulationItsEntityAndItsMapping()
+    {
+        var query = QueryFixtures.Parse(QueryFixtures.Read("customer-orders.query.json"));
+        IReadOnlyList<PlanDependency> MadeFrom(SemanticLayer layer, BindingCatalog? catalog = null) =>
+            query.Bind(layer, catalog ?? SpendingCatalog()).Plan!.Dependencies;
+        static string[] Named(IEnumerable<PlanDependency> dependencies) => dependencies.Select(dependency => $"{dependency.Kind} {dependency.Id}").ToArray();
+        string[] Changed(IReadOnlyList<PlanDependency> other)
+        {
+            var plan = MadeFrom(SpendingLayer());
+            Assert.Equal(Named(plan), Named(other));
+            return Named(plan.Zip(other).Where(pair => pair.First != pair.Second).Select(pair => pair.First));
+        }
+
+        // The customers, and everything their orders are read from: the entity of the orders, which declares what is
+        // worked out, its mapping, each population a field leads to, and the columns that are read of both relations.
+        var made = MadeFrom(SpendingLayer());
+        Assert.Equal(
+            [
+                "entity customer", "entity order", "mapping customer", "mapping order", "population open-orders", "population orders",
+                "relation crm.account", "relation warehouse.fact_sale",
+            ],
+            Named(made));
+        Assert.Equal("account_no Int32, title String", made.Single(dependency => dependency.Id == "crm.account").Signature);
+        Assert.Equal(
+            "account_ref Int32, net Decimal, sale_key Int64, state_code String", made.Single(dependency => dependency.Id == "warehouse.fact_sale").Signature);
+
+        // Other members of a population a field leads to: another signature of that population, and of nothing of the customers.
+        var shipped = new SemanticModel
+        {
+            Entities = QueryFixtures.Spending.Entities,
+            Populations =
+            [
+                .. QueryFixtures.Spending.Populations.Where(population => population.Id != "open-orders"),
+                new()
+                {
+                    Id = "open-orders", ComprisedOf = "order",
+                    Condition = CallFixture.Apply("equals", CallFixture.Field("status"), CallFixture.Value(ValueKind.Text, "shipped")),
+                },
+            ],
+        };
+        Assert.Equal(["population open-orders"], Changed(MadeFrom(SpendingLayer(shipped))));
+
+        // The orders read from another column: another mapping of the orders, and other columns of their relation.
+        var gross = Relation(
+            "warehouse", "fact_sale", CatalogRelationKind.Transformation, ["sale_key"],
+            ("sale_key", SqlDataKind.Int64, false), ("state_code", SqlDataKind.String, true), ("gross", SqlDataKind.Decimal, true),
+            ("booked", SqlDataKind.Date, true), ("account_ref", SqlDataKind.Int32, true));
+        var remapped = Mapped(
+            "order", "warehouse", "fact_sale",
+            ("id", "sale_key"), ("status", "state_code"), ("amount", "gross"), ("placed-on", "booked"), ("customer", "account_ref"));
+        Assert.Equal(
+            ["mapping order", "relation warehouse.fact_sale"],
+            Changed(MadeFrom(SpendingLayer(null, CustomerMapping, remapped), SpendingCatalog(Accounts, gross))));
+
+        // The same column holding another kind of data: other columns of the relation, and nothing else.
+        var wider = Relation(
+            "warehouse", "fact_sale", CatalogRelationKind.Transformation, ["sale_key"],
+            ("sale_key", SqlDataKind.Int64, false), ("state_code", SqlDataKind.String, true), ("net", SqlDataKind.Float64, true),
+            ("booked", SqlDataKind.Date, true), ("account_ref", SqlDataKind.Int32, true));
+        Assert.Equal(["relation warehouse.fact_sale"], Changed(MadeFrom(SpendingLayer(), SpendingCatalog(Accounts, wider))));
+
+        // What all orders declare worked out another way: another signature of the entity that declares it.
+        var counted = QueryFixtures.SpendingModel(
+            ofAllOrders: [new() { Id = "order-total", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) }]);
+        Assert.Equal(["entity order"], Changed(MadeFrom(SpendingLayer(counted))));
     }
 }

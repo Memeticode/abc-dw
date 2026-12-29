@@ -2,7 +2,8 @@ namespace AbcDw.Semantic;
 
 /// <summary>
 /// An expression of a definition or a query with every field it names found in the data: a
-/// column, a stated value held as a parameter, or a function of such.
+/// column, a stated value held as a parameter, what a population says of the members a row
+/// leads to, or a function of such.
 /// </summary>
 /// <remarks>
 /// It is the expression that was written, piece for piece, with nothing added and no SQL in
@@ -55,6 +56,39 @@ public sealed class PlannedFunction : PlannedExpression
 
     /// <summary>What it is applied to.</summary>
     public required IReadOnlyList<PlannedExpression> Arguments { get; init; }
+}
+
+/// <summary>
+/// What a population says of the members one row leads to: one value for the row, such as the
+/// number of a customer's orders or what they come to. It is one of the things a
+/// <see cref="PlannedRelated"/> of the node's source works out.
+/// </summary>
+/// <remarks>
+/// <para>
+/// It is a value of the row like any other the row has, so it can be shown, compared in a
+/// condition, ordered by, and ranked by. The members it is worked out over are those of the
+/// population the field leads to that lead back to the row, and no others: nothing that
+/// narrows the rows of the node narrows them.
+/// </para>
+/// <para>
+/// A field of the row's entity that an expression works out as the way to it is the same
+/// value. Both name the same <see cref="Measure"/> of the same <see cref="PlannedRelated"/>,
+/// so the two cannot come apart.
+/// </para>
+/// </remarks>
+public sealed class PlannedRelatedValue : PlannedExpression
+{
+    /// <summary>The alias of the <see cref="PlannedRelated"/> that works it out: one of <see cref="PlannedSource.Related"/> of the node.</summary>
+    public required string Input { get; init; }
+
+    /// <summary>What is worked out: one of <see cref="PlannedRelated.Measures"/> of that input.</summary>
+    public required PlannedRelatedMeasure Measure { get; init; }
+
+    /// <summary>The way to it from the entity of the node, such as <c>orders.total-amount</c>.</summary>
+    public required string Path { get; init; }
+
+    /// <summary>Whether a row can have nothing here. It cannot where a count is asked: a row that leads to no member has zero.</summary>
+    public bool IsNullable => Measure.IsNullable;
 }
 
 /// <summary>

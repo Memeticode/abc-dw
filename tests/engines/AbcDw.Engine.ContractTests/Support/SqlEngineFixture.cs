@@ -147,6 +147,12 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     /// <summary>The SQL that drops the routine statements are run through as a role, as a database has it that was set up before there was one.</summary>
     public abstract string DropRunAsRoutineSql(SqlRunAs runAs);
 
+    /// <summary>
+    /// The SQL after which a role no longer reads one relation, however it came to read it:
+    /// by leave given for the relation, or by leave to read everything of its schema.
+    /// </summary>
+    public abstract string RefuseReadSql(SqlObjectName relation, string role);
+
     /// <summary>Returns a lowercase name that no other test uses, so tests can share one database.</summary>
     public static string Unique(string prefix) => $"{prefix}_{Guid.NewGuid():N}";
 }
