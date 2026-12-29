@@ -33,7 +33,7 @@ public sealed class FieldExpression : Expression
 {
     /// <summary>
     /// The IDs of the fields to go through, from the entity the expression is about. Every
-    /// step but the last leads somewhere: a relation field to one of another entity, whose
+    /// step but the last leads somewhere: a relation field to one entity of another population, whose
     /// fields come next, or a field that leads to a population, after which comes the one
     /// thing that population says of all its members.
     /// </summary>

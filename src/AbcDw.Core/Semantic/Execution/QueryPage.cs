@@ -86,8 +86,8 @@ public sealed class QueryPage
     public bool HasMore { get; init; }
 
     /// <summary>
-    /// The outputs that hold a thing whose entity names a field to stand for it: the field,
-    /// and why it is not read where it is not. A row then shows the key of the thing there.
+    /// The outputs that hold an entity whose population names a field to stand for it: the field,
+    /// and why it is not read where it is not. A row then shows the key of the entity there.
     /// </summary>
     public IReadOnlyList<QueryPageRepresentation> Representations { get; init; } = [];
 
@@ -117,15 +117,15 @@ public sealed class QueryPage
 public sealed record QueryPageRow(IReadOnlyDictionary<string, object?> Identity, IReadOnlyDictionary<string, object?> Values)
 {
     /// <summary>
-    /// What stands for the thing an output holds, by the ID of the output, for the outputs
-    /// that have something read to stand for them. Their value is still the key of the thing.
+    /// What stands for the entity an output holds, by the ID of the output, for the outputs
+    /// that have something read to stand for them. Their value is still the key of the entity.
     /// </summary>
     public IReadOnlyDictionary<string, object?> Shown { get; init; } = new Dictionary<string, object?>();
 }
 
-/// <summary>What stands for the things one output of a page holds.</summary>
+/// <summary>What stands for the entities one output of a page holds.</summary>
 /// <param name="Output">The ID of the output.</param>
-/// <param name="Entity">The ID of the entity the things are of.</param>
+/// <param name="Entity">The ID of the population the entities are of.</param>
 /// <param name="Field">The ID of the field of that entity that stands for one of them.</param>
 /// <param name="Kind">The kind of that field, when it is read.</param>
 /// <param name="NotShown">Why it is not read, when it is not: the rows then show the key alone.</param>
@@ -193,7 +193,7 @@ public static class QueryPageFailureCode
     /// <summary>The database does not give a statement one view of the data, so what is read first and last could be of two moments.</summary>
     public const string SnapshotReadsOff = "SnapshotReadsOff";
 
-    /// <summary>A dataset has more than one row for a key, or a row with an empty key. Nothing was read, since a thing would be counted twice.</summary>
+    /// <summary>A dataset has more than one row for a key, or a row with an empty key. Nothing was read, since an entity would be counted twice.</summary>
     public const string KeyDoesNotHold = "KeyDoesNotHold";
 
     /// <summary>

@@ -12,7 +12,7 @@ namespace AbcDw.Semantic;
 /// </para>
 /// <para>
 /// What a member has for the segment is either a plain value, of a <see cref="Kind"/>, or one
-/// of an entity, which <see cref="Target"/> names. The field says one of the two.
+/// entity of a population, which <see cref="Target"/> names. The field says one of the two.
 /// </para>
 /// </remarks>
 public sealed class PopulationSegmentField
@@ -35,7 +35,7 @@ public sealed class PopulationSegmentField
     /// <summary>The kind of the value a member has, when it is a plain value. Never <see cref="ValueKind.JSON"/>.</summary>
     public ValueKind? Kind { get; init; }
 
-    /// <summary>The ID of the entity a member has one of, when it is no plain value.</summary>
+    /// <summary>The singular ID of the population a member has one entity of, when it is no plain value.</summary>
     public string? Target { get; init; }
 
     /// <summary>

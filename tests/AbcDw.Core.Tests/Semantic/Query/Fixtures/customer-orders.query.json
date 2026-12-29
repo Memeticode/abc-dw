@@ -3,7 +3,7 @@
     "id": "customers",
     "kind": "members",
     "source": {
-      "universalOf": "customer"
+      "population": "customers"
     },
     "fields": [
       {

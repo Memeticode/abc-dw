@@ -206,7 +206,7 @@ public sealed class ExpressionFunction
         return new() { Level = LevelOf(function, arguments), Kind = ValueKind.Boolean };
     }
 
-    /// <summary>Whether there is nothing is asked of one value or of one thing, and is a condition of its level.</summary>
+    /// <summary>Whether there is nothing is asked of one value or of one entity, and is a condition of its level.</summary>
     private static ExpressionResult IsEmpty(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments)
     {
         if (arguments.Count != 1)

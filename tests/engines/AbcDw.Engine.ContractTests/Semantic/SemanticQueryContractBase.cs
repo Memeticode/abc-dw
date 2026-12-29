@@ -52,9 +52,10 @@ public abstract class SemanticQueryContractBase(SqlEngineFixture engine) : SqlCo
         return query!;
     }
 
-    protected static EntityMapping Mapped(string entity, SqlObjectName dataset, params (string Field, string Column)[] fields) => new()
+    /// <summary>The mapping of a population, named by its plural ID, to a dataset and the column of each field.</summary>
+    protected static PopulationMapping Mapped(string population, SqlObjectName dataset, params (string Field, string Column)[] fields) => new()
     {
-        Entity = entity,
+        Population = population,
         Core = new() { Dataset = dataset, Fields = fields.Select(field => new FieldColumn(field.Field, new(field.Column))).ToArray() },
     };
 

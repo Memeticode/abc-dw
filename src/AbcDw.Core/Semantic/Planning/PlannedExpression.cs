@@ -15,10 +15,10 @@ public abstract class PlannedExpression
     {
     }
 
-    /// <summary>The kind of value it gives. For a thing, the kind of the one value that tells it apart.</summary>
+    /// <summary>The kind of value it gives. For an entity, the kind of the one value that tells it apart.</summary>
     public required ValueKind Kind { get; init; }
 
-    /// <summary>The ID of the entity, when what it gives is a thing, told by its key.</summary>
+    /// <summary>The ID of the entity, when what it gives is an entity, told by its key.</summary>
     public string? Entity { get; init; }
 }
 
@@ -37,7 +37,7 @@ public sealed class PlannedColumn : PlannedExpression
     /// <summary>The field it is, as the way to it from the entity of the node, such as <c>person.country</c>.</summary>
     public required string Path { get; init; }
 
-    /// <summary>Whether a row can have nothing here: the column can be empty, or the way to it goes through a thing that may be missing.</summary>
+    /// <summary>Whether a row can have nothing here: the column can be empty, or the way to it goes through an entity that may be missing.</summary>
     public required bool IsNullable { get; init; }
 }
 
@@ -66,7 +66,7 @@ public sealed class PlannedFunction : PlannedExpression
 /// <remarks>
 /// <para>
 /// It is a value of the row like any other the row has, so it can be shown, compared in a
-/// condition, ordered by, and ranked by. The members it is worked out over are the things the
+/// condition, ordered by, and ranked by. The members it is worked out over are the entities the
 /// field leads to, which lead back to the row and meet the filter of the field, and no
 /// others: nothing that narrows the rows of the node narrows them.
 /// </para>

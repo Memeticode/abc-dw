@@ -461,33 +461,35 @@ public static class SemanticQueryDocument
             return new(attribute, scope, Expression(measure, "filter", path, node));
         }
 
-        /// <summary>A reference to a population, by the entity whose things it holds.</summary>
+        /// <summary>A reference to a population, by its plural ID.</summary>
         private PopulationRef? Source(JsonElement element, string path, string? node, string what)
         {
-            const string shape = "It is written as {\"universalOf\": \"the ID of an entity\"}.";
+            const string shape = "It is written as {\"population\": \"the plural ID of a population\"}.";
             if (element.ValueKind is not JsonValueKind.Object)
             {
                 Fail(QueryErrorCode.InvalidSource, path, node, $"{what} does not name the population it asks as one is named. {shape}");
                 return null;
             }
 
-            string? universalOf = null;
+            string? population = null;
             var isWrong = false;
             foreach (var member in element.EnumerateObject())
             {
-                if (member.Name is not "universalOf" || member.Value.ValueKind is not JsonValueKind.String)
+                if (member.Name is not "population" || member.Value.ValueKind is not JsonValueKind.String)
                 {
                     Fail(
                         QueryErrorCode.InvalidSource, $"{path}.{member.Name}", node,
-                        $"{what} names the population it asks with '{member.Name}', as something that is no reference to one. {shape}" +
-                        (member.Name is "population"
-                            ? " A population is every thing of an entity: some of them are asked for with a filter."
-                            : ""));
+                        $"{what} names the population it asks with '{member.Name}', as something that is no reference to one. {shape}");
+                    isWrong = true;
+                }
+                else if (population is not null)
+                {
+                    Fail(QueryErrorCode.InvalidSource, $"{path}.{member.Name}", node, $"{what} names the population it asks more than once. {shape}");
                     isWrong = true;
                 }
                 else
                 {
-                    universalOf = member.Value.GetString();
+                    population = member.Value.GetString();
                 }
             }
 
@@ -496,13 +498,13 @@ public static class SemanticQueryDocument
                 return null;
             }
 
-            if (universalOf is null)
+            if (population is null)
             {
                 Fail(QueryErrorCode.InvalidSource, path, node, $"{what} names no population to ask. {shape}");
                 return null;
             }
 
-            return new() { UniversalOf = universalOf };
+            return new() { Population = population };
         }
 
         public IReadOnlyList<QueryCondition> Conditions(Dictionary<string, JsonElement> said, string list, string each)
@@ -654,9 +656,9 @@ public static class SemanticQueryDocument
     private static void Write(Utf8JsonWriter writer, PopulationRef reference)
     {
         writer.WriteStartObject();
-        if (reference.UniversalOf is { } entity)
+        if (reference.Population is { } population)
         {
-            writer.WriteString("universalOf", entity);
+            writer.WriteString("population", population);
         }
 
         writer.WriteEndObject();

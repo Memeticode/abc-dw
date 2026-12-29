@@ -8,7 +8,7 @@ namespace AbcDw.Semantic;
 /// <para>
 /// A query is a tree of nodes with one root. A node asks one population, and gives either a
 /// row for each member or a row for each combination of segment values. A child of a node is
-/// asked again for each row of that node, about the members of that row or about the things
+/// asked again for each row of that node, about the members of that row or about the entities
 /// that row leads to.
 /// </para>
 /// <para>

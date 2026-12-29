@@ -6,7 +6,7 @@ using Xunit;
 namespace AbcDw.Engine.ContractTests;
 
 /// <summary>
-/// What is said of all the things of an entity, over the ones a row leads to, answered from a
+/// What is said of all the entities of a population, over the ones a row leads to, answered from a
 /// database: customers with how many orders each has and what they come to, read through the
 /// field that leads to its orders, or to those of them a filter lets in, or through a field of
 /// the customer that is worked out as that way, and used as a value of the customer in
@@ -54,10 +54,11 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
     /// the quarter their spend falls in, by how many orders they made, and by the half their
     /// worth falls in, and say what the customers spent and are worth together.
     /// </summary>
-    private static readonly Entity Customer = new()
+    private static readonly Population Customer = new()
     {
-        Id = "customer",
-        AttributeFields =
+        SingularId = "customer",
+        PluralId = "customers",
+        EntityAttributeFields =
         [
             new() { Id = "id", Kind = ValueKind.Integer },
             new() { Id = "name", Kind = ValueKind.Text },
@@ -65,70 +66,65 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             new() { Id = "purchases", Kind = ValueKind.Integer, Expression = Field("orders", "order-count") },
             new() { Id = "worth", Kind = ValueKind.Number, Expression = Field("orders", "total-worth") },
         ],
-        PopulationFields =
+        EntityPopulationFields =
         [
-            new() { Id = "orders", Target = "order", Relation = "customer" },
-            new() { Id = "open-orders", Target = "order", Relation = "customer", Filter = Apply("equals", Field("status"), Value(ValueKind.Text, "open")) },
+            new() { Id = "orders", Target = "orders", Relation = "customer" },
+            new() { Id = "open-orders", Target = "orders", Relation = "customer", Filter = Apply("equals", Field("status"), Value(ValueKind.Text, "open")) },
             new()
             {
                 Id = "march-orders",
-                Target = "order",
+                Target = "orders",
                 Relation = "customer",
                 Filter = Apply(
                     "and",
                     Apply("greater-than-or-equals", Field("placed-on"), Value(ValueKind.Date, "2026-03-01")),
                     Apply("less-than", Field("placed-on"), Value(ValueKind.Date, "2026-04-01"))),
             },
-            new() { Id = "large-orders", Target = "order", Relation = "customer", Filter = Apply("greater-than", Field("line-count"), Value(ValueKind.Integer, "1")) },
-            new() { Id = "tickets", Target = "ticket", Relation = "customer" },
+            new() { Id = "large-orders", Target = "orders", Relation = "customer", Filter = Apply("greater-than", Field("line-count"), Value(ValueKind.Integer, "1")) },
+            new() { Id = "tickets", Target = "tickets", Relation = "customer" },
         ],
         KeyFields = ["id"],
-        UniversalPopulation = new()
-        {
-            Name = "Customers",
-            SegmentFields =
-            [
-                new() { Id = "spend-band", Kind = ValueKind.Integer, Expression = Apply("quartile", Field("spend")) },
-                new() { Id = "orders-made", Kind = ValueKind.Integer, Expression = Field("purchases") },
-                new() { Id = "worth-half", Kind = ValueKind.Integer, Expression = Apply("ntile", Field("worth"), Value(ValueKind.Integer, "2")) },
-            ],
-            AttributeFields =
-            [
-                new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = Apply("count") },
-                new() { Id = "total-spend", Kind = ValueKind.Number, Expression = Apply("sum", Field("spend")) },
-                new() { Id = "average-spend", Kind = ValueKind.Number, Expression = Apply("average", Field("spend")) },
-                new() { Id = "most-purchases", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("purchases")) },
-                new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Apply("sum", Field("worth")) },
-            ],
-        },
+        PluralName = "Customers",
+        PopulationSegmentFields =
+        [
+            new() { Id = "spend-band", Kind = ValueKind.Integer, Expression = Apply("quartile", Field("spend")) },
+            new() { Id = "orders-made", Kind = ValueKind.Integer, Expression = Field("purchases") },
+            new() { Id = "worth-half", Kind = ValueKind.Integer, Expression = Apply("ntile", Field("worth"), Value(ValueKind.Integer, "2")) },
+        ],
+        PopulationAttributeFields =
+        [
+            new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = Apply("count") },
+            new() { Id = "total-spend", Kind = ValueKind.Number, Expression = Apply("sum", Field("spend")) },
+            new() { Id = "average-spend", Kind = ValueKind.Number, Expression = Apply("average", Field("spend")) },
+            new() { Id = "most-purchases", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("purchases")) },
+            new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Apply("sum", Field("worth")) },
+        ],
     };
 
     /// <summary>The order by itself, as it is defined before its lines are: what it holds, and what all orders say of themselves.</summary>
-    private static readonly Entity OrderAlone = new()
+    private static readonly Population OrderAlone = new()
     {
-        Id = "order",
-        AttributeFields =
+        SingularId = "order",
+        PluralId = "orders",
+        EntityAttributeFields =
         [
             new() { Id = "id", Kind = ValueKind.Integer },
             new() { Id = "status", Kind = ValueKind.Text },
             new() { Id = "amount", Kind = ValueKind.Number },
             new() { Id = "placed-on", Kind = ValueKind.Date },
         ],
-        RelationFields = [new() { Id = "customer", Target = "customer" }],
+        EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
         KeyFields = ["id"],
-        UniversalPopulation = new()
-        {
-            Name = "Orders",
-            SegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = Field("status") }],
-            AttributeFields =
-            [
-                new() { Id = "order-count", Kind = ValueKind.Integer, Expression = Apply("count") },
-                new() { Id = "total-amount", Kind = ValueKind.Number, Expression = Apply("sum", Field("amount")) },
-                new() { Id = "average-amount", Kind = ValueKind.Number, Expression = Apply("average", Field("amount")) },
-                new() { Id = "first-order", Kind = ValueKind.Date, Expression = Apply("minimum", Field("placed-on")) },
-                new() { Id = "last-order", Kind = ValueKind.Date, Expression = Apply("maximum", Field("placed-on")) },
-            ],
-        },
+        PluralName = "Orders",
+        PopulationSegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = Field("status") }],
+        PopulationAttributeFields =
+        [
+            new() { Id = "order-count", Kind = ValueKind.Integer, Expression = Apply("count") },
+            new() { Id = "total-amount", Kind = ValueKind.Number, Expression = Apply("sum", Field("amount")) },
+            new() { Id = "average-amount", Kind = ValueKind.Number, Expression = Apply("average", Field("amount")) },
+            new() { Id = "first-order", Kind = ValueKind.Date, Expression = Apply("minimum", Field("placed-on")) },
+            new() { Id = "last-order", Kind = ValueKind.Date, Expression = Apply("maximum", Field("placed-on")) },
+        ],
     };
 
     /// <summary>
@@ -136,76 +132,69 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
     /// what they come to. All orders add that up again, and say the most and the average
     /// number of lines an order has.
     /// </summary>
-    private static readonly Entity Order = new()
+    private static readonly Population Order = new()
     {
-        Id = "order",
-        AttributeFields =
+        SingularId = "order",
+        PluralId = "orders",
+        EntityAttributeFields =
         [
-            .. OrderAlone.AttributeFields,
+            .. OrderAlone.EntityAttributeFields,
             new() { Id = "line-count", Kind = ValueKind.Integer, Expression = Field("lines", "line-count") },
             new() { Id = "worth", Kind = ValueKind.Number, Expression = Field("lines", "total-value") },
         ],
-        RelationFields = OrderAlone.RelationFields,
-        PopulationFields = [new() { Id = "lines", Target = "line", Relation = "order" }],
+        EntityRelationFields = OrderAlone.EntityRelationFields,
+        EntityPopulationFields = [new() { Id = "lines", Target = "lines", Relation = "order" }],
         KeyFields = ["id"],
-        UniversalPopulation = new()
-        {
-            Name = "Orders",
-            SegmentFields = OrderAlone.UniversalPopulation!.SegmentFields,
-            AttributeFields =
-            [
-                .. OrderAlone.UniversalPopulation.AttributeFields,
-                new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Apply("sum", Field("worth")) },
-                new() { Id = "most-lines", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("line-count")) },
-                new() { Id = "average-lines", Kind = ValueKind.Number, Expression = Apply("average", Field("line-count")) },
-            ],
-        },
+        PluralName = "Orders",
+        PopulationSegmentFields = OrderAlone.PopulationSegmentFields,
+        PopulationAttributeFields =
+        [
+            .. OrderAlone.PopulationAttributeFields,
+            new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Apply("sum", Field("worth")) },
+            new() { Id = "most-lines", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("line-count")) },
+            new() { Id = "average-lines", Kind = ValueKind.Number, Expression = Apply("average", Field("line-count")) },
+        ],
     };
 
-    private static readonly Entity Line = new()
+    private static readonly Population Line = new()
     {
-        Id = "line",
-        AttributeFields =
+        SingularId = "line",
+        PluralId = "lines",
+        EntityAttributeFields =
         [
             new() { Id = "id", Kind = ValueKind.Integer },
             new() { Id = "quantity", Kind = ValueKind.Integer },
             new() { Id = "value", Kind = ValueKind.Number },
         ],
-        RelationFields = [new() { Id = "order", Target = "order" }],
+        EntityRelationFields = [new() { Id = "order", Target = "order" }],
         KeyFields = ["id"],
-        UniversalPopulation = new()
-        {
-            Name = "Lines",
-            AttributeFields =
-            [
-                new() { Id = "line-count", Kind = ValueKind.Integer, Expression = Apply("count") },
-                new() { Id = "total-value", Kind = ValueKind.Number, Expression = Apply("sum", Field("value")) },
-            ],
-        },
+        PluralName = "Lines",
+        PopulationAttributeFields =
+        [
+            new() { Id = "line-count", Kind = ValueKind.Integer, Expression = Apply("count") },
+            new() { Id = "total-value", Kind = ValueKind.Number, Expression = Apply("sum", Field("value")) },
+        ],
     };
 
-    private static readonly Entity Ticket = new()
+    private static readonly Population Ticket = new()
     {
-        Id = "ticket",
-        AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }],
-        RelationFields = [new() { Id = "customer", Target = "customer" }],
+        SingularId = "ticket",
+        PluralId = "tickets",
+        EntityAttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }],
+        EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
         KeyFields = ["id"],
-        UniversalPopulation = new() { AttributeFields = [new() { Id = "ticket-count", Kind = ValueKind.Integer, Expression = Apply("count") }] },
+        PopulationAttributeFields = [new() { Id = "ticket-count", Kind = ValueKind.Integer, Expression = Apply("count") }],
     };
 
     /// <summary>The customer as it is meant, but for the filter that says which of its orders are the open ones.</summary>
-    private static Entity CustomerWhoseOpenOrdersAre(Expression filter) => new()
+    private static Population CustomerWhoseOpenOrdersAre(Expression filter) => Customer with
     {
-        Id = Customer.Id,
-        AttributeFields = Customer.AttributeFields,
-        PopulationFields =
+        EntityPopulationFields =
         [
-            .. Customer.PopulationFields.Select(field => field.Id != "open-orders"
+            .. Customer.EntityPopulationFields.Select(field => field.Id != "open-orders"
                 ? field
                 : new EntityPopulationField { Id = field.Id, Target = field.Target, Relation = field.Relation, Filter = filter }),
         ],
-        KeyFields = Customer.KeyFields,
-        UniversalPopulation = Customer.UniversalPopulation,
     };
 
     /// <summary>
@@ -218,12 +207,12 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
     private async Task DefineAsync()
     {
         var model = (await Semantic.GetAsync()).Model;
-        if (model.FindEntity("customer") is null)
+        if (model.FindBySingular("customer") is null)
         {
-            await Semantic.SaveAsync(new Entity { Id = "customer", AttributeFields = [.. Customer.AttributeFields.Take(2)], KeyFields = ["id"] });
+            await Semantic.SaveAsync(new Population { SingularId = "customer", PluralId = "customers", EntityAttributeFields = [.. Customer.EntityAttributeFields.Take(2)], KeyFields = ["id"] });
         }
 
-        if (model.FindEntity("line") is null)
+        if (model.FindBySingular("line") is null)
         {
             await Semantic.SaveAsync(OrderAlone);
         }
@@ -277,7 +266,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
 
     /// <summary>
     /// Makes the tables of a test, fills them, lets the consumer read them, and maps the
-    /// entities to them. Left to itself, the customers and the orders are the fixture's, and
+    /// populations to them. Left to itself, the customers and the orders are the fixture's, and
     /// no order has a line.
     /// </summary>
     /// <param name="customers">Each with its number and its name.</param>
@@ -324,17 +313,17 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             await InsertAsync(shop.Lines, ["item_key", "sale_ref", "units", "item_net"], lines);
         }
 
-        await Semantic.SaveAsync(Mapped("customer", shop.Customers, ("id", "account_no"), ("name", "title")));
+        await Semantic.SaveAsync(Mapped("customers", shop.Customers, ("id", "account_no"), ("name", "title")));
         await Semantic.SaveAsync(Mapped(
-            "order", shop.Orders, ("id", "sale_key"), ("status", "state"), ("amount", "net"), ("placed-on", "booked"), ("customer", "account_ref")));
-        await Semantic.SaveAsync(Mapped("ticket", shop.Tickets, ("id", "ticket_key"), ("customer", "account_ref")));
-        await Semantic.SaveAsync(Mapped("line", shop.Lines, ("id", "item_key"), ("order", "sale_ref"), ("quantity", "units"), ("value", "item_net")));
+            "orders", shop.Orders, ("id", "sale_key"), ("status", "state"), ("amount", "net"), ("placed-on", "booked"), ("customer", "account_ref")));
+        await Semantic.SaveAsync(Mapped("tickets", shop.Tickets, ("id", "ticket_key"), ("customer", "account_ref")));
+        await Semantic.SaveAsync(Mapped("lines", shop.Lines, ("id", "item_key"), ("order", "sale_ref"), ("quantity", "units"), ("value", "item_net")));
         return shop;
     }
 
     /// <summary>A query of the customers, each a row, with the fields given.</summary>
     private static string Customers(string fields, string rest = "") =>
-        $$"""{ "root": { "id": "customers", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{{fields}}]{{rest}} } }""";
+        $$"""{ "root": { "id": "customers", "kind": "members", "source": { "population": "customers" }, "fields": [{{fields}}]{{rest}} } }""";
 
     /// <summary>The name of a customer, how many orders it has, and what they come to.</summary>
     private const string WithSpend = """{ "id": "name", "path": "name" }, { "id": "orders", "path": "purchases" }, { "id": "spend", "path": "spend" }""";
@@ -385,9 +374,9 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             """
             , "children": [
               { "scope": "related", "through": "orders", "node": {
-                "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }] } },
+                "id": "orders", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "amount", "path": "amount" }] } },
               { "scope": "related", "through": "open-orders", "node": {
-                "id": "open", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }] } }
+                "id": "open", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "amount", "path": "amount" }] } }
             ]
             """);
         var customers = await PageAsync(opened);
@@ -525,7 +514,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             """
             {
               "root": {
-                "id": "all", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "id": "all", "kind": "aggregate", "source": { "population": "customers" },
                 "calculations": [
                   { "id": "customers", "measure": { "attribute": "customer-count", "scope": "current" } },
                   { "id": "buyers", "measure": { "attribute": "customer-count", "scope": "current", "filter": "greater-than(spend, 10)" } },
@@ -572,14 +561,14 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             $$"""
             {
               "root": {
-                "id": "groups", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "id": "groups", "kind": "aggregate", "source": { "population": "customers" },
                 "segments": [{ "id": "orders", "segment": "orders-made" }],
                 "attributes": [{ "id": "customers", "attribute": "customer-count" }],
                 "calculations": [
                   { "id": "share", "divide": [{ "attribute": "customer-count", "scope": "current" }, { "attribute": "customer-count", "scope": "total" }] }
                 ],
                 "children": [{ "scope": "parentMembers", "node": {
-                  "id": "customers", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }] } }]{{rest}}
+                  "id": "customers", "kind": "members", "source": { "population": "customers" }, "fields": [{ "id": "name", "path": "name" }] } }]{{rest}}
               }
             }
             """;
@@ -608,7 +597,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             """
             , "filter": "greater-than(spend, 10)",
               "children": [{ "scope": "related", "through": "orders", "node": {
-                "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }] } }]
+                "id": "orders", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "amount", "path": "amount" }] } }]
             """);
         Assert.Equal(new object?[] { 10.00m, 20.00m, 20.00m }, Of(await OpenAsync(buyers, "orders", [Row("customers", "id", 1L)]), "amount"));
         Assert.Equal(QueryPageFailureCode.PathNotFound, (await OpenAsync(buyers, "orders", [Row("customers", "id", 2L)])).Failure?.Code);
@@ -656,11 +645,11 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         $$"""
         {
           "root": {
-            "id": "bands", "kind": "aggregate", "source": { "universalOf": "customer" },
+            "id": "bands", "kind": "aggregate", "source": { "population": "customers" },
             "segments": [{ "id": "band", "segment": "spend-band" }],
             "attributes": [{ "id": "customers", "attribute": "customer-count" }],
             "children": [{ "scope": "parentMembers", "node": {
-              "id": "customers", "kind": "members", "source": { "universalOf": "customer" },
+              "id": "customers", "kind": "members", "source": { "population": "customers" },
               "fields": [{ "id": "name", "path": "name" }, { "id": "spend", "path": "spend" }] } }]{{rest}}
           }
         }
@@ -730,7 +719,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.Empty(closed.Rows);
         Assert.Equal(QueryPageFailureCode.NotBound, closed.Failure?.Code);
         Assert.Equal(
-            [(BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[1].path", "entity 'order'"), (BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[2].path", "entity 'order'")],
+            [(BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[1].path", "population 'orders'"), (BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[2].path", "population 'orders'")],
             closed.Failure!.Diagnostics.Select(told => (told.Code, told.Path, told.Reference)));
         Assert.All(closed.Failure.Diagnostics, told => Assert.DoesNotContain("sale", told.Message));
 
@@ -745,7 +734,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.False(broken.IsRead);
         Assert.Empty(broken.Rows);
         Assert.Equal(QueryPageFailureCode.KeyDoesNotHold, broken.Failure?.Code);
-        Assert.Contains("entity 'order'", broken.Failure!.Message);
+        Assert.StartsWith("The dataset population 'orders' is mapped to has more than one row for the same key", broken.Failure!.Message);
 
         // With the order there once, the same table is read, its key still made sure of each time.
         await Engine.RunSqlAsync(Controller, $"DELETE FROM reference.{twice.Orders.Name} WHERE sale_key = 101");
@@ -760,32 +749,28 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
     {
         // Members told by a code, and the visits that name a member by it. Codes differ in a capital and in a space
         // at the end, a visit names no member, and one names a code no member has.
-        var member = new Entity
+        var member = new Population
         {
-            Id = "member",
-            AttributeFields = [new() { Id = "code", Kind = ValueKind.Text }, new() { Id = "name", Kind = ValueKind.Text }],
+            SingularId = "member",
+            PluralId = "members",
+            EntityAttributeFields = [new() { Id = "code", Kind = ValueKind.Text }, new() { Id = "name", Kind = ValueKind.Text }],
             KeyFields = ["code"],
         };
-        if ((await Semantic.GetAsync()).Model.FindEntity("member") is null)
+        if ((await Semantic.GetAsync()).Model.FindBySingular("member") is null)
         {
             await Semantic.SaveAsync(member);
         }
 
-        await Semantic.SaveAsync(new Entity
+        await Semantic.SaveAsync(new Population
         {
-            Id = "visit",
-            AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }],
-            RelationFields = [new() { Id = "member", Target = "member" }],
+            SingularId = "visit",
+            PluralId = "visits",
+            EntityAttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }],
+            EntityRelationFields = [new() { Id = "member", Target = "member" }],
             KeyFields = ["id"],
-            UniversalPopulation = new() { AttributeFields = [new() { Id = "visit-count", Kind = ValueKind.Integer, Expression = Apply("count") }] },
+            PopulationAttributeFields = [new() { Id = "visit-count", Kind = ValueKind.Integer, Expression = Apply("count") }],
         });
-        await Semantic.SaveAsync(new Entity
-        {
-            Id = "member",
-            AttributeFields = member.AttributeFields,
-            PopulationFields = [new() { Id = "visits", Target = "visit", Relation = "member" }],
-            KeyFields = ["code"],
-        });
+        await Semantic.SaveAsync(member with { EntityPopulationFields = [new() { Id = "visits", Target = "visits", Relation = "member" }] });
 
         // The members are in a table the database holds to no key: under a database that takes capitals for the same,
         // such codes could not be a key of it. Their key is made sure of with the rows, character for character.
@@ -797,16 +782,16 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         await Engine.RunSqlAsync(Controller, $"GRANT SELECT ON reference.{visits.Name} TO abcdw_consumer");
         await InsertAsync(members, ["code", "title"], ["A1", "first"], ["a1", "second"], ["A1 ", "third"], ["B2", "fourth"]);
         await InsertAsync(visits, ["visit_key", "member_ref"], [1, "A1"], [2, "A1"], [3, "a1"], [4, "A1 "], [5, null], [6, "b2"]);
-        await Semantic.SaveAsync(Mapped("member", members, ("code", "code"), ("name", "title")));
-        await Semantic.SaveAsync(Mapped("visit", visits, ("id", "visit_key"), ("member", "member_ref")));
+        await Semantic.SaveAsync(Mapped("members", members, ("code", "code"), ("name", "title")));
+        await Semantic.SaveAsync(Mapped("visits", visits, ("id", "visit_key"), ("member", "member_ref")));
         static string Members(string rest = "") =>
             $$"""
             {
               "root": {
-                "id": "members", "kind": "members", "source": { "universalOf": "member" },
+                "id": "members", "kind": "members", "source": { "population": "members" },
                 "fields": [{ "id": "code", "path": "code" }, { "id": "name", "path": "name" }, { "id": "visits", "path": "visits.visit-count" }],
                 "children": [{ "scope": "related", "through": "visits", "node": {
-                  "id": "visits", "kind": "members", "source": { "universalOf": "visit" }, "fields": [{ "id": "id", "path": "id" }] } }]{{rest}}
+                  "id": "visits", "kind": "members", "source": { "population": "visits" }, "fields": [{ "id": "id", "path": "id" }] } }]{{rest}}
               }
             }
             """;
@@ -836,7 +821,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             """{ "id": "name", "path": "name" }, { "id": "open", "path": "open-orders.order-count" }, { "id": "spend", "path": "spend" }""",
             """
             , "children": [{ "scope": "related", "through": "open-orders", "node": {
-                "id": "open", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }] } }]
+                "id": "open", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "amount", "path": "amount" }] } }]
             """);
 
         var customers = await PageAsync(query);
@@ -857,7 +842,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         // The amount of an order is read from another column: the same holds, though no definition changed at all.
         await Engine.RunSqlAsync(Controller, $"UPDATE reference.{shop.Orders.Name} SET gross = net * 2");
         await Semantic.SaveAsync(Mapped(
-            "order", shop.Orders, ("id", "sale_key"), ("status", "state"), ("amount", "gross"), ("placed-on", "booked"), ("customer", "account_ref")));
+            "orders", shop.Orders, ("id", "sale_key"), ("status", "state"), ("amount", "gross"), ("placed-on", "booked"), ("customer", "account_ref")));
         Assert.Equal(QueryPageFailureCode.StaleRequest, (await OpenAsync(query, "open", [ada], version: redefined.Version)).Failure?.Code);
         var remapped = await PageAsync(query);
         Assert.NotEqual(redefined.Version, remapped.Version);
@@ -865,22 +850,20 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
 
         // What would be worked out from itself is not saved: an order's share as its customer's spend, added up as
         // what all orders come to, which is what the spend of a customer is.
-        var round = await Assert.ThrowsAsync<ArgumentException>(() => Semantic.SaveAsync(new Entity
+        var round = await Assert.ThrowsAsync<ArgumentException>(() => Semantic.SaveAsync(new Population
         {
-            Id = "order",
-            AttributeFields = [.. Order.AttributeFields, new() { Id = "share", Kind = ValueKind.Number, Expression = Field("customer", "spend") }],
-            RelationFields = Order.RelationFields,
-            PopulationFields = Order.PopulationFields,
+            SingularId = "order",
+            PluralId = "orders",
+            EntityAttributeFields = [.. Order.EntityAttributeFields, new() { Id = "share", Kind = ValueKind.Number, Expression = Field("customer", "spend") }],
+            EntityRelationFields = Order.EntityRelationFields,
+            EntityPopulationFields = Order.EntityPopulationFields,
             KeyFields = Order.KeyFields,
-            UniversalPopulation = new()
-            {
-                SegmentFields = Order.UniversalPopulation!.SegmentFields,
-                AttributeFields =
-                [
-                    .. Order.UniversalPopulation.AttributeFields.Where(attribute => attribute.Id != "total-amount"),
-                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = Apply("sum", Field("share")) },
-                ],
-            },
+            PopulationSegmentFields = Order.PopulationSegmentFields,
+            PopulationAttributeFields =
+            [
+                .. Order.PopulationAttributeFields.Where(attribute => attribute.Id != "total-amount"),
+                new() { Id = "total-amount", Kind = ValueKind.Number, Expression = Apply("sum", Field("share")) },
+            ],
         }));
         Assert.StartsWith("Nothing can be worked out from itself: ", round.Message);
         Assert.True((await PageAsync(query)).IsRead);
@@ -909,7 +892,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
 
     /// <summary>All customers in one row, with what is given asked of them.</summary>
     private static string AllCustomers(string asked) =>
-        $$"""{ "root": { "id": "all", "kind": "aggregate", "source": { "universalOf": "customer" }, {{asked}} } }""";
+        $$"""{ "root": { "id": "all", "kind": "aggregate", "source": { "population": "customers" }, {{asked}} } }""";
 
     [Fact]
     public async Task TheCustomersOfTheFixtureAreReadWithWhatTheLinesOfTheirOrdersComeTo()
@@ -946,10 +929,10 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             """
             , "children": [
               { "scope": "related", "through": "orders", "node": {
-                "id": "orders", "kind": "members", "source": { "universalOf": "order" },
+                "id": "orders", "kind": "members", "source": { "population": "orders" },
                 "fields": [{ "id": "id", "path": "id" }, { "id": "lines", "path": "line-count" }, { "id": "worth", "path": "worth" }] } },
               { "scope": "related", "through": "large-orders", "node": {
-                "id": "large", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "id", "path": "id" }] } }
+                "id": "large", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "id", "path": "id" }] } }
             ]
             """);
         var page = await PageAsync(opened);
@@ -975,6 +958,43 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
     }
 
     [Fact]
+    public async Task WhatAllCustomersHaveOfTheirOrdersIsAddedUpStraightThroughTheFieldThatLeadsToThem()
+    {
+        await SeedAsync();
+
+        // What is said of all customers can add up what each has of its orders by the way through the field itself,
+        // with no field of the customer in between: the open orders of each are counted, and the counts added up.
+        await Semantic.SaveAsync(Customer with
+        {
+            PopulationAttributeFields =
+            [
+                .. Customer.PopulationAttributeFields,
+                new() { Id = "open-in-all", Kind = ValueKind.Integer, Expression = Apply("sum", Field("open-orders", "order-count")) },
+                new() { Id = "open-amount-in-all", Kind = ValueKind.Number, Expression = Apply("sum", Field("open-orders", "total-amount")) },
+                new() { Id = "ordered-in-all", Kind = ValueKind.Number, Expression = Apply("sum", Field("orders", "total-amount")) },
+            ],
+        });
+        const string figures =
+            """
+            "attributes": [
+              { "id": "open", "attribute": "open-in-all" }, { "id": "open-amount", "attribute": "open-amount-in-all" },
+              { "id": "ordered", "attribute": "ordered-in-all" }
+            ]
+            """;
+
+        // Ada has two open orders and Grace one. The open order that names no customer is among the open orders of none.
+        var all = await PageAsync(AllCustomers(figures));
+        Assert.True(all.IsRead, all.Failure?.Message);
+        Assert.Equal<object?[]>([[3L, 35.00m, 55.00m]], Shown(all, "open", "open-amount", "ordered"));
+        Assert.Equal([ValueKind.Integer, ValueKind.Number, ValueKind.Number], all.Columns.Select(column => column.Kind!.Value));
+
+        // Of the customers a filter leaves, it is of their own orders.
+        Assert.Equal<object?[]>(
+            [[2L, 30.00m, 50.00m]],
+            Shown(await PageAsync(AllCustomers(figures + """, "filter": "greater-than(spend, 10)" """)), "open", "open-amount", "ordered"));
+    }
+
+    [Fact]
     public async Task WhatEachCustomerHasOfItsOrdersIsMadeOneOfOverTheCustomers()
     {
         await SeedAsync();
@@ -997,7 +1017,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         // The order that names no customer is in no customer's spend, so it is not in what the customers spent. It
         // is among all orders, which come to seven more.
         var orders = await PageAsync(
-            """{ "root": { "id": "orders", "kind": "aggregate", "source": { "universalOf": "order" }, "attributes": [{ "id": "total", "attribute": "total-amount" }] } }""");
+            """{ "root": { "id": "orders", "kind": "aggregate", "source": { "population": "orders" }, "attributes": [{ "id": "total", "attribute": "total-amount" }] } }""");
         Assert.Equal(new object?[] { 62.00m }, Of(orders, "total"));
 
         // Of the customers a condition leaves, whatever states it: a filter of the node, a filter of a measure,
@@ -1029,14 +1049,14 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             $$"""
             {
               "root": {
-                "id": "groups", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "id": "groups", "kind": "aggregate", "source": { "population": "customers" },
                 "segments": [{ "id": "orders", "segment": "orders-made" }],
                 "attributes": [{ "id": "customers", "attribute": "customer-count" }, { "id": "spend", "attribute": "total-spend" }],
                 "calculations": [
                   { "id": "share", "divide": [{ "attribute": "total-spend", "scope": "current" }, { "attribute": "total-spend", "scope": "total" }] }
                 ],
                 "children": [{ "scope": "parentMembers", "node": {
-                  "id": "customers", "kind": "members", "source": { "universalOf": "customer" },
+                  "id": "customers", "kind": "members", "source": { "population": "customers" },
                   "fields": [{ "id": "name", "path": "name" }, { "id": "spend", "path": "spend" }] } }]{{rest}}
               }
             }
@@ -1072,7 +1092,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             $$"""
             {
               "root": {
-                "id": "bands", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "id": "bands", "kind": "aggregate", "source": { "population": "customers" },
                 "segments": [{ "id": "band", "segment": "spend-band" }],
                 "attributes": [
                   { "id": "customers", "attribute": "customer-count" }, { "id": "spend", "attribute": "total-spend" },
@@ -1127,7 +1147,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             """
             {
               "root": {
-                "id": "halves", "kind": "aggregate", "source": { "universalOf": "customer" },
+                "id": "halves", "kind": "aggregate", "source": { "population": "customers" },
                 "segments": [{ "id": "half", "segment": "worth-half" }],
                 "attributes": [{ "id": "customers", "attribute": "customer-count" }, { "id": "worth", "attribute": "total-worth" }]
               }
@@ -1142,7 +1162,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             """
             {
               "root": {
-                "id": "orders", "kind": "aggregate", "source": { "universalOf": "order" },
+                "id": "orders", "kind": "aggregate", "source": { "population": "orders" },
                 "attributes": [
                   { "id": "orders", "attribute": "order-count" }, { "id": "worth", "attribute": "total-worth" }, { "id": "most", "attribute": "most-lines" },
                   { "id": "average", "attribute": "average-lines" }
@@ -1162,7 +1182,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.False(broken.IsRead);
         Assert.Empty(broken.Rows);
         Assert.Equal(QueryPageFailureCode.KeyDoesNotHold, broken.Failure?.Code);
-        Assert.Contains("entity 'line'", broken.Failure!.Message);
+        Assert.StartsWith("The dataset population 'lines' is mapped to has more than one row for the same key", broken.Failure!.Message);
         await Engine.RunSqlAsync(Controller, $"DELETE FROM reference.{twice.Lines.Name} WHERE item_key = 1");
         await InsertAsync(twice.Lines, ["item_key", "sale_ref", "units", "item_net"], kept[0]);
         Assert.Equal<object?[]>([["Ada", 29.50m, 2L], ["Grace", 5.25m, 0L], ["Edsger", null, 0L]], Shown(await PageAsync(query), "name", "worth", "large"));
@@ -1174,7 +1194,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.False(closed.IsRead);
         Assert.Equal(QueryPageFailureCode.NotBound, closed.Failure?.Code);
         Assert.Equal(
-            [(BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[1].path", "entity 'line'"), (BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[2].path", "entity 'line'")],
+            [(BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[1].path", "population 'lines'"), (BindingDiagnosticCode.DatasetNotReadable, "$.root.fields[2].path", "population 'lines'")],
             closed.Failure!.Diagnostics.Select(told => (told.Code, told.Path, told.Reference)));
         Assert.Equal<object?[]>([["Ada", 3L, 50.00m], ["Grace", 1L, 5.00m], ["Edsger", 0L, null]], Shown(await PageAsync(Customers(WithSpend)), "name", "orders", "spend"));
     }
@@ -1187,7 +1207,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             """{ "id": "name", "path": "name" }, { "id": "worth", "path": "worth" }, { "id": "large", "path": "large-orders.order-count" }""",
             """
             , "children": [{ "scope": "related", "through": "orders", "node": {
-                "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "worth", "path": "worth" }] } }]
+                "id": "orders", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "worth", "path": "worth" }] } }]
             """);
 
         var customers = await PageAsync(query);
@@ -1198,17 +1218,12 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         // The lines an order leads to become those of more than one piece: nothing of the customers is defined
         // otherwise, and what a customer is worth is. A page asked under a row of the earlier state is refused, and the
         // customers are read again for what holds now: two levels down is still part of what a page was read from.
-        await Semantic.SaveAsync(new Entity
+        await Semantic.SaveAsync(Order with
         {
-            Id = Order.Id,
-            AttributeFields = Order.AttributeFields,
-            RelationFields = Order.RelationFields,
-            PopulationFields =
+            EntityPopulationFields =
             [
-                new() { Id = "lines", Target = "line", Relation = "order", Filter = Apply("greater-than", Field("quantity"), Value(ValueKind.Integer, "1")) },
+                new() { Id = "lines", Target = "lines", Relation = "order", Filter = Apply("greater-than", Field("quantity"), Value(ValueKind.Integer, "1")) },
             ],
-            KeyFields = Order.KeyFields,
-            UniversalPopulation = Order.UniversalPopulation,
         });
         Assert.Equal(QueryPageFailureCode.StaleRequest, (await OpenAsync(query, "orders", [ada], version: customers.Version)).Failure?.Code);
         var redefined = await PageAsync(query);
@@ -1217,13 +1232,13 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.Equal(new object?[] { 6.50m, 19.00m, null }, Of(await OpenAsync(query, "orders", [ada], version: redefined.Version), "worth"));
     }
 
-    // The list AbcDw makes of the things of an entity by itself
+    // The list AbcDw makes of the entities of a population by itself
 
     [Fact]
     public async Task TheCustomersAreListedByThemselvesWithEveryFieldThatCanBeRead()
     {
         await SeedAsync(lines: KeptLines());
-        var customers = PopulationRef.Universal("customer");
+        var customers = PopulationRef.Of("customers");
         async Task<MemberListPage> ListAsync(Expression? filter = null, QuerySort[]? sorts = null, string[]? segments = null, object? chosen = null) =>
             await Semantic.ExecuteAsync(
                 MemberList.Of(await Semantic.GetAsync(), customers, filter, sorts, segments)!,
@@ -1261,13 +1276,13 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
 
         // The lines are read from nowhere: what a customer is worth is worked out from them, and is left out with why.
         // What is worked out from the orders alone is still listed, and no customer is given nothing in place of it.
-        await Semantic.RemoveAsync(SemanticObjectKind.EntityMapping, "line");
+        await Semantic.RemoveAsync(SemanticObjectKind.PopulationMapping, "lines");
         var without = await ListAsync();
         Assert.True(without.Page.IsRead, without.Page.Failure?.Message);
         Assert.Equal(["id", "name", "spend", "purchases"], without.Page.Columns.Select(column => column.Id));
         var left = Assert.Single(without.LeftOut);
-        Assert.Equal(("worth", BindingDiagnosticCode.EntityNotMapped), (left.Field, left.Code));
-        Assert.Equal("Entity 'line' has no mapping, so its things cannot be read. Map the entity to a dataset.", left.Message);
+        Assert.Equal(("worth", BindingDiagnosticCode.PopulationNotMapped), (left.Field, left.Code));
+        Assert.Equal("Population 'lines' has no mapping, so its entities cannot be read. Map the population to a dataset.", left.Message);
         Assert.Equal<object?[]>([["Ada", 50.00m, 3L], ["Grace", 5.00m, 1L], ["Edsger", null, 0L]], Shown(without.Page, "name", "spend", "purchases"));
         Assert.All(without.Page.Rows, row => Assert.False(row.Values.ContainsKey("worth")));
 
@@ -1276,6 +1291,6 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         Assert.False(ordered.Page.IsRead);
         Assert.Equal(QueryPageFailureCode.NotBound, ordered.Page.Failure?.Code);
         Assert.Equal(
-            [(BindingDiagnosticCode.EntityNotMapped, "$.root.fields[4].path")], ordered.Page.Failure!.Diagnostics.Select(told => (told.Code, told.Path)));
+            [(BindingDiagnosticCode.PopulationNotMapped, "$.root.fields[4].path")], ordered.Page.Failure!.Diagnostics.Select(told => (told.Code, told.Path)));
     }
 }

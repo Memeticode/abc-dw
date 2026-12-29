@@ -49,8 +49,8 @@ public sealed class QueryPlan
 public sealed record PlannedConstantValue(string Parameter, ValueKind Kind, string Text);
 
 /// <summary>Something a plan was made from.</summary>
-/// <param name="Kind">What it is: <c>entity</c>, <c>mapping</c>, or <c>relation</c>.</param>
-/// <param name="Id">Its ID: for a mapping that of its entity, for a relation its schema and name.</param>
+/// <param name="Kind">What it is: <c>population</c>, <c>mapping</c>, or <c>relation</c>.</param>
+/// <param name="Id">Its ID: for a population its plural ID, for a mapping that of its population, for a relation its schema and name.</param>
 /// <param name="Signature">
 /// For a definition or a mapping, a signature of its text: another text gives another
 /// signature. For a relation, the columns the plan reads, each with the kind of data it holds.
@@ -73,7 +73,7 @@ public sealed class PlannedNode
     public required PlannedSource Source { get; init; }
 
     /// <summary>
-    /// What has to hold of the relations the node reads for each thing to be counted once:
+    /// What has to hold of the relations the node reads for each entity to be counted once:
     /// one for the source, and one for each join. Each says whether the database holds the
     /// relation to it, or it is to be checked as the node is read. What is worked out from
     /// the members a row leads to says its own, as <see cref="PlannedRelated.KeyChecks"/>.
@@ -138,10 +138,10 @@ public sealed class PlannedOutput
     /// <summary>The ID of the output.</summary>
     public required string Id { get; init; }
 
-    /// <summary>The kind of the value. For a thing, the kind of the one value that tells it apart.</summary>
+    /// <summary>The kind of the value. For an entity, the kind of the one value that tells it apart.</summary>
     public required ValueKind Kind { get; init; }
 
-    /// <summary>The ID of the entity, when the output is a thing.</summary>
+    /// <summary>The ID of the entity, when the output is an entity.</summary>
     public string? Entity { get; init; }
 
     /// <summary>Whether a row can have nothing here, as the description says.</summary>
@@ -161,9 +161,9 @@ public sealed class PlannedOutput
     public IReadOnlyList<PlannedMeasure>? Divide { get; init; }
 
     /// <summary>
-    /// What stands for the thing the output holds, where it is shown to people: the field its
-    /// entity names for that, read from the thing itself. The output is still its key. Null
-    /// when the output is no thing, its entity names no such field, or the field cannot be
+    /// What stands for the entity the output holds, where it is shown to people: the field its
+    /// entity names for that, read from the entity itself. The output is still its key. Null
+    /// when the output is no entity, its entity names no such field, or the field cannot be
     /// read, which <see cref="NotShown"/> then says.
     /// </summary>
     public PlannedExpression? Shown { get; init; }
@@ -172,7 +172,7 @@ public sealed class PlannedOutput
     public string? ShownField { get; init; }
 
     /// <summary>
-    /// Why what stands for the thing is not read, when its entity names a field for that and
+    /// Why what stands for the entity is not read, when its entity names a field for that and
     /// the field cannot be read: the output then shows its key, and nothing else of the node
     /// is kept from being read for it.
     /// </summary>

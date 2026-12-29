@@ -10,7 +10,7 @@
           "id": "summary",
           "kind": "aggregate",
           "source": {
-            "universalOf": "call"
+            "population": "calls"
           },
           "attributes": [
             {
@@ -28,7 +28,7 @@
           "id": "countries",
           "kind": "aggregate",
           "source": {
-            "universalOf": "call"
+            "population": "calls"
           },
           "segments": [
             {
@@ -105,7 +105,7 @@
                 "id": "states",
                 "kind": "aggregate",
                 "source": {
-                  "universalOf": "call"
+                  "population": "calls"
                 },
                 "segments": [
                   {
@@ -195,7 +195,7 @@
                       "id": "calls",
                       "kind": "members",
                       "source": {
-                        "universalOf": "call"
+                        "population": "calls"
                       },
                       "fields": [
                         {

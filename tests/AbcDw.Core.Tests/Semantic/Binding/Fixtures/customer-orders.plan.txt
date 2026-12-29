@@ -4,25 +4,25 @@ node customers: a row for each member, at $.root
     works out for each row, from the members it leads to through orders, as r1
       reads entity 'order' from warehouse.fact_sale as r1 (account_ref, net, sale_key)
         key: id = r1.sale_key Integer
-      counts each thing once when
+      counts each entity once when
         warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
       members
         leads back to the row by customer: r1.account_ref is t0.account_no
       gives
-        count() Integer, which is attribute 'order-count' of the universal population of entity 'order': zero for a row that leads to no member
-        sum(r1.net) Number, which is attribute 'total-amount' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
+        count() Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
+        sum(r1.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
     works out for each row, from the members it leads to through open-orders, as r2
       reads entity 'order' from warehouse.fact_sale as r2 (account_ref, net, sale_key, state_code)
         key: id = r2.sale_key Integer
-      counts each thing once when
+      counts each entity once when
         warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
       members
         leads back to the row by customer: r2.account_ref is t0.account_no
         meets the filter of field customer.open-orders: equals(r2.state_code, :c0)
       gives
-        count() Integer, which is attribute 'order-count' of the universal population of entity 'order': zero for a row that leads to no member
-        sum(r2.net) Number, which is attribute 'total-amount' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
-  counts each thing once when
+        count() Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
+        sum(r2.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+  counts each entity once when
     crm.account has one row for each (account_no) and none empty: the database holds it to one row for each
   members
     starts from every row of the source
@@ -40,10 +40,10 @@ node customers: a row for each member, at $.root
   is read within
     no row: it is the root
 made from
-  entity customer: c42af589041c8536
-  entity order: a994eabc8889153e
-  mapping customer: df24073d34e81bd6
-  mapping order: 561386fe3713c632
+  mapping customers: 410ec37c6f21be5a
+  mapping orders: 474b29d755dd61e4
+  population customers: 401ea22279d5eaed
+  population orders: b59365779e6d37a0
   relation crm.account: account_no Int32, title String
   relation warehouse.fact_sale: account_ref Int32, net Decimal, sale_key Int64, state_code String
 parameters of stated values

@@ -21,31 +21,32 @@ import {
 } from './graphDrawing'
 import { useOpenBoxes } from './useOpenBoxes'
 
-/** A crow's foot, where the many things that lead somewhere are: three prongs that meet a little way out from the box. */
+/** A crow's foot, where the many entities that lead somewhere are: three prongs that meet a little way out from the box. */
 const crowsFoot = ({ x, y, away }: LineEnd) =>
   `M ${x + away * 12} ${y} L ${x} ${y - 6} M ${x + away * 12} ${y} L ${x} ${y + 6} M ${x + away * 12} ${y} L ${x} ${y}`
 
-/** A bar, where the one thing that is led to is. */
+/** A bar, where the one entity that is led to is. */
 const bar = ({ x, y, away }: LineEnd) => `M ${x + away * 8} ${y - 6} L ${x + away * 8} ${y + 6}`
 
 /** What the pointer is over: a box, or a line. */
 type Pointed = { box: string } | { line: string }
 
 /**
- * The semantic layer drawn, which is what the feature opens on: a box for each entity, and a
- * line for each relation field to the entity it leads to. A box shows its fields when it is
- * opened, one at a time or all at once: those of each thing, and then what is said of all of
- * them together. The browser remembers which were open. An entity leads to its page.
+ * The semantic layer drawn, which is what the feature opens on: a box for each population, and
+ * a line for each relation field to the population it leads to. A box shows its fields when it
+ * is opened, one at a time or all at once: those of each entity, and then what is said of all
+ * of them together. The browser remembers which were open. A population leads to its page.
  */
 export function SemanticGraphView() {
   const layer = useQuery({ queryKey: semanticKeys.layer, queryFn: getSemanticLayer })
   const [layout, chooseLayout] = useGraphLayout('semantic-graph')
   const [open, setOpen] = useOpenBoxes()
 
-  const withFields = (layer.data?.entities ?? []).filter(
-    (entity) => entity.attributeFields.length + entity.relationFields.length + entity.populationFields.length > 0,
+  const withFields = (layer.data?.populations ?? []).filter(
+    (population) =>
+      population.entityAttributeFields.length + population.entityRelationFields.length + population.entityPopulationFields.length > 0,
   )
-  const allOpen = withFields.length > 0 && withFields.every((entity) => open.has(entity.id))
+  const allOpen = withFields.length > 0 && withFields.every((population) => open.has(population.pluralId))
 
   return (
     <div className="detail">
@@ -55,9 +56,9 @@ export function SemanticGraphView() {
             <h2>Graph</h2>
           </div>
           <p className="muted">
-            Each entity, under what its things are called together, and a line for each relation to the entity it leads
-            to: the crow&apos;s foot is at the many that lead, and the bar at the one they lead to. An entity leads to
-            its page.
+            Each population, under what its entities are called together, and a line for each relation to the
+            population it leads to: the crow&apos;s foot is at the many that lead, and the bar at the one they lead to.
+            A population leads to its page.
           </p>
         </div>
         <div className="detail-actions level">
@@ -66,7 +67,7 @@ export function SemanticGraphView() {
             className="button"
             disabled={withFields.length === 0}
             aria-pressed={allOpen}
-            onClick={() => setOpen(allOpen ? new Set() : new Set(withFields.map((entity) => entity.id)))}
+            onClick={() => setOpen(allOpen ? new Set() : new Set(withFields.map((population) => population.pluralId)))}
           >
             {allOpen ? 'Hide the fields' : 'Show the fields'}
           </button>
@@ -74,8 +75,8 @@ export function SemanticGraphView() {
             layout={layout}
             onChoose={chooseLayout}
             titles={{
-              horizontal: 'An entity stands to the right of the entities it leads to',
-              vertical: 'An entity stands below the entities it leads to',
+              horizontal: 'A population stands to the right of the populations it leads to',
+              vertical: 'A population stands below the populations it leads to',
             }}
           />
         </div>
@@ -87,20 +88,20 @@ export function SemanticGraphView() {
         <div className="pad">
           <ErrorNote error={layer.error} onRetry={() => layer.refetch()} />
         </div>
-      ) : layer.data.entities.length === 0 ? (
+      ) : layer.data.populations.length === 0 ? (
         <EmptyState title="There is nothing to draw yet">
-          The graph shows the entities and the relations between them, once there are some. Define an entity from the
-          list on the left.
+          The graph shows the populations and the relations between them, once there are some. Define a population
+          from the list on the left.
         </EmptyState>
       ) : (
         <div className="detail-body">
           <Drawing
             layer={layer.data}
             open={open}
-            onToggle={(entity) => {
+            onToggle={(population) => {
               const next = new Set(open)
-              if (!next.delete(entity)) {
-                next.add(entity)
+              if (!next.delete(population)) {
+                next.add(population)
               }
 
               setOpen(next)
@@ -131,7 +132,7 @@ function Drawing({
 }: {
   layer: SemanticLayer
   open: ReadonlySet<string>
-  onToggle: (entity: string) => void
+  onToggle: (population: string) => void
   layout: GraphLayout
 }) {
   const navigate = useNavigate()
@@ -164,7 +165,7 @@ function Drawing({
         height={height}
         viewBox={`0 0 ${width} ${height}`}
         role="group"
-        aria-label="The entities of the semantic layer, and the relations between them"
+        aria-label="The populations of the semantic layer, and the relations between them"
       >
         {[...lines]
           .sort((a, b) => Number(lineStandsOut(a)) - Number(lineStandsOut(b)))

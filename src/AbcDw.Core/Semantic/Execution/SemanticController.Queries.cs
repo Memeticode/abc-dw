@@ -151,9 +151,9 @@ public sealed partial class SemanticController
             var check = read.Compiled.Checks[broken];
             return Refused(
                 QueryPageFailureCode.KeyDoesNotHold,
-                $"The dataset entity '{check.Entity}' is mapped to has more than one row for the same key, or a row with an " +
-                "empty key. A thing would be counted twice, so nothing was read. Remove the rows that repeat or lack a key, " +
-                "or map the entity to a dataset that holds one row for each thing.",
+                $"The dataset population '{check.Population}' is mapped to has more than one row for the same key, or a row with " +
+                "an empty key. An entity would be counted twice, so nothing was read. Remove the rows that repeat or lack a " +
+                "key, or map the population to a dataset that holds one row for each entity.",
                 $"{check.Relation.Schema}.{check.Relation.Name} ({string.Join(", ", check.Columns.Select(column => column.Name))})");
         }
 

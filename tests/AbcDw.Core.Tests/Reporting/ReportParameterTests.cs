@@ -56,26 +56,10 @@ public sealed class ReportParameterTests
         conditions.Select(each => $"{each.Id} {each.Entity} {ExpressionText.Write(each.Condition)}").ToArray();
 
     /// <summary>A model in which the call has no day it was placed on, as when the field was taken away after the report was saved.</summary>
-    private static SemanticModel CallsWithoutTheDay()
+    private static SemanticModel CallsWithoutTheDay() => CallFixture.CallModel(CallFixture.Calls with
     {
-        var call = CallFixture.Call(CallFixture.OfAllCalls);
-        return new()
-        {
-            Entities =
-            [
-                CallFixture.Person,
-                new()
-                {
-                    Id = call.Id,
-                    Name = call.Name,
-                    AttributeFields = [.. call.AttributeFields.Where(field => field.Id != "placed-on")],
-                    RelationFields = call.RelationFields,
-                    KeyFields = call.KeyFields,
-                    UniversalPopulation = call.UniversalPopulation,
-                },
-            ],
-        };
-    }
+        EntityAttributeFields = [.. CallFixture.Calls.EntityAttributeFields.Where(field => field.Id != "placed-on")],
+    });
 
     // The two versions of the format
 
@@ -240,7 +224,7 @@ public sealed class ReportParameterTests
                 Period(report)["bindings"]![1]!["field"] = "placed-at";
             }));
 
-        // A query that goes on to the things of another entity is not narrowed yet.
+        // A query that goes on to the entities of another population is not narrowed yet.
         var followed = Faults(report =>
         {
             var calls = QueryRoot(report, 1)["children"]![0]!["node"]!["children"]![0]!["node"]!.AsObject();
@@ -250,7 +234,7 @@ public sealed class ReportParameterTests
                 ["through"] = "person",
                 ["node"] = new JsonObject
                 {
-                    ["id"] = "callee", ["kind"] = "members", ["source"] = new JsonObject { ["universalOf"] = "person" },
+                    ["id"] = "callee", ["kind"] = "members", ["source"] = new JsonObject { ["population"] = "people" },
                     ["fields"] = new JsonArray(new JsonObject { ["id"] = "name", ["path"] = "name" }),
                 },
             });
@@ -258,7 +242,7 @@ public sealed class ReportParameterTests
         Assert.Equal([(ReportErrorCode.UnsupportedBindingScope, $"{second}.query", "geography")], followed);
 
         // A query that is wrong is told of where it stands, and what is bound to it is not judged as well.
-        var wrong = Faults(report => QueryRoot(report, 0)["source"]!["universalOf"] = "meeting");
+        var wrong = Faults(report => QueryRoot(report, 0)["source"]!["population"] = "meetings");
         Assert.DoesNotContain(wrong, fault => fault.Path.StartsWith("$.parameters", StringComparison.Ordinal));
         Assert.Contains(wrong, fault => fault.Path.StartsWith("$.queries[0]", StringComparison.Ordinal));
 
@@ -513,7 +497,7 @@ public sealed class ReportParameterTests
         Assert.True(made.ContextOf("overview", null, null, Calls).IsUsable);
 
         // Nor is a query that cannot be described asked with a period set as if nothing narrowed it.
-        var wrong = Dated(document => QueryRoot(document, 1)["source"]!["universalOf"] = "meeting");
+        var wrong = Dated(document => QueryRoot(document, 1)["source"]!["population"] = "meetings");
         var asked = wrong.ContextOf("geography", March(2, 6), null, Calls);
         Assert.False(asked.IsUsable);
         Assert.All(asked.BindingErrors, error => Assert.StartsWith("$.queries[1]", error.Path, StringComparison.Ordinal));

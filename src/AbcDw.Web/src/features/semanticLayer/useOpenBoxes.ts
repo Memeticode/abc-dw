@@ -13,8 +13,8 @@ function remembered(): Set<string> {
 }
 
 /**
- * The entities whose boxes in the graph show their fields, and the way to say which do. The
- * browser remembers it, so the graph comes back as it was left.
+ * The populations whose boxes in the graph show their fields, by their plural IDs, and the
+ * way to say which do. The browser remembers it, so the graph comes back as it was left.
  */
 export function useOpenBoxes(): [ReadonlySet<string>, (open: ReadonlySet<string>) => void] {
   const [open, setOpen] = useState<ReadonlySet<string>>(remembered)

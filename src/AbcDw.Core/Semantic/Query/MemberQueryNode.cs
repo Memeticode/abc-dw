@@ -5,7 +5,7 @@ namespace AbcDw.Semantic;
 /// shown of each.
 /// </summary>
 /// <remarks>
-/// A row is one thing of the entity, and is told from another by the entity's key, whether
+/// A row is one entity of the population, and is told from another by its key, whether
 /// the key is shown or not. Each field gives one value for the row. Something a member has
 /// many of is not shown in its row, where it would repeat the row: it is asked in a child.
 /// </remarks>
@@ -19,6 +19,6 @@ public sealed class MemberQueryNode : QueryNode
 /// <param name="Id">The ID of the output, which no other output of the node has.</param>
 /// <param name="Path">
 /// The field, as an expression writes one: its ID, or the way to it with a dot between the
-/// steps, such as <c>person.name</c>. It leads to one value or one thing.
+/// steps, such as <c>person.name</c>. It leads to one value or one entity.
 /// </param>
 public sealed record QueryField(string Id, string Path);

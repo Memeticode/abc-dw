@@ -4,10 +4,11 @@ import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from '../support/app.ts'
 import { readEnvironment, repoRoot, sql } from '../support/environment.ts'
 
-// What a thing has of the members it leads to, as a field of the thing: how many orders a
+// What an entity has of the members it leads to, as a field of the entity: how many orders a
 // customer has, and what they come to. The customers and the orders are those the core's
 // tests keep with the rows a query is to give over them, so the pages are held to the same
-// rows as the core, each engine, and the API.
+// rows as the core, each engine, and the API. The populations go by the IDs the core's tests
+// give them, `customers` and `orders`, which the query they keep asks by.
 
 /** A file the core's tests keep beside their queries. */
 const kept = (name: string) =>
@@ -37,8 +38,8 @@ async function put(request: APIRequestContext, address: string, data: unknown) {
   expect(answer.status(), await answer.text()).toBe(200)
 }
 
-const mapped = (entity: string, table: string, fields: [string, string][]) => ({
-  entity,
+const mapped = (population: string, table: string, fields: [string, string][]) => ({
+  population,
   core: { dataset: { schema: 'reference', name: table }, fields: fields.map(([field, column]) => ({ field, column: { name: column } })) },
 })
 
@@ -56,63 +57,63 @@ async function define(request: APIRequestContext, database: string) {
     { id: 'id', kind: 'integer' },
     { id: 'name', kind: 'text' },
   ]
-  // A customer leads to its orders and an order back to its customer, so the customer comes first without what it has of its orders.
-  await put(request, '/entities/customer', {
-    definition: { id: 'customer', name: 'Customer', attributeFields: plain, keyFields: ['id'] },
-    mapping: mapped('customer', 'account', [
+  // A customer leads to its orders and an order back to its customer, so the customers come first without what each has of its orders.
+  await put(request, '/populations/customers', {
+    definition: { singularId: 'customer', pluralId: 'customers', singularName: 'Customer', entityAttributeFields: plain, keyFields: ['id'] },
+    mapping: mapped('customers', 'account', [
       ['id', 'account_no'],
       ['name', 'title'],
     ]),
   })
-  await put(request, '/entities/order', {
+  // An order leads to one customer, which it names by the singular ID.
+  await put(request, '/populations/orders', {
     definition: {
-      id: 'order',
-      name: 'Order',
-      attributeFields: [
+      singularId: 'order',
+      pluralId: 'orders',
+      singularName: 'Order',
+      pluralName: 'Orders',
+      entityAttributeFields: [
         { id: 'id', kind: 'integer' },
         { id: 'status', kind: 'text' },
         { id: 'amount', kind: 'number' },
       ],
-      relationFields: [{ id: 'customer', target: 'customer' }],
+      entityRelationFields: [{ id: 'customer', target: 'customer' }],
       keyFields: ['id'],
-      universalPopulation: {
-        name: 'Orders',
-        attributeFields: [
-          { id: 'order-count', kind: 'integer', expression: 'count()' },
-          { id: 'total-amount', kind: 'number', expression: 'sum(amount)' },
-        ],
-      },
+      populationAttributeFields: [
+        { id: 'order-count', kind: 'integer', expression: 'count()' },
+        { id: 'total-amount', kind: 'number', expression: 'sum(amount)' },
+      ],
     },
-    mapping: mapped('order', 'sale', [
+    mapping: mapped('orders', 'sale', [
       ['id', 'sale_key'],
       ['status', 'state'],
       ['amount', 'net'],
       ['customer', 'account_ref'],
     ]),
   })
-  await put(request, '/entities/customer', {
+  // A customer leads to many orders, which it names by the plural ID.
+  await put(request, '/populations/customers', {
     definition: {
-      id: 'customer',
-      name: 'Customer',
-      attributeFields: [
+      singularId: 'customer',
+      pluralId: 'customers',
+      singularName: 'Customer',
+      pluralName: 'Customers',
+      entityAttributeFields: [
         ...plain,
         { id: 'purchases', kind: 'integer', expression: 'orders.order-count' },
         { id: 'spend', kind: 'number', expression: 'orders.total-amount' },
         { id: 'twice', kind: 'number', expression: 'add(spend, spend)' },
       ],
-      populationFields: [
-        { id: 'orders', target: 'order', relation: 'customer' },
-        { id: 'open-orders', target: 'order', relation: 'customer', filter: 'equals(status, "open")' },
+      entityPopulationFields: [
+        { id: 'orders', target: 'orders', relation: 'customer' },
+        { id: 'open-orders', target: 'orders', relation: 'customer', filter: 'equals(status, "open")' },
       ],
       keyFields: ['id'],
-      universalPopulation: {
-        name: 'Customers',
-        segmentFields: [{ id: 'spend-band', kind: 'integer', expression: 'quartile(spend)' }],
-        attributeFields: [
-          { id: 'customer-count', kind: 'integer', expression: 'count()' },
-          { id: 'total-spend', kind: 'number', expression: 'sum(spend)' },
-        ],
-      },
+      populationSegmentFields: [{ id: 'spend-band', kind: 'integer', expression: 'quartile(spend)' }],
+      populationAttributeFields: [
+        { id: 'customer-count', kind: 'integer', expression: 'count()' },
+        { id: 'total-spend', kind: 'number', expression: 'sum(spend)' },
+      ],
     },
   })
 }
@@ -143,7 +144,7 @@ test('what a customer has of its orders is a field of the customer: shown, order
 
   // The fields a formula works out as the way to what its orders say stand among the others, each marked as
   // worked out. The rows are those the core's tests keep: no order is 0, and what no order comes to is nothing.
-  await page.goto('/semantic-layer/entities/customer')
+  await page.goto('/semantic-layer/populations/customers')
   const customers = page.getByRole('table', { name: 'The Customers' })
   await expect(customers.locator('thead th')).toHaveText([/^id\s*key$/, 'name', /^purchases\s*formula$/, /^spend\s*formula$/])
   await expect(customers.locator('thead th').nth(3).getByText('formula')).toHaveAttribute('title', 'Worked out as orders.total-amount')
@@ -215,15 +216,15 @@ test('what a customer has of its orders is a field of the customer: shown, order
   expect([...listed, ...answered].filter((status) => status !== 200)).toEqual([])
 
   // The definition says which of its orders each field leads to: all of them, or those its filter lets in.
-  await page.goto('/semantic-layer/entities/customer?tab=definition')
+  await page.goto('/semantic-layer/populations/customers?tab=definition')
   const fields = page.getByRole('table', { name: 'Entity fields' }).locator('tbody tr')
   await expect(fields.nth(5)).toHaveText(/^\s*orders\s*none\s*Population\s*Orders\s*linked to/)
   await expect(fields.nth(6)).toHaveText(/^\s*open-orders\s*none\s*Population\s*Orders\s*where\s*equals\(status, "open"\)\s*linked to/)
 
   // With the orders read from nowhere, what a customer has of them is not read, and is not shown as none: the
   // customers are listed with the fields their own dataset holds, and each field that is left out says why.
-  expect((await request.delete('/api/semantic/entities/order/mapping')).status()).toBe(204)
-  await page.goto('/semantic-layer/entities/customer')
+  expect((await request.delete('/api/semantic/populations/orders/mapping')).status()).toBe(204)
+  await page.goto('/semantic-layer/populations/customers')
   await expect(customers.locator('thead th')).toHaveText([/^id\s*key$/, 'name'])
   await expectRows(page, 'The Customers', [
     ['1', 'Ada'],
@@ -231,7 +232,7 @@ test('what a customer has of its orders is a field of the customer: shown, order
     ['3', 'Edsger'],
   ])
   for (const field of ['purchases', 'spend']) {
-    await expect(page.getByText(new RegExp(`^${field} is not shown\\. Entity 'order' has no mapping, so its things cannot be read\\.`))).toBeVisible()
+    await expect(page.getByText(new RegExp(`^${field} is not shown\\. Population 'orders' has no mapping, so its entities cannot be read\\.`))).toBeVisible()
   }
   await expect(page.getByText(/^twice is not shown\./)).toBeVisible()
 })

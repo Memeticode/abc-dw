@@ -1,8 +1,8 @@
-import type { DatasetName, Entity, EntityMapping, UniversalPopulation, ValueKind } from '../../api/semantic'
+import type { DatasetName, Population, PopulationMapping, ValueKind } from '../../api/semantic'
 import { entityFieldsOf, orderToSave, saidFieldsOf } from './fieldOrder'
 import { formsKey, formsOf } from './words'
 
-// What the form that defines an entity holds while it is being filled in, and how that is
+// What the form that defines a population holds while it is being filled in, and how that is
 // made from a definition and its mapping and into the two. The form holds both: what each
 // field is, and the column of the dataset it is read from. Every field of the form holds
 // text: what is left empty is left out.
@@ -38,28 +38,31 @@ export interface EntityFieldDraft extends FieldDraft {
    * when it is not read from one. That of a relation field holds the key of what it leads to.
    */
   column: string
-  /** The ID of the entity it leads to: one thing of it for a relation field, and many for a population field. */
+  /**
+   * The population it leads to: for a relation field, which leads to one entity of it, by its
+   * singular ID, and for a population field, which leads to many, by its plural ID.
+   */
   target: string
-  /** For a population field, the relation field of the things it leads to that leads back. */
+  /** For a population field, the relation field of the entities it leads to that leads back. */
   relation: string
   /** For a population field, which of them it leads to, as a formula, or empty for all of them. */
   filter: string
 }
 
-/** What stands in a segment's choice of kind for a thing of an entity. */
+/** What stands in a segment's choice of kind for an entity of a population. */
 export const anEntity = 'entity'
 
-/** The types of field an entity says of all its things together. */
+/** The types of field a population says of all its entities together. */
 export type SaidFieldType = 'segment' | 'attribute'
 
-/** A field an entity says of all its things, in its form: something they are told apart by, or a value worked out over them. */
+/** A field a population says of all its entities, in its form: something they are told apart by, or a value worked out over them. */
 export interface SaidDraft extends FieldDraft {
   type: SaidFieldType
   /** A kind of value, or for a segment `anEntity`. */
   holds: ValueKind | typeof anEntity
   /** For an attribute, the forms the values are held in. */
   forms: string
-  /** For a segment that tells apart by things, their entity. */
+  /** For a segment that tells apart by entities, the singular ID of their population. */
   target: string
   /** What each one has for a segment, or how an attribute is worked out over them. */
   expression: string
@@ -67,27 +70,25 @@ export interface SaidDraft extends FieldDraft {
   values: string
 }
 
-export interface EntityDraft {
-  id: string
-  /** What one of its things is called. */
-  name: string
-  /** What all its things are called together: the name of its universal population. */
-  allName: string
+export interface PopulationDraft {
+  /** The ID of one of them. */
+  singularId: string
+  /** The ID of all of them, which the population is addressed by. */
+  pluralId: string
+  /** What one of them is called. */
+  singularName: string
+  /** What all of them are called together. */
+  pluralName: string
   description: string
-  /**
-   * What the entity says of all its things together as it came. What this form does not
-   * show of it, its description, is sent back as it was.
-   */
-  universal: UniversalPopulation | undefined
   /** The ID of the attribute field that stands for one of them where it is shown, or empty when none does. */
   representation: string
   /** The dataset that holds one row for each, as `datasetText` writes it, or empty when it is read from none. */
   dataset: string
-  /** Its fields, in the order they are shown in. */
+  /** The fields of each entity, in the order they are shown in. */
   fields: EntityFieldDraft[]
-  /** What it says of all its things together, in the order it is shown in. */
+  /** What it says of all its entities together, in the order it is shown in. */
   said: SaidDraft[]
-  /** The key fields the entity had, in their order, which those that stay keep. */
+  /** The key fields the population had, in their order, which those that stay keep. */
   keyOrder: string[]
 }
 
@@ -126,17 +127,17 @@ const saidOf = (draft: { id: string; name: string; description: string }) => ({ 
 const written = (dataset: DatasetName) => `${dataset.schema}.${dataset.name}`
 
 /**
- * The form for an entity: filled in from the one to change and from where it is read, or
+ * The form for a population: filled in from the one to change and from where it is read, or
  * with one empty attribute field for a new one.
  */
-export function draftOfEntity(entity?: Entity, mapping?: EntityMapping): EntityDraft {
-  if (entity === undefined) {
+export function draftOfPopulation(population?: Population, mapping?: PopulationMapping): PopulationDraft {
+  if (population === undefined) {
     return {
-      id: '',
-      name: '',
-      allName: '',
+      singularId: '',
+      pluralId: '',
+      singularName: '',
+      pluralName: '',
       description: '',
-      universal: undefined,
       representation: '',
       dataset: '',
       fields: [{ ...blankEntityField(), isKey: true }],
@@ -145,15 +146,17 @@ export function draftOfEntity(entity?: Entity, mapping?: EntityMapping): EntityD
     }
   }
 
-  const keys = new Set(entity.keyFields)
+  const keys = new Set(population.keyFields)
   const columnOf = new Map((mapping?.core.fields ?? []).map((each) => [each.field, each.column.name]))
   return {
-    ...named(entity),
-    allName: entity.universalPopulation?.name ?? '',
-    universal: entity.universalPopulation,
-    representation: entity.representationField ?? '',
+    singularId: population.singularId,
+    pluralId: population.pluralId,
+    singularName: population.singularName ?? '',
+    pluralName: population.pluralName ?? '',
+    description: population.description ?? '',
+    representation: population.representationField ?? '',
     dataset: mapping ? written(mapping.core.dataset) : '',
-    fields: entityFieldsOf(entity).map((field) => ({
+    fields: entityFieldsOf(population).map((field) => ({
       ...blankEntityField(),
       ...named(field),
       type: field.type,
@@ -165,7 +168,7 @@ export function draftOfEntity(entity?: Entity, mapping?: EntityMapping): EntityD
           ? { target: field.target }
           : { target: field.target, relation: field.relation, filter: field.filter ?? '' }),
     })),
-    said: saidFieldsOf(entity.universalPopulation).map((field) => ({
+    said: saidFieldsOf(population).map((field) => ({
       ...named(field),
       type: field.type,
       expression: field.expression ?? '',
@@ -173,11 +176,11 @@ export function draftOfEntity(entity?: Entity, mapping?: EntityMapping): EntityD
         ? { holds: field.kind ?? anEntity, forms: '', target: field.target ?? '', values: field.values.join('\n') }
         : { holds: field.kind, forms: formsKey(field.forms), target: '', values: '' }),
     })),
-    keyOrder: entity.keyFields,
+    keyOrder: population.keyFields,
   }
 }
 
-/** A segment as a form says it: told apart by things of an entity, or by a kind of value with the values there are. */
+/** A segment as a form says it: told apart by entities of a population, or by a kind of value with the values there are. */
 function segmentOf(draft: { id: string; name: string; description: string; holds: ValueKind | typeof anEntity; target: string; expression: string; values: string }) {
   return draft.holds === anEntity
     ? { ...saidOf(draft), target: draft.target, expression: said(draft.expression), values: [] }
@@ -193,14 +196,12 @@ function segmentOf(draft: { id: string; name: string; description: string; holds
 }
 
 /**
- * The entity a form says. Its fields are kept in a list for each type, with the order of the
- * form across them said beside them when it is not one type after the other. The key fields
- * it had keep their order, and those ticked since come after them. What it says of all its
- * things together is stated only when there is something to state: with nothing kept, no
- * name given, and no field it is left out, which leaves it as it is.
+ * The population a form says, whole: what is not in the form, the population has no longer.
+ * Its fields are kept in a list for each type, with the order of the form across them said
+ * beside them when it is not one type after the other. The key fields it had keep their
+ * order, and those ticked since come after them.
  */
-export function entityOf(draft: EntityDraft): Entity {
-  const allName = said(draft.allName)
+export function populationOf(draft: PopulationDraft): Population {
   const of = <T extends { type: string }>(fields: T[], type: T['type']) => fields.filter((field) => field.type === type)
   const attributes = of(draft.fields, 'attribute')
   const relations = of(draft.fields, 'relation')
@@ -215,50 +216,47 @@ export function entityOf(draft: EntityDraft): Entity {
     return place < 0 ? draft.keyOrder.length : place
   }
   return {
-    ...saidOf(draft),
-    attributeFields: attributes.map((field) => ({
+    singularId: draft.singularId.trim(),
+    pluralId: draft.pluralId.trim(),
+    singularName: said(draft.singularName),
+    pluralName: said(draft.pluralName),
+    description: said(draft.description),
+    // A sort keeps the order of those that compare the same, so the new ones stay in the order of the form.
+    keyFields: [...ticked].sort((a, b) => placeOf(a) - placeOf(b)),
+    representationField: said(draft.representation),
+    entityAttributeFields: attributes.map((field) => ({
       ...saidOf(field),
       kind: field.kind,
       forms: formsOf(field.forms),
       expression: said(field.expression),
     })),
-    relationFields: relations.map((field) => ({ ...saidOf(field), target: field.target })),
-    populationFields: populations.map((field) => ({
+    entityRelationFields: relations.map((field) => ({ ...saidOf(field), target: field.target })),
+    entityPopulationFields: populations.map((field) => ({
       ...saidOf(field),
       target: field.target,
       relation: field.relation,
       filter: said(field.filter),
     })),
-    // A sort keeps the order of those that compare the same, so the new ones stay in the order of the form.
-    keyFields: [...ticked].sort((a, b) => placeOf(a) - placeOf(b)),
-    representationField: said(draft.representation),
-    fieldOrder: orderToSave(ids(draft.fields), ids([...attributes, ...relations, ...populations])),
-    universalPopulation:
-      draft.universal === undefined && allName === undefined && draft.said.length === 0
-        ? undefined
-        : {
-            description: draft.universal?.description,
-            name: allName,
-            segmentFields: segments.map(segmentOf),
-            attributeFields: values.map((field) => ({
-              ...saidOf(field),
-              // An attribute holds a kind of value: the choice of an entity is a segment's alone.
-              kind: field.holds === anEntity ? 'text' : field.holds,
-              forms: formsOf(field.forms),
-              expression: said(field.expression),
-            })),
-            fieldOrder: orderToSave(ids(draft.said), ids([...segments, ...values])),
-          },
+    entityFieldOrder: orderToSave(ids(draft.fields), ids([...attributes, ...relations, ...populations])),
+    populationSegmentFields: segments.map(segmentOf),
+    populationAttributeFields: values.map((field) => ({
+      ...saidOf(field),
+      // An attribute holds a kind of value: the choice of an entity is a segment's alone.
+      kind: field.holds === anEntity ? 'text' : field.holds,
+      forms: formsOf(field.forms),
+      expression: said(field.expression),
+    })),
+    populationFieldOrder: orderToSave(ids(draft.said), ids([...segments, ...values])),
   }
 }
 
 /**
- * Where an entity is read from, as a form says it: the dataset, and the column of each field
+ * Where a population is read from, as a form says it: the dataset, and the column of each field
  * that has one and holds one value, in the order of the form. Null when the form names no dataset.
  *
  * @param dataset The dataset the form names, or nothing when it names none.
  */
-export function entityMappingOf(draft: EntityDraft, dataset: DatasetName | undefined): EntityMapping | null {
+export function populationMappingOf(draft: PopulationDraft, dataset: DatasetName | undefined): PopulationMapping | null {
   if (dataset === undefined) return null
   // A field has one source: one that a formula works out is not read from a column too.
   const read = draft.fields.filter(
@@ -267,7 +265,7 @@ export function entityMappingOf(draft: EntityDraft, dataset: DatasetName | undef
       (field.type === 'relation' || (field.type === 'attribute' && field.forms === '' && field.expression.trim() === '')),
   )
   return {
-    entity: draft.id.trim(),
+    population: draft.pluralId.trim(),
     core: { dataset, fields: read.map((field) => ({ field: field.id.trim(), column: { name: field.column } })) },
   }
 }

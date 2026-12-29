@@ -182,12 +182,12 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         var client = own.Client;
         await ReadAsync(await PutAsync(client, Report()), HttpStatusCode.OK);
 
-        await new SemanticController(own.Sql).SaveAsync(CallFixture.Call(new UniversalPopulation
+        await new SemanticController(own.Sql).SaveAsync(CallFixture.PlainCalls with
         {
-            Name = CallFixture.OfAllCalls.Name,
-            SegmentFields = CallFixture.OfAllCalls.SegmentFields,
-            AttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
-        }));
+            PluralName = CallFixture.Calls.PluralName,
+            PopulationSegmentFields = CallFixture.Calls.PopulationSegmentFields,
+            PopulationAttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+        });
 
         var listed = Assert.Single((await ReadAsync(await client.GetAsync(Path), HttpStatusCode.OK)).AsArray())!;
         Assert.Equal((1, false), (listed["revision"]!.GetValue<int>(), listed["holds"]!.GetValue<bool>()));

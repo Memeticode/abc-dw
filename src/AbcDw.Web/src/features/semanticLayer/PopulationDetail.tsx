@@ -2,28 +2,28 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
-  allLabelOf,
   getSemanticLayer,
-  labelOf,
-  removeEntity,
-  saveEntity,
+  pluralLabelOf,
+  removePopulation,
+  savePopulation,
   semanticKeys,
-  type Entity,
+  singularLabelOf,
+  type Population,
   type SemanticLayer,
 } from '../../api/semantic'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PencilIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
-import { EntityDialog } from './EntityDialog'
 import { entityFieldsOf, saidFieldsOf } from './fieldOrder'
 import { FieldTable } from './FieldTable'
 import { datasetText } from './mapping'
 import { MembersTab } from './MembersTab'
+import { PopulationDialog } from './PopulationDialog'
 import { PopulationFieldsTable } from './PopulationFieldTables'
 import { PopulationFieldDialog } from './PopulationFieldDialog'
 import { RemoveDialog } from './RemoveDialog'
 import { SemanticHistory } from './SemanticHistory'
-import { entityPath, kindHeldWord, semanticPath } from './words'
+import { kindHeldWord, populationPath, semanticPath } from './words'
 
 // The entities themselves come first, then what is said of them and where it comes from, and what was done.
 const tabs = [
@@ -33,18 +33,19 @@ const tabs = [
 ] as const
 
 /**
- * The entity the address names. It is headed by what all its things are called together, and
- * opens on the entities themselves, read from its dataset. Its definition says what it is and
- * where it comes from in one place: the dataset, the entity fields with the column each is
- * read from and the dataset each relation is linked to, and the population fields, which are
- * what is said of all of them together. The fields stand in the order the entity names for them.
+ * The population the address names, by its plural ID. It is headed by what all its entities
+ * are called together, and opens on the entities themselves, read from its dataset. Its
+ * definition says what it is and where it comes from in one place: the dataset, the entity
+ * fields with the column each is read from and the dataset each relation is linked to, and
+ * the population fields, which are what is said of all of them together. The fields stand in
+ * the order the population names for them.
  */
-export function EntityDetail() {
+export function PopulationDetail() {
   const { id = '' } = useParams()
   const layer = useQuery({ queryKey: semanticKeys.layer, queryFn: getSemanticLayer })
 
   if (layer.isPending) {
-    return <Loading label="Loading the entity…" />
+    return <Loading label="Loading the population…" />
   }
 
   if (layer.isError) {
@@ -55,37 +56,34 @@ export function EntityDetail() {
     )
   }
 
-  const entity = layer.data.entities.find((each) => each.id === id)
-  return entity === undefined ? (
-    <EmptyState title="There is no such entity">
+  const population = layer.data.populations.find((each) => each.pluralId === id)
+  return population === undefined ? (
+    <EmptyState title="There is no such population">
       Nothing is called <strong className="mono">{id}</strong>. It may have been removed. Pick another on the left.
     </EmptyState>
   ) : (
-    <Loaded key={id} entity={entity} layer={layer.data} />
+    <Loaded key={id} population={population} layer={layer.data} />
   )
 }
 
-function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
+function Loaded({ population, layer }: { population: Population; layer: SemanticLayer }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const mapping = layer.entityMappings.find((each) => each.entity === entity.id)
+  const mapping = layer.populationMappings.find((each) => each.population === population.pluralId)
   const isMapped = mapping !== undefined
   const columnOf = new Map((mapping?.core.fields ?? []).map((each) => [each.field, each.column.name]))
-  // The view opens on the entities themselves. One that is not mapped has none to show yet,
-  // and opens on its definition.
+  // The view opens on the entities themselves. A population that is not mapped has none to
+  // show yet, and opens on its definition.
   const opensOn = isMapped ? 'entities' : 'definition'
   const tab = tabs.find((candidate) => candidate.id === searchParams.get('tab'))?.id ?? opensOn
   const [doing, setDoing] = useState<'change' | 'remove' | 'populationField' | { removeField: string } | null>(null)
 
-  const keys = new Set(entity.keyFields)
-  // What the entity says of all its things together.
-  const all = entity.universalPopulation
-  const allSegments = all?.segmentFields ?? []
-  const allAttributes = all?.attributeFields ?? []
-  const entityLink = (id: string) => {
-    const target = layer.entities.find((each) => each.id === id)
-    return <Link to={entityPath(id)}>{target ? labelOf(target) : id}</Link>
-  }
+  const keys = new Set(population.keyFields)
+  // What the population says of all its entities together.
+  const said = saidFieldsOf(population)
+  // A relation field names the population it leads to by its singular ID, and a population field by its plural ID.
+  const ledToOne = (singularId: string) => layer.populations.find((each) => each.singularId === singularId)
+  const ledToMany = (pluralId: string) => layer.populations.find((each) => each.pluralId === pluralId)
   // Where a field comes from: a column of the dataset, or that it is not read from one.
   const column = (name: string) => (
     <>
@@ -93,16 +91,16 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
     </>
   )
   const notRead = (why: string) => <span className="null">{isMapped ? why : 'no dataset yet'}</span>
-  // What a relation and a population field are linked to: the dataset of the entity at the other end.
-  const linked = (id: string) => {
-    const other = layer.entityMappings.find((each) => each.entity === id)
-    const called = layer.entities.find((each) => each.id === id)
-    return other ? (
+  // What a relation and a population field are linked to: the dataset of the population at the other end.
+  const linked = (other: Population | undefined, id: string) => {
+    const read = other && layer.populationMappings.find((each) => each.population === other.pluralId)
+    const called = other ? pluralLabelOf(other) : id
+    return read ? (
       <>
-        <span className="mono">{datasetText(other.core.dataset)}</span>, the dataset of {called ? allLabelOf(called) : id}
+        <span className="mono">{datasetText(read.core.dataset)}</span>, the dataset of {called}
       </>
     ) : (
-      <>the dataset of {called ? allLabelOf(called) : id}, which is not named yet</>
+      <>the dataset of {called}, which is not named yet</>
     )
   }
 
@@ -110,10 +108,12 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
     <div className="detail">
       <header className="detail-header">
         <div>
-          <h2>{allLabelOf(entity)}</h2>
+          <h2>{pluralLabelOf(population)}</h2>
           <p className="muted">
-            entity: <span className="mono">{entity.id}</span>
-            {all?.name !== undefined && <> · each one: {labelOf(entity)}</>} · {isMapped ? 'mapped to data' : 'not mapped yet'}
+            population: <span className="mono">{population.pluralId}</span> · entity:{' '}
+            <span className="mono">{population.singularId}</span>
+            {population.singularName !== undefined && <> ({population.singularName})</>} ·{' '}
+            {isMapped ? 'mapped to data' : 'not mapped yet'}
           </p>
         </div>
         <div className="detail-actions">
@@ -128,7 +128,7 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
         </div>
       </header>
 
-      <nav className="tabs" aria-label="Views of the entity">
+      <nav className="tabs" aria-label="Views of the population">
         {tabs.map((candidate) => (
           <Link
             key={candidate.id}
@@ -144,8 +144,8 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
       {tab === 'definition' && (
         <div className="tab-content scroll">
           <div className="panel description-panel fitted">
-            {entity.description ? (
-              <p className="described-text">{entity.description}</p>
+            {population.description ? (
+              <p className="described-text">{population.description}</p>
             ) : (
               <p className="muted">It has no description.</p>
             )}
@@ -156,7 +156,7 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
               {mapping === undefined ? (
                 <p className="muted">
                   It is not read from a dataset yet, so its fields have no columns and there are no entities to show.
-                  Change names the table or view that holds one row for each {labelOf(entity)}.
+                  Change names the table or view that holds one row for each {singularLabelOf(population)}.
                 </p>
               ) : (
                 <dl className="values members">
@@ -166,7 +166,7 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
                   </div>
                   <div>
                     <dt>Holds</dt>
-                    <dd>One row for each {labelOf(entity)}.</dd>
+                    <dd>One row for each {singularLabelOf(population)}.</dd>
                   </div>
                 </dl>
               )}
@@ -174,16 +174,16 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
           </Section>
 
           <Section title="Entity Fields">
-            <p className="muted">What is known of each {labelOf(entity)}, and where it comes from.</p>
+            <p className="muted">What is known of each {singularLabelOf(population)}, and where it comes from.</p>
             <FieldTable
               label="Entity fields"
               headings={['Type', 'Holds', 'From']}
-              rows={entityFieldsOf(entity).map((field) => {
+              rows={entityFieldsOf(population).map((field) => {
                 if (field.type === 'attribute') {
                   return {
                     ...field,
                     isKey: keys.has(field.id),
-                    origin: entity.representationField === field.id ? 'representation' : undefined,
+                    origin: population.representationField === field.id ? 'representation' : undefined,
                     cells: [
                       'Attribute',
                       kindHeldWord(field.kind, field.forms),
@@ -201,28 +201,31 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
                 }
 
                 if (field.type === 'relation') {
+                  // One entity of a population, which the field names by its singular ID.
+                  const one = ledToOne(field.target)
                   return {
                     ...field,
                     isKey: keys.has(field.id),
                     cells: [
                       'Relation',
-                      entityLink(field.target),
+                      one ? <Link to={populationPath(one.pluralId)}>{singularLabelOf(one)}</Link> : <span className="mono">{field.target}</span>,
                       <>
                         {columnOf.has(field.id) ? column(columnOf.get(field.id)!) : notRead('not read')}
-                        <p className="column-comment">linked to {linked(field.target)}</p>
+                        <p className="column-comment">linked to {linked(one, field.target)}</p>
                       </>,
                     ],
                   }
                 }
 
-                // Many of another entity: all that lead back, or those of them the filter of the field lets in.
-                const many = layer.entities.find((each) => each.id === field.target)
+                // Many entities of a population, which the field names by its plural ID: all that lead back, or those
+                // of them the filter of the field lets in.
+                const many = ledToMany(field.target)
                 return {
                   ...field,
                   cells: [
                     'Population',
                     <>
-                      <Link to={entityPath(field.target)}>{many ? allLabelOf(many) : field.target}</Link>
+                      {many ? <Link to={populationPath(many.pluralId)}>{pluralLabelOf(many)}</Link> : <span className="mono">{field.target}</span>}
                       {field.filter !== undefined && (
                         <p className="column-comment">
                           where <span className="mono">{field.filter}</span>
@@ -230,7 +233,7 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
                       )}
                     </>,
                     <>
-                      linked to {linked(field.target)}
+                      linked to {linked(many, field.target)}
                       <p className="column-comment">
                         each led back by its <span className="mono">{field.relation}</span>
                       </p>
@@ -259,67 +262,62 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
               What is said of all of them together. Each is worked out over whichever of them are asked: all of them,
               those of a row, or those a filter lets in.
             </p>
-            {all?.description && <p className="described-text">{all.description}</p>}
-            {allSegments.length + allAttributes.length === 0 ? (
+            {said.length === 0 ? (
               <p className="muted">Nothing is said of all of them yet.</p>
             ) : (
               <PopulationFieldsTable
                 label="Population fields"
-                segments={allSegments}
-                attributes={allAttributes}
-                first={saidFieldsOf(all).map((field) => field.id)}
+                segments={population.populationSegmentFields}
+                attributes={population.populationAttributeFields}
+                first={said.map((field) => field.id)}
                 layer={layer}
                 onRemove={(field) => setDoing({ removeField: field })}
               />
             )}
           </Section>
-
         </div>
       )}
       {tab === 'entities' && (
         <MembersTab
-          entity={entity}
+          population={population}
           layer={layer}
-          source={{ universalOf: entity.id }}
-          called={entity.universalPopulation?.name}
-          fields={saidFieldsOf(all)}
+          source={{ population: population.pluralId }}
+          called={population.pluralName}
+          fields={said}
         />
       )}
-      {tab === 'history' && <SemanticHistory id={entity.id} />}
+      {tab === 'history' && <SemanticHistory id={population.pluralId} />}
 
       {doing === 'change' && (
-        <EntityDialog
+        <PopulationDialog
           layer={layer}
-          entity={entity}
+          population={population}
           onClose={() => setDoing(null)}
           onSaved={() => {
             setDoing(null)
-            // What the view opens on follows whether the entity names a dataset, which the form
-            // can change. The view that was open stays open.
+            // What the view opens on follows whether the population names a dataset, which the
+            // form can change. The view that was open stays open.
             void navigate({ search: `?tab=${tab}` }, { replace: true })
           }}
         />
       )}
       {doing === 'populationField' && (
-        <PopulationFieldDialog layer={layer} entity={entity} onClose={() => setDoing(null)} onSaved={() => setDoing(null)} />
+        <PopulationFieldDialog layer={layer} population={population} onClose={() => setDoing(null)} onSaved={() => setDoing(null)} />
       )}
       {doing !== null && typeof doing === 'object' && (
         <RemoveDialog
           title={`Remove population field ${doing.removeField}`}
           confirmLabel="Remove field"
           remove={(why) =>
-            saveEntity(
+            savePopulation(
               {
-                ...entity,
-                universalPopulation: {
-                  ...all,
-                  segmentFields: (all?.segmentFields ?? []).filter((field) => field.id !== doing.removeField),
-                  attributeFields: (all?.attributeFields ?? []).filter((field) => field.id !== doing.removeField),
-                  // The order names only fields there are.
-                  fieldOrder: all?.fieldOrder?.filter((field) => field !== doing.removeField),
-                },
+                ...population,
+                populationSegmentFields: population.populationSegmentFields.filter((field) => field.id !== doing.removeField),
+                populationAttributeFields: population.populationAttributeFields.filter((field) => field.id !== doing.removeField),
+                // The order names only fields there are.
+                populationFieldOrder: population.populationFieldOrder?.filter((field) => field !== doing.removeField),
               },
-              // Where the entity is read from is said again as it is, so that it stays.
+              // Where the population is read from is said again as it is, so that it stays.
               mapping ?? null,
               why,
             )
@@ -328,23 +326,23 @@ function Loaded({ entity, layer }: { entity: Entity; layer: SemanticLayer }) {
           onRemoved={() => setDoing(null)}
         >
           <p>
-            This takes the field away from {allLabelOf(entity)}. It cannot be removed while something of the semantic
-            layer reads it, such as a field of another entity that is worked out from it. A report that reads it stops
-            holding, and says so.
+            This takes the field away from {pluralLabelOf(population)}. It cannot be removed while something of the
+            semantic layer reads it, such as a field of another population that is worked out from it. A report that
+            reads it stops holding, and says so.
           </p>
         </RemoveDialog>
       )}
       {doing === 'remove' && (
         <RemoveDialog
-          title={`Remove entity ${entity.id}`}
-          confirmLabel="Remove entity"
-          remove={(why) => removeEntity(entity.id, why)}
+          title={`Remove population ${population.pluralId}`}
+          confirmLabel="Remove population"
+          remove={(why) => removePopulation(population.pluralId, why)}
           onClose={() => setDoing(null)}
           onRemoved={() => void navigate(semanticPath)}
         >
           <p>
-            This takes the entity out of the semantic layer, with where it is read from. The history of both stays. It
-            cannot be removed while another entity leads to it.
+            This takes the population out of the semantic layer, with where it is read from. The history of both stays.
+            It cannot be removed while a field of another population leads to it.
           </p>
         </RemoveDialog>
       )}

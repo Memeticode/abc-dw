@@ -50,7 +50,7 @@ public sealed class AbcDwDatabase
             "What was done to the definition of each reference, with who did it, when, and why, and the columns " +
             "and the description it had after each change, and the condition of each check it was given."),
         new(Semantic.SemanticRegistry.Schema, AbcDwSchemaGroup.Catalog,
-            "The semantic layer: its entities and their mappings to datasets, each with every " +
+            "The semantic layer: its populations and their mappings to datasets, each with every " +
             "revision of it."),
         new(Reporting.ReportRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "The reports: what each one asks of the semantic layer and how it shows the answers, with every revision of it."),

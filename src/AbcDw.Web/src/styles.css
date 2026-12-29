@@ -5186,7 +5186,7 @@ a.list-pane-heading.active .tree-toggle {
 
 /*
  * The semantic layer. Its graph is drawn as the diagram of a data source is, with the boxes of
- * the entities: what follows is what a box has beyond that of a table.
+ * the populations: what follows is what a box has beyond that of a table.
  */
 
 /* Whether something is mapped to data: a full dot when it is, and a ring when it is not yet. */
@@ -5236,7 +5236,7 @@ a.list-pane-heading.active .tree-toggle {
   stroke-linejoin: round;
 }
 
-/* The name of an entity leads to its page. */
+/* The name of a population leads to its page. */
 .semantic-graph a {
   cursor: pointer;
   outline: none;
@@ -5275,7 +5275,7 @@ a.list-pane-heading.active .tree-toggle {
   align-items: center;
 }
 
-/* The dataset an entity is read from, and what it holds. */
+/* The dataset a population is read from, and what it holds. */
 .values.members {
   margin: 0;
 }
@@ -5867,7 +5867,7 @@ a.list-pane-heading.active .tree-toggle {
   margin-top: 14px;
 }
 
-/* What an entity says of all its things together, each field with its value, over the things themselves. */
+/* What a population says of all its entities together, each field with its value, over the entities themselves. */
 .population-values {
   flex: none;
   padding: 14px 20px 0;
@@ -5939,12 +5939,12 @@ a.list-pane-heading.active .tree-toggle {
   min-width: 120px;
 }
 
-/* A box wider still, for the form of an entity, whose table of fields has many columns. */
+/* A box wider still, for the form of a population, whose table of fields has many columns. */
 .dialog.wide.wider {
   width: min(1080px, calc(100vw - 32px));
 }
 
-/* In the form of an entity each field chooses its type, and starts with the arrows that move it up and down. */
+/* In the form of a population each field chooses its type, and starts with the arrows that move it up and down. */
 .field-drafts th.for-move {
   width: 50px;
 }

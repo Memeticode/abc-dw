@@ -43,36 +43,36 @@ export async function put(request: APIRequestContext, address: string, data: unk
   return answer.json()
 }
 
-/** The call, with what is said of all calls: how they are cut, and how many there are, under the ID given. */
+/** The calls, with what is said of all of them: how they are cut, and how many there are, under the ID given. */
 export const call = (count: string) => ({
-  id: 'call',
-  name: 'Call',
-  attributeFields: [
+  singularId: 'call',
+  pluralId: 'calls',
+  singularName: 'Call',
+  pluralName: 'All Calls',
+  entityAttributeFields: [
     { id: 'id', kind: 'integer' },
     { id: 'status', kind: 'text' },
     { id: 'duration', kind: 'number' },
     { id: 'placed-on', kind: 'date' },
   ],
-  relationFields: [{ id: 'person', target: 'person' }],
+  entityRelationFields: [{ id: 'person', target: 'person' }],
   keyFields: ['id'],
-  universalPopulation: {
-    name: 'All Calls',
-    segmentFields: [
-      { id: 'country', kind: 'text', expression: 'person.country' },
-      { id: 'state', kind: 'text', expression: 'person.state' },
-    ],
-    attributeFields: [{ id: count, kind: 'integer', expression: 'count()' }],
-  },
+  populationSegmentFields: [
+    { id: 'country', kind: 'text', expression: 'person.country' },
+    { id: 'state', kind: 'text', expression: 'person.state' },
+  ],
+  populationAttributeFields: [{ id: count, kind: 'integer', expression: 'count()' }],
 })
 
-/** Puts the calls in the database, defines them in the semantic layer, and maps them to their tables. */
+/** Puts the calls in the database, defines them in the semantic layer as the populations `calls` and `people`, and maps them to their tables. */
 export async function seed(request: APIRequestContext, database: string) {
   sql(readEnvironment(), calls, database)
-  await put(request, '/api/semantic/entities/person', {
+  await put(request, '/api/semantic/populations/people', {
     definition: {
-      id: 'person',
-      name: 'Person',
-      attributeFields: [
+      singularId: 'person',
+      pluralId: 'people',
+      singularName: 'Person',
+      entityAttributeFields: [
         { id: 'id', kind: 'integer' },
         { id: 'name', kind: 'text' },
         { id: 'country', kind: 'text' },
@@ -81,20 +81,21 @@ export async function seed(request: APIRequestContext, database: string) {
       keyFields: ['id'],
     },
   })
-  await put(request, '/api/semantic/entities/call', { definition: call('total-calls') })
-  const mapped = (entity: string, fields: [string, string][]) => ({
+  await put(request, '/api/semantic/populations/calls', { definition: call('total-calls') })
+  // A population is mapped under its plural ID, to the table that is named as one of its entities is.
+  const mapped = (population: string, table: string, fields: [string, string][]) => ({
     definition: {
-      entity,
+      population,
       core: {
-        dataset: { schema: 'reference', name: entity },
+        dataset: { schema: 'reference', name: table },
         fields: fields.map(([field, column]) => ({ field, column: { name: column } })),
       },
     },
   })
   await put(
     request,
-    '/api/semantic/entities/person/mapping',
-    mapped('person', [
+    '/api/semantic/populations/people/mapping',
+    mapped('people', 'person', [
       ['id', 'id'],
       ['name', 'name'],
       ['country', 'country'],
@@ -103,8 +104,8 @@ export async function seed(request: APIRequestContext, database: string) {
   )
   await put(
     request,
-    '/api/semantic/entities/call/mapping',
-    mapped('call', [
+    '/api/semantic/populations/calls/mapping',
+    mapped('calls', 'call', [
       ['id', 'id'],
       ['status', 'status'],
       ['duration', 'duration'],

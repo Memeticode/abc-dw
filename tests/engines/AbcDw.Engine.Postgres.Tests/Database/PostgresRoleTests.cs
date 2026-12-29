@@ -287,7 +287,7 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AnEntityMappedToADatasetOfAnotherPostgreSqlIsReadWithItsKeyMadeSureOfThere()
+    public async Task APopulationMappedToADatasetOfAnotherPostgreSqlIsReadWithItsKeyMadeSureOfThere()
     {
         var remote = _source.Database!;
 
@@ -301,22 +301,23 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
             remote);
         await new DataSourceController(Controller).RegisterAsync(_source.Id, "loose", new SqlObjectName("public", "loose"), [new("id"), new("label")]);
         var semantic = new AbcDw.Semantic.SemanticController(Controller);
-        await semantic.SaveAsync(new AbcDw.Semantic.Entity
+        await semantic.SaveAsync(new AbcDw.Semantic.Population
         {
-            Id = "item",
-            AttributeFields =
+            SingularId = "item",
+            PluralId = "items",
+            EntityAttributeFields =
             [
                 new() { Id = "id", Kind = AbcDw.Semantic.ValueKind.Integer }, new() { Id = "label", Kind = AbcDw.Semantic.ValueKind.Text },
             ],
             KeyFields = ["id"],
         });
-        await semantic.SaveAsync(new AbcDw.Semantic.EntityMapping
+        await semantic.SaveAsync(new AbcDw.Semantic.PopulationMapping
         {
-            Entity = "item",
+            Population = "items",
             Core = new() { Dataset = SourceDataset.RelationOf(_source.Id, "loose"), Fields = [new("id", new("id")), new("label", new("label"))] },
         });
         var query = AbcDw.Semantic.SemanticQueryDocument.ReadQuery(
-            """{ "root": { "id": "items", "kind": "members", "source": { "universalOf": "item" }, "fields": [{ "id": "label", "path": "label" }] } }""",
+            """{ "root": { "id": "items", "kind": "members", "source": { "population": "items" }, "fields": [{ "id": "label", "path": "label" }] } }""",
             out var errors)!;
         Assert.Empty(errors);
         Task<AbcDw.Semantic.QueryPage> PageAsync() => semantic.ExecuteAsync(query, null, new() { Node = "items" });

@@ -70,7 +70,7 @@ internal static class QueryPlanText
 
         void CountsOnce(int indent, IReadOnlyList<PlannedKeyCheck> checks)
         {
-            Line(indent, "counts each thing once when");
+            Line(indent, "counts each entity once when");
             foreach (var check in checks)
             {
                 Line(indent + 1, $"{Named(check.Relation)} has one row for each ({Columns(check.Columns)}) and none empty: {Proof(check.Proof)}");

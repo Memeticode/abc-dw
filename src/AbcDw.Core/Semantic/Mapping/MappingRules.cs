@@ -74,7 +74,9 @@ internal static class MappingRules
         }
     }
 
-    /// <summary>The kind of the one value that tells the things of an entity apart, or null when more than one field does, or a thing.</summary>
-    public static ValueKind? KeyKindOf(Entity entity) =>
-        entity.KeyFields.Count == 1 ? entity.AttributeFields.FirstOrDefault(each => each.Id == entity.KeyFields[0])?.Kind : null;
+    /// <summary>The kind of the one value that tells the entities of a population apart, or null when more than one field does, or an entity.</summary>
+    public static ValueKind? KeyKindOf(Population population) =>
+        population.KeyFields.Count == 1
+            ? population.EntityAttributeFields.FirstOrDefault(each => each.Id == population.KeyFields[0])?.Kind
+            : null;
 }

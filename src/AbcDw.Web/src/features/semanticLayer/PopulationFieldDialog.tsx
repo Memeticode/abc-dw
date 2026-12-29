@@ -1,11 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
-import { allLabelOf, saveEntity, semanticKeys, type Entity, type SemanticLayer, type ValueKind } from '../../api/semantic'
+import { pluralLabelOf, savePopulation, semanticKeys, type Population, type SemanticLayer, type ValueKind } from '../../api/semantic'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { entityFieldsOf, orderToSave, saidFieldsOf } from './fieldOrder'
 
-/** A field of the entity that a population field can be of: what it holds, or the entity it leads to. */
+/** A field of each entity that a population field can be of: what it holds, or the singular ID of the population it leads to one entity of. */
 interface Of {
   id: string
   kind?: ValueKind
@@ -14,16 +14,16 @@ interface Of {
 
 /**
  * What a population field can be, as the form offers it: whether it is said of all of them
- * together or tells them apart, what it says, which fields of the entity it can be of, the
- * formula that works it out, and the kind of value that gives. Another is added here. Any
- * other formula is written in the form that changes the entity.
+ * together or tells them apart, what it says, which entity fields it can be of, the formula
+ * that works it out, and the kind of value that gives. Another is added here. Any other
+ * formula is written in the form that changes the population.
  */
 interface FieldKind {
   id: string
   label: string
   type: 'attribute' | 'segment'
   says: string
-  /** Which fields of the entity it can be of. Left out, it is of no field, as a count is. */
+  /** Which entity fields it can be of. Left out, it is of no field, as a count is. */
   takes?: (field: Of) => boolean
   formula: (field: string) => string
   /** The kind of value it gives. Left out, what the field it is of holds. */
@@ -122,21 +122,22 @@ const ranks = new Set(['quartile', 'decile'])
 const said = (text: string) => (text.trim() === '' ? undefined : text.trim())
 
 /**
- * The form that adds a population field to an entity: something that is said of all its
- * things together, or that tells them apart, worked out over whichever of them are asked. What
- * it says is chosen among a few, each of a field of the entity where it takes one, and the
- * form writes the formula. It is kept with the entity, as what the entity says of all its
- * things, and the rest of the entity and where it is read from stay as they are. Whether the field holds together with everything else is for the
- * server to say, in its own words.
+ * The form that adds a population field to a population: something that is said of all its
+ * entities together, or that tells them apart, worked out over whichever of them are asked.
+ * What it says is chosen among a few, each of an entity field where it takes one, and the
+ * form writes the formula. It is kept with the population, whose definition is saved whole
+ * with the field added, and the rest of it and where it is read from stay as they are.
+ * Whether the field holds together with everything else is for the server to say, in its own
+ * words.
  */
 export function PopulationFieldDialog({
   layer,
-  entity,
+  population,
   onClose,
   onSaved,
 }: {
   layer: SemanticLayer
-  entity: Entity
+  population: Population
   onClose: () => void
   onSaved: () => void
 }) {
@@ -150,10 +151,10 @@ export function PopulationFieldDialog({
   const [why, setWhy] = useState('')
   const kind = kinds.find((each) => each.id === kindId) ?? kinds[0]
 
-  // The fields a population field can be of: those that hold one plain value, and those that lead to one thing.
+  // The fields a population field can be of: those that hold one plain value, and those that lead to one entity.
   // What tells one from another comes last: it is seldom what is added up, or what they are told apart by.
-  const keys = new Set(entity.keyFields)
-  const candidates: Of[] = entityFieldsOf(entity).flatMap((field): Of[] =>
+  const keys = new Set(population.keyFields)
+  const candidates: Of[] = entityFieldsOf(population).flatMap((field): Of[] =>
     field.type === 'attribute'
       ? field.forms.length === 0 && field.kind !== 'json'
         ? [{ id: field.id, kind: field.kind }]
@@ -179,11 +180,10 @@ export function PopulationFieldDialog({
 
   const save = useMutation({
     mutationFn: () => {
-      const all = entity.universalPopulation
       const named = { id: id.trim(), name: said(name), description: said(description) }
       const gives = kind.gives ?? chosen?.kind ?? 'text'
       const segments = [
-        ...(all?.segmentFields ?? []),
+        ...population.populationSegmentFields,
         ...(kind.type !== 'segment'
           ? []
           : chosen?.target !== undefined
@@ -191,25 +191,22 @@ export function PopulationFieldDialog({
             : [{ ...named, kind: gives, expression: formula, values: [] }]),
       ]
       const attributes = [
-        ...(all?.attributeFields ?? []),
+        ...population.populationAttributeFields,
         ...(kind.type === 'attribute' ? [{ ...named, kind: gives, forms: [], expression: formula }] : []),
       ]
-      return saveEntity(
+      return savePopulation(
         {
-          ...entity,
-          universalPopulation: {
-            ...all,
-            segmentFields: segments,
-            attributeFields: attributes,
-            // The new field comes last, which is said where that is not one type after the other.
-            fieldOrder: orderToSave(
-              [...saidFieldsOf(all).map((field) => field.id), named.id],
-              [...segments, ...attributes].map((field) => field.id),
-            ),
-          },
+          ...population,
+          populationSegmentFields: segments,
+          populationAttributeFields: attributes,
+          // The new field comes last, which is said where that is not one type after the other.
+          populationFieldOrder: orderToSave(
+            [...saidFieldsOf(population).map((field) => field.id), named.id],
+            [...segments, ...attributes].map((field) => field.id),
+          ),
         },
-        // Where the entity is read from is said again as it is, so that it stays.
-        layer.entityMappings.find((each) => each.entity === entity.id) ?? null,
+        // Where the population is read from is said again as it is, so that it stays.
+        layer.populationMappings.find((each) => each.population === population.pluralId) ?? null,
         why,
       )
     },
@@ -225,7 +222,7 @@ export function PopulationFieldDialog({
   }
 
   return (
-    <Dialog title={`New population field of ${allLabelOf(entity)}`} onClose={onClose}>
+    <Dialog title={`New population field of ${pluralLabelOf(population)}`} onClose={onClose}>
       <form className="dialog-form" onSubmit={submit} noValidate>
         <div className="dialog-body">
           <div className="field-row even">
@@ -260,7 +257,7 @@ export function PopulationFieldDialog({
             </div>
           </div>
           <p className="field-hint after-row">
-            Lower-case letters, digits, underscores, and hyphens. No other population field of the entity has the same ID.
+            Lower-case letters, digits, underscores, and hyphens. No two population fields have the same ID.
           </p>
 
           <div className="field-row even">
@@ -277,7 +274,7 @@ export function PopulationFieldDialog({
                     {kinds
                       .filter((each) => each.type === type)
                       .map((each) => (
-                        // What takes a field is offered where the entity has a field it can be of.
+                        // What takes a field is offered where there is an entity field it can be of.
                         <option key={each.id} value={each.id} disabled={each.takes !== undefined && offered(each).length === 0}>
                           {each.label}
                         </option>
@@ -302,10 +299,10 @@ export function PopulationFieldDialog({
           <p className="field-hint after-row">
             {kind.says} Its formula is <span className="mono">{formula}</span>.{' '}
             {kind.type === 'attribute'
-              ? `It is worked out over whichever ${allLabelOf(entity)} are asked: all of them, those of a row, or those a filter lets in.`
+              ? `It is worked out over whichever ${pluralLabelOf(population)} are asked: all of them, those of a row, or those a filter lets in.`
               : ranks.has(kind.id)
-                ? `Each is ranked among those that are asked: all ${allLabelOf(entity)}, or those a filter leaves.`
-                : `${allLabelOf(entity)} are told apart by it wherever they are asked.`}
+                ? `Each is ranked among those that are asked: all ${pluralLabelOf(population)}, or those a filter leaves.`
+                : `${pluralLabelOf(population)} are told apart by it wherever they are asked.`}
           </p>
 
           <div className="field">
@@ -332,7 +329,7 @@ export function PopulationFieldDialog({
               id={`${formId}-why`}
               rows={2}
               maxLength={2000}
-              placeholder="Why the field is added. It is kept in the history of the entity."
+              placeholder="Why the field is added. It is kept in the history of the population."
               value={why}
               onChange={(event) => setWhy(event.target.value)}
             />

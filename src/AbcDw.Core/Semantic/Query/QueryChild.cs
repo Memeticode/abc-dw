@@ -12,7 +12,7 @@ public sealed class QueryChild
 
     /// <summary>
     /// For <see cref="QueryChildScope.Related"/>, the ID of the field to follow from the row:
-    /// a field of the entity of the row that leads to one of another entity, or to a
+    /// a field of the entity of the row that leads to one entity of another population, or to a
     /// population. One field, never a path, so nothing is joined that was not stated. Null
     /// for <see cref="QueryChildScope.ParentMembers"/>.
     /// </summary>
@@ -32,7 +32,7 @@ public enum QueryChildScope
     ParentMembers,
 
     /// <summary>
-    /// From the things the row leads to through one field: the orders of the customer the row
+    /// From the entities the row leads to through one field: the orders of the customer the row
     /// is. The row is of one member.
     /// </summary>
     Related,

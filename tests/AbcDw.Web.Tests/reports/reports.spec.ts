@@ -148,7 +148,7 @@ test('a report is written, checked, looked at, saved, and read from the data wit
   await expect(entries.nth(1).locator('pre del').first()).toContainText('Call')
 
   // The semantic layer changes under it: the count of calls gets another ID. The report is still there, and says what it no longer finds.
-  await put(request, '/api/semantic/entities/call', { definition: call('calls-made') })
+  await put(request, '/api/semantic/populations/calls', { definition: call('calls-made') })
   await page.reload()
   await page.getByRole('link', { name: 'Report', exact: true }).click()
   await expect(list.getByRole('link', { name: /Calls, as others see them/ })).toContainText('Does not hold')

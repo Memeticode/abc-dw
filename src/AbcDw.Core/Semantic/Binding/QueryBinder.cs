@@ -101,7 +101,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     /// <summary>
     /// The definitions whose expressions are being found in the data now, from the outermost
     /// in: what a population says of its members, and the filter of a field that leads to
-    /// many things, each in the words a message names it by.
+    /// many entities, each in the words a message names it by.
     /// </summary>
     private readonly List<string> _underWay = [];
 
@@ -148,18 +148,20 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
     // An entity as the data has it
 
-    /// <summary>An entity with its mapping and the relation it is mapped to, as the catalog has it.</summary>
-    private sealed record BoundEntity(Entity Entity, EntityMapping Mapping, CatalogRelation Relation);
+    /// <summary>The population of an entity with its mapping and the relation it is mapped to, as the catalog has it.</summary>
+    private sealed record BoundEntity(Population Entity, PopulationMapping Mapping, CatalogRelation Relation);
 
+    /// <summary>The population whose entities go by a singular ID, as the data has it.</summary>
     private BoundEntity? EntityOf(string id, string where, string? node)
     {
-        var entity = _model.FindEntity(id)!;
-        var reference = $"entity '{id}'";
-        if (layer.EntityMappings.FirstOrDefault(each => each.Entity == id) is not { } mapping)
+        var entity = _model.FindBySingular(id)!;
+        var reference = entity.Reference.InWords;
+        var named = $"Population '{entity.PluralId}'";
+        if (layer.PopulationMappings.FirstOrDefault(each => each.Population == entity.PluralId) is not { } mapping)
         {
             Tell(
-                BindingDiagnosticCode.EntityNotMapped, where, node, reference,
-                $"Entity '{id}' has no mapping, so its things cannot be read. Map the entity to a dataset.");
+                BindingDiagnosticCode.PopulationNotMapped, where, node, reference,
+                $"{named} has no mapping, so its entities cannot be read. Map the population to a dataset.");
             return null;
         }
 
@@ -168,9 +170,9 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         {
             Tell(
                 BindingDiagnosticCode.DatasetNotEligible, where, node, reference,
-                $"Entity '{id}' is mapped to a dataset that a query does not read. A query reads the tables of " +
+                $"{named} is mapped to a dataset that a query does not read. A query reads the tables of " +
                 "transformations, the references, and the datasets of data sources, as AbcDw has them registered. Map the " +
-                "entity to one of those.",
+                "population to one of those.",
                 physical);
             return null;
         }
@@ -179,27 +181,27 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         {
             Tell(
                 BindingDiagnosticCode.DatasetNotReadable, where, node, reference,
-                $"Entity '{id}' is mapped to a dataset that the role queries are read as cannot read. Give that role leave " +
-                "to read it, or map the entity to a dataset it can read.",
+                $"{named} is mapped to a dataset that the role queries are read as cannot read. Give that role leave " +
+                "to read it, or map the population to a dataset it can read.",
                 physical);
             return null;
         }
 
-        Depend("entity", id, SemanticDocument.Write(entity));
-        Depend("mapping", id, SemanticDocument.Write(mapping));
+        Depend("population", entity.PluralId, SemanticDocument.Write(entity));
+        Depend("mapping", entity.PluralId, SemanticDocument.Write(mapping));
         return new(entity, mapping, relation);
     }
 
     /// <summary>The column a field of an entity is read from, when it is there and holds what the field is.</summary>
     private CatalogColumn? ColumnOf(BoundEntity of, string field, ValueKind kind, string where, string? node)
     {
-        var reference = $"field '{field}' of entity '{of.Entity.Id}'";
+        var reference = $"field '{field}' of entity '{of.Entity.SingularId}'";
         if (of.Mapping.Core.Fields.FirstOrDefault(each => each.Field == field) is not { } mapped)
         {
             Tell(
                 BindingDiagnosticCode.FieldNotMapped, where, node, reference,
-                $"Field '{field}' of entity '{of.Entity.Id}' is not read from the entity's dataset. Add the field to the " +
-                "mapping of the entity.");
+                $"Field '{field}' of entity '{of.Entity.SingularId}' is not read from the dataset of population " +
+                $"'{of.Entity.PluralId}'. Add the field to the mapping of the population.");
             return null;
         }
 
@@ -208,8 +210,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         {
             Tell(
                 BindingDiagnosticCode.ColumnMissing, where, node, reference,
-                $"The column that field '{field}' of entity '{of.Entity.Id}' is read from is not in the entity's dataset as " +
-                "it is now. Map the field to a column the dataset has.",
+                $"The column that field '{field}' of entity '{of.Entity.SingularId}' is read from is not in the dataset of " +
+                $"population '{of.Entity.PluralId}' as it is now. Map the field to a column the dataset has.",
                 physical);
             return null;
         }
@@ -218,7 +220,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         {
             Tell(
                 BindingDiagnosticCode.IncompatibleColumnType, where, node, reference,
-                $"Field '{field}' of entity '{of.Entity.Id}' is {kind}, and the column it is read from holds another kind " +
+                $"Field '{field}' of entity '{of.Entity.SingularId}' is {kind}, and the column it is read from holds another kind " +
                 $"of data. Map the field to a column that holds {kind} values, or change what the field is.",
                 $"{physical} holds {column.DataKind}");
             return null;
@@ -233,8 +235,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         return column;
     }
 
-    /// <summary>The kind of the one value that tells the things of an entity apart, when one value does.</summary>
-    private ValueKind? KeyKindOf(Entity target, string field, string of, string where, string? node)
+    /// <summary>The kind of the one value that tells the entities of a population apart, when one value does.</summary>
+    private ValueKind? KeyKindOf(Population target, string field, string of, string where, string? node)
     {
         if (MappingRules.KeyKindOf(target) is { } kind)
         {
@@ -243,8 +245,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
         Tell(
             BindingDiagnosticCode.CompositeRelationTarget, where, node, $"field '{field}' of {of}",
-            $"Field '{field}' of {of} leads to entity '{target.Id}', which more than one field tells apart, or a thing does. " +
-            "A query follows a field only to an entity that one value tells apart, for now.");
+            $"Field '{field}' of {of} leads to entity '{target.SingularId}', which more than one field tells apart, or a field that " +
+            "leads to another entity does. A query follows a field only to an entity that one value tells apart, for now.");
         return null;
     }
 
@@ -273,11 +275,11 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
 
         Tell(
-            BindingDiagnosticCode.UnprovenKey, where, node, $"entity '{of.Entity.Id}'",
-            $"Nothing holds the dataset of entity '{of.Entity.Id}' to one row for each thing, and it cannot be checked as the " +
-            "query is asked, since the dataset cannot be read twice the same, as one that is read from another server " +
-            "cannot. So a thing could be counted twice. Load the dataset into a table of the warehouse with a " +
-            "transformation whose key is on these columns, none of which may be empty, and map the entity to that table.",
+            BindingDiagnosticCode.UnprovenKey, where, node, of.Entity.Reference.InWords,
+            $"Nothing holds the dataset of population '{of.Entity.PluralId}' to one row for each entity, and it cannot be checked as " +
+            "the query is asked, since the dataset cannot be read twice the same, as one that is read from another server " +
+            "cannot. So an entity could be counted twice. Load the dataset into a table of the warehouse with a " +
+            "transformation whose key is on these columns, none of which may be empty, and map the population to that table.",
             $"{Named(of.Relation.Name)} ({string.Join(", ", names.Order(StringComparer.Ordinal))})");
         return null;
     }
@@ -302,7 +304,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     }
 
     /// <summary>
-    /// The members a row leads to through one field that leads to many things, as they are
+    /// The members a row leads to through one field that leads to many entities, as they are
     /// found while a node is bound: their relation under names of its own, what sets them
     /// against the row, the conditions they meet, and what is worked out from them so far.
     /// </summary>
@@ -332,7 +334,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             Relation = Through.Relation,
             Source = new()
             {
-                Entity = Inner.Root.Entity.Id,
+                Entity = Inner.Root.Entity.SingularId,
                 Relation = Inner.Root.Relation.Name,
                 Alias = Alias,
                 Key = Key,
@@ -351,7 +353,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     }
 
     /// <remarks>
-    /// A scope is the same thing at every depth: a relation with one row for each thing, what
+    /// A scope is the same thing at every depth: a relation with one row for each entity, what
     /// is joined to it, and what is worked out beside each of its rows from the members that
     /// row leads to, which are a scope of their own. Nothing in how a scope is built takes
     /// what an aggregate adds up to be a column: it is whatever the scope binds an expression
@@ -359,7 +361,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     /// of its members can be made one of again over all the rows: each level is a scope, and
     /// is taken together at its own grain. One rule of what a query reads so far is left, and
     /// is told in <see cref="Walk"/> where a path is gone: a field that leads to a population
-    /// is followed from the row of the scope itself, and not from a thing that row leads to.
+    /// is followed from the row of the scope itself, and not from an entity that row leads to.
     /// </remarks>
     /// <param name="alias">The name the relation of the scope is read under. What is joined to it, and what is worked out beside it, is named after it, so that no two scopes of a node share a name.</param>
     private sealed class Scope(QueryBinder binder, BoundEntity root, string node, string alias = Scope.RootAlias)
@@ -397,7 +399,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 Alias = join.Alias,
                 FromAlias = join.FromAlias,
                 FromColumn = join.FromColumn,
-                Entity = join.Target.Entity.Id,
+                Entity = join.Target.Entity.SingularId,
                 Relation = join.Target.Relation.Name,
                 KeyColumn = join.KeyColumn,
                 Columns = join.Columns.Select(name => new SqlColumnName(name)).ToArray(),
@@ -407,7 +409,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         /// <summary>
         /// Finds the column at the end of a path from the scope's entity, where a column is
         /// what is needed and nothing else will do: what tells a row from another, and what
-        /// holds the key of a thing a row leads to. A field an expression works out is none.
+        /// holds the key of an entity a row leads to. A field an expression works out is none.
         /// </summary>
         public PlannedColumn? Column(IReadOnlyList<string> steps, string where) =>
             Walk(steps, string.Join('.', steps), kindAs: null, where, isColumn: true) as PlannedColumn;
@@ -425,7 +427,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             if (way.Circle is { } circle)
             {
                 binder.Tell(
-                    BindingDiagnosticCode.CircularDefinition, where, node, $"the path '{asked}' of entity '{root.Entity.Id}'",
+                    BindingDiagnosticCode.CircularDefinition, where, node, $"the path '{asked}' of entity '{root.Entity.SingularId}'",
                     $"The path '{asked}' cannot be read. {circle} Change the expression of one of them.");
                 return null;
             }
@@ -440,7 +442,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 catch (ArgumentException refusal)
                 {
                     binder.Tell(
-                        BindingDiagnosticCode.UnsupportedExpression, where, node, $"the path '{asked}' of entity '{root.Entity.Id}'",
+                        BindingDiagnosticCode.UnsupportedExpression, where, node, $"the path '{asked}' of entity '{root.Entity.SingularId}'",
                         $"The path '{asked}' comes to '{string.Join('.', way.Steps)}' once the expressions that work its fields out " +
                         $"are followed, and that cannot be read. {refusal.Message}");
                     return null;
@@ -464,8 +466,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             for (var step = 0; step < steps.Count; step++)
             {
                 var id = steps[step];
-                var of = $"entity '{at.Entity.Id}'";
-                if (at.Entity.AttributeFields.FirstOrDefault(each => each.Id == id) is { } attribute)
+                var of = $"entity '{at.Entity.SingularId}'";
+                if (at.Entity.EntityAttributeFields.FirstOrDefault(each => each.Id == id) is { } attribute)
                 {
                     if (!attribute.IsSingle)
                     {
@@ -481,7 +483,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                             BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{id}' of {of}",
                             isColumn
                                 ? $"Field '{id}' of {of} is worked out by an expression, and has no column to read. What tells one " +
-                                  "row from another, and what holds the key of a thing a row leads to, is read from a column."
+                                  "row from another, and what holds the key of an entity a row leads to, is read from a column."
                                 : $"Field '{id}' of {of} is worked out by an expression, and has no column to read. A query reads " +
                                   "such a field where its expression is the way to another field, and cannot work a calculation " +
                                   "or a comparison out from the data yet.");
@@ -505,9 +507,9 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     };
                 }
 
-                if (at.Entity.RelationFields.FirstOrDefault(each => each.Id == id) is { } relation)
+                if (at.Entity.EntityRelationFields.FirstOrDefault(each => each.Id == id) is { } relation)
                 {
-                    var target = binder._model.FindEntity(relation.Target)!;
+                    var target = binder._model.FindBySingular(relation.Target)!;
                     if (binder.KeyKindOf(target, id, of, where, node) is not { } kind
                         || binder.ColumnOf(at, id, kind, where, node) is not { } column)
                     {
@@ -517,11 +519,11 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     columns.Add(column.Name);
                     if (step == steps.Count - 1)
                     {
-                        // The thing itself is asked for: it is told by its key, which this row holds.
+                        // The entity itself is asked for: it is told by its key, which this row holds.
                         return new PlannedColumn
                         {
                             Kind = kind,
-                            Entity = target.Id,
+                            Entity = target.SingularId,
                             Alias = from,
                             Column = new(column.Name),
                             DataKind = column.DataKind,
@@ -542,7 +544,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     continue;
                 }
 
-                if (at.Entity.PopulationFields.FirstOrDefault(each => each.Id == id) is { } many)
+                if (at.Entity.EntityPopulationFields.FirstOrDefault(each => each.Id == id) is { } many)
                 {
                     var reference = $"field '{id}' of {of}";
                     if (isColumn || step != steps.Count - 2)
@@ -557,15 +559,15 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
                     // What a query reads so far, as a rule and not as the shape of a plan: such a field is followed from the
                     // row of the scope itself, whichever scope that is, the rows of a node or the members such a field led to.
-                    // From a thing the row leads to it is not, which is told, and never read as something else.
+                    // From an entity the row leads to it is not, which is told, and never read as something else.
                     if (joined)
                     {
                         var path = asked == way ? $"The path '{asked}'" : $"The path '{asked}', which comes to '{way}',";
                         binder.Tell(
                             BindingDiagnosticCode.UnsupportedExpression, where, node, reference,
                             $"{path} goes through {reference}, which leads to a population, after going on from the member to " +
-                            "another thing. A query reads what a population says of the members a row itself leads to, and not of " +
-                            "those that a thing the row leads to has, yet.");
+                            "another entity. A query reads what a population says of the members a row itself leads to, and not of " +
+                            "those that an entity the row leads to has, yet.");
                         return null;
                     }
 
@@ -583,9 +585,9 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
 
         /// <summary>
-        /// The members a row leads to through a field that leads to many things, found in the
-        /// data once for the node however many things are asked of them: the relation their
-        /// entity is mapped to, the key that keeps each from being counted twice, the column
+        /// The members a row leads to through a field that leads to many entities, found in the
+        /// data once for the node however many entities are asked of them: the relation their
+        /// population is mapped to, the key that keeps each from being counted twice, the column
         /// by which a member names its row, and the filter of the field.
         /// </summary>
         private RelatedInput? RelatedFor(EntityPopulationField many, string where)
@@ -595,16 +597,16 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 return known;
             }
 
-            // A model that was checked has the entity the field leads to.
-            if (binder._model.FindEntity(many.Target) is null)
+            // A model that was checked has the population the field leads to.
+            if (binder._model.FindByPlural(many.Target) is not { } led)
             {
                 binder.Tell(
-                    BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{many.Id}' of entity '{root.Entity.Id}'",
-                    $"Field '{many.Id}' of entity '{root.Entity.Id}' leads to entity '{many.Target}', which the model does not have.");
+                    BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{many.Id}' of entity '{root.Entity.SingularId}'",
+                    $"Field '{many.Id}' of entity '{root.Entity.SingularId}' leads to population '{many.Target}', which the model does not have.");
                 return null;
             }
 
-            if (binder.EntityOf(many.Target, where, node) is not { } members)
+            if (binder.EntityOf(led.SingularId, where, node) is not { } members)
             {
                 return null;
             }
@@ -630,7 +632,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
             if (isWhole && binder.ProofOf(members, key.Select(each => each.Column).ToArray(), where, node) is { } proof)
             {
-                inner.KeyChecks.Insert(0, new(members.Entity.Id, members.Relation.Name, key.Select(each => each.Column).ToArray(), proof));
+                inner.KeyChecks.Insert(0, new(members.Entity.PluralId, members.Relation.Name, key.Select(each => each.Column).ToArray(), proof));
             }
             else
             {
@@ -642,7 +644,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             var back = inner.Column([many.Relation], where);
             var owner = back is not null && root.Entity.KeyFields is [var only] ? Column([only], where) : null;
 
-            // The members are those the field leads to: of the things that lead back, the ones its filter lets in. The
+            // The members are those the field leads to: of the entities that lead back, the ones its filter lets in. The
             // filter is stated with the field, in the definition of the row's entity, which the plan is made from already.
             var predicates = new List<PlannedPredicate>();
             if (many.Filter is { } filter)
@@ -652,7 +654,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 var what = FilterOf(root.Entity, many);
                 if (binder.Following(what, where, node, () => inner.Bind(filter, where, what)) is { } met)
                 {
-                    predicates.Add(new(PredicateOrigin.Field, $"{root.Entity.Id}.{many.Id}", met));
+                    predicates.Add(new(PredicateOrigin.Field, $"{root.Entity.SingularId}.{many.Id}", met));
                 }
                 else
                 {
@@ -681,14 +683,14 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
         /// <summary>
         /// One thing that is said of the members a row leads to, as a value of the row: the
-        /// attribute as the members' entity says it of all its things, worked out by the one
+        /// attribute as the members' population says it of all its entities, worked out by the one
         /// aggregate its expression is. The same attribute is worked out once, however often
         /// and by whatever way it is asked.
         /// </summary>
         private PlannedRelatedValue? RelatedValue(RelatedInput input, string said, ValueKind? kindAs, string way, string where)
         {
             // A query that was described asks for an attribute the members' entity declares.
-            var population = binder._model.ResolvePopulation(PopulationRef.Universal(input.Inner.Root.Entity.Id));
+            var population = input.Inner.Root.Entity;
             if (population.FindAttribute(said) is not { } found)
             {
                 binder.Tell(
@@ -697,9 +699,9 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 return null;
             }
 
-            if (input.Measures.FirstOrDefault(each => each.Attribute == said && each.DeclaredBy == found.DeclaredBy) is not { } measure)
+            if (input.Measures.FirstOrDefault(each => each.Attribute == said && each.DeclaredBy == population.Reference) is not { } measure)
             {
-                if (binder.AggregateOf(found.Field, found.DeclaredBy, where, node) is not { } applied)
+                if (binder.AggregateOf(found, population.Reference, where, node) is not { } applied)
                 {
                     return null;
                 }
@@ -709,7 +711,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 PlannedExpression? argument = null;
                 if (applied.Arguments.Count == 1)
                 {
-                    var what = $"attribute '{said}' of {found.DeclaredBy.InWords}";
+                    var what = $"attribute '{said}' of {population.Reference.InWords}";
                     argument = binder.Following(what, where, node, () => input.Inner.Bind(applied.Arguments[0], where, what));
                     if (argument is null)
                     {
@@ -720,10 +722,10 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 measure = new()
                 {
                     Attribute = said,
-                    DeclaredBy = found.DeclaredBy,
+                    DeclaredBy = population.Reference,
                     Aggregate = applied.Function,
                     Argument = argument,
-                    Kind = found.Field.Kind,
+                    Kind = found.Kind,
 
                     // A count is a number whatever it counts, also where it counts nothing.
                     IsNullable = applied.Function is not "count",
@@ -735,14 +737,14 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
 
         private Join? JoinFor(
-            IReadOnlyList<string> path, string fromAlias, SqlColumnName fromColumn, Entity target, ValueKind kind, string where)
+            IReadOnlyList<string> path, string fromAlias, SqlColumnName fromColumn, Population target, ValueKind kind, string where)
         {
             if (_joins.FirstOrDefault(each => each.Path.SequenceEqual(path)) is { } known)
             {
                 return known;
             }
 
-            if (binder.EntityOf(target.Id, where, node) is not { } bound
+            if (binder.EntityOf(target.SingularId, where, node) is not { } bound
                 || binder.ColumnOf(bound, target.KeyFields[0], kind, where, node) is not { } key
                 || binder.ProofOf(bound, [new(key.Name)], where, node) is not { } proof)
             {
@@ -762,7 +764,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             };
             join.Columns.Add(key.Name);
             _joins.Add(join);
-            KeyChecks.Add(new(target.Id, bound.Relation.Name, [new(key.Name)], proof));
+            KeyChecks.Add(new(target.PluralId, bound.Relation.Name, [new(key.Name)], proof));
             return join;
         }
 
@@ -855,35 +857,35 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
     }
 
-    /// <summary>The filter of a field that leads to many things, as a message names it.</summary>
-    private static string FilterOf(Entity entity, EntityPopulationField field) => $"the filter of field '{field.Id}' of entity '{entity.Id}'";
+    /// <summary>The filter of a field that leads to many entities, as a message names it.</summary>
+    private static string FilterOf(Population entity, EntityPopulationField field) => $"the filter of field '{field.Id}' of entity '{entity.SingularId}'";
 
     /// <summary>The node whose members a rank is among, with the way to those members as the node at hand reads them.</summary>
     /// <param name="Node">The ID of the node that tells its members apart by the segment.</param>
     /// <param name="Members">Gives its members, found in the source of the node at hand, or null when they cannot be. Asked for only where a rank is met.</param>
     private sealed record Ranked(string Node, Func<PlannedMembership?> Members);
 
-    // What stands for a thing
+    // What stands for an entity
 
     /// <summary>
-    /// An output that holds a thing, with what stands for the thing where it is shown: the
-    /// field its entity names for that, read from the thing by going one step on from the way
+    /// An output that holds an entity, with what stands for the entity where it is shown: the
+    /// field its entity names for that, read from the entity by going one step on from the way
     /// to it. The output stays its key, which is what tells it apart.
     /// </summary>
     /// <remarks>
-    /// What stands for a thing is how it is shown, and no part of what the query asks: where
+    /// What stands for an entity is how it is shown, and no part of what the query asks: where
     /// it cannot be read, since the entity is not mapped, the reader may not read it, or
-    /// nothing holds it to one row for each thing, the output shows its key and says why, and
+    /// nothing holds it to one row for each entity, the output shows its key and says why, and
     /// nothing else of the node is kept from being read. Nothing is added where the entity
     /// names no such field, or names the one that tells it apart already.
     /// </remarks>
     /// <param name="output">The output, bound to its key.</param>
-    /// <param name="way">The fields from the node's entity to the thing, when the output is a way of fields. Null when it is worked out otherwise.</param>
+    /// <param name="way">The fields from the node's entity to the entity, when the output is a way of fields. Null when it is worked out otherwise.</param>
     private PlannedOutput Represented(PlannedOutput output, IReadOnlyList<string>? way, Scope scope, string where)
     {
         if (output.Entity is not { } id
             || way is null
-            || _model.FindEntity(id) is not { RepresentationField: { } field } entity
+            || _model.FindBySingular(id) is not { RepresentationField: { } field } entity
             || entity.KeyFields is [var key] && key == field)
         {
             return output;
@@ -983,7 +985,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
         if (isWhole && ProofOf(scope.Root, key.Select(each => each.Column).ToArray(), $"{path}.source", id) is { } proof)
         {
-            scope.KeyChecks.Insert(0, new(entity.Id, scope.Root.Relation.Name, key.Select(each => each.Column).ToArray(), proof));
+            scope.KeyChecks.Insert(0, new(entity.PluralId, scope.Root.Relation.Name, key.Select(each => each.Column).ToArray(), proof));
         }
         else
         {
@@ -1034,11 +1036,11 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 if (column.Segment is { } segment)
                 {
                     var where = $"{path}.segments[{at}].segment";
-                    // A segment that is a thing is one its expression reaches by a way of fields.
+                    // A segment that is an entity is one its expression reaches by a way of fields.
                     output = BindSegment(asked, segment.Segment, scope, where, id, () => members) is { } value
                         ? Represented(
                             new() { Id = column.Id, Kind = value.Kind, Entity = value.Entity, IsNullable = column.Nullable, Value = value },
-                            (asked.FindSegment(segment.Segment)!.Field.Expression as FieldExpression)?.Path,
+                            (asked.FindSegment(segment.Segment)!.Expression as FieldExpression)?.Path,
                             scope,
                             where)
                         : null;
@@ -1098,7 +1100,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             {
                 var component = part.Segment ?? part.Field!;
                 var kind = part.Kind
-                    ?? KeyKindOf(_model.FindEntity(part.Entity!)!, component, $"node '{above}'", ancestorPath, above);
+                    ?? KeyKindOf(_model.FindBySingular(part.Entity!)!, component, $"node '{above}'", ancestorPath, above);
                 if (kind is null)
                 {
                     isWhole = false;
@@ -1120,7 +1122,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 Path = path,
                 Source = new()
                 {
-                    Entity = entity.Id,
+                    Entity = entity.SingularId,
                     Relation = scope.Root.Relation.Name,
                     Alias = Scope.RootAlias,
                     Key = key,
@@ -1142,15 +1144,15 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     /// <param name="node">The node that tells its members apart by the segment: the node at hand, or one above it whose row it is within.</param>
     /// <param name="members">Gives the members of that node, as the node at hand reads them: a segment that ranks, ranks among those.</param>
     private PlannedExpression? BindSegment(
-        ResolvedPopulation of, string segment, Scope scope, string where, string node, Func<PlannedMembership?> members)
+        Population of, string segment, Scope scope, string where, string node, Func<PlannedMembership?> members)
     {
         var found = of.FindSegment(segment)!;
-        var reference = $"segment '{segment}' of {found.DeclaredBy.InWords}";
-        if (found.Field.Expression is not { } expression)
+        var reference = $"segment '{segment}' of {of.Reference.InWords}";
+        if (found.Expression is not { } expression)
         {
             Tell(
                 BindingDiagnosticCode.SegmentNotWorkedOut, where, node, reference,
-                $"Segment '{segment}' of {found.DeclaredBy.InWords} has no expression, so nothing tells which value a member " +
+                $"Segment '{segment}' of {of.Reference.InWords} has no expression, so nothing tells which value a member " +
                 "has for it. Give the segment an expression for a query to group by it.");
             return null;
         }
@@ -1164,7 +1166,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     /// </summary>
     private PlannedMeasure? BindMeasure(QueryMeasureDescription measure, Scope scope, string where, string node)
     {
-        var declared = _model.ResolvePopulation(measure.DeclaredBy).FindAttribute(measure.Attribute)!.Field;
+        var declared = _model.ResolvePopulation(measure.DeclaredBy).FindAttribute(measure.Attribute)!;
         var reference = $"attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}";
         var members = BindMembers(measure.Members, scope, where, node, out var isPerRow);
 
@@ -1270,14 +1272,14 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             start = BindStart(from, scope, where, node);
             isWhole &= start is not null;
 
-            // What a row leads to through a field that leads to many things is what the filter of the field lets in.
-            var leading = _model.FindEntity(_described[from.Node].Description.Entity)!;
-            if (leading.PopulationFields.FirstOrDefault(each => each.Id == from.Through) is { Filter: { } filter } many)
+            // What a row leads to through a field that leads to many entities is what the filter of the field lets in.
+            var leading = _model.FindBySingular(_described[from.Node].Description.Entity)!;
+            if (leading.EntityPopulationFields.FirstOrDefault(each => each.Id == from.Through) is { Filter: { } filter } many)
             {
                 var what = FilterOf(leading, many);
                 if (Following(what, where, node, () => scope.Bind(filter, where, what)) is { } met)
                 {
-                    predicates.Add(new(PredicateOrigin.Field, $"{leading.Id}.{many.Id}", met));
+                    predicates.Add(new(PredicateOrigin.Field, $"{leading.SingularId}.{many.Id}", met));
                 }
                 else
                 {
@@ -1353,7 +1355,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             var values = new List<PlannedRowValue>();
             if (row.IsMember)
             {
-                foreach (var field in _model.FindEntity(above.Entity)!.KeyFields)
+                foreach (var field in _model.FindBySingular(above.Entity)!.KeyFields)
                 {
                     if (scope.Column([field], where) is { } column)
                     {
@@ -1407,13 +1409,13 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     /// <summary>
     /// How the members of a branch are set against the row they start from. A field that
     /// leads to many gives the members that lead back to the row. One that leads to one
-    /// gives the thing the row holds the key of, which is looked up in the row's relation.
+    /// gives the entity the row holds the key of, which is looked up in the row's relation.
     /// </summary>
     private PlannedStart? BindStart(QueryStart from, Scope scope, string where, string node)
     {
         var (above, abovePath) = _described[from.Node];
-        var parent = _model.FindEntity(above.Entity)!;
-        if (parent.PopulationFields.FirstOrDefault(each => each.Id == from.Through) is { } many)
+        var parent = _model.FindBySingular(above.Entity)!;
+        if (parent.EntityPopulationFields.FirstOrDefault(each => each.Id == from.Through) is { } many)
         {
             // The members name the row above by the relation field that leads back to it.
             return scope.Column([many.Relation], where) is { } back
@@ -1428,10 +1430,10 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 : null;
         }
 
-        var relation = parent.RelationFields.First(each => each.Id == from.Through);
+        var relation = parent.EntityRelationFields.First(each => each.Id == from.Through);
         var child = scope.Root.Entity;
-        if (KeyKindOf(child, from.Through, $"entity '{parent.Id}'", where, node) is not { } kind
-            || EntityOf(parent.Id, $"{abovePath}.source", from.Node) is not { } boundParent
+        if (KeyKindOf(child, from.Through, $"entity '{parent.SingularId}'", where, node) is not { } kind
+            || EntityOf(parent.SingularId, $"{abovePath}.source", from.Node) is not { } boundParent
             || ColumnOf(boundParent, relation.Id, kind, where, node) is not { } holds
             || scope.Column([child.KeyFields[0]], where) is not { } own)
         {
@@ -1441,8 +1443,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         var keys = new List<SqlColumnName>();
         foreach (var field in parent.KeyFields)
         {
-            var fieldKind = parent.AttributeFields.FirstOrDefault(each => each.Id == field)?.Kind
-                ?? KeyKindOf(_model.FindEntity(parent.RelationFields.First(each => each.Id == field).Target)!, field, $"entity '{parent.Id}'", where, node);
+            var fieldKind = parent.EntityAttributeFields.FirstOrDefault(each => each.Id == field)?.Kind
+                ?? KeyKindOf(_model.FindBySingular(parent.EntityRelationFields.First(each => each.Id == field).Target)!, field, $"entity '{parent.SingularId}'", where, node);
             if (fieldKind is null || ColumnOf(boundParent, field, fieldKind.Value, where, node) is not { } column)
             {
                 return null;
@@ -1456,7 +1458,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             return null;
         }
 
-        scope.KeyChecks.Add(new(parent.Id, boundParent.Relation.Name, keys, proof));
+        scope.KeyChecks.Add(new(parent.PluralId, boundParent.Relation.Name, keys, proof));
         return new()
         {
             Node = from.Node,

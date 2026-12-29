@@ -10,9 +10,9 @@ export function FormulaHelp() {
       <summary>How a formula is written</summary>
       <p>
         A field is written as its ID, and the way to a field of something it leads to with dots:{' '}
-        <code>status</code>, <code>customer.country</code>. What is said of all the things of an entity is reached the
-        same way through a field that leads to many of them: <code>orders.total-amount</code> is what the orders of
-        each customer come to. A text
+        <code>status</code>, <code>customer.country</code>. What is said of all the entities of a population is reached
+        the same way through a field that leads to many of them: <code>orders.total-amount</code> is what the orders
+        of each customer come to. A text
         stands between double quotes, and other values as
         they are: <code>&quot;open&quot;</code>, <code>42</code>, <code>1234.5</code>, <code>true</code>,{' '}
         <code>2026-03-01</code>. A function is written with what it is applied to in brackets:{' '}

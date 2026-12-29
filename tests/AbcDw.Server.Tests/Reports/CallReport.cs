@@ -50,39 +50,31 @@ internal static class CallReport
     public static async Task ForgetTheDayAsync(TestApi own)
     {
         var semantic = new SemanticController(own.Sql);
-        await semantic.SaveAsync(new EntityMapping
+        await semantic.SaveAsync(new PopulationMapping
         {
-            Entity = "call",
+            Population = "calls",
             Core = new()
             {
                 Dataset = new("reference", "call"),
                 Fields = [new("id", new("id")), new("status", new("status")), new("duration", new("duration")), new("person", new("person_id"))],
             },
         });
-        var call = CallFixture.Call(CallFixture.OfAllCalls);
-        await semantic.SaveAsync(new Entity
-        {
-            Id = call.Id,
-            Name = call.Name,
-            AttributeFields = [.. call.AttributeFields.Where(field => field.Id != "placed-on")],
-            RelationFields = call.RelationFields,
-            KeyFields = call.KeyFields,
-            UniversalPopulation = call.UniversalPopulation,
-        });
+        var calls = CallFixture.Calls;
+        await semantic.SaveAsync(calls with { EntityAttributeFields = [.. calls.EntityAttributeFields.Where(field => field.Id != "placed-on")] });
     }
 
     /// <summary>Defines the people, and the calls with what is said of all calls, in the semantic layer of a database.</summary>
     public static async Task DefineAsync(TestApi own)
     {
         var semantic = new SemanticController(own.Sql);
-        await semantic.SaveAsync(CallFixture.Person);
-        await semantic.SaveAsync(CallFixture.Call(CallFixture.OfAllCalls));
+        await semantic.SaveAsync(CallFixture.People);
+        await semantic.SaveAsync(CallFixture.Calls);
     }
 
     /// <summary>
     /// Puts the ten calls of the fixture and the people they go to in two tables the consumer
-    /// may read, and maps the two entities to them: one person for each state, and each call
-    /// to the person of its state.
+    /// may read, and maps the two populations to them: one person for each state, and each
+    /// call to the person of its state.
     /// </summary>
     public static async Task SeedAsync(ApiFixture api, TestApi own, string database)
     {
@@ -102,15 +94,15 @@ internal static class CallReport
             """,
             database);
 
-        static EntityMapping Mapped(string entity, params (string Field, string Column)[] fields) => new()
+        static PopulationMapping Mapped(string population, string table, params (string Field, string Column)[] fields) => new()
         {
-            Entity = entity,
-            Core = new() { Dataset = new("reference", entity), Fields = fields.Select(field => new FieldColumn(field.Field, new(field.Column))).ToArray() },
+            Population = population,
+            Core = new() { Dataset = new("reference", table), Fields = fields.Select(field => new FieldColumn(field.Field, new(field.Column))).ToArray() },
         };
 
         var semantic = new SemanticController(own.Sql);
-        await semantic.SaveAsync(Mapped("person", ("id", "id"), ("name", "name"), ("country", "country"), ("state", "state")));
+        await semantic.SaveAsync(Mapped("people", "person", ("id", "id"), ("name", "name"), ("country", "country"), ("state", "state")));
         await semantic.SaveAsync(Mapped(
-            "call", ("id", "id"), ("status", "status"), ("duration", "duration"), ("placed-on", "placed_on"), ("person", "person_id")));
+            "calls", "call", ("id", "id"), ("status", "status"), ("duration", "duration"), ("placed-on", "placed_on"), ("person", "person_id")));
     }
 }

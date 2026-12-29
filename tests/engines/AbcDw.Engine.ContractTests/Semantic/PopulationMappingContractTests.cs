@@ -4,25 +4,27 @@ using Xunit;
 namespace AbcDw.Engine.ContractTests;
 
 /// <summary>
-/// The things of an entity, read from the table that holds one row for each, through the
-/// mapping and the query of the semantic layer.
+/// The mapping of a population, set against the table that holds one row for each of its
+/// entities, as the database has it.
 /// </summary>
-public abstract class EntityMappingContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
+public abstract class PopulationMappingContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
 {
     private static readonly SemanticModel Model = new()
     {
-        Entities =
+        Populations =
         [
             new()
             {
-                Id = "customer",
-                AttributeFields = [new() { Id = "customer-number", Kind = ValueKind.Integer }],
+                SingularId = "customer",
+                PluralId = "customers",
+                EntityAttributeFields = [new() { Id = "customer-number", Kind = ValueKind.Integer }],
                 KeyFields = ["customer-number"],
             },
             new()
             {
-                Id = "sales-order",
-                AttributeFields =
+                SingularId = "sales-order",
+                PluralId = "sales-orders",
+                EntityAttributeFields =
                 [
                     new() { Id = "order-number", Kind = ValueKind.Text },
                     new() { Id = "status", Kind = ValueKind.Text },
@@ -30,14 +32,14 @@ public abstract class EntityMappingContractTests(SqlEngineFixture engine) : SqlC
                     new() { Id = "amount", Kind = ValueKind.Number },
                     new() { Id = "is-returned", Kind = ValueKind.Boolean },
                 ],
-                RelationFields = [new() { Id = "customer", Target = "customer" }],
+                EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
                 KeyFields = ["order-number"],
             },
         ],
     };
 
-    /// <summary>Creates a table of four sales orders, one row for each, and the mapping of the entity to it.</summary>
-    private async Task<EntityMapping> CreateSalesOrdersAsync()
+    /// <summary>Creates a table of four sales orders, one row for each, and the mapping of the population to it.</summary>
+    private async Task<PopulationMapping> CreateSalesOrdersAsync()
     {
         var name = new SqlObjectName("warehouse", Unique("sales_orders"));
         await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
@@ -64,7 +66,7 @@ public abstract class EntityMappingContractTests(SqlEngineFixture engine) : SqlC
 
         return new()
         {
-            Entity = "sales-order",
+            Population = "sales-orders",
             Core = new()
             {
                 Dataset = name,
@@ -85,8 +87,8 @@ public abstract class EntityMappingContractTests(SqlEngineFixture engine) : SqlC
     public async Task AMappingIsRefusedWhenTheTableOrAColumnIsNotThereOrHoldsAnotherKindOfValue()
     {
         var orders = await CreateSalesOrdersAsync();
-        EntityMapping With(SqlObjectName dataset, params FieldColumn[] fields) =>
-            new() { Entity = "sales-order", Core = new() { Dataset = dataset, Fields = fields } };
+        PopulationMapping With(SqlObjectName dataset, params FieldColumn[] fields) =>
+            new() { Population = "sales-orders", Core = new() { Dataset = dataset, Fields = fields } };
         var key = new FieldColumn("order-number", new("order_id"));
         var missing = new SqlObjectName("warehouse", Unique("missing"));
 
@@ -96,7 +98,9 @@ public abstract class EntityMappingContractTests(SqlEngineFixture engine) : SqlC
         var otherKind = await Assert.ThrowsAsync<ArgumentException>(
             () => With(orders.Core.Dataset, key, new("customer", new("status"))).CheckAgainstDatasetAsync(Model, Controller));
 
-        Assert.EndsWith($"names dataset 'warehouse.{missing.Name}', which the database does not have.", noTable.Message);
+        Assert.Equal(
+            $"The mapping of population 'sales-orders' names dataset 'warehouse.{missing.Name}', which the database does not have.",
+            noTable.Message);
         Assert.EndsWith(
             $"reads field 'status' from column 'state', which dataset 'warehouse.{orders.Core.Dataset.Name}' does not have.",
             noColumn.Message);

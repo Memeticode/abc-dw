@@ -6,7 +6,7 @@ namespace AbcDw.Core.Tests.Semantic.Model;
 /// <summary>What every definition of the semantic layer must be called: its ID, its name, and its description.</summary>
 public sealed class DefinitionRulesTests
 {
-    private const string Of = "entity 'sales_order'";
+    private const string Of = "population 'sales_orders'";
 
     // The ID
 
@@ -19,7 +19,7 @@ public sealed class DefinitionRulesTests
     [InlineData("sales-order_line-2")]
     public void AnIdOfLowerCaseLettersDigitsUnderscoresAndHyphensIsTaken(string id)
     {
-        DefinitionRules.CheckId("an entity", id);
+        DefinitionRules.CheckId("a population", id);
     }
 
     [Theory]
@@ -33,19 +33,19 @@ public sealed class DefinitionRulesTests
     [InlineData("sales\n")]
     public void AnIdThatBreaksTheRulesIsRefused(string id)
     {
-        var refusal = Assert.Throws<ArgumentException>(() => DefinitionRules.CheckId("an entity", id));
+        var refusal = Assert.Throws<ArgumentException>(() => DefinitionRules.CheckId("a population", id));
 
-        Assert.Contains($"'{id}' cannot be the ID of an entity", refusal.Message);
+        Assert.Contains($"'{id}' cannot be the ID of a population", refusal.Message);
         Assert.Contains("lower-case", refusal.Message);
     }
 
     [Fact]
     public void TheLongestIdHasAHundredCharacters()
     {
-        DefinitionRules.CheckId("an entity", new string('a', 100));
+        DefinitionRules.CheckId("a population", new string('a', 100));
 
         Assert.Equal(100, DefinitionRules.MaxIdLength);
-        Assert.Throws<ArgumentException>(() => DefinitionRules.CheckId("an entity", new string('a', 101)));
+        Assert.Throws<ArgumentException>(() => DefinitionRules.CheckId("a population", new string('a', 101)));
     }
 
     // The name
@@ -64,7 +64,7 @@ public sealed class DefinitionRulesTests
     {
         var refusal = Assert.Throws<ArgumentException>(() => DefinitionRules.CheckName(Of, name));
 
-        Assert.Equal("The name of entity 'sales_order' says nothing. Leave it out instead.", refusal.Message);
+        Assert.Equal("The name of population 'sales_orders' says nothing. Leave it out instead.", refusal.Message);
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public sealed class DefinitionRulesTests
 
         var refusal = Assert.Throws<ArgumentException>(() => DefinitionRules.CheckName(Of, new string('n', 201)));
 
-        Assert.Equal("The name of entity 'sales_order' has 201 characters. The most allowed is 200.", refusal.Message);
+        Assert.Equal("The name of population 'sales_orders' has 201 characters. The most allowed is 200.", refusal.Message);
     }
 
     [Theory]
@@ -98,7 +98,7 @@ public sealed class DefinitionRulesTests
     {
         var refusal = Assert.Throws<ArgumentException>(() => DefinitionRules.CheckDescription(Of, description));
 
-        Assert.Equal("The description of entity 'sales_order' says nothing. Leave it out instead.", refusal.Message);
+        Assert.Equal("The description of population 'sales_orders' says nothing. Leave it out instead.", refusal.Message);
     }
 
     [Fact]
@@ -110,7 +110,7 @@ public sealed class DefinitionRulesTests
         var refusal = Assert.Throws<ArgumentException>(() => DefinitionRules.CheckDescription(Of, new string('d', 2001)));
 
         Assert.Equal(
-            "The description of entity 'sales_order' has 2001 characters. The most allowed is 2000.", refusal.Message);
+            "The description of population 'sales_orders' has 2001 characters. The most allowed is 2000.", refusal.Message);
     }
 
     [Fact]

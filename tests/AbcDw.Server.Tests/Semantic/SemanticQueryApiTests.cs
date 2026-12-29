@@ -36,7 +36,7 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         {
             ["id"] = "calls",
             ["kind"] = "members",
-            ["source"] = new JsonObject { ["universalOf"] = "call" },
+            ["source"] = new JsonObject { ["population"] = "calls" },
             ["fields"] = new JsonArray(
                 new JsonObject { ["id"] = "id", ["path"] = "id" }, new JsonObject { ["id"] = "who", ["path"] = "person.name" }),
             ["sorts"] = new JsonArray(new JsonObject { ["output"] = "id", ["direction"] = "descending" }),
@@ -100,13 +100,13 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
 
         // All calls are told apart by the year they were placed in and by the quarter their duration falls in.
         var layer = await ReadAsync(await own.Client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK);
-        var call = layer["entities"]!.AsArray().Single(entity => entity!["id"]!.GetValue<string>() == "call")!.DeepClone().AsObject();
+        var calls = layer["populations"]!.AsArray().Single(population => population!["pluralId"]!.GetValue<string>() == "calls")!.DeepClone().AsObject();
         JsonObject Segment(string id, string expression) => new() { ["id"] = id, ["kind"] = "integer", ["expression"] = expression };
-        var segments = call["universalPopulation"]!["segmentFields"]!.AsArray();
+        var segments = calls["populationSegmentFields"]!.AsArray();
         segments.Add(Segment("placed-in", "year(placed-on)"));
         segments.Add(Segment("duration-quarter", "quartile(duration)"));
         segments.Add(Segment("duration-third", "ntile(duration, 3)"));
-        await ReadAsync(await own.Client.PutAsJsonAsync("/api/semantic/entities/call", new { definition = call }), HttpStatusCode.OK);
+        await ReadAsync(await own.Client.PutAsJsonAsync("/api/semantic/populations/calls", new { definition = calls }), HttpStatusCode.OK);
 
         JsonObject By(string segment, string? filter = null)
         {
@@ -114,7 +114,7 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
             {
                 ["id"] = "groups",
                 ["kind"] = "aggregate",
-                ["source"] = new JsonObject { ["universalOf"] = "call" },
+                ["source"] = new JsonObject { ["population"] = "calls" },
                 ["segments"] = new JsonArray(new JsonObject { ["id"] = "group", ["segment"] = segment }),
                 ["attributes"] = new JsonArray(new JsonObject { ["id"] = "calls", ["attribute"] = "total-calls" }),
             };
@@ -143,20 +143,20 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["10"], Of(years, "calls"));
 
         // A rank is for a segment: it is no field of one call, no filter of a field that leads to calls, and no filter of a query.
-        var asAField = call.DeepClone().AsObject();
-        asAField["attributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "tenth", ["kind"] = "integer", ["expression"] = "decile(duration)" });
+        var asAField = calls.DeepClone().AsObject();
+        asAField["entityAttributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "tenth", ["kind"] = "integer", ["expression"] = "decile(duration)" });
         var noField = await ReadAsync(
-            await own.Client.PutAsJsonAsync("/api/semantic/entities/call", new { definition = asAField }), HttpStatusCode.BadRequest);
+            await own.Client.PutAsJsonAsync("/api/semantic/populations/calls", new { definition = asAField }), HttpStatusCode.BadRequest);
         Assert.StartsWith(
             "The expression of field 'tenth' of entity 'call' ranks each one among the members of a population",
             noField["detail"]!.GetValue<string>());
-        var person = layer["entities"]!.AsArray().Single(entity => entity!["id"]!.GetValue<string>() == "person")!.DeepClone().AsObject();
-        person["populationFields"] = new JsonArray(new JsonObject
+        var people = layer["populations"]!.AsArray().Single(population => population!["pluralId"]!.GetValue<string>() == "people")!.DeepClone().AsObject();
+        people["entityPopulationFields"] = new JsonArray(new JsonObject
         {
-            ["id"] = "long-calls", ["target"] = "call", ["relation"] = "person", ["filter"] = "equals(decile(duration), 10)",
+            ["id"] = "long-calls", ["target"] = "calls", ["relation"] = "person", ["filter"] = "equals(decile(duration), 10)",
         });
         var noCondition = await ReadAsync(
-            await own.Client.PutAsJsonAsync("/api/semantic/entities/person", new { definition = person }), HttpStatusCode.BadRequest);
+            await own.Client.PutAsJsonAsync("/api/semantic/populations/people", new { definition = people }), HttpStatusCode.BadRequest);
         Assert.StartsWith(
             "The filter of field 'long-calls' of entity 'person' ranks each thing among the others", noCondition["detail"]!.GetValue<string>());
         var noFilter = await ReadAsync(
@@ -193,6 +193,24 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("InvalidQuery", invalid["code"]!.GetValue<string>());
         Assert.NotEmpty(invalid["errors"]!.AsArray());
 
+        // A population is asked by its plural ID. The ID of one of its entities names none, and neither does what an
+        // entity's things were asked by: what is said then shows how a population is named.
+        var bySingular = Calls();
+        bySingular["root"]!["source"] = new JsonObject { ["population"] = "call" };
+        var noPopulation = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = bySingular }), HttpStatusCode.BadRequest);
+        Assert.Equal("InvalidQuery", noPopulation["code"]!.GetValue<string>());
+        Assert.Equal(
+            ("UnknownPopulation", "$.root.source", "Node 'calls' cannot ask population 'call'. A reference names population 'call', which the model does not have."),
+            (noPopulation["errors"]![0]!["code"]!.GetValue<string>(), noPopulation["errors"]![0]!["path"]!.GetValue<string>(),
+                noPopulation["errors"]![0]!["message"]!.GetValue<string>()));
+        var asBefore = Calls();
+        asBefore["root"]!["source"] = new JsonObject { ["universalOf"] = "call" };
+        var noSource = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = asBefore }), HttpStatusCode.BadRequest);
+        Assert.Equal("The query is not written as a query is.", noSource["detail"]!.GetValue<string>());
+        var said = Assert.Single(noSource["errors"]!.AsArray())!;
+        Assert.Equal(("InvalidSource", "$.root.source.universalOf"), (said["code"]!.GetValue<string>(), said["path"]!.GetValue<string>()));
+        Assert.EndsWith("It is written as {\"population\": \"the plural ID of a population\"}.", said["message"]!.GetValue<string>());
+
         var noNode = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = Calls(), node = "people" }), HttpStatusCode.BadRequest);
         Assert.Equal("NodeNotFound", noNode["code"]!.GetValue<string>());
         var notANumber = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = Calls(), limit = "three" }), HttpStatusCode.BadRequest);
@@ -228,8 +246,8 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
     {
         string[] addresses =
         [
-            "", "?expressions=text", "/entities/customer/history", "/entities/order/history", "/entities/customer/mapping/history",
-            "/entities/order/mapping/history",
+            "", "?expressions=text", "/populations/customers/history", "/populations/orders/history", "/populations/customers/mapping/history",
+            "/populations/orders/mapping/history",
         ];
         var kept = new StringBuilder();
         foreach (var address in addresses)
@@ -320,11 +338,11 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         // Asking changed nothing that is kept: the definitions, the mappings, and the history of each are what they
         // were, to the letter, and the spend of a customer is still the way to what its orders say.
         Assert.Equal(definitions, await KeptAsync(own.Client));
-        var customer = (await ReadAsync(await own.Client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK))["entities"]!.AsArray()
-            .Single(entity => entity!["id"]!.GetValue<string>() == "customer")!;
+        var customers = (await ReadAsync(await own.Client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK))["populations"]!.AsArray()
+            .Single(population => population!["pluralId"]!.GetValue<string>() == "customers")!;
         Assert.Equal(
             [("spend", "orders.total-amount"), ("purchases", "orders.order-count")],
-            customer["attributeFields"]!.AsArray().Where(field => field!["expression"] is not null)
+            customers["entityAttributeFields"]!.AsArray().Where(field => field!["expression"] is not null)
                 .Select(field => (field!["id"]!.GetValue<string>(), field["expression"]!.GetValue<string>())));
     }
 
@@ -342,9 +360,9 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
 
         // A field of the customer that a calculation works out is defined as any other, and the data is not asked for it yet.
         var layer = await ReadAsync(await client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK);
-        var customer = layer["entities"]!.AsArray().Single(entity => entity!["id"]!.GetValue<string>() == "customer")!.DeepClone().AsObject();
-        customer["attributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "twice", ["kind"] = "number", ["expression"] = "add(spend, spend)" });
-        await ReadAsync(await client.PutAsJsonAsync("/api/semantic/entities/customer", new { definition = customer }), HttpStatusCode.OK);
+        var customers = layer["populations"]!.AsArray().Single(population => population!["pluralId"]!.GetValue<string>() == "customers")!.DeepClone().AsObject();
+        customers["entityAttributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "twice", ["kind"] = "number", ["expression"] = "add(spend, spend)" });
+        await ReadAsync(await client.PutAsJsonAsync("/api/semantic/populations/customers", new { definition = customers }), HttpStatusCode.OK);
 
         // Asked for, it is refused with where the query asks for it, so that a page can leave that field out and say why.
         var calculated = await ReadAsync(await client.PostAsJsonAsync(Path, new { query = With("name", "spend", "twice") }), HttpStatusCode.Conflict);
@@ -358,10 +376,10 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
 
         // With the orders read from nowhere, every field that is of the orders is refused, each where it is asked
         // for, and the name of a customer is not. No customer is shown with no order because the orders were not read.
-        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/semantic/entities/order/mapping")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/semantic/populations/orders/mapping")).StatusCode);
         var unmapped = await ReadAsync(await client.PostAsJsonAsync(Path, new { query = CustomerOrders.Query() }), HttpStatusCode.Conflict);
         Assert.Equal("NotBound", unmapped["code"]!.GetValue<string>());
-        Assert.Equal(Enumerable.Range(1, 5).Select(at => ("EntityNotMapped", $"$.root.fields[{at}].path", "customers")), InTheWay(unmapped));
+        Assert.Equal(Enumerable.Range(1, 5).Select(at => ("PopulationNotMapped", $"$.root.fields[{at}].path", "customers")), InTheWay(unmapped));
         Assert.Null(unmapped["rows"]);
         Assert.Equal(["Ada", "Grace", "Edsger"], Of(await ReadAsync(await client.PostAsJsonAsync(Path, new { query = With("name") }), HttpStatusCode.OK), "name"));
     }

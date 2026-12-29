@@ -11,18 +11,18 @@ namespace AbcDw.Server.Tests;
 /// </summary>
 public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
 {
-    private const string Customer =
-        """{"id":"customer","definition":{"id":"customer","name":"Customer","attributeFields":[{"id":"customer-number","kind":"integer"}],"keyFields":["customer-number"]}}""";
+    private const string Customers =
+        """{"id":"customers","definition":{"singularId":"customer","pluralId":"customers","singularName":"Customer","entityAttributeFields":[{"id":"customer-number","kind":"integer"}],"keyFields":["customer-number"]}}""";
 
     private static readonly string[] SemanticReadingTools =
     [
-        "semantic_get", "semantic_functions", "semantic_entity_history", "semantic_entity_mapping_history",
+        "semantic_get", "semantic_functions", "semantic_population_history", "semantic_population_mapping_history",
         "semantic_query_page", "semantic_members_page",
     ];
 
     private static readonly string[] SemanticChangingTools =
     [
-        "semantic_entity_save", "semantic_entity_map", "semantic_entity_remove", "semantic_entity_unmap",
+        "semantic_population_save", "semantic_population_map", "semantic_population_remove", "semantic_population_unmap",
     ];
 
     [Fact]
@@ -31,16 +31,17 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
         var script = Script();
         await using var own = await StartAsync(script);
 
-        // The agent is told what the area covers, lists its tools, and proposes an entity. Nothing is made yet.
+        // The agent is told what the area covers, lists its tools, and proposes a population. Nothing is made yet.
         script
             .Says(null, List("l1", "semantic_layer"))
-            .Says(null, Use("c1", "semantic_entity_save", Customer))
-            .Says("I have proposed the entity.")
+            .Says(null, Use("c1", "semantic_population_save", Customers))
+            .Says("I have proposed the population.")
             .Says("That is done.");
-        var chat = await AskAsync(own.Client, "Please define a customer.");
+        var chat = await AskAsync(own.Client, "Please define the customers.");
 
         var first = script.Requests[0];
         Assert.Contains("- The semantic layer: what the data means, said apart from where it is kept.", first.Instructions);
+        Assert.Contains("A population goes by two IDs: a plural one for all of them (sales_orders)", first.Instructions);
         var listed = JsonNode.Parse(Assert.Single(Results(script.Requests[1])).Content)!["tools"]!.AsArray();
         Assert.Equal(
             SemanticReadingTools.Concat(SemanticChangingTools).Order(StringComparer.Ordinal),
@@ -49,7 +50,14 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
             SemanticChangingTools.Order(StringComparer.Ordinal),
             listed.Where(tool => tool!["changes"]?.GetValue<bool>() == true).Select(tool => tool!["name"]!.GetValue<string>()).Order(StringComparer.Ordinal));
         Assert.True(Results(script.Requests[2])[^1].IsProposal);
-        Assert.Empty((await ReadAsync(await own.Client.GetAsync("/api/semantic"), HttpStatusCode.OK))["entities"]!.AsArray());
+        Assert.Empty((await ReadAsync(await own.Client.GetAsync("/api/semantic"), HttpStatusCode.OK))["populations"]!.AsArray());
+
+        // The tool that saves says both IDs of a population, and that it is addressed by the plural one.
+        var save = listed.Single(tool => tool!["name"]!.GetValue<string>() == "semantic_population_save")!.ToJsonString();
+        Assert.Contains("\"singularId\"", save);
+        Assert.Contains("\"pluralId\"", save);
+        Assert.Contains("The plural ID of the population, which is also the pluralId of the definition", save);
+        Assert.DoesNotContain("universalPopulation", save);
 
         // Confirmed, it is made under the person's name, with why they said it is.
         var id = chat["id"]!.GetValue<Guid>();
@@ -57,7 +65,7 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
             await own.Client.PostAsJsonAsync($"{Chats}/{id}/proposals/c1", new { comment = "First cut of sales." }), HttpStatusCode.Accepted);
         Assert.False(decided["decisions"]![0]!["isError"]!.GetValue<bool>(), decided["decisions"]![0]!["content"]!.ToString());
         await ReadOnceAnsweredAsync(own.Client, id);
-        var history = await ReadAsync(await own.Client.GetAsync("/api/semantic/entities/customer/history"), HttpStatusCode.OK);
+        var history = await ReadAsync(await own.Client.GetAsync("/api/semantic/populations/customers/history"), HttpStatusCode.OK);
         Assert.Equal(
             ("Registered", ApiFixture.UserName, "First cut of sales."),
             (history[0]!["change"]!.GetValue<string>(), history[0]!["changedBy"]!.GetValue<string>(), history[0]!["comment"]!.GetValue<string>()));
@@ -69,15 +77,15 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
                 null,
                 Use("r1", "semantic_get"),
                 Use("r2", "semantic_functions"),
-                Use("r3", "semantic_entity_history", """{"id":"customer"}"""),
-                Use("r4", "semantic_query_page", """{"query":{"root":{"id":"customers","kind":"members","source":{"universalOf":"customer"},"fields":[{"id":"number","path":"customer-number"}]}},"limit":5}"""),
-                Use("r5", "semantic_members_page", """{"source":{"universalOf":"customer"},"limit":5}"""))
-            .Says("There is one entity, which is not mapped yet.");
+                Use("r3", "semantic_population_history", """{"id":"customers"}"""),
+                Use("r4", "semantic_query_page", """{"query":{"root":{"id":"customers","kind":"members","source":{"population":"customers"},"fields":[{"id":"number","path":"customer-number"}]}},"limit":5}"""),
+                Use("r5", "semantic_members_page", """{"source":{"population":"customers"},"limit":5}"""))
+            .Says("There is one population, which is not mapped yet.");
         await ReadAsync(await own.Client.PostAsJsonAsync($"{Chats}/{id}/messages", new { text = "What is there?" }), HttpStatusCode.Accepted);
         await ReadOnceAnsweredAsync(own.Client, id);
 
         var read = Results(script.Requests[before + 1]);
-        string[] paths = ["/api/semantic", "/api/semantic/functions", "/api/semantic/entities/customer/history"];
+        string[] paths = ["/api/semantic", "/api/semantic/functions", "/api/semantic/populations/customers/history"];
         for (var at = 0; at < paths.Length; at++)
         {
             Assert.False(read[at].IsError, read[at].Content);
@@ -91,7 +99,7 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
         Assert.All(read.Skip(3), refused =>
         {
             Assert.True(refused.IsError);
-            Assert.Contains("Entity 'customer' has no mapping, so its things cannot be read. Map the entity to a dataset.", refused.Content);
+            Assert.Contains("Population 'customers' has no mapping, so its entities cannot be read. Map the population to a dataset.", refused.Content);
         });
         Assert.Equal(5, read.Length);
     }
@@ -102,22 +110,26 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
         var script = Script();
         await using var own = await StartAsync(script);
         await ReadAsync(
-            await own.Client.PutAsJsonAsync("/api/semantic/entities/customer", new
+            await own.Client.PutAsJsonAsync("/api/semantic/populations/customers", new
             {
                 definition = new
                 {
-                    id = "customer", attributeFields = new object[] { new { id = "customer-number", kind = "integer" } }, keyFields = new[] { "customer-number" },
+                    singularId = "customer",
+                    pluralId = "customers",
+                    entityAttributeFields = new object[] { new { id = "customer-number", kind = "integer" } },
+                    keyFields = new[] { "customer-number" },
                 },
             }),
             HttpStatusCode.OK);
         await ReadAsync(
-            await own.Client.PutAsJsonAsync("/api/semantic/entities/sales-order", new
+            await own.Client.PutAsJsonAsync("/api/semantic/populations/sales-orders", new
             {
                 definition = new
                 {
-                    id = "sales-order",
-                    attributeFields = new object[] { new { id = "order-number", kind = "text" }, new { id = "status", kind = "text" } },
-                    relationFields = new object[] { new { id = "customer", target = "customer" } },
+                    singularId = "sales-order",
+                    pluralId = "sales-orders",
+                    entityAttributeFields = new object[] { new { id = "order-number", kind = "text" }, new { id = "status", kind = "text" } },
+                    entityRelationFields = new object[] { new { id = "customer", target = "customer" } },
                     keyFields = new[] { "order-number" },
                 },
             }),
@@ -129,15 +141,17 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
             .Says(null, List("l1", "semantic_layer"))
             .Says(null, Use(
                 "p1",
-                "semantic_entity_save",
-                """{"id":"customer","definition":{"id":"customer","attributeFields":[{"id":"customer-number","kind":"integer"}],"populationFields":[{"id":"open-orders","target":"sales-order","relation":"customer","filter":"equals(status, \"open\")"}],"keyFields":["customer-number"]}}"""))
+                "semantic_population_save",
+                """{"id":"customers","definition":{"singularId":"customer","pluralId":"customers","entityAttributeFields":[{"id":"customer-number","kind":"integer"}],"entityPopulationFields":[{"id":"open-orders","target":"sales-orders","relation":"customer","filter":"equals(status, \"open\")"}],"keyFields":["customer-number"]}}"""))
             .Says("I have proposed the field.")
             .Says("That is done.");
         var chat = await AskAsync(own.Client, "Please give a customer its open sales orders.");
         var save = JsonNode.Parse(Assert.Single(Results(script.Requests[1])).Content)!["tools"]!.AsArray()
-            .Single(tool => tool!["name"]!.GetValue<string>() == "semantic_entity_save")!;
+            .Single(tool => tool!["name"]!.GetValue<string>() == "semantic_population_save")!;
         Assert.Contains("An expression is written as a line of text.", save.ToJsonString());
-        Assert.Contains("Which of the things that lead back the field leads to", save.ToJsonString());
+        Assert.Contains("Which of the entities that lead back the field leads to", save.ToJsonString());
+        Assert.Contains("The plural ID of the population whose entities the field leads to, such as sales_orders.", save.ToJsonString());
+        Assert.Contains("The singular ID of the population the field leads to one entity of, such as customer.", save.ToJsonString());
 
         var id = chat["id"]!.GetValue<Guid>();
         var decided = await ReadAsync(await own.Client.PostAsJsonAsync($"{Chats}/{id}/proposals/p1", new { }), HttpStatusCode.Accepted);
@@ -145,14 +159,14 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
         await ReadOnceAnsweredAsync(own.Client, id);
 
         // What is saved is the tree, and the agent reads the line back when it asks for text.
-        var saved = (await ReadAsync(await own.Client.GetAsync("/api/semantic"), HttpStatusCode.OK))["entities"]![0]!;
-        Assert.Equal("equals", saved["populationFields"]![0]!["filter"]!["function"]!.GetValue<string>());
+        var saved = (await ReadAsync(await own.Client.GetAsync("/api/semantic"), HttpStatusCode.OK))["populations"]![0]!;
+        Assert.Equal("equals", saved["entityPopulationFields"]![0]!["filter"]!["function"]!.GetValue<string>());
         var before = script.Requests.Count;
         script
             .Says(
                 null,
                 Use("g1", "semantic_get", """{"expressions":"text"}"""),
-                Use("g2", "semantic_entity_history", """{"id":"customer","expressions":"text"}"""))
+                Use("g2", "semantic_population_history", """{"id":"customers","expressions":"text"}"""))
             .Says("They are the orders whose status is open.");
         await ReadAsync(await own.Client.PostAsJsonAsync($"{Chats}/{id}/messages", new { text = "What does it say?" }), HttpStatusCode.Accepted);
         await ReadOnceAnsweredAsync(own.Client, id);
@@ -160,9 +174,9 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
         var read = Results(script.Requests[before + 1]);
         Assert.False(read[0].IsError, read[0].Content);
         Assert.Equal(
-            "equals(status, \"open\")", JsonNode.Parse(read[0].Content)!["entities"]![0]!["populationFields"]![0]!["filter"]!.GetValue<string>());
+            "equals(status, \"open\")", JsonNode.Parse(read[0].Content)!["populations"]![0]!["entityPopulationFields"]![0]!["filter"]!.GetValue<string>());
         Assert.False(read[1].IsError, read[1].Content);
         Assert.Equal(
-            "equals(status, \"open\")", JsonNode.Parse(read[1].Content)![0]!["definition"]!["populationFields"]![0]!["filter"]!.GetValue<string>());
+            "equals(status, \"open\")", JsonNode.Parse(read[1].Content)![0]!["definition"]!["entityPopulationFields"]![0]!["filter"]!.GetValue<string>());
     }
 }

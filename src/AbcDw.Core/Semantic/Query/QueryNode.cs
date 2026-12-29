@@ -24,12 +24,12 @@ public abstract class QueryNode
     /// </summary>
     public required string Id { get; init; }
 
-    /// <summary>The population that is asked: every thing of an entity.</summary>
+    /// <summary>The population that is asked: every entity of it.</summary>
     public required PopulationRef Source { get; init; }
 
     /// <summary>
     /// Which members are taken, of those the rows above leave: an expression about one member
-    /// that is true or false, which is how some of the things of an entity are asked for, such
+    /// that is true or false, which is how some of the entities of a population are asked for, such
     /// as the open orders. Null for all of them. It narrows and never widens.
     /// </summary>
     public Expression? Filter { get; init; }

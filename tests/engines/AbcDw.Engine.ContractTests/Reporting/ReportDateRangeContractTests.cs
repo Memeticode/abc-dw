@@ -46,8 +46,8 @@ public abstract class ReportDateRangeContractTests(SqlEngineFixture engine) : Sq
     public async ValueTask InitializeAsync()
     {
         _database = await Engine.GetOwnDatabaseAsync(nameof(ReportDateRangeContractTests));
-        await Semantic.SaveAsync(CallFixture.Person);
-        await Semantic.SaveAsync(CallFixture.Call(CallFixture.OfAllCalls));
+        await Semantic.SaveAsync(CallFixture.People);
+        await Semantic.SaveAsync(CallFixture.Calls);
 
         var calls = new SqlObjectName("reference", Unique("contact"));
         var people = new SqlObjectName("reference", Unique("party"));
@@ -72,15 +72,15 @@ public abstract class ReportDateRangeContractTests(SqlEngineFixture engine) : Sq
                 })
                 .ToArray());
 
-        static EntityMapping Mapped(string entity, SqlObjectName dataset, params (string Field, string Column)[] fields) => new()
+        static PopulationMapping Mapped(string population, SqlObjectName dataset, params (string Field, string Column)[] fields) => new()
         {
-            Entity = entity,
+            Population = population,
             Core = new() { Dataset = dataset, Fields = fields.Select(field => new FieldColumn(field.Field, new(field.Column))).ToArray() },
         };
 
         await Semantic.SaveAsync(Mapped(
-            "call", calls, ("id", "contact_key"), ("status", "outcome"), ("duration", "seconds"), ("placed-on", "made_on"), ("person", "callee_ref")));
-        await Semantic.SaveAsync(Mapped("person", people, ("id", "party_key"), ("name", "full_name"), ("country", "nation"), ("state", "region")));
+            "calls", calls, ("id", "contact_key"), ("status", "outcome"), ("duration", "seconds"), ("placed-on", "made_on"), ("person", "callee_ref")));
+        await Semantic.SaveAsync(Mapped("people", people, ("id", "party_key"), ("name", "full_name"), ("country", "nation"), ("state", "region")));
         _calls = calls;
 
         // The call report with its period, and one calculation more, for these tests: the calls of a state over all the calls there are.

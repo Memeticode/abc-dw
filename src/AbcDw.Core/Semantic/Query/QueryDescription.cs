@@ -33,7 +33,7 @@ public sealed class QueryNodeDescription
     /// <summary>The population the node asks.</summary>
     public required PopulationRef Source { get; init; }
 
-    /// <summary>The ID of the entity whose things the members are.</summary>
+    /// <summary>The ID of the population whose entities the members are.</summary>
     public required string Entity { get; init; }
 
     /// <summary>What there is one row for.</summary>
@@ -95,7 +95,7 @@ public enum QueryRows
 /// <param name="Segment">The ID of the segment, for a row of an aggregate node.</param>
 /// <param name="Field">The ID of the key field of the entity, for a row of a member.</param>
 /// <param name="Kind">The kind of the value, when it is a value.</param>
-/// <param name="Entity">The ID of the entity, when it is a thing: it is then told apart by that entity's key.</param>
+/// <param name="Entity">The ID of the entity, when it is an entity: it is then told apart by that entity's key.</param>
 public sealed record QueryIdentity(string? Output, string? Segment, string? Field, ValueKind? Kind, string? Entity);
 
 /// <summary>What a row of a node opens into.</summary>
@@ -113,7 +113,7 @@ public sealed class QueryColumn
     /// <summary>The kind of the value, when the column holds values.</summary>
     public ValueKind? Kind { get; init; }
 
-    /// <summary>The ID of the entity, when the column holds things, each told by that entity's key.</summary>
+    /// <summary>The ID of the entity, when the column holds entities, each told by that entity's key.</summary>
     public string? Entity { get; init; }
 
     /// <summary>The forms the value is held in, the outermost first. None for one value.</summary>
@@ -185,7 +185,7 @@ public sealed class QueryMeasureDescription
 /// it is worked out.
 /// </summary>
 /// <remarks>
-/// The members are the things the field leads to: those that lead back to the member, and
+/// The members are the entities the field leads to: those that lead back to the member, and
 /// that meet the filter of the field when it has one. Nothing else narrows them: not the
 /// filter of the node, and not what narrows the query from outside, all of which say which
 /// members the node has rows for.
@@ -195,10 +195,10 @@ public sealed class QueryRelatedDescription
     /// <summary>The ID of the field of the member's entity that leads to them.</summary>
     public required string Through { get; init; }
 
-    /// <summary>The ID of the attribute, which the entity of the things the field leads to says of all its things.</summary>
+    /// <summary>The ID of the attribute, which the population of the entities the field leads to says of all of them.</summary>
     public required string Attribute { get; init; }
 
-    /// <summary>The population that declares the attribute: the universal population of that entity.</summary>
+    /// <summary>The population that declares the attribute: that population.</summary>
     public required PopulationRef DeclaredBy { get; init; }
 
     /// <summary>Whether the attribute has an expression that works it out. One with none has nothing to be read from.</summary>
@@ -209,18 +209,18 @@ public sealed class QueryRelatedDescription
 }
 
 /// <summary>
-/// Which things of an entity something is made from: where they start, and everything that
-/// narrows them. All of it holds together: a thing is among them when it passes every part.
+/// Which entities of a population something is made from: where they start, and everything that
+/// narrows them. All of it holds together: an entity is among them when it passes every part.
 /// </summary>
 public sealed class QueryMembers
 {
-    /// <summary>The ID of the entity whose things they are.</summary>
+    /// <summary>The ID of the population whose entities they are.</summary>
     public required string Entity { get; init; }
 
     /// <summary>
-    /// The row they start from, when they are the things a row of another entity leads to:
+    /// The row they start from, when they are the entities a row of another population leads to:
     /// those the field leads to, by its filter when it has one. Null when they start from
-    /// every thing of the entity that the person asking may see.
+    /// every entity of the population that the person asking may see.
     /// </summary>
     public QueryStart? Start { get; init; }
 

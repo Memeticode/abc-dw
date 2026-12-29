@@ -5,9 +5,9 @@ import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 
 /**
- * Asks before something is removed, and why: an entity, a field of one, or a report. The
+ * Asks before something is removed, and why: a population, a field of one, or a report. The
  * server refuses what cannot be removed as things stand and says why, such as that something
- * else names an entity: the dialog then stays open with those words.
+ * else names a population: the dialog then stays open with those words.
  */
 export function RemoveDialog({
   title,

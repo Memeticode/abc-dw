@@ -3,7 +3,7 @@
     "id": "countries",
     "kind": "aggregate",
     "source": {
-      "universalOf": "call"
+      "population": "calls"
     },
     "entity": "call",
     "rows": "eachCombination",
@@ -32,7 +32,7 @@
         "segment": {
           "segment": "country",
           "declaredBy": {
-            "universalOf": "call"
+            "population": "calls"
           },
           "workedOut": true
         }
@@ -46,7 +46,7 @@
           "attribute": "total-calls",
           "scope": "current",
           "declaredBy": {
-            "universalOf": "call"
+            "population": "calls"
           },
           "workedOut": true,
           "members": {
@@ -74,7 +74,7 @@
           "scope": "current",
           "filter": "equals(status, \"hot\")",
           "declaredBy": {
-            "universalOf": "call"
+            "population": "calls"
           },
           "workedOut": true,
           "members": {
@@ -103,7 +103,7 @@
             "scope": "current",
             "filter": "equals(status, \"hot\")",
             "declaredBy": {
-              "universalOf": "call"
+              "population": "calls"
             },
             "workedOut": true,
             "members": {
@@ -124,7 +124,7 @@
             "attribute": "total-calls",
             "scope": "current",
             "declaredBy": {
-              "universalOf": "call"
+              "population": "calls"
             },
             "workedOut": true,
             "members": {
@@ -152,7 +152,7 @@
           "id": "states",
           "kind": "aggregate",
           "source": {
-            "universalOf": "call"
+            "population": "calls"
           },
           "entity": "call",
           "rows": "eachCombination",
@@ -189,7 +189,7 @@
               "segment": {
                 "segment": "state",
                 "declaredBy": {
-                  "universalOf": "call"
+                  "population": "calls"
                 },
                 "workedOut": true
               }
@@ -203,7 +203,7 @@
                 "attribute": "total-calls",
                 "scope": "current",
                 "declaredBy": {
-                  "universalOf": "call"
+                  "population": "calls"
                 },
                 "workedOut": true,
                 "members": {
@@ -237,7 +237,7 @@
                 "scope": "current",
                 "filter": "equals(status, \"hot\")",
                 "declaredBy": {
-                  "universalOf": "call"
+                  "population": "calls"
                 },
                 "workedOut": true,
                 "members": {
@@ -272,7 +272,7 @@
                   "scope": "current",
                   "filter": "equals(status, \"hot\")",
                   "declaredBy": {
-                    "universalOf": "call"
+                    "population": "calls"
                   },
                   "workedOut": true,
                   "members": {
@@ -299,7 +299,7 @@
                   "attribute": "total-calls",
                   "scope": "current",
                   "declaredBy": {
-                    "universalOf": "call"
+                    "population": "calls"
                   },
                   "workedOut": true,
                   "members": {
@@ -334,7 +334,7 @@
                   "attribute": "total-calls",
                   "scope": "current",
                   "declaredBy": {
-                    "universalOf": "call"
+                    "population": "calls"
                   },
                   "workedOut": true,
                   "members": {
@@ -361,7 +361,7 @@
                   "attribute": "total-calls",
                   "scope": "parent",
                   "declaredBy": {
-                    "universalOf": "call"
+                    "population": "calls"
                   },
                   "workedOut": true,
                   "members": {
@@ -389,7 +389,7 @@
                 "id": "calls",
                 "kind": "members",
                 "source": {
-                  "universalOf": "call"
+                  "population": "calls"
                 },
                 "entity": "call",
                 "rows": "eachMember",

@@ -41,12 +41,7 @@ public sealed class ReportDefinitionTests
 
     /// <summary>The calls with something more said of all of them.</summary>
     private static SemanticModel CallsWith(params PopulationAttributeField[] more) => CallFixture.CallModel(
-        new UniversalPopulation
-        {
-            Name = CallFixture.OfAllCalls.Name,
-            SegmentFields = CallFixture.OfAllCalls.SegmentFields,
-            AttributeFields = [.. CallFixture.OfAllCalls.AttributeFields, .. more],
-        });
+        CallFixture.Calls with { PopulationAttributeFields = [.. CallFixture.Calls.PopulationAttributeFields, .. more] });
 
     // A report that holds
 
@@ -493,7 +488,7 @@ public sealed class ReportDefinitionTests
     }
 
     [Fact]
-    public void AnElementShowsOneValueNotAThingAndNotAList()
+    public void AnElementShowsOneValueNotAnEntityAndNotAList()
     {
         // The person of a call is a thing of another entity. Its name is a value.
         var person = Fault(report =>
@@ -547,13 +542,10 @@ public sealed class ReportDefinitionTests
     public void AReportWhoseModelChangedIsStillReadAndToldWhatItNoLongerFinds()
     {
         // The count of calls is renamed in the model. The report as it is kept names the old one.
-        var renamed = CallFixture.CallModel(
-            new UniversalPopulation
-            {
-                Name = CallFixture.OfAllCalls.Name,
-                SegmentFields = CallFixture.OfAllCalls.SegmentFields,
-                AttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
-            });
+        var renamed = CallFixture.CallModel(CallFixture.Calls with
+        {
+            PopulationAttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+        });
 
         var report = Report();
         var description = report.Describe(renamed);
@@ -575,13 +567,10 @@ public sealed class ReportDefinitionTests
         Holds(Parse(CallPerformance.Replace("\"total-calls\"", "\"calls-made\"", StringComparison.Ordinal)), renamed);
 
         // A segment that is gone breaks the one query that asks for it, and leaves the other and its metric alone.
-        var withoutStates = CallFixture.CallModel(
-            new UniversalPopulation
-            {
-                Name = CallFixture.OfAllCalls.Name,
-                SegmentFields = [CallFixture.OfAllCalls.SegmentFields[0]],
-                AttributeFields = CallFixture.OfAllCalls.AttributeFields,
-            });
+        var withoutStates = CallFixture.CallModel(CallFixture.Calls with
+        {
+            PopulationSegmentFields = [CallFixture.Calls.PopulationSegmentFields[0]],
+        });
         var gone = Assert.Single(report.Describe(withoutStates).Errors);
         Assert.Equal(
             (QueryErrorCode.UnknownSegment, "$.queries[1].query.root.children[0].node.segments[0].segment", "geography", "states"),

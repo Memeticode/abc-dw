@@ -3,7 +3,7 @@
     "id": "hot-leads",
     "kind": "members",
     "source": {
-      "universalOf": "call"
+      "population": "calls"
     },
     "entity": "call",
     "rows": "eachMember",

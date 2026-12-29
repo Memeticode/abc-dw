@@ -18,7 +18,7 @@ public sealed class MemberListTests
     /// worked out by a calculation. A customer is shown by its name, and its fields are shown
     /// in an order of their own.
     /// </summary>
-    private static SemanticLayer Shop(params EntityMapping[] mappings)
+    private static SemanticLayer Shop(params PopulationMapping[] mappings)
     {
         var spending = QueryFixtures.SpendingModel(
             ofCustomer:
@@ -28,22 +28,13 @@ public sealed class MemberListTests
                 new() { Id = "profile", Kind = ValueKind.JSON },
                 new() { Id = "twice", Kind = ValueKind.Number, Expression = CallFixture.Apply("add", CallFixture.Field("spend"), CallFixture.Field("spend")) },
             ]);
-        var customer = spending.Entities[0];
+        var customer = spending.Populations[0];
         var model = new SemanticModel
         {
-            Entities =
+            Populations =
             [
-                new()
-                {
-                    Id = customer.Id,
-                    AttributeFields = customer.AttributeFields,
-                    PopulationFields = customer.PopulationFields,
-                    KeyFields = customer.KeyFields,
-                    RepresentationField = "name",
-                    FieldOrder = ["name", "spend", "id"],
-                    UniversalPopulation = customer.UniversalPopulation,
-                },
-                spending.Entities[1],
+                customer with { RepresentationField = "name", EntityFieldOrder = ["name", "spend", "id"] },
+                spending.Populations[1],
             ],
         };
         model.Check();
@@ -51,10 +42,10 @@ public sealed class MemberListTests
             model,
             mappings.Length > 0
                 ? mappings
-                : [Mapped("customer", "crm", "account", ("id", "account_no"), ("name", "title"), ("profile", "title"), ("tags", "title")), OrderMapping]);
+                : [Mapped("customers", "crm", "account", ("id", "account_no"), ("name", "title"), ("profile", "title"), ("tags", "title")), OrderMapping]);
     }
 
-    private static readonly PopulationRef Customers = PopulationRef.Universal("customer");
+    private static readonly PopulationRef Customers = PopulationRef.Of("customers");
 
     private static string Written(MemberList list) => SemanticQueryDocument.Write(list.Query, expressionsAsText: true);
 
@@ -78,22 +69,23 @@ public sealed class MemberListTests
 
         // The orders of the model: a field that leads to a customer is shown where its column is, and is compared by
         // what stands for the customer, which is read from a column there.
-        var orders = MemberList.Of(Shop(), PopulationRef.Universal("order"))!;
+        var orders = MemberList.Of(Shop(), PopulationRef.Of("orders"))!;
         Assert.Equal(["id", "status", "amount", "placed-on", "customer"], orders.Fields.Select(field => field.Id));
         Assert.Equal(new MemberListCompared("customer.name", ValueKind.Text), orders.Fields[^1].Compared);
 
         // Where nothing that stands for a customer is read from a column, it is compared by what tells it apart, and
         // where that is not read either, by nothing.
-        var byKey = MemberList.Of(Shop(Mapped("customer", "crm", "account", ("id", "account_no")), OrderMapping), PopulationRef.Universal("order"))!;
+        var byKey = MemberList.Of(Shop(Mapped("customers", "crm", "account", ("id", "account_no")), OrderMapping), PopulationRef.Of("orders"))!;
         Assert.Equal(new MemberListCompared("customer.id", ValueKind.Integer), byKey.Fields[^1].Compared);
-        Assert.Null(MemberList.Of(Shop(OrderMapping), PopulationRef.Universal("order"))!.Fields[^1].Compared);
+        Assert.Null(MemberList.Of(Shop(OrderMapping), PopulationRef.Of("orders"))!.Fields[^1].Compared);
 
         // A field that leads to a thing is shown only where a column holds it. What tells a member apart is always asked for.
-        var unmapped = MemberList.Of(Shop(Mapped("order", "warehouse", "fact_sale", ("status", "state_code"))), PopulationRef.Universal("order"))!;
+        var unmapped = MemberList.Of(Shop(Mapped("orders", "warehouse", "fact_sale", ("status", "state_code"))), PopulationRef.Of("orders"))!;
         Assert.Equal(["id", "status"], unmapped.Fields.Select(field => field.Id));
 
-        // An entity the model does not have has no members to list.
-        Assert.Null(MemberList.Of(Shop(), PopulationRef.Universal("supplier")));
+        // A population the model does not have has no members to list, and the singular ID of one names no population.
+        Assert.Null(MemberList.Of(Shop(), PopulationRef.Of("suppliers")));
+        Assert.Null(MemberList.Of(Shop(), PopulationRef.Of("customer")));
     }
 
     [Fact]
@@ -111,7 +103,7 @@ public sealed class MemberListTests
                 "id": "members",
                 "kind": "members",
                 "source": {
-                  "universalOf": "customer"
+                  "population": "customers"
                 },
                 "filter": "greater-than(spend, 10)",
                 "fields": [
@@ -189,7 +181,7 @@ public sealed class MemberListTests
         Assert.Equal(["name", "id"], fewer.Fields.Select(field => field.Id));
         Assert.Equal(
             [
-                ("spend", BindingDiagnosticCode.EntityNotMapped), ("purchases", BindingDiagnosticCode.EntityNotMapped),
+                ("spend", BindingDiagnosticCode.PopulationNotMapped), ("purchases", BindingDiagnosticCode.PopulationNotMapped),
                 ("twice", BindingDiagnosticCode.UnsupportedExpression),
             ],
             fewer.LeftOut.Select(each => (each.Field, each.Code)));

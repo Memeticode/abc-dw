@@ -27,11 +27,11 @@ namespace AbcDw.Semantic;
 /// typed says <c>"filter": "equals(status, \"open\")"</c>, and what is saved is the tree.
 /// </para>
 /// <para>
-/// What an entity says of its universal population is written as <c>universalPopulation</c>,
-/// and is left out when it says nothing, so an entity that was written before there was such
-/// a thing is written as it was. It is never written as null, and a text that says null there
-/// is refused: left out and said to be nothing are two things to whoever saves an entity, and
-/// null would be neither.
+/// A population is written with its two IDs, <c>singularId</c> and <c>pluralId</c>, and with
+/// its fields in lists that say which they are: <c>entityAttributeFields</c>,
+/// <c>entityRelationFields</c>, and <c>entityPopulationFields</c> for what is known of each
+/// entity, and <c>populationSegmentFields</c> and <c>populationAttributeFields</c> for what is
+/// known of all of them together.
 /// </para>
 /// </remarks>
 public static class SemanticDocument
@@ -44,7 +44,7 @@ public static class SemanticDocument
         WriteIndented = true,
         NewLine = "\n",
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false), new PopulationRefByItsEntity() },
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false), new PopulationRefByItsId() },
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { AsADefinitionSaysIt } },
     };
 
@@ -52,33 +52,33 @@ public static class SemanticDocument
     private static readonly JsonSerializerOptions WithExpressionsAsText = new(Options) { Converters = { new ExpressionAsText() } };
 
     /// <summary>Writes a definition or a mapping as text.</summary>
-    public static string Write(Entity entity) => JsonSerializer.Serialize(entity, Options);
+    public static string Write(Population population) => JsonSerializer.Serialize(population, Options);
 
     /// <summary>
-    /// Writes an entity for a person to read: as <see cref="Write(Entity)"/> does, but with
-    /// each expression it carries as the line of text <see cref="ExpressionText"/> gives. This
-    /// is not what is saved.
+    /// Writes a population for a person to read: as <see cref="Write(Population)"/> does, but
+    /// with each expression it carries as the line of text <see cref="ExpressionText"/> gives.
+    /// This is not what is saved.
     /// </summary>
-    public static string WriteForReading(Entity entity) => JsonSerializer.Serialize(entity, WithExpressionsAsText);
+    public static string WriteForReading(Population population) => JsonSerializer.Serialize(population, WithExpressionsAsText);
 
-    /// <summary>Writes a reference to a population: <c>{"universalOf": "call"}</c>, by the entity whose things it holds.</summary>
+    /// <summary>Writes a reference to a population: <c>{"population": "calls"}</c>, by its plural ID.</summary>
     public static string Write(PopulationRef reference) => JsonSerializer.Serialize(reference, Options);
 
-    /// <inheritdoc cref="Write(Entity)"/>
-    public static string Write(EntityMapping mapping) => JsonSerializer.Serialize(mapping, Options);
+    /// <inheritdoc cref="Write(Population)"/>
+    public static string Write(PopulationMapping mapping) => JsonSerializer.Serialize(mapping, Options);
 
-    /// <summary>Reads an entity from the text <see cref="Write(Entity)"/> gives.</summary>
-    /// <exception cref="ArgumentException">The text is no JSON, or is not what an entity is written as.</exception>
-    public static Entity ReadEntity(string text) => Read<Entity>("an entity", text);
+    /// <summary>Reads a population from the text <see cref="Write(Population)"/> gives.</summary>
+    /// <exception cref="ArgumentException">The text is no JSON, or is not what a population is written as.</exception>
+    public static Population ReadPopulation(string text) => Read<Population>("a population", text);
 
-    /// <summary>Reads the mapping of an entity from the text <see cref="Write(EntityMapping)"/> gives.</summary>
+    /// <summary>Reads the mapping of a population from the text <see cref="Write(PopulationMapping)"/> gives.</summary>
     /// <exception cref="ArgumentException">The text is no JSON, or is not what such a mapping is written as.</exception>
-    public static EntityMapping ReadEntityMapping(string text) => Read<EntityMapping>("the mapping of an entity", text);
+    public static PopulationMapping ReadPopulationMapping(string text) => Read<PopulationMapping>("the mapping of a population", text);
 
     /// <summary>Reads a reference to a population from the text <see cref="Write(PopulationRef)"/> gives.</summary>
     /// <exception cref="ArgumentException">
     /// The text is no JSON, or is not what such a reference is written as: it does not name
-    /// an entity, or says something else.
+    /// a population, or says something else.
     /// </exception>
     public static PopulationRef ReadPopulationRef(string text) => Read<PopulationRef>("a reference to a population", text);
 
@@ -127,12 +127,12 @@ public static class SemanticDocument
     }
 
     /// <summary>
-    /// A reference to a population, which names it by its entity. A text that names none, or
-    /// says anything else, is not a reference, and is refused as it is read.
+    /// A reference to a population, which names it by its plural ID. A text that names none,
+    /// or says anything else, is not a reference, and is refused as it is read.
     /// </summary>
-    private sealed class PopulationRefByItsEntity : JsonConverter<PopulationRef>
+    private sealed class PopulationRefByItsId : JsonConverter<PopulationRef>
     {
-        private const string Shape = "It is written as {\"universalOf\": \"the ID of an entity\"}.";
+        private const string Shape = "It is written as {\"population\": \"the plural ID of a population\"}.";
 
         public override PopulationRef Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
@@ -141,35 +141,35 @@ public static class SemanticDocument
                 throw new JsonException($"A reference to a population is not written that way. {Shape}");
             }
 
-            string? universalOf = null;
+            string? population = null;
             while (reader.Read() && reader.TokenType is JsonTokenType.PropertyName)
             {
                 var name = reader.GetString();
                 reader.Read();
-                if (name is not "universalOf")
+                if (name is not "population")
                 {
-                    throw new JsonException($"A reference to a population says universalOf, and not '{name}'. {Shape}");
+                    throw new JsonException($"A reference to a population says population, and not '{name}'. {Shape}");
                 }
 
-                if (reader.TokenType is not JsonTokenType.String || universalOf is not null)
+                if (reader.TokenType is not JsonTokenType.String || population is not null)
                 {
                     throw new JsonException($"A reference to a population says {name} once, with an ID as text. {Shape}");
                 }
 
-                universalOf = reader.GetString();
+                population = reader.GetString();
             }
 
-            return universalOf is null
+            return population is null
                 ? throw new JsonException($"A reference to a population names nothing. {Shape}")
-                : new() { UniversalOf = universalOf };
+                : new() { Population = population };
         }
 
         public override void Write(Utf8JsonWriter writer, PopulationRef value, JsonSerializerOptions options)
         {
             writer.WriteStartObject();
-            if (value.UniversalOf is { } entity)
+            if (value.Population is { } population)
             {
-                writer.WriteString("universalOf", entity);
+                writer.WriteString("population", population);
             }
 
             writer.WriteEndObject();
@@ -178,8 +178,7 @@ public static class SemanticDocument
 
     /// <summary>
     /// Keeps the text to what a definition states: what is worked out from that, such as the
-    /// name to show, is not written, a universal population that says nothing is left out,
-    /// and a piece of an expression says which kind it is.
+    /// name to show, is not written, and a piece of an expression says which kind it is.
     /// </summary>
     private static void AsADefinitionSaysIt(JsonTypeInfo type)
     {
@@ -189,17 +188,6 @@ public static class SemanticDocument
             {
                 type.Properties.Remove(property);
             }
-        }
-
-        if (type.Type == typeof(Entity))
-        {
-            var universal = type.Properties.First(property => property.PropertyType == typeof(UniversalPopulation));
-            var set = universal.Set!;
-            universal.ShouldSerialize = (_, said) => said is UniversalPopulation { IsEmpty: false };
-            universal.Set = (entity, said) => set(
-                entity,
-                said ?? throw new JsonException(
-                    $"It says {universal.Name} is null. Leave it out, or write it as {{}} for a universal population that says nothing."));
         }
 
         // With expressions as text, a converter stands where the tree would be described.

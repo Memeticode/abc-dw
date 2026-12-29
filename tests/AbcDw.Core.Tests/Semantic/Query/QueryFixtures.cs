@@ -33,39 +33,38 @@ internal static class QueryFixtures
     /// </summary>
     public static SemanticModel Shop { get; } = new()
     {
-        Entities =
+        Populations =
         [
             new()
             {
-                Id = "customer",
-                AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
-                PopulationFields =
+                SingularId = "customer",
+                PluralId = "customers",
+                EntityAttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
+                EntityPopulationFields =
                 [
-                    new() { Id = "orders", Target = "order", Relation = "customer" },
-                    new() { Id = "open-orders", Target = "order", Relation = "customer", Filter = IsOpen },
+                    new() { Id = "orders", Target = "orders", Relation = "customer" },
+                    new() { Id = "open-orders", Target = "orders", Relation = "customer", Filter = IsOpen },
                 ],
                 KeyFields = ["id"],
             },
             new()
             {
-                Id = "order",
-                AttributeFields =
+                SingularId = "order",
+                PluralId = "orders",
+                EntityAttributeFields =
                 [
                     new() { Id = "id", Kind = ValueKind.Integer },
                     new() { Id = "status", Kind = ValueKind.Text },
                     new() { Id = "amount", Kind = ValueKind.Number },
                 ],
-                RelationFields = [new() { Id = "customer", Target = "customer" }],
+                EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
                 KeyFields = ["id"],
-                UniversalPopulation = new()
-                {
-                    SegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
-                    AttributeFields =
-                    [
-                        new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                        new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
-                    ],
-                },
+                PopulationSegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
+                PopulationAttributeFields =
+                [
+                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
+                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
+                ],
             },
         ],
     };
@@ -97,12 +96,13 @@ internal static class QueryFixtures
         IReadOnlyList<EntityAttributeField>? ofOrder = null,
         IReadOnlyList<PopulationAttributeField>? ofAllOrders = null) => new()
     {
-        Entities =
+        Populations =
         [
             new()
             {
-                Id = "customer",
-                AttributeFields =
+                SingularId = "customer",
+                PluralId = "customers",
+                EntityAttributeFields =
                 [
                     new() { Id = "id", Kind = ValueKind.Integer },
                     new() { Id = "name", Kind = ValueKind.Text },
@@ -110,24 +110,22 @@ internal static class QueryFixtures
                     new() { Id = "purchases", Kind = ValueKind.Integer, Expression = CallFixture.Field("orders", "order-count") },
                     .. ofCustomer ?? [],
                 ],
-                PopulationFields =
+                EntityPopulationFields =
                 [
-                    new() { Id = "orders", Target = "order", Relation = "customer" },
-                    new() { Id = "open-orders", Target = "order", Relation = "customer", Filter = IsOpen },
-                    new() { Id = "march-orders", Target = "order", Relation = "customer", Filter = IsOfMarch },
+                    new() { Id = "orders", Target = "orders", Relation = "customer" },
+                    new() { Id = "open-orders", Target = "orders", Relation = "customer", Filter = IsOpen },
+                    new() { Id = "march-orders", Target = "orders", Relation = "customer", Filter = IsOfMarch },
                 ],
                 KeyFields = ["id"],
-                UniversalPopulation = new()
-                {
-                    Name = "Customers",
-                    SegmentFields = [new() { Id = "spend-band", Kind = ValueKind.Integer, Expression = CallFixture.Apply("quartile", CallFixture.Field("spend")) }],
-                    AttributeFields = [new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
-                },
+                PluralName = "Customers",
+                PopulationSegmentFields = [new() { Id = "spend-band", Kind = ValueKind.Integer, Expression = CallFixture.Apply("quartile", CallFixture.Field("spend")) }],
+                PopulationAttributeFields = [new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
             },
             new()
             {
-                Id = "order",
-                AttributeFields =
+                SingularId = "order",
+                PluralId = "orders",
+                EntityAttributeFields =
                 [
                     new() { Id = "id", Kind = ValueKind.Integer },
                     new() { Id = "status", Kind = ValueKind.Text },
@@ -135,22 +133,19 @@ internal static class QueryFixtures
                     new() { Id = "placed-on", Kind = ValueKind.Date },
                     .. ofOrder ?? [],
                 ],
-                RelationFields = [new() { Id = "customer", Target = "customer" }],
+                EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
                 KeyFields = ["id"],
-                UniversalPopulation = new()
-                {
-                    Name = "Orders",
-                    SegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
-                    AttributeFields =
-                    [
-                        new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                        new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
-                        new() { Id = "average-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("average", CallFixture.Field("amount")) },
-                        new() { Id = "first-order", Kind = ValueKind.Date, Expression = CallFixture.Apply("minimum", CallFixture.Field("placed-on")) },
-                        new() { Id = "last-order", Kind = ValueKind.Date, Expression = CallFixture.Apply("maximum", CallFixture.Field("placed-on")) },
-                        .. ofAllOrders ?? [],
-                    ],
-                },
+                PluralName = "Orders",
+                PopulationSegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
+                PopulationAttributeFields =
+                [
+                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
+                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
+                    new() { Id = "average-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("average", CallFixture.Field("amount")) },
+                    new() { Id = "first-order", Kind = ValueKind.Date, Expression = CallFixture.Apply("minimum", CallFixture.Field("placed-on")) },
+                    new() { Id = "last-order", Kind = ValueKind.Date, Expression = CallFixture.Apply("maximum", CallFixture.Field("placed-on")) },
+                    .. ofAllOrders ?? [],
+                ],
             },
         ],
     };
@@ -173,12 +168,13 @@ internal static class QueryFixtures
     /// </remarks>
     public static SemanticModel Lines { get; } = new()
     {
-        Entities =
+        Populations =
         [
             new()
             {
-                Id = "customer",
-                AttributeFields =
+                SingularId = "customer",
+                PluralId = "customers",
+                EntityAttributeFields =
                 [
                     new() { Id = "id", Kind = ValueKind.Integer },
                     new() { Id = "name", Kind = ValueKind.Text },
@@ -186,38 +182,36 @@ internal static class QueryFixtures
                     new() { Id = "purchases", Kind = ValueKind.Integer, Expression = CallFixture.Field("orders", "order-count") },
                     new() { Id = "worth", Kind = ValueKind.Number, Expression = CallFixture.Field("orders", "total-worth") },
                 ],
-                PopulationFields =
+                EntityPopulationFields =
                 [
-                    new() { Id = "orders", Target = "order", Relation = "customer" },
+                    new() { Id = "orders", Target = "orders", Relation = "customer" },
                     new()
                     {
-                        Id = "large-orders", Target = "order", Relation = "customer",
+                        Id = "large-orders", Target = "orders", Relation = "customer",
                         Filter = CallFixture.Apply("greater-than", CallFixture.Field("line-count"), CallFixture.Value(ValueKind.Integer, "1")),
                     },
                 ],
                 KeyFields = ["id"],
-                UniversalPopulation = new()
-                {
-                    Name = "Customers",
-                    SegmentFields =
-                    [
-                        new() { Id = "orders-made", Kind = ValueKind.Integer, Expression = CallFixture.Field("purchases") },
-                        new() { Id = "worth-half", Kind = ValueKind.Integer, Expression = CallFixture.Apply("ntile", CallFixture.Field("worth"), CallFixture.Value(ValueKind.Integer, "2")) },
-                    ],
-                    AttributeFields =
-                    [
-                        new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                        new() { Id = "total-spend", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("spend")) },
-                        new() { Id = "average-spend", Kind = ValueKind.Number, Expression = CallFixture.Apply("average", CallFixture.Field("spend")) },
-                        new() { Id = "most-purchases", Kind = ValueKind.Integer, Expression = CallFixture.Apply("maximum", CallFixture.Field("purchases")) },
-                        new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("worth")) },
-                    ],
-                },
+                PluralName = "Customers",
+                PopulationSegmentFields =
+                [
+                    new() { Id = "orders-made", Kind = ValueKind.Integer, Expression = CallFixture.Field("purchases") },
+                    new() { Id = "worth-half", Kind = ValueKind.Integer, Expression = CallFixture.Apply("ntile", CallFixture.Field("worth"), CallFixture.Value(ValueKind.Integer, "2")) },
+                ],
+                PopulationAttributeFields =
+                [
+                    new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
+                    new() { Id = "total-spend", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("spend")) },
+                    new() { Id = "average-spend", Kind = ValueKind.Number, Expression = CallFixture.Apply("average", CallFixture.Field("spend")) },
+                    new() { Id = "most-purchases", Kind = ValueKind.Integer, Expression = CallFixture.Apply("maximum", CallFixture.Field("purchases")) },
+                    new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("worth")) },
+                ],
             },
             new()
             {
-                Id = "order",
-                AttributeFields =
+                SingularId = "order",
+                PluralId = "orders",
+                EntityAttributeFields =
                 [
                     new() { Id = "id", Kind = ValueKind.Integer },
                     new() { Id = "status", Kind = ValueKind.Text },
@@ -225,42 +219,37 @@ internal static class QueryFixtures
                     new() { Id = "line-count", Kind = ValueKind.Integer, Expression = CallFixture.Field("lines", "line-count") },
                     new() { Id = "worth", Kind = ValueKind.Number, Expression = CallFixture.Field("lines", "total-value") },
                 ],
-                RelationFields = [new() { Id = "customer", Target = "customer" }],
-                PopulationFields = [new() { Id = "lines", Target = "line", Relation = "order" }],
+                EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
+                EntityPopulationFields = [new() { Id = "lines", Target = "lines", Relation = "order" }],
                 KeyFields = ["id"],
-                UniversalPopulation = new()
-                {
-                    Name = "Orders",
-                    AttributeFields =
-                    [
-                        new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                        new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
-                        new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("worth")) },
-                        new() { Id = "most-lines", Kind = ValueKind.Integer, Expression = CallFixture.Apply("maximum", CallFixture.Field("line-count")) },
-                        new() { Id = "average-lines", Kind = ValueKind.Number, Expression = CallFixture.Apply("average", CallFixture.Field("line-count")) },
-                    ],
-                },
+                PluralName = "Orders",
+                PopulationAttributeFields =
+                [
+                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
+                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
+                    new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("worth")) },
+                    new() { Id = "most-lines", Kind = ValueKind.Integer, Expression = CallFixture.Apply("maximum", CallFixture.Field("line-count")) },
+                    new() { Id = "average-lines", Kind = ValueKind.Number, Expression = CallFixture.Apply("average", CallFixture.Field("line-count")) },
+                ],
             },
             new()
             {
-                Id = "line",
-                AttributeFields =
+                SingularId = "line",
+                PluralId = "lines",
+                EntityAttributeFields =
                 [
                     new() { Id = "id", Kind = ValueKind.Integer },
                     new() { Id = "quantity", Kind = ValueKind.Integer },
                     new() { Id = "value", Kind = ValueKind.Number },
                 ],
-                RelationFields = [new() { Id = "order", Target = "order" }],
+                EntityRelationFields = [new() { Id = "order", Target = "order" }],
                 KeyFields = ["id"],
-                UniversalPopulation = new()
-                {
-                    Name = "Lines",
-                    AttributeFields =
-                    [
-                        new() { Id = "line-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                        new() { Id = "total-value", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("value")) },
-                    ],
-                },
+                PluralName = "Lines",
+                PopulationAttributeFields =
+                [
+                    new() { Id = "line-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
+                    new() { Id = "total-value", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("value")) },
+                ],
             },
         ],
     };

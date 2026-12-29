@@ -2,32 +2,32 @@ namespace AbcDw.Semantic;
 
 /// <summary>
 /// Everything the semantic layer holds at one moment: the model, and the mapping of each
-/// entity that has one.
+/// population that has one.
 /// </summary>
 public sealed class SemanticLayer
 {
-    /// <summary>The entities.</summary>
+    /// <summary>The populations.</summary>
     public SemanticModel Model { get; init; } = new();
 
-    /// <summary>The mappings of entities, at most one for each.</summary>
-    public IReadOnlyList<EntityMapping> EntityMappings { get; init; } = [];
+    /// <summary>The mappings of populations, at most one for each.</summary>
+    public IReadOnlyList<PopulationMapping> PopulationMappings { get; init; } = [];
 
     /// <summary>Checks the model, and every mapping against it, as far as can be told without the database.</summary>
     /// <exception cref="ArgumentException">
     /// The model breaks a rule of <see cref="SemanticModel.Check"/>, a mapping breaks one of its
-    /// own, or an entity has more than one mapping.
+    /// own, or a population has more than one mapping.
     /// </exception>
     public void Check()
     {
         Model.Check();
-        foreach (var mapping in EntityMappings)
+        foreach (var mapping in PopulationMappings)
         {
             mapping.Check(Model);
         }
 
-        if (EntityMappings.GroupBy(mapping => mapping.Entity).FirstOrDefault(group => group.Count() > 1) is { } entity)
+        if (PopulationMappings.GroupBy(mapping => mapping.Population).FirstOrDefault(group => group.Count() > 1) is { } population)
         {
-            throw new ArgumentException($"Entity '{entity.Key}' has more than one mapping.");
+            throw new ArgumentException($"Population '{population.Key}' has more than one mapping.");
         }
     }
 }
@@ -35,11 +35,11 @@ public sealed class SemanticLayer
 /// <summary>The kinds of object the semantic layer keeps, each with a history of its own.</summary>
 public enum SemanticObjectKind
 {
-    /// <summary>An <see cref="Semantic.Entity"/>, by its ID.</summary>
-    Entity,
+    /// <summary>A <see cref="Semantic.Population"/>, by its plural ID.</summary>
+    Population,
 
-    /// <summary>The <see cref="Semantic.EntityMapping"/> of an entity, by the entity's ID.</summary>
-    EntityMapping,
+    /// <summary>The <see cref="Semantic.PopulationMapping"/> of a population, by the population's plural ID.</summary>
+    PopulationMapping,
 }
 
 /// <summary>What was done to an object of the semantic layer.</summary>
@@ -57,7 +57,7 @@ public enum SemanticChange
 
 /// <summary>One entry in the history of an object of the semantic layer.</summary>
 /// <param name="Kind">The kind of the object.</param>
-/// <param name="Id">The ID of the object: for a mapping, that of what it maps.</param>
+/// <param name="Id">The ID of the object: the plural ID of the population, and for a mapping, that of the population it maps.</param>
 /// <param name="Revision">The number of the entry: 1 for the first, and one more each time.</param>
 /// <param name="Change">What was done.</param>
 /// <param name="Document">What the object said after it, as <see cref="SemanticDocument"/> writes it. Null when it was removed.</param>

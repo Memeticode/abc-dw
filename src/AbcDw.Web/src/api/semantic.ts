@@ -9,7 +9,7 @@ export type ValueKind = 'text' | 'integer' | 'number' | 'boolean' | 'date' | 'da
 /** How values are held together: in a row, or each under a name. */
 export type ValueForm = 'list' | 'map'
 
-/** What every definition and every field of one says of itself. */
+/** What every field of a definition says of itself. */
 interface Named {
   id: string
   /** What it is called. Left out, it goes by its ID. */
@@ -19,7 +19,7 @@ interface Named {
 
 /**
  * A field that holds a value, or values in the forms it names, outermost first. It has one
- * source: a formula that works it out from other fields, or a column of the entity's dataset.
+ * source: a formula that works it out from other fields, or a column of the population's dataset.
  */
 export interface EntityAttributeField extends Named {
   kind: ValueKind
@@ -28,75 +28,77 @@ export interface EntityAttributeField extends Named {
   expression?: string
 }
 
-/** A field that leads to one thing of another entity. */
+/** A field that leads to one entity of a population. */
 export interface EntityRelationField extends Named {
-  /** The ID of the entity it leads to. */
+  /** The singular ID of the population it leads to one entity of, such as `customer`. */
   target: string
 }
 
 /**
- * A field that leads to many things of another entity: the other side of a relation field.
+ * A field that leads to many entities of a population: the other side of a relation field.
  * It leads to all that lead back, or to those of them its filter lets in, such as the open
  * orders of a customer.
  */
 export interface EntityPopulationField extends Named {
-  /** The ID of the entity whose things it leads to. */
+  /** The plural ID of the population whose entities it leads to, such as `sales_orders`. */
   target: string
-  /** The relation field of that entity that leads back. */
+  /** The relation field of those entities that leads back. */
   relation: string
   /** Which of them it leads to, as a formula that is true or false for each. Left out, all of them. */
   filter?: string
 }
 
-/** A kind of thing, such as a customer. */
-export interface Entity extends Named {
-  attributeFields: EntityAttributeField[]
-  relationFields: EntityRelationField[]
-  populationFields: EntityPopulationField[]
-  /** The IDs of the fields that tell one thing from another. */
+/**
+ * Things of one kind taken together, such as the customers. One of them is an entity. A
+ * population says what is known of each entity, with its entity fields, and what is said of
+ * all of them together, with its population fields. When one is saved, its definition is the
+ * whole of it: what is left out, it has no longer.
+ */
+export interface Population {
+  /** The ID of one of them, such as `sales_order`: what a field that leads to one of them names. */
+  singularId: string
+  /** The ID of all of them, such as `sales_orders`: what the population is addressed by, and what a query and a field that leads to many name. */
+  pluralId: string
+  /** What one of them is called, such as Sales Order. Left out, it goes by the singular ID. */
+  singularName?: string
+  /** What all of them are called together, such as Sales Orders. Left out, they go by the plural ID. */
+  pluralName?: string
+  description?: string
+  /** The IDs of the entity fields that tell one entity from another. */
   keyFields: string[]
   /** The ID of the attribute field that stands for one of them where it is shown, such as the name of a customer. */
   representationField?: string
+  entityAttributeFields: EntityAttributeField[]
+  entityRelationFields: EntityRelationField[]
+  entityPopulationFields: EntityPopulationField[]
   /**
-   * The IDs of the fields in the order they are shown in, which runs across attribute,
+   * The IDs of the entity fields in the order they are shown in, which runs across attribute,
    * relation, and population fields. A field it leaves out comes after those it lists. Left
    * out, attribute fields come first, then relation fields, then population fields.
    */
-  fieldOrder?: string[]
+  entityFieldOrder?: string[]
   /**
-   * What the entity says of all its things together. Left out when it says nothing. When an
-   * entity is saved, leaving it out keeps what is kept of it, and stating it puts it in its place.
+   * What is said of all of them together: the segments they are told apart by, and the
+   * attributes that are worked out over them. Each is worked out over whichever of them are
+   * asked: all, those of a row, or those a filter lets in.
    */
-  universalPopulation?: UniversalPopulation
+  populationSegmentFields: PopulationSegmentField[]
+  populationAttributeFields: PopulationAttributeField[]
+  /** The IDs of the population fields in the order they are shown in, across segments and attributes. Left out, segments come first. */
+  populationFieldOrder?: string[]
 }
 
-/**
- * What an entity says of all its things together, which is its population: what they are
- * called together, the segments they are told apart by, and the attributes that are worked
- * out over them. Each is worked out over whichever of them are asked: all, those of a row, or
- * those a filter lets in.
- */
-export interface UniversalPopulation {
-  /** What all the things are called together, such as Sales Orders. */
-  name?: string
-  description?: string
-  segmentFields: PopulationSegmentField[]
-  attributeFields: PopulationAttributeField[]
-  /** The IDs of the fields in the order they are shown in, across segments and attributes. Left out, segments come first. */
-  fieldOrder?: string[]
-}
-
-/** Something the things of an entity are told apart by: a value, or a thing of another entity. */
+/** Something the entities of a population are told apart by: a value, or an entity of a population. */
 export interface PopulationSegmentField extends Named {
   kind?: ValueKind
-  /** The ID of the entity whose things the members are told apart by, in place of a kind. */
+  /** The singular ID of the population whose entities the members are told apart by, in place of a kind. */
   target?: string
   expression?: string
   /** The values there are, when they are listed. */
   values: string[]
 }
 
-/** Something that is said of the things of an entity together, such as how many there are. */
+/** Something that is said of the entities of a population together, such as how many there are. */
 export interface PopulationAttributeField extends Named {
   kind: ValueKind
   forms: ValueForm[]
@@ -109,10 +111,10 @@ export interface DatasetName {
   name: string
 }
 
-/** Where the things of an entity are read: the dataset that holds one row for each, and the column of each field. */
-export interface EntityMapping {
-  /** The ID of the entity. */
-  entity: string
+/** Where the entities of a population are read: the dataset that holds one row for each, and the column of each field. */
+export interface PopulationMapping {
+  /** The plural ID of the population. */
+  population: string
   core: {
     dataset: DatasetName
     fields: { field: string; column: { name: string } }[]
@@ -121,8 +123,8 @@ export interface EntityMapping {
 
 /** Everything the semantic layer holds. */
 export interface SemanticLayer {
-  entities: Entity[]
-  entityMappings: EntityMapping[]
+  populations: Population[]
+  populationMappings: PopulationMapping[]
 }
 
 /** One entry of the history of a definition or a mapping: what was done, and what it said from then on. */
@@ -139,25 +141,26 @@ export interface SemanticRevision {
 /** A value as the data holds it. A whole number and a number with a fraction come as text, so that none of it is lost. */
 export type SemanticValue = string | number | boolean | null
 
-/** Which population a query asks: every thing of an entity, by the ID of the entity. Some of them are asked for with a filter. */
+/** Which population a query asks, by its plural ID: every entity of it. Some of them are asked for with a filter. */
 export interface PopulationRef {
-  universalOf: string
+  population: string
 }
 
 /** A column of a page of a query. */
 export interface QueryPageColumn {
   id: string
-  /** The kind of its values. For a thing, the kind of the value that tells it apart. */
+  /** The kind of its values. For an entity, the kind of the value that tells it apart. */
   kind: ValueKind | null
   nullable: boolean
   /**
-   * For a column that holds a thing whose entity names a field to stand for it: the entity,
-   * the field, and why it is not read where it is not. The rows then show the key alone.
+   * For a column that holds an entity whose population names a field to stand for it: the
+   * entity, by its singular ID, the field, and why it is not read where it is not. The rows
+   * then show the key alone.
    */
   representation?: { entity: string; field: string; kind?: ValueKind; notShown?: string }
 }
 
-/** A row of a page: what tells it apart, the value of each output, and what stands for each thing among them. */
+/** A row of a page: what tells it apart, the value of each output, and what stands for each entity among them. */
 export interface QueryPageRow {
   identity: Record<string, SemanticValue>
   values: Record<string, SemanticValue>
@@ -177,8 +180,8 @@ export interface QueryPage {
 }
 
 /**
- * A column of the things of an entity as AbcDw lists them by itself: what a page of a query
- * says of a column, and what the list knows of the field it shows.
+ * A column of the entities of a population as AbcDw lists them by itself: what a page of a
+ * query says of a column, and what the list knows of the field it shows.
  */
 export interface MemberListColumn extends QueryPageColumn {
   /** Whether it is one of the fields that tell one member from another. */
@@ -187,8 +190,8 @@ export interface MemberListColumn extends QueryPageColumn {
   formula?: string
   /**
    * What a condition on the column compares: the field itself, and for a field that leads to
-   * another entity the field that stands for the thing, or the one that tells it apart. Left
-   * out where there is neither, and the column is then not narrowed by a value.
+   * an entity the field that stands for that one, or the one that tells it apart. Left out
+   * where there is neither, and the column is then not narrowed by a value.
    */
   comparedBy?: { path: string; kind: ValueKind }
 }
@@ -202,15 +205,15 @@ export interface MemberListLeftOut {
   physical?: string
 }
 
-/** A page of the things of an entity as AbcDw lists them by itself: the rows, the columns it came to show, and the fields it left out. */
+/** A page of the entities of a population as AbcDw lists them by itself: the rows, the columns it came to show, and the fields it left out. */
 export interface MemberListPage extends Omit<QueryPage, 'columns'> {
   columns: MemberListColumn[]
   leftOut: MemberListLeftOut[]
 }
 
 /**
- * What is asked of the things of an entity where AbcDw lists them by itself. Which fields
- * are shown is not said: every field of the entity that can be read is.
+ * What is asked of the entities of a population where AbcDw lists them by itself. Which
+ * fields are shown is not said: every field of an entity that can be read is.
  */
 export interface MemberListRequest {
   source: PopulationRef
@@ -246,7 +249,7 @@ export interface ExpressionFunction {
 }
 
 /** Which history is asked for: that of a definition, or that of its mapping. */
-export type HistoryOf = 'entity' | 'entityMapping'
+export type HistoryOf = 'population' | 'populationMapping'
 
 export const semanticKeys = {
   layer: ['semantic'] as const,
@@ -257,47 +260,52 @@ export const semanticKeys = {
   choices: (source: PopulationRef, segment: string) => ['semantic', 'choices', source, segment] as const,
 }
 
-/** What something goes by: its name, or its ID when it has none. */
+/** What a field goes by: its name, or its ID when it has none. */
 export const labelOf = (named: { id: string; name?: string }) => named.name ?? named.id
 
+/** What one entity of a population goes by, such as Sales Order: its singular name, or its singular ID when it has none. */
+export const singularLabelOf = (population: Pick<Population, 'singularId' | 'singularName'>) =>
+  population.singularName ?? population.singularId
+
 /**
- * What all the things of an entity go by together, such as Sales Orders: the name of its
- * universal population, or what one of them goes by while it has none. It is what the entity
- * is headed by, and `labelOf` what one of its things is called.
+ * What all the entities of a population go by together, such as Sales Orders: its plural
+ * name, or its plural ID when it has none. It is what the population is headed by.
  */
-export const allLabelOf = (entity: Entity) => entity.universalPopulation?.name ?? labelOf(entity)
+export const pluralLabelOf = (population: Pick<Population, 'pluralId' | 'pluralName'>) => population.pluralName ?? population.pluralId
 
 export const getSemanticLayer = () => api.get<SemanticLayer>('/semantic?expressions=text')
 
 export const listExpressionFunctions = () => api.get<ExpressionFunction[]>('/semantic/functions')
 
-const entityPath = (id: string) => `/semantic/entities/${encodeURIComponent(id)}`
+const populationPath = (pluralId: string) => `/semantic/populations/${encodeURIComponent(pluralId)}`
 const why = (comment: string) => (comment.trim() === '' ? undefined : comment.trim())
 const whyInAddress = (comment: string) => (comment.trim() === '' ? '' : `?comment=${encodeURIComponent(comment.trim())}`)
 
 /**
- * Registers an entity, or gives the one with its ID another definition, together with where
- * it is read from, as one change: its mapping, or null when it is read from no dataset, which
- * takes a mapping it has away. The two are kept apart, each with its history.
+ * Registers a population, or gives the one with its plural ID another definition, together
+ * with where it is read from, as one change: its mapping, or null when it is read from no
+ * dataset, which takes a mapping it has away. The definition is the whole of it: what it
+ * leaves out, the population has no longer. The two are kept apart, each with its history.
  */
-export const saveEntity = (definition: Entity, mapping: EntityMapping | null, comment: string) =>
-  api.put<unknown>(entityPath(definition.id), { definition, mapping, comment: why(comment) })
+export const savePopulation = (definition: Population, mapping: PopulationMapping | null, comment: string) =>
+  api.put<unknown>(populationPath(definition.pluralId), { definition, mapping, comment: why(comment) })
 
-/** Removes an entity, and with it where it is read from. */
-export const removeEntity = (id: string, comment: string) =>
-  api.delete<void>(`${entityPath(id)}?withMapping=true${whyInAddress(comment).replace('?', '&')}`)
+/** Removes a population, by its plural ID, and with it where it is read from. */
+export const removePopulation = (pluralId: string, comment: string) =>
+  api.delete<void>(`${populationPath(pluralId)}?withMapping=true${whyInAddress(comment).replace('?', '&')}`)
 
-const historyPaths: Record<HistoryOf, (id: string) => string> = {
-  entity: (id) => `${entityPath(id)}/history`,
-  entityMapping: (id) => `${entityPath(id)}/mapping/history`,
+const historyPaths: Record<HistoryOf, (pluralId: string) => string> = {
+  population: (pluralId) => `${populationPath(pluralId)}/history`,
+  populationMapping: (pluralId) => `${populationPath(pluralId)}/mapping/history`,
 }
 
 /**
- * What was done to a definition or to its mapping, the latest first. Something that never was,
- * such as the mapping of an entity that was never mapped, has no history and is refused as not found.
+ * What was done to a definition or to its mapping, the latest first, by the plural ID of the
+ * population. Something that never was, such as the mapping of a population that was never
+ * mapped, has no history and is refused as not found.
  */
-export const getSemanticHistory = (of: HistoryOf, id: string) =>
-  api.get<SemanticRevision[]>(`${historyPaths[of](id)}?expressions=text`)
+export const getSemanticHistory = (of: HistoryOf, pluralId: string) =>
+  api.get<SemanticRevision[]>(`${historyPaths[of](pluralId)}?expressions=text`)
 
 /**
  * A page of the answer to a query, read from the data as whoever asks may see it. The query
@@ -310,9 +318,9 @@ export const askQueryPage = (asked: AskedQuery, offset: number, limit: number, t
   api.post<QueryPage>('/semantic/queries/pages', { ...asked, offset, limit, total })
 
 /**
- * A page of the things of an entity as AbcDw lists them by itself, with how many there are
- * in all. The server writes the query from the definition and reads it in the same
- * request: every field of the entity that can be read is a column, and one that cannot is
+ * A page of the entities of a population as AbcDw lists them by itself, with how many there
+ * are in all. The server writes the query from the definition and reads it in the same
+ * request: every field of an entity that can be read is a column, and one that cannot is
  * named with why, so the list is asked for once.
  */
 export const askMembersPage = (asked: MemberListRequest, offset: number, limit: number) =>

@@ -4,13 +4,13 @@ using Xunit;
 namespace AbcDw.Core.Tests.Semantic.Expressions;
 
 /// <summary>
-/// The expressions an entity carries about all its things, read by the model: what a segment
-/// is drawn from, how an attribute is worked out, and the filter of a field that leads to
-/// some of the things of another entity.
+/// The expressions a population carries about all its entities, read by the model: what a
+/// segment is drawn from, how an attribute is worked out, and the filter of a field that
+/// leads to some of the entities of a population.
 /// </summary>
 public sealed class PopulationExpressionTests
 {
-    private const string OfAllOrdersInWords = "of the universal population of entity 'sales-order'";
+    private const string OfAllOrdersInWords = "of population 'sales-orders'";
 
     private static FieldExpression Field(params string[] path) => new() { Path = path };
 
@@ -21,26 +21,35 @@ public sealed class PopulationExpressionTests
 
     private static readonly Expression IsOpen = Apply("equals", Field("status"), Value(ValueKind.Text, "open"));
 
-    /// <summary>The customer, with every order of theirs, and with whatever else is given: fields of one customer, fields that lead to some of the orders, and what is said of all customers.</summary>
-    private static Entity Customer(
-        IReadOnlyList<EntityAttributeField>? worked = null, IReadOnlyList<EntityPopulationField>? some = null, UniversalPopulation? ofAll = null) => new()
+    /// <summary>The customers, each with every order of theirs, and with whatever else is given: fields of one customer, and fields that lead to some of the orders.</summary>
+    private static Population Customers(
+        IReadOnlyList<EntityAttributeField>? worked = null, IReadOnlyList<EntityPopulationField>? some = null) => new()
     {
-        Id = "customer",
-        AttributeFields =
+        SingularId = "customer",
+        PluralId = "customers",
+        EntityAttributeFields =
         [
             new() { Id = "customer-number", Kind = ValueKind.Text },
             new() { Id = "country", Kind = ValueKind.Text },
             .. worked ?? [],
         ],
-        PopulationFields = [new() { Id = "orders", Target = "sales-order", Relation = "customer" }, .. some ?? []],
+        EntityPopulationFields = [new() { Id = "orders", Target = "sales-orders", Relation = "customer" }, .. some ?? []],
         KeyFields = ["customer-number"],
-        UniversalPopulation = ofAll,
     };
 
-    private static Entity SalesOrder(UniversalPopulation? ofAll) => new()
+    /// <summary>
+    /// The sales orders, with what is said of all of them: segments, when some are given, and
+    /// a count and a total, which have nothing to be worked out from unless an expression is given.
+    /// </summary>
+    private static Population SalesOrders(
+        IReadOnlyList<PopulationSegmentField>? segmentFields = null,
+        Expression? count = null,
+        Expression? total = null,
+        params PopulationAttributeField[] more) => new()
     {
-        Id = "sales-order",
-        AttributeFields =
+        SingularId = "sales-order",
+        PluralId = "sales-orders",
+        EntityAttributeFields =
         [
             new() { Id = "order-number", Kind = ValueKind.Text },
             new() { Id = "status", Kind = ValueKind.Text },
@@ -49,20 +58,10 @@ public sealed class PopulationExpressionTests
             new() { Id = "lines", Kind = ValueKind.Integer },
             new() { Id = "amounts", Kind = ValueKind.Number, Forms = [ValueForm.List] },
         ],
-        RelationFields = [new() { Id = "customer", Target = "customer" }],
+        EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
         KeyFields = ["order-number"],
-        UniversalPopulation = ofAll,
-    };
-
-    /// <summary>What is said of all sales orders: a count and a total, which have nothing to be worked out from unless an expression is given.</summary>
-    private static UniversalPopulation OfAllOrders(
-        IReadOnlyList<PopulationSegmentField>? segmentFields = null,
-        Expression? count = null,
-        Expression? total = null,
-        params PopulationAttributeField[] more) => new()
-    {
-        SegmentFields = segmentFields ?? [],
-        AttributeFields =
+        PopulationSegmentFields = segmentFields ?? [],
+        PopulationAttributeFields =
         [
             new() { Id = "count", Kind = ValueKind.Integer, Expression = count },
             new() { Id = "total-amount", Kind = ValueKind.Number, Expression = total },
@@ -70,17 +69,17 @@ public sealed class PopulationExpressionTests
         ],
     };
 
-    /// <summary>The customers and the sales orders, with what is given to say of all sales orders.</summary>
-    private static SemanticModel Model(UniversalPopulation? ofAllOrders = null) =>
-        new() { Entities = [Customer(), SalesOrder(ofAllOrders ?? OfAllOrders())] };
+    /// <summary>The customers and the sales orders, as the sales orders are given.</summary>
+    private static SemanticModel Model(Population? salesOrders = null) =>
+        new() { Populations = [Customers(), salesOrders ?? SalesOrders()] };
 
     /// <summary>The model with one more field of a customer: the orders of theirs that a filter lets in.</summary>
     private static SemanticModel WithOrders(string id, Expression filter) => new()
     {
-        Entities =
+        Populations =
         [
-            Customer(some: [new() { Id = id, Target = "sales-order", Relation = "customer", Filter = filter }]),
-            SalesOrder(OfAllOrders()),
+            Customers(some: [new() { Id = id, Target = "sales-orders", Relation = "customer", Filter = filter }]),
+            SalesOrders(),
         ],
     };
 
@@ -89,7 +88,7 @@ public sealed class PopulationExpressionTests
     [Fact]
     public void AModelWhoseExpressionsGiveWhatTheyStandForPasses()
     {
-        var ofAllOrders = OfAllOrders(
+        var salesOrders = SalesOrders(
             segmentFields:
             [
                 new() { Id = "status", Kind = ValueKind.Text, Expression = Field("status") },
@@ -101,7 +100,7 @@ public sealed class PopulationExpressionTests
             total: Apply("sum", Apply("sum", Field("amounts"))));
 
         // A customer with more than ten orders is a key customer, and has the open ones among their orders.
-        var customer = Customer(
+        var customers = Customers(
             worked:
             [
                 new()
@@ -111,9 +110,9 @@ public sealed class PopulationExpressionTests
                     Expression = Apply("greater-than", Field("orders", "count"), Value(ValueKind.Integer, "10")),
                 },
             ],
-            some: [new() { Id = "open-orders", Target = "sales-order", Relation = "customer", Filter = IsOpen }]);
+            some: [new() { Id = "open-orders", Target = "sales-orders", Relation = "customer", Filter = IsOpen }]);
 
-        new SemanticModel { Entities = [customer, SalesOrder(ofAllOrders)] }.Check();
+        new SemanticModel { Populations = [customers, salesOrders] }.Check();
         Model().Check();
     }
 
@@ -127,17 +126,17 @@ public sealed class PopulationExpressionTests
         Assert.Equal(
             $"The expression of field 'total-amount' {OfAllOrdersInWords} cannot be read. The function 'sum' " +
             "takes numbers, and was given Text.",
-            Refusal(Model(OfAllOrders(total: Apply("sum", Field("status"))))));
+            Refusal(Model(SalesOrders(total: Apply("sum", Field("status"))))));
         Assert.Equal(
             $"The expression of field 'status' {OfAllOrdersInWords} cannot be read. There is no function 'upper'.",
-            Refusal(Model(OfAllOrders(segmentFields:
+            Refusal(Model(SalesOrders(segmentFields:
                 [new() { Id = "status", Kind = ValueKind.Text, Expression = Apply("upper", Field("status")) }]))));
     }
 
-    // The filter of a field that leads to many things
+    // The filter of a field that leads to many entities
 
     [Fact]
-    public void AFilterIsTrueOrFalseForEachThingTheFieldLeadsTo()
+    public void AFilterIsTrueOrFalseForEachEntityTheFieldLeadsTo()
     {
         const string must =
             "The filter of field 'open-orders' of entity 'customer' must be true or false for each thing the field leads to, " +
@@ -157,7 +156,7 @@ public sealed class PopulationExpressionTests
     [Fact]
     public void ASegmentIsDrawnFromSomethingEachMemberHasOfTheKindItSays()
     {
-        static SemanticModel With(PopulationSegmentField segment) => Model(OfAllOrders(segmentFields: [segment]));
+        static SemanticModel With(PopulationSegmentField segment) => Model(SalesOrders(segmentFields: [segment]));
 
         Assert.Equal(
             $"Field 'status' {OfAllOrdersInWords} is Text for each member, and its expression gives Date for each member.",
@@ -186,7 +185,7 @@ public sealed class PopulationExpressionTests
     [Fact]
     public void ASegmentCanBeAPartOfADateOrTheRankOfEachMemberAndNothingElseCanRank()
     {
-        static SemanticModel With(PopulationSegmentField segment) => Model(OfAllOrders(segmentFields: [segment]));
+        static SemanticModel With(PopulationSegmentField segment) => Model(SalesOrders(segmentFields: [segment]));
         var tenth = Apply("decile", Field("amount"));
 
         // A segment is where it is settled which members there are, so there a member has a rank among them.
@@ -203,7 +202,7 @@ public sealed class PopulationExpressionTests
             "groups as a whole number from 2 to 1000 that is written out, as in ntile(amount, 5).",
             Refusal(With(new() { Id = "fifth", Kind = ValueKind.Integer, Expression = Apply("ntile", Field("amount"), Field("lines")) })));
 
-        // A filter says which things a field leads to, so it cannot rank them, and nothing is said of all of them from a rank.
+        // A filter says which entities a field leads to, so it cannot rank them, and nothing is said of all of them from a rank.
         Assert.Equal(
             "The filter of field 'top-orders' of entity 'customer' ranks each thing among the others, and it is the filter that " +
             "says which things there are. A rank is what a segment tells the members apart by.",
@@ -211,7 +210,7 @@ public sealed class PopulationExpressionTests
         Assert.Equal(
             $"The expression of field 'total-amount' {OfAllOrdersInWords} cannot be read. The function 'sum' was given the " +
             "rank of each member among the others, and nothing is made one of that. A rank is what a segment tells the members apart by.",
-            Refusal(Model(OfAllOrders(total: Apply("sum", tenth)))));
+            Refusal(Model(SalesOrders(total: Apply("sum", tenth)))));
     }
 
     // The attributes
@@ -222,11 +221,11 @@ public sealed class PopulationExpressionTests
         Assert.Equal(
             $"Field 'total-amount' {OfAllOrdersInWords} is Number for all the members together, and its " +
             "expression gives Number for each member.",
-            Refusal(Model(OfAllOrders(total: Field("amount")))));
+            Refusal(Model(SalesOrders(total: Field("amount")))));
         Assert.Equal(
             $"Field 'count' {OfAllOrdersInWords} is Integer for all the members together, and its " +
             "expression gives Number for all the members together.",
-            Refusal(Model(OfAllOrders(count: Apply("sum", Field("amount"))))));
+            Refusal(Model(SalesOrders(count: Apply("sum", Field("amount"))))));
 
         var largest = new PopulationAttributeField
         {
@@ -238,29 +237,27 @@ public sealed class PopulationExpressionTests
         Assert.Equal(
             $"Field 'largest-amounts' {OfAllOrdersInWords} is List of Number for all the members together, and " +
             "its expression gives Number for all the members together.",
-            Refusal(Model(OfAllOrders(more: largest))));
+            Refusal(Model(SalesOrders(more: largest))));
 
-        Model(OfAllOrders(count: Apply("count"), total: Apply("sum", Field("lines")))).Check();
+        Model(SalesOrders(count: Apply("count"), total: Apply("sum", Field("lines")))).Check();
     }
 
     // Loops
 
     [Fact]
-    public void WhatIsSaidOfAllTheThingsOfOneEntityCanBeWorkedOutFromWhatIsSaidOfAnother()
+    public void WhatIsSaidOfAllTheEntitiesOfOnePopulationCanBeWorkedOutFromWhatIsSaidOfAnother()
     {
         // What all customers ordered is what each of them ordered, added up: over every order of theirs, and over the open ones.
-        var ofAllCustomers = new UniversalPopulation
+        var customers = Customers(some: [new() { Id = "open-orders", Target = "sales-orders", Relation = "customer", Filter = IsOpen }]) with
         {
-            AttributeFields =
+            PopulationAttributeFields =
             [
                 new() { Id = "ordered-in-all", Kind = ValueKind.Number, Expression = Apply("sum", Field("orders", "total-amount")) },
                 new() { Id = "still-open", Kind = ValueKind.Number, Expression = Apply("sum", Field("open-orders", "total-amount")) },
             ],
         };
-        var customer = Customer(
-            some: [new() { Id = "open-orders", Target = "sales-order", Relation = "customer", Filter = IsOpen }], ofAll: ofAllCustomers);
 
-        new SemanticModel { Entities = [customer, SalesOrder(OfAllOrders(total: Apply("sum", Field("amount"))))] }.Check();
+        new SemanticModel { Populations = [customers, SalesOrders(total: Apply("sum", Field("amount")))] }.Check();
     }
 
     [Fact]
@@ -269,11 +266,11 @@ public sealed class PopulationExpressionTests
         Assert.Equal(
             $"Nothing can be worked out from itself: field 'total-amount' {OfAllOrdersInWords}, which reads " +
             $"field 'total-amount' {OfAllOrdersInWords}.",
-            Refusal(Model(OfAllOrders(total: Apply("sum", Field("customer", "orders", "total-amount"))))));
+            Refusal(Model(SalesOrders(total: Apply("sum", Field("customer", "orders", "total-amount"))))));
     }
 
     [Fact]
-    public void AFieldDoesNotLeadToTheThingsItCounts()
+    public void AFieldDoesNotLeadToTheEntitiesItCounts()
     {
         // The key orders of a customer are the orders of customers who have a key order: their number decides which they are.
         Assert.Equal(
@@ -286,17 +283,17 @@ public sealed class PopulationExpressionTests
     }
 
     [Fact]
-    public void AFieldOfOneThingIsNotWorkedOutFromTheThingsItDecides()
+    public void AFieldOfOneEntityIsNotWorkedOutFromTheEntitiesItDecides()
     {
         // The number of open orders of a customer, where an order is open when its customer has any.
-        var customer = Customer(
+        var customers = Customers(
             worked: [new() { Id = "open-count", Kind = ValueKind.Integer, Expression = Field("open-orders", "count") }],
             some:
             [
                 new()
                 {
                     Id = "open-orders",
-                    Target = "sales-order",
+                    Target = "sales-orders",
                     Relation = "customer",
                     Filter = Apply("greater-than", Field("customer", "open-count"), Value(ValueKind.Integer, "0")),
                 },
@@ -305,6 +302,6 @@ public sealed class PopulationExpressionTests
         Assert.Equal(
             "Nothing can be worked out from itself: field 'open-count' of entity 'customer', which reads the filter of field " +
             "'open-orders' of entity 'customer', which reads field 'open-count' of entity 'customer'.",
-            Refusal(new SemanticModel { Entities = [customer, SalesOrder(OfAllOrders())] }));
+            Refusal(new SemanticModel { Populations = [customers, SalesOrders()] }));
     }
 }

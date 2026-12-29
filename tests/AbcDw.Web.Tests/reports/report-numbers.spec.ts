@@ -30,7 +30,7 @@ const report = {
         root: {
           id: 'figures',
           kind: 'members',
-          source: { universalOf: 'figure' },
+          source: { population: 'figures' },
           sorts: [{ output: 'figure', direction: 'ascending' }],
           fields: [
             { id: 'figure', path: 'id' },
@@ -64,11 +64,12 @@ const report = {
 /** Puts the figures in the database, defines and maps them, saves the report of them, and opens it. */
 async function open(page: Page, request: APIRequestContext, database: string) {
   sql(readEnvironment(), figures, database)
-  await put(request, '/api/semantic/entities/figure', {
+  await put(request, '/api/semantic/populations/figures', {
     definition: {
-      id: 'figure',
-      name: 'Figure',
-      attributeFields: [
+      singularId: 'figure',
+      pluralId: 'figures',
+      singularName: 'Figure',
+      entityAttributeFields: [
         { id: 'id', kind: 'integer' },
         { id: 'amount', kind: 'number' },
         { id: 'whole', kind: 'integer' },
@@ -77,9 +78,9 @@ async function open(page: Page, request: APIRequestContext, database: string) {
       keyFields: ['id'],
     },
   })
-  await put(request, '/api/semantic/entities/figure/mapping', {
+  await put(request, '/api/semantic/populations/figures/mapping', {
     definition: {
-      entity: 'figure',
+      population: 'figures',
       core: {
         dataset: { schema: 'reference', name: 'figure' },
         fields: [

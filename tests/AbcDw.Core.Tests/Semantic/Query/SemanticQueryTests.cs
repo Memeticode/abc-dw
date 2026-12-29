@@ -10,7 +10,7 @@ namespace AbcDw.Core.Tests.Semantic.Query;
 /// </summary>
 public sealed class SemanticQueryTests
 {
-    private static readonly PopulationRef AllCalls = PopulationRef.Universal("call");
+    private static readonly PopulationRef AllCalls = PopulationRef.Of("calls");
 
     private static QueryNodeDescription Described(string json, SemanticModel model, QueryContext? context = null)
     {
@@ -115,7 +115,7 @@ public sealed class SemanticQueryTests
     public void TheKeyTellsAMemberApartAlsoWhenItIsNotShown()
     {
         var hidden = Described(
-            """{ "root": { "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "status", "path": "status" }] } }""",
+            """{ "root": { "id": "calls", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "status", "path": "status" }] } }""",
             QueryFixtures.Calls);
 
         Assert.Equal(new QueryIdentity(null, null, "id", ValueKind.Integer, null), Assert.Single(hidden.Identity));
@@ -173,12 +173,12 @@ public sealed class SemanticQueryTests
         """
         {
           "root": {
-            "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+            "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
             "segments": [{ "id": "label", "segment": "country" }],
             "children": [{
               "scope": "parentMembers",
               "node": {
-                "id": "states", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "states", "kind": "aggregate", "source": { "population": "calls" },
                 "filter": "greater-than(duration, 60)",
                 "segments": [{ "id": "label", "segment": "state" }],
                 "calculations": [
@@ -234,14 +234,14 @@ public sealed class SemanticQueryTests
             $$"""
             {
               "root": {
-                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "label", "segment": "country" }],
                 "children": [
                   { "scope": "parentMembers", "node": {
-                      "id": "long-calls", "kind": "members", "source": { "universalOf": "call" }, "filter": "{{filterOfTheFirst}}",
+                      "id": "long-calls", "kind": "members", "source": { "population": "calls" }, "filter": "{{filterOfTheFirst}}",
                       "fields": [{ "id": "duration", "path": "duration" }] } },
                   { "scope": "parentMembers", "node": {
-                      "id": "short-by-state", "kind": "aggregate", "source": { "universalOf": "call" },
+                      "id": "short-by-state", "kind": "aggregate", "source": { "population": "calls" },
                       "filter": "less-than(duration, 10)",
                       "segments": [{ "id": "label", "segment": "state" }], "attributes": [{ "id": "calls", "attribute": "total-calls" }] } }
                 ]
@@ -269,7 +269,7 @@ public sealed class SemanticQueryTests
             $$"""
             {
               "root": {
-                "id": "hot", "kind": "aggregate", "source": { "universalOf": "call" }, "filter": "{{CallFixture.IsHotText}}",
+                "id": "hot", "kind": "aggregate", "source": { "population": "calls" }, "filter": "{{CallFixture.IsHotText}}",
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "average", "attribute": "average-duration" }]
               }
             }
@@ -297,10 +297,10 @@ public sealed class SemanticQueryTests
     public void AFieldWithNoExpressionIsDescribedAndSaidNotToBeWorkedOut()
     {
         var withTarget = CallFixture.CallModel(
-            new UniversalPopulation
+            CallFixture.PlainCalls with
             {
-                SegmentFields = [new() { Id = "channel", Kind = ValueKind.Text }],
-                AttributeFields =
+                PopulationSegmentFields = [new() { Id = "channel", Kind = ValueKind.Text }],
+                PopulationAttributeFields =
                 [
                     new() { Id = "target", Kind = ValueKind.Integer },
                     new() { Id = "top-topics", Kind = ValueKind.Text, Forms = [ValueForm.List] },
@@ -311,7 +311,7 @@ public sealed class SemanticQueryTests
             """
             {
               "root": {
-                "id": "calls", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "calls", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "channel", "segment": "channel" }],
                 "attributes": [{ "id": "target", "attribute": "target" }, { "id": "topics", "attribute": "top-topics" }]
               }
@@ -335,14 +335,14 @@ public sealed class SemanticQueryTests
         """
         {
           "root": {
-            "id": "customers", "kind": "members", "source": { "universalOf": "customer" },
+            "id": "customers", "kind": "members", "source": { "population": "customers" },
             "fields": [{ "id": "name", "path": "name" }],
             "children": [
               { "scope": "related", "through": "orders", "node": {
-                  "id": "orders", "kind": "members", "source": { "universalOf": "order" },
+                  "id": "orders", "kind": "members", "source": { "population": "orders" },
                   "fields": [{ "id": "amount", "path": "amount" }, { "id": "buyer", "path": "customer" }] } },
               { "scope": "related", "through": "open-orders", "node": {
-                  "id": "open-by-status", "kind": "aggregate", "source": { "universalOf": "order" },
+                  "id": "open-by-status", "kind": "aggregate", "source": { "population": "orders" },
                   "segments": [{ "id": "status", "segment": "status" }],
                   "attributes": [{ "id": "orders", "attribute": "order-count" }],
                   "calculations": [
@@ -362,7 +362,7 @@ public sealed class SemanticQueryTests
 
         Assert.Equal((QueryChildScope.Related, "orders"), (customers.Children[0].Scope, customers.Children[0].Through));
 
-        // The orders of a customer: the things of the entity the field leads to, which is the one the child asks.
+        // The orders of a customer: the entities of the population the field leads to, which is the one the child asks.
         Assert.Equal("order", orders.Entity);
         Assert.Equal(new QueryStart("customers", "orders"), orders.Members.Start);
         Assert.Empty(Within(orders.Members));
@@ -393,16 +393,16 @@ public sealed class SemanticQueryTests
     }
 
     [Fact]
-    public void AFieldThatLeadsToOneThingIsFollowedToo()
+    public void AFieldThatLeadsToOneEntityIsFollowedToo()
     {
         var orders = Described(
             """
             {
               "root": {
-                "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "filter": "equals(status, \"open\")",
+                "id": "orders", "kind": "members", "source": { "population": "orders" }, "filter": "equals(status, \"open\")",
                 "fields": [{ "id": "amount", "path": "amount" }],
                 "children": [{ "scope": "related", "through": "customer", "node": {
-                    "id": "buyer", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }] } }]
+                    "id": "buyer", "kind": "members", "source": { "population": "customers" }, "fields": [{ "id": "name", "path": "name" }] } }]
               }
             }
             """,
@@ -432,7 +432,7 @@ public sealed class SemanticQueryTests
 
     private static readonly string CustomerOrders = QueryFixtures.Read("customer-orders.query.json");
 
-    private static string OfCustomers(string rest, string source = """{ "universalOf": "customer" }""") =>
+    private static string OfCustomers(string rest, string source = """{ "population": "customers" }""") =>
         $$"""{ "root": { "id": "customers", "kind": "members", "source": {{source}}, {{rest}} } }""";
 
     [Fact]
@@ -472,7 +472,7 @@ public sealed class SemanticQueryTests
         var direct = Column(customers, "direct").Related!;
         var spend = Column(customers, "spend").Related!;
         Assert.Equal(
-            ("orders", "total-amount", PopulationRef.Universal("order"), true),
+            ("orders", "total-amount", PopulationRef.Of("orders"), true),
             (direct.Through, direct.Attribute, direct.DeclaredBy, direct.IsWorkedOut));
         Assert.Equal(
             (direct.Through, direct.Attribute, direct.DeclaredBy, direct.IsWorkedOut),
@@ -484,10 +484,10 @@ public sealed class SemanticQueryTests
             new[] { direct, spend },
             related => Assert.Equal(("order", new QueryStart("customers", "orders")), (related.Members.Entity, related.Members.Start)));
 
-        // Another field leads to some of the things of the same entity, which is other members: what all orders
+        // Another field leads to some of the entities of the same population, which is other members: what all orders
         // say of themselves, over the open ones of the customer.
         var open = Column(customers, "open-orders").Related!;
-        Assert.Equal(("open-orders", "order-count", PopulationRef.Universal("order")), (open.Through, open.Attribute, open.DeclaredBy));
+        Assert.Equal(("open-orders", "order-count", PopulationRef.Of("orders")), (open.Through, open.Attribute, open.DeclaredBy));
         Assert.Equal(new QueryStart("customers", "open-orders"), open.Members.Start);
 
         // A field that is read from the customer itself comes to nothing of the kind.
@@ -573,33 +573,33 @@ public sealed class SemanticQueryTests
         Assert.Equal(
             [
                 "Field 'bare' of node 'customers' cannot be read. The path 'orders' ends at field 'orders' of entity 'customer', which " +
-                "leads to a population. Go on to something the universal population of entity 'order' says of all its members.",
-                "Field 'unknown' of node 'customers' cannot be read. The path 'orders.margin' cannot be followed: the universal " +
-                "population of entity 'order' has no field 'margin'.",
+                "leads to a population. Go on to something population 'orders' says of all its members.",
+                "Field 'unknown' of node 'customers' cannot be read. The path 'orders.margin' cannot be followed: population " +
+                "'orders' has no field 'margin'.",
                 "Field 'segment' of node 'customers' cannot be read. The path 'orders.status' cannot be followed: field 'status' of " +
-                "the universal population of entity 'order' is a segment, which each member has, and not something the population " +
+                "population 'orders' is a segment, which each member has, and not something the population " +
                 "says of all its members.",
                 "Field 'past' of node 'customers' cannot be read. The path 'orders.order-count.digits' goes on after field " +
-                "'order-count' of the universal population of entity 'order'. What a population says of all its members is where " +
+                "'order-count' of population 'orders'. What a population says of all its members is where " +
                 "a path ends.",
                 "Field 'second' of node 'customers' cannot be read. The path 'orders.customer.name' goes on after field 'customer' of " +
-                "the universal population of entity 'order'. What a population says of all its members is where a path ends.",
+                "population 'orders'. What a population says of all its members is where a path ends.",
             ],
             errors.Select(error => error.Message));
     }
 
     [Fact]
-    public void AFieldThatLeadsToAnEntityTheModelDoesNotHaveIsRefused()
+    public void AFieldThatLeadsToAPopulationTheModelDoesNotHaveIsRefused()
     {
-        // A model that was never checked: what is saved never names an entity that is not there.
-        var model = new SemanticModel { Entities = [QueryFixtures.Spending.Entities[0]] };
+        // A model that was never checked: what is saved never names a population that is not there.
+        var model = new SemanticModel { Populations = [QueryFixtures.Spending.Populations[0]] };
 
         var error = Assert.Single(QueryFixtures.Parse(OfCustomers(""" "fields": [{ "id": "orders", "path": "orders.order-count" }] """)).Describe(model).Errors);
 
         Assert.Equal((QueryErrorCode.InvalidPath, "$.root.fields[0].path", "customers"), (error.Code, error.Path, error.Node));
         Assert.Equal(
             "Field 'orders' of node 'customers' cannot be read. The path 'orders.order-count' cannot be followed: field 'orders' of " +
-            "entity 'customer' leads to entity 'order', which the model does not have.",
+            "entity 'customer' leads to population 'orders', which the model does not have.",
             error.Message);
     }
 
@@ -681,13 +681,13 @@ public sealed class SemanticQueryTests
                 ("most", "most-purchases", true), ("worth", "total-worth", true),
             ],
             all.Columns.Select(column => (column.Id, column.Measure!.Attribute, column.Nullable)));
-        Assert.All(all.Columns, column => Assert.Equal(("customer", PopulationRef.Universal("customer")), (column.Measure!.Members.Entity, column.Measure.DeclaredBy)));
+        Assert.All(all.Columns, column => Assert.Equal(("customer", PopulationRef.Of("customers")), (column.Measure!.Members.Entity, column.Measure.DeclaredBy)));
 
         // What a customer has of its orders is described one level deep: the attribute all orders declare, over the
         // orders the customer leads to. What an order has of its lines is inside that attribute.
         var worth = Column(customers, "worth").Related!;
         var direct = Column(customers, "direct").Related!;
-        Assert.Equal(("orders", "total-worth", PopulationRef.Universal("order")), (worth.Through, worth.Attribute, worth.DeclaredBy));
+        Assert.Equal(("orders", "total-worth", PopulationRef.Of("orders")), (worth.Through, worth.Attribute, worth.DeclaredBy));
         Assert.Equal((worth.Through, worth.Attribute, worth.DeclaredBy), (direct.Through, direct.Attribute, direct.DeclaredBy));
         Assert.Equal(("order", new QueryStart("customers", "orders")), (worth.Members.Entity, worth.Members.Start));
 
@@ -770,20 +770,31 @@ public sealed class SemanticQueryTests
 
     // What is refused
 
-    private static string OfCalls(string rest, string kind = "aggregate", string source = """{ "universalOf": "call" }""") =>
+    private static string OfCalls(string rest, string kind = "aggregate", string source = """{ "population": "calls" }""") =>
         $$"""{ "root": { "id": "calls", "kind": "{{kind}}", "source": {{source}}, {{rest}} } }""";
 
     [Fact]
-    public void AnEntityThatIsNotThereIsRefused()
+    public void APopulationThatIsNotThereIsRefused()
     {
         Assert.Equal(
             [(QueryErrorCode.UnknownPopulation, "$.root.source", "calls")],
-            Faults(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "universalOf": "lead" }"""), QueryFixtures.Calls));
+            Faults(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "population": "leads" }"""), QueryFixtures.Calls));
 
-        // Some of the calls are no population with a name of its own. A text that names one is no query.
+        // A population is asked by its plural ID. The singular ID names one call, and no population.
         Assert.Equal(
-            [(QueryErrorCode.InvalidSource, "$.root.source.population", "calls")],
-            Faults(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "population": "hot-leads" }"""), QueryFixtures.Calls));
+            [(QueryErrorCode.UnknownPopulation, "$.root.source", "calls")],
+            Faults(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "population": "call" }"""), QueryFixtures.Calls));
+        var unknown = Assert.Single(
+            QueryFixtures.Parse(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "population": "call" }"""))
+                .Describe(QueryFixtures.Calls).Errors);
+        Assert.Equal(
+            "Node 'calls' cannot ask population 'call'. A reference names population 'call', which the model does not have.",
+            unknown.Message);
+
+        // A text that names the population by its entity, as one was named before, is no query.
+        Assert.Equal(
+            [(QueryErrorCode.InvalidSource, "$.root.source.universalOf", "calls")],
+            Faults(OfCalls(""" "attributes": [{ "id": "n", "attribute": "total-calls" }] """, source: """{ "universalOf": "call" }"""), QueryFixtures.Calls));
     }
 
     [Fact]
@@ -793,10 +804,10 @@ public sealed class SemanticQueryTests
             """
             {
               "root": {
-                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "label", "segment": "country" }],
                 "children": [{ "scope": "parentMembers", "node": {
-                    "id": "regions", "kind": "aggregate", "source": { "universalOf": "call" },
+                    "id": "regions", "kind": "aggregate", "source": { "population": "calls" },
                     "segments": [{ "id": "label", "segment": "region" }, { "id": "calls", "segment": "total-calls" }],
                     "attributes": [{ "id": "longest", "attribute": "longest" }, { "id": "state", "attribute": "state" }] } }]
               }
@@ -809,17 +820,17 @@ public sealed class SemanticQueryTests
             [
                 new QueryError(
                     QueryErrorCode.UnknownSegment, "$.root.children[0].node.segments[0].segment", "regions",
-                    "Node 'regions' asks for segment 'region', which the universal population of entity 'call' does not have."),
+                    "Node 'regions' asks for segment 'region', which population 'calls' does not have."),
                 new QueryError(
                     QueryErrorCode.UnknownSegment, "$.root.children[0].node.segments[1].segment", "regions",
-                    "Node 'regions' asks for segment 'total-calls', which the universal population of entity 'call' does not have. " +
+                    "Node 'regions' asks for segment 'total-calls', which population 'calls' does not have. " +
                     "It has an attribute of that ID, which is asked for among the attributes."),
                 new QueryError(
                     QueryErrorCode.UnknownAttribute, "$.root.children[0].node.attributes[0].attribute", "regions",
-                    "Node 'regions' asks for attribute 'longest', which the universal population of entity 'call' does not have."),
+                    "Node 'regions' asks for attribute 'longest', which population 'calls' does not have."),
                 new QueryError(
                     QueryErrorCode.UnknownAttribute, "$.root.children[0].node.attributes[1].attribute", "regions",
-                    "Node 'regions' asks for attribute 'state', which the universal population of entity 'call' does not have. It " +
+                    "Node 'regions' asks for attribute 'state', which population 'calls' does not have. It " +
                     "has a segment of that ID, which is asked for among the segments."),
             ],
             errors);
@@ -864,13 +875,13 @@ public sealed class SemanticQueryTests
             """
             {
               "root": {
-                "id": "calls", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "calls", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "label", "segment": "country" }],
                 "attributes": [{ "id": "label", "attribute": "total-calls" }],
                 "calculations": [{ "id": "label", "measure": { "attribute": "total-calls" } }, { "id": "Share", "measure": { "attribute": "total-calls" } }],
                 "children": [
-                  { "scope": "parentMembers", "node": { "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "label", "path": "status" }] } },
-                  { "scope": "parentMembers", "node": { "id": "By State", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "label", "path": "status" }] } }
+                  { "scope": "parentMembers", "node": { "id": "calls", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "label", "path": "status" }] } },
+                  { "scope": "parentMembers", "node": { "id": "By State", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "label", "path": "status" }] } }
                 ]
               }
             }
@@ -918,24 +929,37 @@ public sealed class SemanticQueryTests
     }
 
     [Fact]
-    public void AChildAsksAPopulationOfTheEntityItsRowGivesItMembersOf()
+    public void AChildAsksThePopulationItsRowGivesItMembersOf()
     {
         (string, string, string?)[] With(string child) => Faults(
             $$"""
             {
               "root": {
-                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "label", "segment": "country" }],
                 "children": [{{child}}]
               }
             }
             """,
             QueryFixtures.Calls);
-        const string people = """ "node": { "id": "people", "kind": "members", "source": { "universalOf": "person" }, "fields": [{ "id": "name", "path": "name" }] } """;
+        const string people = """ "node": { "id": "people", "kind": "members", "source": { "population": "people" }, "fields": [{ "id": "name", "path": "name" }] } """;
 
         Assert.Equal(
             [(QueryErrorCode.IncompatibleChildSource, "$.root.children[0].node.source", "people")],
             With($$"""{ "scope": "parentMembers", {{people}} }"""));
+        Assert.Equal(
+            "Node 'people' starts from the members of a row of node 'countries', which are of population 'calls', and asks " +
+            "population 'people'. To go from one population to another, follow a field, with the scope related.",
+            Assert.Single(QueryFixtures.Parse(
+                $$"""
+                {
+                  "root": {
+                    "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
+                    "segments": [{ "id": "label", "segment": "country" }],
+                    "children": [{ "scope": "parentMembers", {{people}} }]
+                  }
+                }
+                """).Describe(QueryFixtures.Calls).Errors).Message);
 
         // From many members at once no field is followed, and the members of a row are not reached through one.
         Assert.Equal(
@@ -956,14 +980,14 @@ public sealed class SemanticQueryTests
             $$"""
             {
               "root": {
-                "id": "customers", "kind": "members", "source": { "universalOf": "customer" },
+                "id": "customers", "kind": "members", "source": { "population": "customers" },
                 "fields": [{ "id": "name", "path": "name" }],
                 "children": [{{child}}]
               }
             }
             """,
             QueryFixtures.Shop);
-        const string orders = """ "node": { "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }] } """;
+        const string orders = """ "node": { "id": "orders", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "amount", "path": "amount" }] } """;
 
         Assert.Equal([(QueryErrorCode.MissingRelationship, "$.root.children[0].through", "orders")], With($$"""{ "scope": "related", {{orders}} }"""));
         Assert.Equal(
@@ -978,10 +1002,32 @@ public sealed class SemanticQueryTests
             [(QueryErrorCode.UnknownRelationship, "$.root.children[0].through", "orders")],
             With($$"""{ "scope": "related", "through": "orders.customer", {{orders}} }"""));
 
-        // What the field leads to is of another entity than the child asks.
+        // What the field leads to is of another population than the child asks.
+        const string customersAgain =
+            """{ "scope": "related", "through": "orders", "node": { "id": "people", "kind": "members", "source": { "population": "customers" }, "fields": [{ "id": "name", "path": "name" }] } }""";
         Assert.Equal(
             [(QueryErrorCode.IncompatibleChildSource, "$.root.children[0].node.source", "people")],
-            With("""{ "scope": "related", "through": "orders", "node": { "id": "people", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }] } }"""));
+            With(customersAgain));
+
+        // Each is told in the words of what it is: one of a row by its singular ID, and what is asked by its plural ID.
+        string Told(string child) => Assert.Single(QueryFixtures.Parse(
+            $$"""
+            {
+              "root": {
+                "id": "customers", "kind": "members", "source": { "population": "customers" },
+                "fields": [{ "id": "name", "path": "name" }],
+                "children": [{{child}}]
+              }
+            }
+            """).Describe(QueryFixtures.Shop).Errors).Message;
+        Assert.Equal(
+            "Node 'people' follows field 'orders' of entity 'customer', which leads to entity 'order', and asks population " +
+            "'customers', whose entities go by 'customer'.",
+            Told(customersAgain));
+        Assert.Equal(
+            "Node 'orders' follows field 'name' of entity 'customer', which is a value and leads nowhere. A field that is " +
+            "followed leads to one entity, or to many.",
+            Told($$"""{ "scope": "related", "through": "name", {{orders}} }"""));
     }
 
     [Fact]
@@ -1013,11 +1059,11 @@ public sealed class SemanticQueryTests
     public void ADivisionIsOfTwoMeasuresThatAreEachOneNumber()
     {
         var withMore = CallFixture.CallModel(
-            new UniversalPopulation
+            CallFixture.PlainCalls with
             {
-                AttributeFields =
+                PopulationAttributeFields =
                 [
-                    .. CallFixture.OfAllCalls.AttributeFields,
+                    .. CallFixture.Calls.PopulationAttributeFields,
                     new() { Id = "first-call", Kind = ValueKind.Date, Expression = CallFixture.Apply("minimum", CallFixture.Field("placed-on")) },
                     new() { Id = "top-durations", Kind = ValueKind.Number, Forms = [ValueForm.List] },
                 ],
@@ -1042,7 +1088,7 @@ public sealed class SemanticQueryTests
     }
 
     [Fact]
-    public void AMeasureOverTheRowAboveNeedsARowAboveOfTheSameEntity()
+    public void AMeasureOverTheRowAboveNeedsARowAboveOfTheSamePopulation()
     {
         Assert.Equal(
             [(QueryErrorCode.ParentScopeAtRoot, "$.root.calculations[0].measure.scope", "calls")],
@@ -1052,9 +1098,9 @@ public sealed class SemanticQueryTests
             """
             {
               "root": {
-                "id": "customers", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }],
+                "id": "customers", "kind": "members", "source": { "population": "customers" }, "fields": [{ "id": "name", "path": "name" }],
                 "children": [{ "scope": "related", "through": "orders", "node": {
-                    "id": "by-status", "kind": "aggregate", "source": { "universalOf": "order" },
+                    "id": "by-status", "kind": "aggregate", "source": { "population": "orders" },
                     "segments": [{ "id": "status", "segment": "status" }],
                     "calculations": [{ "id": "share", "divide": [{ "attribute": "order-count" }, { "attribute": "order-count", "scope": "parent" }] }] } }]
               }
@@ -1143,21 +1189,21 @@ public sealed class SemanticQueryTests
             """
             {
               "root": {
-                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
                 "filter": "status",
                 "segments": [{ "id": "label", "segment": "region" }],
                 "sorts": [{ "output": "calls" }],
                 "children": [{ "scope": "parentMembers", "node": {
-                    "id": "leads", "kind": "members", "source": { "universalOf": "lead" }, "fields": [{ "id": "who", "path": "person.name" }],
+                    "id": "leads", "kind": "members", "source": { "population": "leads" }, "fields": [{ "id": "who", "path": "person.name" }],
                     "children": [{ "scope": "parentMembers", "node": {
-                        "id": "countries", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "x", "path": "nothing" }] } }] } }]
+                        "id": "countries", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "x", "path": "nothing" }] } }] } }]
               }
             }
             """);
 
         var description = query.Describe(QueryFixtures.Calls);
 
-        // A node whose entity is not there is not looked into, and the nodes under it still are.
+        // A node whose population is not there is not looked into, and the nodes under it still are.
         Assert.Null(description.Root);
         Assert.Equal(
             [

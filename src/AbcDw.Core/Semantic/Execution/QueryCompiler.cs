@@ -30,7 +30,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
     /// <param name="Identity">For each part of a row's identity: its name, the place of its value, and its kind. A part that is not shown has a place after the outputs.</param>
     /// <param name="Checks">The keys the read makes sure of, in the order the read has them.</param>
     /// <param name="Above">The IDs of the nodes whose row above the read requires to be there, in the order the read has them.</param>
-    /// <param name="Represented">For each output that holds a thing something stands for: its ID, the place of what stands for it, and its kind. Its place is after the outputs and the identity.</param>
+    /// <param name="Represented">For each output that holds an entity something stands for: its ID, the place of what stands for it, and its kind. Its place is after the outputs and the identity.</param>
     public sealed record Compiled(
         ReadQuery Query,
         IReadOnlyList<(string Id, int Place, ValueKind Kind)> Shown,
@@ -181,7 +181,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             outputs.Add(source.Said(part.Expression));
         }
 
-        // What stands for a thing is read beside its key, and is no column of the page itself.
+        // What stands for an entity is read beside its key, and is no column of the page itself.
         var represented = new List<(string Id, int Place, ValueKind Kind)>();
         foreach (var output in node.Outputs)
         {
@@ -192,7 +192,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             }
         }
 
-        // An output that holds a thing is ordered by what stands for it, which is what a row shows there.
+        // An output that holds an entity is ordered by what stands for it, which is what a row shows there.
         var order = node.Sorts
             .Select(sort => new SqlReadOrder(
                 sort.Output is { } output
@@ -232,7 +232,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                     From = rows.From,
                     Joins = rows.Joins,
                     Where = rows.Where,
-                    // What stands for a thing rows are grouped by goes with its key: each thing has one, so the groups are the same.
+                    // What stands for an entity rows are grouped by goes with its key: each entity has one, so the groups are the same.
                     GroupBy = isGrouped
                         ? node.Identity.Select(part => source.Said(part.Expression))
                             .Concat(node.Outputs.Select(output => output.Shown).OfType<PlannedExpression>().Select(source.Said))
@@ -270,7 +270,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
     /// The row directly above is one of them. The rows further up are not asked about where a
     /// node's members are among those of the row above it: a row with a member then stands
     /// in a row that has one. A row that a node is reached from through a relationship is
-    /// asked about, since what a thing leads to says nothing of whether the thing may be
+    /// asked about, since what an entity leads to says nothing of whether the entity may be
     /// read. A node of one row has that row whenever the row above it is there.
     /// </remarks>
     private List<(string Node, SqlReadRows Rows)> RowsAbove(PlannedNode node)
@@ -725,7 +725,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                         $"Node '{node.Id}' starts from a row that more than one value tells apart. Such a branch is not read yet.");
             }
 
-            // The one thing the row leads to: its key is what the row holds for the field, which
+            // The one entity the row leads to: its key is what the row holds for the field, which
             // is looked up in the row's own relation by the row's key.
             var of = new SqlReadSource(start.ParentRelation!.Value, StartAlias);
             var itsKey = start.ParentKeyColumns

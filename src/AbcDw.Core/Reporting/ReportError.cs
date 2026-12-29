@@ -112,7 +112,7 @@ public static class ReportErrorCode
     /// <summary>A metric names an output that is neither an integer nor a number.</summary>
     public const string MetricNotNumeric = "MetricNotNumeric";
 
-    /// <summary>An element shows an output that is a thing of an entity, not a value.</summary>
+    /// <summary>An element shows an output that is an entity, not a value.</summary>
     public const string EntityOutput = "EntityOutput";
 
     /// <summary>An element shows an output that holds a list or a map, where it shows one value.</summary>
@@ -133,7 +133,7 @@ public static class ReportErrorCode
     /// <summary>A parameter is bound to the same query twice.</summary>
     public const string DuplicateBinding = "DuplicateBinding";
 
-    /// <summary>A parameter is bound to a query that has a node about the things of another entity, which it cannot narrow yet.</summary>
+    /// <summary>A parameter is bound to a query that has a node about the entities of another population, which it cannot narrow yet.</summary>
     public const string UnsupportedBindingScope = "UnsupportedBindingScope";
 
     /// <summary>A parameter is bound to a field the entity of the query does not have.</summary>

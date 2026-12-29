@@ -20,35 +20,37 @@ public sealed class EntityFormulaTests
     /// </summary>
     private static SemanticModel Model(EntityAttributeField[] ofLine, params EntityAttributeField[] ofCustomer) => new()
     {
-        Entities =
+        Populations =
         [
             new()
             {
-                Id = "customer",
-                AttributeFields =
+                SingularId = "customer",
+                PluralId = "customers",
+                EntityAttributeFields =
                 [
                     new() { Id = "id", Kind = ValueKind.Integer },
                     new() { Id = "country", Kind = ValueKind.Text },
                     .. ofCustomer,
                 ],
-                PopulationFields = [new() { Id = "lines", Target = "line", Relation = "customer" }],
+                EntityPopulationFields = [new() { Id = "lines", Target = "lines", Relation = "customer" }],
                 KeyFields = ["id"],
             },
             new()
             {
-                Id = "line",
-                AttributeFields =
+                SingularId = "line",
+                PluralId = "lines",
+                EntityAttributeFields =
                 [
                     new() { Id = "number", Kind = ValueKind.Integer },
                     new() { Id = "quantity", Kind = ValueKind.Integer },
                     new() { Id = "unit-price", Kind = ValueKind.Number },
                     .. ofLine,
                 ],
-                RelationFields = [new() { Id = "customer", Target = "customer" }],
+                EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
                 KeyFields = ["number"],
-                UniversalPopulation = ofLine.Any(field => field.Id == "amount")
-                    ? new() { AttributeFields = [new() { Id = "total", Kind = ValueKind.Number, Expression = Apply("sum", Field("amount")) }] }
-                    : null,
+                PopulationAttributeFields = ofLine.Any(field => field.Id == "amount")
+                    ? [new() { Id = "total", Kind = ValueKind.Number, Expression = Apply("sum", Field("amount")) }]
+                    : [],
             },
         ],
     };
@@ -101,7 +103,7 @@ public sealed class EntityFormulaTests
     }
 
     [Fact]
-    public void AFieldOfOneThingIsNoRankAmongTheMembersOfAPopulation()
+    public void AFieldOfOneEntityIsNoRankAmongTheMembersOfAPopulation()
     {
         Assert.Equal(
             "The expression of field 'tenth' of entity 'line' ranks each one among the members of a population, and a field of " +
@@ -128,13 +130,13 @@ public sealed class EntityFormulaTests
                 Worked("other", ValueKind.Integer, Apply("add", Field("one"), Value(ValueKind.Integer, "1"))),
             ]));
 
-        // Round by way of another entity and of what is said of all its things: a customer's spend is the total of
+        // Round by way of another population and of what is said of all its entities: a customer's spend is the total of
         // its lines, the total is the sum of their amounts, and the amount of a line is its customer's spend.
         var round = Refusal(
             [Worked("amount", ValueKind.Number, Field("customer", "spend"))],
             Worked("spend", ValueKind.Number, Field("lines", "total")));
         Assert.StartsWith("Nothing can be worked out from itself: field 'spend' of entity 'customer', which reads ", round);
-        Assert.Contains("field 'total' of the universal population of entity 'line', which reads field 'amount' of entity 'line'", round);
+        Assert.Contains("field 'total' of population 'lines', which reads field 'amount' of entity 'line'", round);
         Assert.EndsWith("which reads field 'spend' of entity 'customer'.", round);
     }
 
@@ -142,15 +144,15 @@ public sealed class EntityFormulaTests
     public void AFieldHasOneSourceSoOneThatIsWorkedOutIsNotReadFromADatasetToo()
     {
         var model = Model([Amount]);
-        EntityMapping Reading(params FieldColumn[] more) => new()
+        PopulationMapping Reading(params FieldColumn[] more) => new()
         {
-            Entity = "line",
+            Population = "lines",
             Core = new() { Dataset = new("warehouse", "lines"), Fields = [new FieldColumn("number", new("line_number")), .. more] },
         };
 
         Reading(new FieldColumn("quantity", new("quantity"))).Check(model);
         Assert.Equal(
-            "The mapping of entity 'line' names field 'amount', which an expression works out. A field has one source: it is " +
+            "The mapping of population 'lines' names field 'amount', which an expression works out. A field has one source: it is " +
             "worked out, or it is read from a dataset.",
             Assert.Throws<ArgumentException>(() => Reading(new FieldColumn("amount", new("amount"))).Check(model)).Message);
     }

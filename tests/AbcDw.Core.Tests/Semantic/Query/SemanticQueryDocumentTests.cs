@@ -23,7 +23,7 @@ public sealed class SemanticQueryDocumentTests
 
     private const string Fields = """ "fields": [{ "id": "status", "path": "status" }] """;
 
-    private const string OfAllCalls = """ "source": { "universalOf": "call" } """;
+    private const string OfAllCalls = """ "source": { "population": "calls" } """;
 
     // Kinds and scopes
 
@@ -76,7 +76,7 @@ public sealed class SemanticQueryDocumentTests
     {
         static string With(string child) =>
             $$"""{ "root": { "id": "calls", "kind": "members", {{OfAllCalls}}, {{Fields}}, "children": [{{child}}] } }""";
-        const string node = """ "node": { "id": "again", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "status", "path": "status" }] } """;
+        const string node = """ "node": { "id": "again", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "status", "path": "status" }] } """;
 
         Assert.Equal([(QueryErrorCode.MissingScope, "$.root.children[0].scope", "calls")], Faults(With($$"""{ {{node}} }""")));
         Assert.Equal([(QueryErrorCode.UnknownScope, "$.root.children[0].scope", "calls")], Faults(With($$"""{ "scope": "siblings", {{node}} }""")));
@@ -93,30 +93,42 @@ public sealed class SemanticQueryDocumentTests
     // The population a node asks
 
     [Fact]
-    public void ANodeAsksThePopulationOfAnEntity()
+    public void ANodeAsksAPopulationByItsPluralId()
     {
         static string With(string source) => $$"""{ "root": { "id": "calls", "kind": "members", "source": {{source}}, {{Fields}} } }""";
+        const string shape = "It is written as {\"population\": \"the plural ID of a population\"}.";
 
+        Assert.Equal(PopulationRef.Of("calls"), QueryFixtures.Parse(With("""{ "population": "calls" }""")).Root.Source);
         Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source", "calls")], Faults(With("{}")));
-        Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source", "calls")], Faults(With("\"hot-leads\"")));
+        Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source", "calls")], Faults(With("\"calls\"")));
         Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source.entity", "calls")], Faults(With("""{ "entity": "call" }""")));
-        Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source.universalOf", "calls")], Faults(With("""{ "universalOf": 7 }""")));
+        Assert.Equal([(QueryErrorCode.InvalidSource, "$.root.source.population", "calls")], Faults(With("""{ "population": 7 }""")));
         Assert.Equal(
             [(QueryErrorCode.MissingProperty, "$.root.source", "calls")],
             Faults($$"""{ "root": { "id": "calls", "kind": "members", {{Fields}} } }"""));
 
-        // Some of the things of an entity are no population with a name: they are asked for with a filter.
+        // A population was once named by its entity, as the universal population of it. A source that still says so is refused.
+        Assert.Equal(
+            [(QueryErrorCode.InvalidSource, "$.root.source.universalOf", "calls")],
+            Faults(With("""{ "universalOf": "call" }""")));
+        Assert.Equal(
+            [(QueryErrorCode.InvalidSource, "$.root.source.universalOf", "calls")],
+            Faults(With("""{ "population": "calls", "universalOf": "call" }""")));
+        Assert.Equal(
+            "Node 'calls' names the population it asks with 'universalOf', as something that is no reference to one. " + shape,
+            Message(With("""{ "universalOf": "call" }""")));
+        Assert.Equal("Node 'calls' names no population to ask. " + shape, Message(With("{}")));
+        Assert.Equal(
+            "Node 'calls' does not name the population it asks as one is named. " + shape,
+            Message(With("\"calls\"")));
+
+        // A source names one population, once: the second name is not taken in place of the first.
         Assert.Equal(
             [(QueryErrorCode.InvalidSource, "$.root.source.population", "calls")],
-            Faults(With("""{ "universalOf": "call", "population": "hot-leads" }""")));
+            Faults(With("""{ "population": "calls", "population": "people" }""")));
         Assert.Equal(
-            "Node 'calls' names the population it asks with 'population', as something that is no reference to one. It is written " +
-            "as {\"universalOf\": \"the ID of an entity\"}. A population is every thing of an entity: some of them are asked " +
-            "for with a filter.",
-            Message(With("""{ "population": "hot-leads" }""")));
-        Assert.Equal(
-            "Node 'calls' names no population to ask. It is written as {\"universalOf\": \"the ID of an entity\"}.",
-            Message(With("{}")));
+            "Node 'calls' names the population it asks more than once. " + shape,
+            Message(With("""{ "population": "calls", "population": "people" }""")));
     }
 
     // Everything else that a text can get wrong
@@ -206,7 +218,7 @@ public sealed class SemanticQueryDocumentTests
             Root = new MemberQueryNode
             {
                 Id = "customers",
-                Source = PopulationRef.Universal("customer"),
+                Source = PopulationRef.Of("customers"),
                 Fields = [new("name", "name")],
                 Sorts = [new("name", QuerySortDirection.Descending)],
                 Children =
@@ -218,7 +230,7 @@ public sealed class SemanticQueryDocumentTests
                         Node = new AggregateQueryNode
                         {
                             Id = "orders",
-                            Source = PopulationRef.Universal("order"),
+                            Source = PopulationRef.Of("orders"),
                             Attributes = [new("count", "order-count")],
                             Calculations = [new() { Id = "share", Divide = [new("total-amount"), new("total-amount", QueryMeasureScope.Total)] }],
                         },
@@ -236,7 +248,7 @@ public sealed class SemanticQueryDocumentTests
                 "id": "customers",
                 "kind": "members",
                 "source": {
-                  "universalOf": "customer"
+                  "population": "customers"
                 },
                 "fields": [
                   {
@@ -258,7 +270,7 @@ public sealed class SemanticQueryDocumentTests
                       "id": "orders",
                       "kind": "aggregate",
                       "source": {
-                        "universalOf": "order"
+                        "population": "orders"
                       },
                       "attributes": [
                         {
@@ -297,7 +309,7 @@ public sealed class SemanticQueryDocumentTests
 
         // A measure that says no scope is over the members of its row, and a sort that says no direction is ascending.
         var defaults = QueryFixtures.Parse(
-            """{ "root": { "id": "n", "kind": "aggregate", "source": { "universalOf": "order" }, "attributes": [{ "id": "c", "attribute": "order-count" }], "calculations": [{ "id": "m", "measure": { "attribute": "order-count" } }], "sorts": [{ "output": "c" }] } }""");
+            """{ "root": { "id": "n", "kind": "aggregate", "source": { "population": "orders" }, "attributes": [{ "id": "c", "attribute": "order-count" }], "calculations": [{ "id": "m", "measure": { "attribute": "order-count" } }], "sorts": [{ "output": "c" }] } }""");
         Assert.Contains("\"scope\": \"current\"", SemanticQueryDocument.Write(defaults));
         Assert.Contains("\"direction\": \"ascending\"", SemanticQueryDocument.Write(defaults));
     }
@@ -306,7 +318,7 @@ public sealed class SemanticQueryDocumentTests
     public void AMeasureIsWrittenWithTheFilterItIsWorkedOutOver()
     {
         const string typed =
-            """{ "root": { "id": "n", "kind": "aggregate", "source": { "universalOf": "order" }, "calculations": [{ "id": "open", "divide": [{ "attribute": "order-count", "filter": "equals(status, \"open\")" }, { "attribute": "order-count" }] }] } }""";
+            """{ "root": { "id": "n", "kind": "aggregate", "source": { "population": "orders" }, "calculations": [{ "id": "open", "divide": [{ "attribute": "order-count", "filter": "equals(status, \"open\")" }, { "attribute": "order-count" }] }] } }""";
 
         var query = QueryFixtures.Parse(typed);
 
@@ -338,7 +350,7 @@ public sealed class SemanticQueryDocumentTests
         // A measure says its attribute, its scope and its filter, and nothing else: the population it was once given is refused.
         Assert.Equal(
             [(QueryErrorCode.UnknownProperty, "$.root.calculations[0].measure.population", "n")],
-            Faults("""{ "root": { "id": "n", "kind": "aggregate", "source": { "universalOf": "order" }, "calculations": [{ "id": "open", "measure": { "attribute": "order-count", "population": { "population": "open-orders" } } }] } }"""));
+            Faults("""{ "root": { "id": "n", "kind": "aggregate", "source": { "population": "orders" }, "calculations": [{ "id": "open", "measure": { "attribute": "order-count", "population": { "population": "open-orders" } } }] } }"""));
     }
 
     [Fact]
@@ -389,10 +401,10 @@ public sealed class SemanticQueryDocumentTests
             """
             {
               "root": {
-                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "label", "segment": "country" }],
                 "children": [{ "scope": "parentMembers", "node": {
-                    "id": "regions", "kind": "aggregate", "source": { "universalOf": "call" }, "filter": "equals(status, \"hot\")",
+                    "id": "regions", "kind": "aggregate", "source": { "population": "calls" }, "filter": "equals(status, \"hot\")",
                     "segments": [{ "id": "label", "segment": "region" }] } }]
               }
             }
@@ -408,7 +420,7 @@ public sealed class SemanticQueryDocumentTests
                   "code": "UnknownSegment",
                   "path": "$.root.children[0].node.segments[0].segment",
                   "node": "regions",
-                  "message": "Node 'regions' asks for segment 'region', which the universal population of entity 'call' does not have."
+                  "message": "Node 'regions' asks for segment 'region', which population 'calls' does not have."
                 }
               ]
             }

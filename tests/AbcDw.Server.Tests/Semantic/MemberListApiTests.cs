@@ -7,8 +7,8 @@ using Xunit;
 namespace AbcDw.Server.Tests;
 
 /// <summary>
-/// The things of an entity as AbcDw lists them by itself, asked through the API: one
-/// request that says the entity and nothing of its fields, answered with a page of every
+/// The entities of a population as AbcDw lists them by itself, asked through the API: one
+/// request that says the population and nothing of its fields, answered with a page of every
 /// field that can be read, and with the fields that cannot, each with why. Each test runs an
 /// API over a database of its own, with the customers and the orders the core's tests keep.
 /// </summary>
@@ -31,16 +31,16 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
         await CustomerOrders.SeedAsync(Api, own, database);
 
         var layer = await ReadAsync(await own.Client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK);
-        var customer = layer["entities"]!.AsArray().Single(entity => entity!["id"]!.GetValue<string>() == "customer")!.DeepClone().AsObject();
-        customer["attributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "twice", ["kind"] = "number", ["expression"] = "add(spend, spend)" });
-        await ReadAsync(await own.Client.PutAsJsonAsync("/api/semantic/entities/customer", new { definition = customer }), HttpStatusCode.OK);
+        var customers = layer["populations"]!.AsArray().Single(population => population!["pluralId"]!.GetValue<string>() == "customers")!.DeepClone().AsObject();
+        customers["entityAttributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "twice", ["kind"] = "number", ["expression"] = "add(spend, spend)" });
+        await ReadAsync(await own.Client.PutAsJsonAsync("/api/semantic/populations/customers", new { definition = customers }), HttpStatusCode.OK);
         return (own, database);
     }
 
-    /// <summary>What is asked of the things of an entity, with how many there are in all.</summary>
-    private static JsonObject Asked(string entity, Action<JsonObject>? more = null)
+    /// <summary>What is asked of the entities of a population, named by its plural ID, with how many there are in all.</summary>
+    private static JsonObject Asked(string population, Action<JsonObject>? more = null)
     {
-        var asked = new JsonObject { ["source"] = new JsonObject { ["universalOf"] = entity }, ["total"] = true };
+        var asked = new JsonObject { ["source"] = new JsonObject { ["population"] = population }, ["total"] = true };
         more?.Invoke(asked);
         return asked;
     }
@@ -54,7 +54,7 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
         page["leftOut"]!.AsArray().Select(left => (left!["field"]!.GetValue<string>(), left["code"]!.GetValue<string>())).ToArray();
 
     [Fact]
-    public async Task TheThingsOfAnEntityAreListedInOneRequestWithEveryFieldThatCanBeRead()
+    public async Task TheEntitiesOfAPopulationAreListedInOneRequestWithEveryFieldThatCanBeRead()
     {
         var (own, database) = await StartShopAsync();
         await using var disposal = own;
@@ -63,7 +63,7 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
 
         // Someone who only reads asks for the customers, and says nothing of their fields. The answer is a page of
         // the node that lists them, with a column for each field that has something to be read from, in their order.
-        var page = await ListAsync(Asked("customer"));
+        var page = await ListAsync(Asked("customers"));
         Assert.Equal("members", page["node"]!.GetValue<string>());
         Assert.Equal(["id", "name", "spend", "purchases"], Columns(page));
         Assert.Equal(3, page["total"]!.GetValue<long>());
@@ -94,13 +94,13 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
             left["message"]!.GetValue<string>());
 
         // What a person chose is said with the request: a condition, an order, and a page.
-        var spent = await ListAsync(Asked("customer", asked => asked["filter"] = "greater-than(spend, 10)"));
+        var spent = await ListAsync(Asked("customers", asked => asked["filter"] = "greater-than(spend, 10)"));
         Assert.Equal(["Ada"], Of(spent, "name"));
         Assert.Equal(1, spent["total"]!.GetValue<long>());
         var smallestFirst = await ListAsync(Asked(
-            "customer", asked => asked["sorts"] = new JsonArray(new JsonObject { ["output"] = "spend", ["direction"] = "ascending" })));
+            "customers", asked => asked["sorts"] = new JsonArray(new JsonObject { ["output"] = "spend", ["direction"] = "ascending" })));
         Assert.Equal(["Grace", "Ada", "Edsger"], Of(smallestFirst, "name"));
-        var second = await ListAsync(Asked("customer", asked =>
+        var second = await ListAsync(Asked("customers", asked =>
         {
             asked["limit"] = 1;
             asked["offset"] = 1;
@@ -109,11 +109,11 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal((3L, true), (second["total"]!.GetValue<long>(), second["hasMore"]!.GetValue<bool>()));
 
         // Some of them are listed with a filter: the buyers are the customers that spent more than ten.
-        Assert.Equal(["Ada"], Of(await ListAsync(Asked("customer", asked => asked["filter"] = "greater-than(spend, 10)")), "name"));
+        Assert.Equal(["Ada"], Of(await ListAsync(Asked("customers", asked => asked["filter"] = "greater-than(spend, 10)")), "name"));
 
         // With the value of a segment chosen, the members are those that have it. The customers are put in quarters by
         // what they spent among all customers: Grace in the first, Ada in the second, and Edsger, who spent nothing, in none.
-        JsonObject InBand(JsonNode? band, string? filter = null) => Asked("customer", asked =>
+        JsonObject InBand(JsonNode? band, string? filter = null) => Asked("customers", asked =>
         {
             asked["chosen"] = new JsonObject { ["spend-band"] = band };
             if (filter is not null)
@@ -134,31 +134,31 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
 
         // The orders: a field that leads to a customer is a column, compared by what tells the customer apart, since
         // the customer names nothing to stand for it.
-        var orders = await ListAsync(Asked("order"));
+        var orders = await ListAsync(Asked("orders"));
         Assert.Equal(["id", "status", "amount", "placed-on", "customer"], Columns(orders));
         Assert.Equal(["1", "1", "1", "2", null], Of(orders, "customer"));
         Assert.Equal("customer.id", orders["columns"]![4]!["comparedBy"]!["path"]!.GetValue<string>());
         Assert.Empty(orders["leftOut"]!.AsArray());
         Assert.Equal(
-            ["101", "102", "103"], Of(await ListAsync(Asked("order", asked => asked["filter"] = "equals(customer.id, 1)")), "id"));
+            ["101", "102", "103"], Of(await ListAsync(Asked("orders", asked => asked["filter"] = "equals(customer.id, 1)")), "id"));
 
         // The orders are read from nowhere: what a customer has of them goes the way of the calculation, each with
         // why. No customer is shown with no order because the orders were not read: the fields are not there at all.
-        Assert.Equal(HttpStatusCode.NoContent, (await own.Client.DeleteAsync("/api/semantic/entities/order/mapping")).StatusCode);
-        var alone = await ListAsync(Asked("customer"));
+        Assert.Equal(HttpStatusCode.NoContent, (await own.Client.DeleteAsync("/api/semantic/populations/orders/mapping")).StatusCode);
+        var alone = await ListAsync(Asked("customers"));
         Assert.Equal(["id", "name"], Columns(alone));
-        Assert.Equal([("spend", "EntityNotMapped"), ("purchases", "EntityNotMapped"), ("twice", "UnsupportedExpression")], LeftOut(alone));
+        Assert.Equal([("spend", "PopulationNotMapped"), ("purchases", "PopulationNotMapped"), ("twice", "UnsupportedExpression")], LeftOut(alone));
         Assert.Equal(["Ada", "Grace", "Edsger"], Of(alone, "name"));
         Assert.All(alone["rows"]!.AsArray(), row => Assert.Equal(["id", "name"], row!["values"]!.AsObject().Select(value => value.Key)));
 
         // A column the dataset no longer has is left out the same way. Where it was to be read is said to those who
         // may know where data is kept, and to nobody else.
         await Api.ExecuteAsync("ALTER TABLE reference.account RENAME COLUMN title TO label;", database);
-        var renamed = await ListAsync(Asked("customer"));
+        var renamed = await ListAsync(Asked("customers"));
         Assert.Equal(["id"], Columns(renamed));
         Assert.Equal(("name", "ColumnMissing"), LeftOut(renamed)[0]);
         Assert.Null(renamed["leftOut"]![0]!["physical"]);
-        var toAnEngineer = await ReadAsync(await own.Client.PostAsJsonAsync(Path, Asked("customer")), HttpStatusCode.OK);
+        var toAnEngineer = await ReadAsync(await own.Client.PostAsJsonAsync(Path, Asked("customers")), HttpStatusCode.OK);
         Assert.Equal("reference.account.title", toAnEngineer["leftOut"]![0]!["physical"]!.GetValue<string>());
     }
 
@@ -173,42 +173,48 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
         // The rows are to be ordered by the calculation, or narrowed by it: it was asked for by name, so the list is not
         // read without it. What is in the way is told where it stands in the query the list is asked as.
         var ordered = await RefusedAsync(
-            Asked("customer", asked => asked["sorts"] = new JsonArray(new JsonObject { ["output"] = "twice" })), HttpStatusCode.Conflict);
+            Asked("customers", asked => asked["sorts"] = new JsonArray(new JsonObject { ["output"] = "twice" })), HttpStatusCode.Conflict);
         Assert.Equal("NotBound", ordered["code"]!.GetValue<string>());
         Assert.Equal(
             [("UnsupportedExpression", "$.root.fields[4].path", "members")],
             ordered["diagnostics"]!.AsArray().Select(each => (each!["code"]!.GetValue<string>(), each["path"]!.GetValue<string>(), each["node"]!.GetValue<string>())));
         Assert.Null(ordered["rows"]);
-        var narrowed = await RefusedAsync(Asked("customer", asked => asked["filter"] = "greater-than(twice, 10)"), HttpStatusCode.Conflict);
+        var narrowed = await RefusedAsync(Asked("customers", asked => asked["filter"] = "greater-than(twice, 10)"), HttpStatusCode.Conflict);
         Assert.Equal("NotBound", narrowed["code"]!.GetValue<string>());
         Assert.Contains("$.root.filter", narrowed["diagnostics"]!.AsArray().Select(each => each!["path"]!.GetValue<string>()));
 
-        // An entity there is not, and a population named by an ID of its own, which there is no longer.
-        var noEntity = await RefusedAsync(Asked("supplier"), HttpStatusCode.NotFound);
-        Assert.Equal("The semantic layer has no entity 'supplier'.", noEntity["detail"]!.GetValue<string>());
-        var named = await RefusedAsync(new { source = new { population = "buyers" } }, HttpStatusCode.BadRequest);
+        // A population there is not, and one asked for by the ID of one of its entities, which is no name of all of them.
+        var noPopulation = await RefusedAsync(Asked("suppliers"), HttpStatusCode.NotFound);
+        Assert.Equal("The semantic layer has no population 'suppliers'.", noPopulation["detail"]!.GetValue<string>());
+        var bySingular = await RefusedAsync(Asked("customer"), HttpStatusCode.NotFound);
+        Assert.Equal("The semantic layer has no population 'customer'.", bySingular["detail"]!.GetValue<string>());
+
+        // A population named as the things of an entity were, which is no way to name one any longer.
+        var named = await RefusedAsync(new { source = new { universalOf = "customer" } }, HttpStatusCode.BadRequest);
         Assert.Equal("What is asked of the members is not written as a query writes it.", named["detail"]!.GetValue<string>());
         Assert.Equal(
-            [("InvalidSource", "$.source.population")],
+            [("InvalidSource", "$.source.universalOf")],
             named["errors"]!.AsArray().Select(error => (error!["code"]!.GetValue<string>(), error["path"]!.GetValue<string>())));
+        Assert.EndsWith(
+            "It is written as {\"population\": \"the plural ID of a population\"}.", named["errors"]![0]!["message"]!.GetValue<string>());
 
         // What a request does not take: which fields are shown is not for it to say.
-        const string shape = "The things of an entity are asked for with 'source'";
+        const string shape = "The entities of a population are asked for with 'source'";
         Assert.StartsWith(shape, (await RefusedAsync(new { total = true }, HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
         Assert.StartsWith(
             shape,
-            (await RefusedAsync(Asked("customer", asked => asked["fields"] = new JsonArray()), HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
+            (await RefusedAsync(Asked("customers", asked => asked["fields"] = new JsonArray()), HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
         Assert.StartsWith(
             shape,
-            (await RefusedAsync(Asked("customer", asked => asked["chosen"] = new JsonArray("spend-band")), HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
+            (await RefusedAsync(Asked("customers", asked => asked["chosen"] = new JsonArray("spend-band")), HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
         Assert.Equal(
             "'limit' is a whole number.",
-            (await RefusedAsync(Asked("customer", asked => asked["limit"] = "three"), HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
+            (await RefusedAsync(Asked("customers", asked => asked["limit"] = "three"), HttpStatusCode.BadRequest))["detail"]!.GetValue<string>());
 
         // What is said of the members is said as a node of a query says it, and what is wrong with it is told where it
         // stands in the request.
         var unread = await RefusedAsync(
-            Asked("customer", asked => asked["sorts"] = new JsonArray(new JsonObject { ["output"] = "spend", ["direction"] = "sideways" })),
+            Asked("customers", asked => asked["sorts"] = new JsonArray(new JsonObject { ["output"] = "spend", ["direction"] = "sideways" })),
             HttpStatusCode.BadRequest);
         Assert.Equal("What is asked of the members is not written as a query writes it.", unread["detail"]!.GetValue<string>());
         Assert.Equal("$.sorts[0].direction", Assert.Single(unread["errors"]!.AsArray())!["path"]!.GetValue<string>());
@@ -218,9 +224,9 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
         // What the model does not have: a field to order by, a field of a condition, and a segment to choose a value of.
         foreach (var asked in new[]
                  {
-                     Asked("customer", asked => asked["sorts"] = new JsonArray(new JsonObject { ["output"] = "margin" })),
-                     Asked("customer", asked => asked["filter"] = "greater-than(margin, 10)"),
-                     Asked("customer", asked => asked["chosen"] = new JsonObject { ["region"] = "north" }),
+                     Asked("customers", asked => asked["sorts"] = new JsonArray(new JsonObject { ["output"] = "margin" })),
+                     Asked("customers", asked => asked["filter"] = "greater-than(margin, 10)"),
+                     Asked("customers", asked => asked["chosen"] = new JsonObject { ["region"] = "north" }),
                  })
         {
             var invalid = await RefusedAsync(asked, HttpStatusCode.BadRequest);
@@ -230,11 +236,11 @@ public sealed class MemberListApiTests(ApiFixture api) : ApiTests(api)
 
         // A value that is not of the kind its segment is tells no row apart.
         var notAKind = await RefusedAsync(
-            Asked("customer", asked => asked["chosen"] = new JsonObject { ["spend-band"] = "second" }), HttpStatusCode.BadRequest);
+            Asked("customers", asked => asked["chosen"] = new JsonObject { ["spend-band"] = "second" }), HttpStatusCode.BadRequest);
         Assert.Equal("InvalidPath", notAKind["code"]!.GetValue<string>());
 
         // Nobody reads without signing in.
         using var nobody = own.Anonymous();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await nobody.PostAsJsonAsync(Path, Asked("customer"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await nobody.PostAsJsonAsync(Path, Asked("customers"))).StatusCode);
     }
 }

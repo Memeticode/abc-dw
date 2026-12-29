@@ -1,16 +1,16 @@
 namespace AbcDw.Semantic;
 
 /// <summary>
-/// Where the members of a node are read from: the relation its entity is mapped to, one row
-/// for each thing, the relations joined to it for the fields of what a thing leads to, and
-/// what is worked out for a thing from the many things it leads to.
+/// Where the members of a node are read from: the relation its population is mapped to, one row
+/// for each entity, the relations joined to it for the fields of what an entity leads to, and
+/// what is worked out for an entity from the many entities it leads to.
 /// </summary>
 public sealed class PlannedSource
 {
     /// <summary>The ID of the entity.</summary>
     public required string Entity { get; init; }
 
-    /// <summary>The relation the entity is mapped to.</summary>
+    /// <summary>The relation the population is mapped to.</summary>
     public required SqlObjectName Relation { get; init; }
 
     /// <summary>The alias the relation is read under.</summary>
@@ -27,14 +27,14 @@ public sealed class PlannedSource
 
     /// <summary>
     /// What is worked out for each row from the members it leads to through a field that
-    /// leads to many things, in the order they were first needed. One for each such field,
-    /// however many things of it are asked and however often.
+    /// leads to many entities, in the order they were first needed. One for each such field,
+    /// however many entities of it are asked and however often.
     /// </summary>
     public IReadOnlyList<PlannedRelated> Related { get; init; } = [];
 }
 
 /// <summary>
-/// The members a row leads to through a field of its entity that leads to many things, read
+/// The members a row leads to through a field of its entity that leads to many entities, read
 /// beside the row for what is said of them together: the orders of a customer, for their
 /// count and what they come to.
 /// </summary>
@@ -45,10 +45,10 @@ public sealed class PlannedSource
 /// no order keeps its row, with a count of zero and nothing for a sum.
 /// </para>
 /// <para>
-/// The members are the things that lead back to the row, and of those the ones the filter
+/// The members are the entities that lead back to the row, and of those the ones the filter
 /// of the field lets in, when it has one. That is all of what settles them. A condition on
 /// the rows of the node says which rows there are, and takes no member away from any row.
-/// Two fields that lead to things of the same entity are two of these, each over its own
+/// Two fields that lead to entities of the same population are two of these, each over its own
 /// members, also where both are read from the same relation.
 /// </para>
 /// <para>
@@ -77,7 +77,7 @@ public sealed class PlannedRelated
     public required string Relation { get; init; }
 
     /// <summary>
-    /// Where the members are read from: the relation their entity is mapped to under
+    /// Where the members are read from: the relation their population is mapped to under
     /// <see cref="Alias"/>, what is joined to it, and what is worked out for each member from
     /// the members it leads to, which <see cref="PlannedSource.Related"/> of it holds.
     /// </summary>
@@ -97,7 +97,7 @@ public sealed class PlannedRelated
 
     /// <summary>
     /// The conditions a member meets to be among them, each with where it comes from: the
-    /// filter of the field, when it has one. None when the field leads to every thing that
+    /// filter of the field, when it has one. None when the field leads to every entity that
     /// leads back.
     /// </summary>
     public required IReadOnlyList<PlannedPredicate> Predicates { get; init; }
@@ -121,7 +121,7 @@ public sealed class PlannedRelatedMeasure
     /// <summary>The ID of the attribute.</summary>
     public required string Attribute { get; init; }
 
-    /// <summary>The population that declares the attribute, which is where its expression is: the universal population of the members' entity.</summary>
+    /// <summary>The population that declares the attribute, which is where its expression is: the population of the members.</summary>
     public required PopulationRef DeclaredBy { get; init; }
 
     /// <summary>The function that makes one of many: <c>count</c>, <c>sum</c>, <c>average</c>, <c>minimum</c>, or <c>maximum</c>.</summary>
@@ -144,13 +144,13 @@ public sealed class PlannedRelatedMeasure
 /// <summary>A key field of an entity with the column that holds it.</summary>
 /// <param name="Field">The ID of the field.</param>
 /// <param name="Column">The column.</param>
-/// <param name="Kind">The kind of value: for a field that leads to a thing, the kind of that thing's key.</param>
+/// <param name="Kind">The kind of value: for a field that leads to an entity, the kind of that entity's key.</param>
 /// <param name="DataKind">The kind of data the column holds.</param>
 public sealed record PlannedKeyColumn(string Field, SqlColumnName Column, ValueKind Kind, SqlDataKind DataKind);
 
 /// <summary>
-/// The relation of an entity that a thing leads to, joined for its fields: at most one row
-/// of it for each row it is joined to, and none where the thing is missing.
+/// The relation of an entity that an entity leads to, joined for its fields: at most one row
+/// of it for each row it is joined to, and none where the entity is missing.
 /// </summary>
 /// <remarks>
 /// A join never drops a row and never repeats one. A member with no person keeps its row,
@@ -168,13 +168,13 @@ public sealed class PlannedJoin
     /// <summary>The alias of the relation it is joined to: the node's own, or that of the join before it on the way.</summary>
     public required string FromAlias { get; init; }
 
-    /// <summary>The column of that relation that holds the key of the thing it leads to.</summary>
+    /// <summary>The column of that relation that holds the key of the entity it leads to.</summary>
     public required SqlColumnName FromColumn { get; init; }
 
     /// <summary>The ID of the entity that is joined.</summary>
     public required string Entity { get; init; }
 
-    /// <summary>The relation that entity is mapped to.</summary>
+    /// <summary>The relation that population is mapped to.</summary>
     public required SqlObjectName Relation { get; init; }
 
     /// <summary>The column of it that holds its key, which the join is on.</summary>
@@ -185,14 +185,14 @@ public sealed class PlannedJoin
 }
 
 /// <summary>
-/// Something that has to hold for a plan to count each thing once: a relation holds one row
+/// Something that has to hold for a plan to count each entity once: a relation holds one row
 /// for each value of its key, and none with an empty key.
 /// </summary>
-/// <param name="Entity">The ID of the entity the relation is mapped to.</param>
+/// <param name="Population">The plural ID of the population that is mapped to the relation.</param>
 /// <param name="Relation">The relation.</param>
 /// <param name="Columns">The columns of its key.</param>
 /// <param name="Proof">How it is known to hold, or how it is to be made sure of.</param>
-public sealed record PlannedKeyCheck(string Entity, SqlObjectName Relation, IReadOnlyList<SqlColumnName> Columns, KeyProof Proof);
+public sealed record PlannedKeyCheck(string Population, SqlObjectName Relation, IReadOnlyList<SqlColumnName> Columns, KeyProof Proof);
 
 /// <summary>How a relation is known to hold one row for each key.</summary>
 /// <remarks>

@@ -8,26 +8,26 @@ using Microsoft.AspNetCore.Routing;
 namespace AbcDw.Server;
 
 /// <summary>
-/// The semantic layer over HTTP: its entities and their mappings, each with its history, and
-/// what can be asked of the data through them.
+/// The semantic layer over HTTP: its populations and their mappings, each with its history,
+/// and what can be asked of the data through them.
 /// </summary>
 /// <remarks>
 /// <list type="table">
 /// <item><term>GET /semantic</term><description>Everything the semantic layer holds. <c>?expressions=text</c> gives each expression as a line of text.</description></item>
 /// <item><term>GET /semantic/functions</term><description>The functions an expression can apply.</description></item>
-/// <item><term>PUT /semantic/entities/{id}</term><description>Registers an entity, or gives it another definition.</description></item>
-/// <item><term>PUT /semantic/entities/{id}/mapping</term><description>Gives an entity its mapping.</description></item>
-/// <item><term>DELETE on each of those two</term><description>Removes it. <c>?comment=</c> says why, and for an entity <c>?withMapping=true</c> takes its mapping along.</description></item>
+/// <item><term>PUT /semantic/populations/{id}</term><description>Registers a population, or gives it another definition. The ID is its plural ID, such as <c>sales_orders</c>.</description></item>
+/// <item><term>PUT /semantic/populations/{id}/mapping</term><description>Gives a population its mapping.</description></item>
+/// <item><term>DELETE on each of those two</term><description>Removes it. <c>?comment=</c> says why, and for a population <c>?withMapping=true</c> takes its mapping along.</description></item>
 /// <item><term>GET …/history on each of those two</term><description>Its history, the latest entry first. <c>?expressions=text</c> gives each expression as a line of text.</description></item>
 /// <item><term>POST /semantic/queries/pages</term><description>A page of the answer to a query that is sent with the request: <c>query</c>, and optionally <c>node</c>, <c>ancestors</c>, <c>offset</c>, <c>limit</c>, <c>version</c>, and <c>total</c>.</description></item>
-/// <item><term>POST /semantic/members/pages</term><description>A page of the things of an entity, as AbcDw lists them by itself: <c>source</c>, and optionally <c>filter</c>, <c>sorts</c>, <c>chosen</c>, <c>offset</c>, <c>limit</c>, and <c>total</c>.</description></item>
+/// <item><term>POST /semantic/members/pages</term><description>A page of the entities of a population, as AbcDw lists them by itself: <c>source</c>, and optionally <c>filter</c>, <c>sorts</c>, <c>chosen</c>, <c>offset</c>, <c>limit</c>, and <c>total</c>.</description></item>
 /// </list>
 /// <para>
 /// A definition or a mapping travels as <see cref="SemanticDocument"/> writes it. A PUT
 /// carries it as <c>definition</c>, beside an optional <c>comment</c> that says why.
 /// </para>
 /// <para>
-/// A PUT of an entity can carry its mapping too, as <c>mapping</c>, and then saves the two as
+/// A PUT of a population can carry its mapping too, as <c>mapping</c>, and then saves the two as
 /// one change, so that a definition and a mapping that only hold together can be saved at
 /// once: a field that is added and read from a column, beside one that is taken away. A
 /// <c>mapping</c> of null says it is read from nowhere, which takes a mapping it has away.
@@ -37,21 +37,21 @@ namespace AbcDw.Server;
 /// An expression travels as its tree, or as the line of text <see cref="ExpressionText"/>
 /// gives, such as <c>equals(status, "open")</c>. A PUT takes either. Answers give the tree
 /// unless <c>expressions=text</c> asks for the line, which is what the pages show and send.
-/// An entity carries expressions: the formula of a field, the filter of a field that leads to
-/// some of the things of another entity, and what it says of all its things together.
+/// A population carries expressions: the formula of a field, the filter of a field that leads
+/// to some of the entities of a population, and what it says of all its entities together.
 /// </para>
 /// <para>
-/// A PUT gives an object its whole definition, with one part that can be left as it is: what
-/// an entity says of its universal population. A definition of an entity that leaves
-/// <c>universalPopulation</c> out keeps what is kept of it, so a client that does not know of
-/// it takes nothing away. Stating it replaces it, <c>{}</c> clears it, and null is refused,
-/// since it could be meant either way.
+/// A population goes by two IDs, and both stay as they were given. Its plural ID, such as
+/// <c>sales_orders</c>, is its address here, what a query asks, and what a field that leads to
+/// many of its entities names. Its singular ID, such as <c>sales_order</c>, is what a field
+/// that leads to one of its entities names. A PUT gives a population its whole definition:
+/// what it leaves out, the population has no longer.
 /// </para>
 /// <para>
-/// The things of an entity are listed without a query being sent: AbcDw writes one from the
-/// definition, a row for each thing with every field of the entity that has something to be
-/// read from, and answers with a page of it in the same request. It is the report AbcDw
-/// makes of an entity by itself. A field that cannot be read is left out, and is
+/// The entities of a population are listed without a query being sent: AbcDw writes one from
+/// the definition, a row for each entity with every field that has something to be read
+/// from, and answers with a page of it in the same request. It is the report AbcDw
+/// makes of a population by itself. A field that cannot be read is left out, and is
 /// named under <c>leftOut</c> with why, so the list is asked for once. Each column says
 /// whether it is a <c>key</c>, the <c>formula</c> that works it out when one does, and what
 /// a condition on it compares, as <c>comparedBy</c>. What is asked for by name is never left
@@ -76,8 +76,8 @@ internal static class SemanticEndpoints
 
         foreach (var (kind, path) in new[]
                  {
-                     (SemanticObjectKind.Entity, "/entities/{id}"),
-                     (SemanticObjectKind.EntityMapping, "/entities/{id}/mapping"),
+                     (SemanticObjectKind.Population, "/populations/{id}"),
+                     (SemanticObjectKind.PopulationMapping, "/populations/{id}/mapping"),
                  })
         {
             semantic.MapPut(path, (string id, JsonElement request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
@@ -111,9 +111,9 @@ internal static class SemanticEndpoints
         var layer = await new SemanticController(sql).GetAsync(ApiUser.Context(http), cancellationToken);
         return Results.Ok(new JsonObject
         {
-            ["entities"] = new JsonArray(layer.Model.Entities
+            ["populations"] = new JsonArray(layer.Model.Populations
                 .Select(each => Json(asText ? SemanticDocument.WriteForReading(each) : SemanticDocument.Write(each))).ToArray()),
-            ["entityMappings"] = new JsonArray(layer.EntityMappings.Select(each => Json(SemanticDocument.Write(each))).ToArray()),
+            ["populationMappings"] = new JsonArray(layer.PopulationMappings.Select(each => Json(SemanticDocument.Write(each))).ToArray()),
         });
     }
 
@@ -141,31 +141,31 @@ internal static class SemanticEndpoints
         // that is said to be null is none, and one that is not said is left as it is.
         var withMapping = request.TryGetProperty("mapping", out var mapping);
         var mappingText = mapping.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : mapping.GetRawText();
-        if (withMapping && kind is not SemanticObjectKind.Entity)
+        if (withMapping && kind is not SemanticObjectKind.Population)
         {
-            return ApiErrors.BadRequest("Only the definition of an entity carries a mapping with it.");
+            return ApiErrors.BadRequest("Only the definition of a population carries a mapping with it.");
         }
 
         switch (kind)
         {
-            case SemanticObjectKind.Entity:
-                var entity = SemanticDocument.ReadEntity(text);
-                Named(entity.Id);
+            case SemanticObjectKind.Population:
+                var population = SemanticDocument.ReadPopulation(text);
+                Named(population.PluralId);
                 if (withMapping)
                 {
                     await semantic.SaveWithMappingAsync(
-                        entity, mappingText is null ? null : SemanticDocument.ReadEntityMapping(mappingText), context, cancellationToken);
+                        population, mappingText is null ? null : SemanticDocument.ReadPopulationMapping(mappingText), context, cancellationToken);
                 }
                 else
                 {
-                    await semantic.SaveAsync(entity, context, cancellationToken);
+                    await semantic.SaveAsync(population, context, cancellationToken);
                 }
 
                 break;
             default:
-                var ofEntity = SemanticDocument.ReadEntityMapping(text);
-                Named(ofEntity.Entity);
-                await semantic.SaveAsync(ofEntity, context, cancellationToken);
+                var ofPopulation = SemanticDocument.ReadPopulationMapping(text);
+                Named(ofPopulation.Population);
+                await semantic.SaveAsync(ofPopulation, context, cancellationToken);
                 break;
         }
 
@@ -181,13 +181,13 @@ internal static class SemanticEndpoints
         {
             await semantic.RemoveAsync(kind, id, ApiUser.Context(http, comment), cancellationToken);
         }
-        else if (kind is SemanticObjectKind.Entity)
+        else if (kind is SemanticObjectKind.Population)
         {
             await semantic.RemoveWithMappingAsync(id, ApiUser.Context(http, comment), cancellationToken);
         }
         else
         {
-            return ApiErrors.BadRequest("Only an entity is removed together with its mapping.");
+            return ApiErrors.BadRequest("Only a population is removed together with its mapping.");
         }
 
         return Results.NoContent();
@@ -207,7 +207,7 @@ internal static class SemanticEndpoints
     /// <summary>A document with its expressions as lines of text. A mapping holds none, and is given as it is.</summary>
     private static string ForReading(SemanticObjectKind kind, string document) => kind switch
     {
-        SemanticObjectKind.Entity => SemanticDocument.WriteForReading(SemanticDocument.ReadEntity(document)),
+        SemanticObjectKind.Population => SemanticDocument.WriteForReading(SemanticDocument.ReadPopulation(document)),
         _ => document,
     };
 
@@ -296,7 +296,7 @@ internal static class SemanticEndpoints
     }
 
     /// <summary>
-    /// Reads one page of the things of an entity as AbcDw lists them by itself. The query is
+    /// Reads one page of the entities of a population as AbcDw lists them by itself. The query is
     /// written here, from the definition and the mapping as they are, and is read as any
     /// query is. A field of the list that cannot be read is left out and named with why, so
     /// one request gives the list as it can be read.
@@ -304,10 +304,10 @@ internal static class SemanticEndpoints
     private static async Task<IResult> GetMemberPageAsync(JsonElement request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
         const string shape =
-            "The things of an entity are asked for with 'source', written {\"universalOf\": \"…\"} with the ID of the entity, and " +
-            "optionally 'filter', a condition a thing meets, 'sorts', as a node of a query writes them, 'chosen', the value of each " +
-            "segment the things are to have, by the ID of the segment, 'offset', 'limit', and 'total', true to count the rows in " +
-            "all. Nothing else is taken.";
+            "The entities of a population are asked for with 'source', written {\"population\": \"…\"} with the plural ID of the " +
+            "population, and optionally 'filter', a condition an entity meets, 'sorts', as a node of a query writes them, 'chosen', " +
+            "the value of each segment the entities are to have, by the ID of the segment, 'offset', 'limit', and 'total', true to " +
+            "count the rows in all. Nothing else is taken.";
         string[] takes = ["source", "filter", "sorts", "chosen", "offset", "limit", "total"];
         if (request.ValueKind is not JsonValueKind.Object
             || request.EnumerateObject().Any(member => !takes.Contains(member.Name))
@@ -329,7 +329,7 @@ internal static class SemanticEndpoints
             return ApiErrors.BadRequest(shape);
         }
 
-        // What is said of the members is said as a node of a query says it, and is read as one: the entity, the
+        // What is said of the members is said as a node of a query says it, and is read as one: the population, the
         // condition, and the order. Which fields are shown is not for the request to say.
         var said = new JsonObject { ["id"] = MemberList.Node, ["kind"] = "members", ["source"] = JsonNode.Parse(source.GetRawText()) };
         foreach (var name in new[] { "filter", "sorts" })
@@ -362,7 +362,7 @@ internal static class SemanticEndpoints
         var segments = chosen?.EnumerateObject().Select(segment => segment.Name).ToArray() ?? [];
         if (MemberList.Of(layer, asked.Root.Source, asked.Root.Filter, asked.Root.Sorts, segments) is not { } list)
         {
-            return ApiErrors.NotFound($"The semantic layer has no entity '{asked.Root.Source.UniversalOf}'.");
+            return ApiErrors.NotFound($"The semantic layer has no population '{asked.Root.Source.Population}'.");
         }
 
         // The values chosen are a row of the node that tells the members apart by those segments, each read as the

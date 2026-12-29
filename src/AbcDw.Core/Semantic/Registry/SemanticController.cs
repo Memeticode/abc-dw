@@ -1,13 +1,13 @@
 namespace AbcDw.Semantic;
 
 /// <summary>
-/// Reads and changes what the semantic layer holds: its entities and their mappings, each
+/// Reads and changes what the semantic layer holds: its populations and their mappings, each
 /// kept with a history of its own.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Nothing is kept that does not hold together. A change is tried on everything the layer
-/// holds first: an entity is not saved when another would be left naming a field it no
+/// holds first: a population is not saved when another would be left naming a field it no
 /// longer has, and nothing is removed while something names it. A mapping is also checked
 /// against its dataset as the database has it.
 /// </para>
@@ -19,7 +19,7 @@ namespace AbcDw.Semantic;
 /// <para>
 /// One change is made at a time, whichever host makes it. A change is checked against
 /// everything the layer holds, so two changes that each hold alone could together leave it
-/// broken: an entity that comes to read a field of another, and that other losing the field.
+/// broken: a population that comes to read a field of another, and that other losing the field.
 /// So each change holds the lock named <see cref="Lock"/> from before it reads the layer
 /// until it has written, and a change that finds another under way waits for it a short while.
 /// </para>
@@ -44,8 +44,8 @@ public sealed partial class SemanticController(ISqlDbController sql)
             .ToLookup(kept => kept.Kind, kept => kept.Document);
         return new()
         {
-            Model = new() { Entities = objects[SemanticObjectKind.Entity].Select(SemanticDocument.ReadEntity).ToArray() },
-            EntityMappings = objects[SemanticObjectKind.EntityMapping].Select(SemanticDocument.ReadEntityMapping).ToArray(),
+            Model = new() { Populations = objects[SemanticObjectKind.Population].Select(SemanticDocument.ReadPopulation).ToArray() },
+            PopulationMappings = objects[SemanticObjectKind.PopulationMapping].Select(SemanticDocument.ReadPopulationMapping).ToArray(),
         };
     }
 
@@ -60,68 +60,74 @@ public sealed partial class SemanticController(ISqlDbController sql)
         return rows.Select(SemanticRegistry.ToRevision).ToArray();
     }
 
-    /// <summary>Registers an entity, or gives the entity of its ID this definition in place of the one it has.</summary>
+    /// <summary>
+    /// Registers a population, or gives the population of its plural ID this definition in
+    /// place of the one it has.
+    /// </summary>
     /// <remarks>
-    /// What the entity says of its universal population is the one part that can be left as
-    /// it is. A definition that leaves it out, with <see cref="Entity.UniversalPopulation"/>
-    /// null, keeps what the entity of that ID says of it now, so a definition written by
-    /// someone who does not know of it takes nothing away. A definition that states it puts
-    /// it in the place of what is kept, and one that states it as saying nothing clears it.
+    /// The definition is the whole of it: what it leaves out, the population has no longer.
+    /// Both IDs stay as they were given. The plural ID is what says which population is
+    /// meant, and the singular ID of a population there is cannot be changed, since the
+    /// fields that lead to one of its entities name it.
     /// </remarks>
-    /// <exception cref="ArgumentException">The semantic layer would not hold together with it.</exception>
+    /// <exception cref="ArgumentException">
+    /// The definition gives a population there is another singular ID, or the semantic layer
+    /// would not hold together with it.
+    /// </exception>
     /// <exception cref="InvalidOperationException">Another change to the semantic layer is under way, and did not end in time.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
-    public async Task SaveAsync(Entity entity, SqlContext? context = null, CancellationToken cancellationToken = default)
+    public async Task SaveAsync(Population population, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(entity);
+        ArgumentNullException.ThrowIfNull(population);
         await using var only = await LockAsync(context, cancellationToken);
         var layer = await GetAsync(context, cancellationToken);
-        entity = KeepingWhatItSaysOfAll(entity, layer);
-        var changed = new SemanticLayer { Model = With(layer.Model, entity), EntityMappings = layer.EntityMappings };
+        CheckKeepsItsSingularId(population, layer);
+        var changed = new SemanticLayer { Model = With(layer.Model, population), PopulationMappings = layer.PopulationMappings };
         changed.Check();
-        await KeepAsync(SemanticObjectKind.Entity, entity.Id, SemanticDocument.Write(entity), context, cancellationToken);
+        await KeepAsync(SemanticObjectKind.Population, population.PluralId, SemanticDocument.Write(population), context, cancellationToken);
     }
 
     /// <summary>
-    /// Saves an entity together with where it is read from, as one change: its definition, and
-    /// its mapping, or that it has none.
+    /// Saves a population together with where it is read from, as one change: its definition,
+    /// and its mapping, or that it has none.
     /// </summary>
     /// <remarks>
     /// The two are kept as two objects, each with its history, and are checked and written
     /// together here. So a definition and a mapping that only hold together can be saved at
     /// once: a field that is added and read from a column, beside one that is taken away with
     /// the column it was read from, which no order of saving the two apart allows. Either both
-    /// are written or neither is. What the entity says of its universal population is kept
-    /// when it is left out, as <see cref="SaveAsync(Entity, SqlContext?, CancellationToken)"/> does.
+    /// are written or neither is.
     /// </remarks>
-    /// <param name="entity">The definition.</param>
-    /// <param name="mapping">Where the entity is read from, or null when it is read from nowhere, which takes a mapping it has away.</param>
+    /// <param name="population">The definition.</param>
+    /// <param name="mapping">Where the population is read from, or null when it is read from nowhere, which takes a mapping it has away.</param>
     /// <param name="context">Who is saving it and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the save.</param>
     /// <exception cref="ArgumentException">
-    /// The mapping is of another entity, the semantic layer would not hold together with the
-    /// two, or the mapping does not agree with its dataset as the database has it.
+    /// The mapping is of another population, the definition gives a population there is another
+    /// singular ID, the semantic layer would not hold together with the two, or the mapping
+    /// does not agree with its dataset as the database has it.
     /// </exception>
     /// <exception cref="InvalidOperationException">Another change to the semantic layer is under way, and did not end in time.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
     public async Task SaveWithMappingAsync(
-        Entity entity, EntityMapping? mapping, SqlContext? context = null, CancellationToken cancellationToken = default)
+        Population population, PopulationMapping? mapping, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(entity);
-        if (mapping is not null && mapping.Entity != entity.Id)
+        ArgumentNullException.ThrowIfNull(population);
+        if (mapping is not null && mapping.Population != population.PluralId)
         {
-            throw new ArgumentException($"The mapping is of entity '{mapping.Entity}', and the definition is of entity '{entity.Id}'.");
+            throw new ArgumentException(
+                $"The mapping is of population '{mapping.Population}', and the definition is of population '{population.PluralId}'.");
         }
 
         await using var only = await LockAsync(context, cancellationToken);
         var layer = await GetAsync(context, cancellationToken);
-        entity = KeepingWhatItSaysOfAll(entity, layer);
+        CheckKeepsItsSingularId(population, layer);
         var changed = new SemanticLayer
         {
-            Model = With(layer.Model, entity),
-            EntityMappings = mapping is null
-                ? [.. layer.EntityMappings.Where(each => each.Entity != entity.Id)]
-                : [.. layer.EntityMappings.Where(each => each.Entity != entity.Id), mapping],
+            Model = With(layer.Model, population),
+            PopulationMappings = mapping is null
+                ? [.. layer.PopulationMappings.Where(each => each.Population != population.PluralId)]
+                : [.. layer.PopulationMappings.Where(each => each.Population != population.PluralId), mapping],
         };
         changed.Check();
         if (mapping is not null)
@@ -131,33 +137,35 @@ public sealed partial class SemanticController(ISqlDbController sql)
 
         await WriteAsync(
             [
-                .. await KeepingAsync(SemanticObjectKind.Entity, entity.Id, SemanticDocument.Write(entity), context, cancellationToken),
+                .. await KeepingAsync(
+                    SemanticObjectKind.Population, population.PluralId, SemanticDocument.Write(population), context, cancellationToken),
                 .. mapping is null
-                    ? await ForgettingAsync(SemanticObjectKind.EntityMapping, entity.Id, context, cancellationToken)
-                    : await KeepingAsync(SemanticObjectKind.EntityMapping, entity.Id, SemanticDocument.Write(mapping), context, cancellationToken),
+                    ? await ForgettingAsync(SemanticObjectKind.PopulationMapping, population.PluralId, context, cancellationToken)
+                    : await KeepingAsync(
+                        SemanticObjectKind.PopulationMapping, population.PluralId, SemanticDocument.Write(mapping), context, cancellationToken),
             ],
             context,
             cancellationToken);
     }
 
-    /// <summary>Gives an entity a mapping, in place of the one it has when it has one.</summary>
+    /// <summary>Gives a population a mapping, in place of the one it has when it has one.</summary>
     /// <exception cref="ArgumentException">
     /// The mapping breaks a rule, or does not agree with its dataset as the database has it.
     /// </exception>
     /// <exception cref="InvalidOperationException">Another change to the semantic layer is under way, and did not end in time.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
-    public async Task SaveAsync(EntityMapping mapping, SqlContext? context = null, CancellationToken cancellationToken = default)
+    public async Task SaveAsync(PopulationMapping mapping, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(mapping);
         await using var only = await LockAsync(context, cancellationToken);
         var layer = await GetAsync(context, cancellationToken);
         await mapping.CheckAgainstDatasetAsync(layer.Model, sql, context, cancellationToken);
-        await KeepAsync(SemanticObjectKind.EntityMapping, mapping.Entity, SemanticDocument.Write(mapping), context, cancellationToken);
+        await KeepAsync(SemanticObjectKind.PopulationMapping, mapping.Population, SemanticDocument.Write(mapping), context, cancellationToken);
     }
 
     /// <summary>Removes an object. Its history stays, with an entry that says it was removed.</summary>
     /// <param name="kind">The kind of the object.</param>
-    /// <param name="id">Its ID: for a mapping, that of the entity it maps.</param>
+    /// <param name="id">Its ID: the plural ID of the population, and for a mapping, that of the population it maps.</param>
     /// <param name="context">Who is removing it and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the removal.</param>
     /// <exception cref="ArgumentException">
@@ -170,31 +178,33 @@ public sealed partial class SemanticController(ISqlDbController sql)
         RemoveAsync(kind, id, withMapping: false, context, cancellationToken);
 
     /// <summary>
-    /// Removes an entity together with its mapping, when it has one, as one change. The
+    /// Removes a population together with its mapping, when it has one, as one change. The
     /// history of each stays, with an entry that says it was removed.
     /// </summary>
-    /// <param name="id">The ID of the entity.</param>
+    /// <param name="id">The plural ID of the population.</param>
     /// <param name="context">Who is removing it and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the removal.</param>
     /// <exception cref="ArgumentException">
-    /// There is no such entity, or the semantic layer would not hold together without it,
+    /// There is no such population, or the semantic layer would not hold together without it,
     /// because something else names it.
     /// </exception>
     /// <exception cref="InvalidOperationException">Another change to the semantic layer is under way, and did not end in time.</exception>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
     public Task RemoveWithMappingAsync(string id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
-        RemoveAsync(SemanticObjectKind.Entity, id, withMapping: true, context, cancellationToken);
+        RemoveAsync(SemanticObjectKind.Population, id, withMapping: true, context, cancellationToken);
 
     private async Task RemoveAsync(SemanticObjectKind kind, string id, bool withMapping, SqlContext? context, CancellationToken cancellationToken)
     {
         await using var only = await LockAsync(context, cancellationToken);
         var layer = await GetAsync(context, cancellationToken);
         var what = $"{Named(kind)} '{id}'";
-        var isEntity = kind is SemanticObjectKind.Entity;
+        var isPopulation = kind is SemanticObjectKind.Population;
         var without = new SemanticLayer
         {
-            Model = isEntity ? new() { Entities = layer.Model.Entities.Where(each => each.Id != id).ToArray() } : layer.Model,
-            EntityMappings = isEntity && !withMapping ? layer.EntityMappings : layer.EntityMappings.Where(each => each.Entity != id).ToArray(),
+            Model = isPopulation ? new() { Populations = layer.Model.Populations.Where(each => each.PluralId != id).ToArray() } : layer.Model,
+            PopulationMappings = isPopulation && !withMapping
+                ? layer.PopulationMappings
+                : layer.PopulationMappings.Where(each => each.Population != id).ToArray(),
         };
 
         var removal = await ForgettingAsync(kind, id, context, cancellationToken);
@@ -213,7 +223,7 @@ public sealed partial class SemanticController(ISqlDbController sql)
         }
 
         await WriteAsync(
-            withMapping ? [.. removal, .. await ForgettingAsync(SemanticObjectKind.EntityMapping, id, context, cancellationToken)] : removal,
+            withMapping ? [.. removal, .. await ForgettingAsync(SemanticObjectKind.PopulationMapping, id, context, cancellationToken)] : removal,
             context,
             cancellationToken);
     }
@@ -248,13 +258,21 @@ public sealed partial class SemanticController(ISqlDbController sql)
         }
     }
 
-    /// <summary>An entity as it is to be saved: with what the entity of its ID says of all its things now, where the definition leaves that out.</summary>
-    private static Entity KeepingWhatItSaysOfAll(Entity entity, SemanticLayer layer) =>
-        entity.UniversalPopulation is null && layer.Model.FindEntity(entity.Id)?.UniversalPopulation is { } kept ? entity.With(kept) : entity;
+    /// <summary>Checks that a definition leaves the singular ID of the population of its plural ID as it was given.</summary>
+    /// <exception cref="ArgumentException">It gives another one.</exception>
+    private static void CheckKeepsItsSingularId(Population population, SemanticLayer layer)
+    {
+        if (layer.Model.FindByPlural(population.PluralId) is { } kept && kept.SingularId != population.SingularId)
+        {
+            throw new ArgumentException(
+                $"One of population '{population.PluralId}' goes by the ID '{kept.SingularId}', and the definition says " +
+                $"'{population.SingularId}'. An ID stays as it was given, since fields that lead to one of them name it.");
+        }
+    }
 
-    /// <summary>The model with an entity in the place of the one of its ID, or added to it.</summary>
-    private static SemanticModel With(SemanticModel model, Entity entity) =>
-        new() { Entities = [.. model.Entities.Where(each => each.Id != entity.Id), entity] };
+    /// <summary>The model with a population in the place of the one of its plural ID, or added to it.</summary>
+    private static SemanticModel With(SemanticModel model, Population population) =>
+        new() { Populations = [.. model.Populations.Where(each => each.PluralId != population.PluralId), population] };
 
     /// <summary>Keeps what an object says now and records it as the next entry of its history, unless it says that already.</summary>
     private async Task KeepAsync(
@@ -314,7 +332,7 @@ public sealed partial class SemanticController(ISqlDbController sql)
         return [SemanticRegistry.Forget(kind, id), SemanticRegistry.Record(removal)];
     }
 
-    private static string Named(SemanticObjectKind kind) => kind is SemanticObjectKind.Entity ? "entity" : "mapping of entity";
+    private static string Named(SemanticObjectKind kind) => kind is SemanticObjectKind.Population ? "population" : "mapping of population";
 
     private Task RequireAsync(SqlContext? context, CancellationToken cancellationToken) =>
         AbcDwDatabase.RequireTablesAsync(sql, [SemanticRegistry.Objects, SemanticRegistry.Revisions], context, cancellationToken);

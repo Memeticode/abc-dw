@@ -5,13 +5,13 @@ import { ApiError, errorText } from '../../api/client'
 import type { DataKind } from '../../api/dataKinds'
 import type { Filter, Sort } from '../../api/references'
 import {
-  allLabelOf,
   askMembersPage,
   isNoSuchRow,
   labelOf,
+  pluralLabelOf,
   semanticKeys,
-  type Entity,
   type MemberListColumn,
+  type Population,
   type PopulationRef,
   type SemanticLayer,
   type SemanticValue,
@@ -26,6 +26,7 @@ import type { SaidField } from './fieldOrder'
 import { valueText } from './mapping'
 import { filterOf, membersAsked, type PickedSegment } from './memberQuery'
 import { PopulationValues, type Choice } from './PopulationValues'
+import { populationPath } from './words'
 
 /** The kind of column that holds values of a kind, which says how they are compared and set in a cell. */
 const columnKinds: Record<ValueKind, DataKind> = {
@@ -51,54 +52,55 @@ function reasonsOf(error: unknown): string[] {
 }
 
 /**
- * The things of an entity, a row for each. The list is a report the server makes by itself: it writes the query from the definition and reads it in the same
- * request, so the rows are what a report over the same data shows, read with the rights of
- * whoever reads one. A page at a time, in the order of the key or of a field chosen by its
- * heading, all of them or those that meet the filters that are set. A field that leads to
- * another entity shows what stands for the thing it leads to, where that entity names a
- * representation field, and is ordered and filtered by that.
+ * The entities of a population, a row for each. The list is a report the server makes by
+ * itself: it writes the query from the definition and reads it in the same request, so the
+ * rows are what a report over the same data shows, read with the rights of whoever reads one.
+ * A page at a time, in the order of the key or of a field chosen by its heading, all of them
+ * or those that meet the filters that are set. A field that leads to another entity shows
+ * what stands for the one it leads to, where its population names a representation field, and
+ * is ordered and filtered by that.
  *
  * Which fields are columns is the server's to say, and nothing here works it out: every
- * field of the entity that has a column or a formula to be read from is one, and a field the
+ * field of an entity that has a column or a formula to be read from is one, and a field the
  * data cannot be asked for is left out and named with why. A field that a formula works out
  * is a column like any other: what a customer's orders come to is shown, ordered by, and
  * filtered by as its name is.
  *
- * Over the members stands what the entity says of all of them, each population field in its
- * place: the two levels of the same definition. An attribute has one value for all of them. A
- * segment offers its values to choose among, and works as a filter: with a value chosen, the
- * members shown are those that have it, and the attributes are worked out over those. Both
- * levels follow the filters that are set and the values that are chosen.
+ * Over the members stands what the population says of all of them, each population field in
+ * its place: the two levels of the same definition. An attribute has one value for all of
+ * them. A segment offers its values to choose among, and works as a filter: with a value
+ * chosen, the members shown are those that have it, and the attributes are worked out over
+ * those. Both levels follow the filters that are set and the values that are chosen.
  *
- * A segment that ranks, such as a decile, ranks each member among all the things of the
- * entity: neither a filter nor another value that is chosen moves a member's rank.
+ * A segment that ranks, such as a decile, ranks each member among all the entities of the
+ * population: neither a filter nor another value that is chosen moves a member's rank.
  *
- * @param entity The entity the members are things of.
- * @param source The population whose members are shown: every thing of the entity.
- * @param called What the members are called together, by which they are counted.
- * @param fields What the entity says of all its things: its segments and attributes, in their order.
+ * @param population The population whose entities the members are.
+ * @param source The reference that names the population.
+ * @param called What the members are called together, by which they are counted, when they have a name together.
+ * @param fields What the population says of all its entities: its segments and attributes, in their order.
  */
 export function MembersTab({
-  entity,
+  population,
   layer,
   source,
   called,
   fields,
 }: {
-  entity: Entity
+  population: Population
   layer: SemanticLayer
   source: PopulationRef
   called: string | undefined
   fields: SaidField[]
 }) {
-  const mapping = layer.entityMappings.find((each) => each.entity === entity.id)
+  const mapping = layer.populationMappings.find((each) => each.population === population.pluralId)
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort | null>(null)
   const [filters, setFilters] = useState<Filter[]>([])
   const [chosen, setChosen] = useState<Record<string, Choice>>({})
 
-  // The values of segments that are chosen, for the segments the entity has now.
+  // The values of segments that are chosen, for the segments the population has now.
   const segments = fields.flatMap((field) => (field.type === 'segment' && chosen[field.id] !== undefined ? [field] : []))
   const picked: PickedSegment[] = segments.map((field) => ({ segment: field.id, value: chosen[field.id].value }))
   const choose = (segment: string, choice: Choice | null) => {
@@ -126,9 +128,9 @@ export function MembersTab({
   if (mapping === undefined) {
     return (
       <EmptyState title="There is no dataset to read from">
-        {allLabelOf(entity)} are not read from a dataset yet. Name the dataset of the entity under{' '}
-        <Link to={`/semantic-layer/entities/${encodeURIComponent(entity.id)}?tab=definition`}>its definition</Link>, with
-        Change, to read them here.
+        {pluralLabelOf(population)} are not read from a dataset yet. Name the dataset of the population under{' '}
+        <Link to={`${populationPath(population.pluralId)}?tab=definition`}>its definition</Link>, with Change, to read
+        them here.
       </EmptyState>
     )
   }
@@ -161,7 +163,7 @@ export function MembersTab({
     setPage(0)
   }
 
-  // The kind of what a cell of a column shows: of what stands for a thing where that is read, and of the value otherwise.
+  // The kind of what a cell of a column shows: of what stands for an entity where that is read, and of the value otherwise.
   const kindShown = (column: MemberListColumn): ValueKind => {
     const stands = column.representation
     return stands !== undefined && stands.notShown === undefined ? (stands.kind ?? 'text') : (column.kind ?? 'text')
@@ -244,7 +246,7 @@ export function MembersTab({
         )
       ) : (
         <div className={`table-wrap${members.isPlaceholderData ? ' stale' : ''}`}>
-          <table className="grid" aria-label={`The ${called ?? `things of ${labelOf(entity)}`}`}>
+          <table className="grid" aria-label={`The ${called ?? `entities of ${pluralLabelOf(population)}`}`}>
             <thead>
               <tr>
                 {members.data.columns.map((column) => {
@@ -294,7 +296,7 @@ export function MembersTab({
                       <td
                         key={column.id}
                         className={isNumeric(columnKinds[kindShown(column)]) ? 'num' : undefined}
-                        // What tells the thing apart stays at hand where something else stands for it.
+                        // What tells the entity apart stays at hand where something else stands for it.
                         title={isShown && key !== null && key !== undefined ? `Key ${valueText(key)}` : undefined}
                       >
                         {isShown && key !== null && key !== undefined ? shown(row.shown?.[column.id] ?? key) : shown(key)}
@@ -313,8 +315,8 @@ export function MembersTab({
           page={page}
           pageSize={pageSize}
           total={total}
-          // They are counted by what they are called together, and as things while they have no such name.
-          noun={called ?? 'things'}
+          // They are counted by what they are called together, and as entities while they have no such name.
+          noun={called ?? 'entities'}
           onPage={setPage}
           onPageSize={(size) => {
             setPageSize(size)

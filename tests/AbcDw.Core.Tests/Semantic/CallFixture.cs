@@ -17,12 +17,13 @@ internal static class CallFixture
     public static FunctionExpression Apply(string function, params Expression[] arguments) =>
         new() { Function = function, Arguments = arguments };
 
-    /// <summary>The person who is called, with every call to them and the hot ones among those.</summary>
-    public static readonly Entity Person = new()
+    /// <summary>The people who are called.</summary>
+    public static readonly Population People = new()
     {
-        Id = "person",
-        Name = "Person",
-        AttributeFields =
+        SingularId = "person",
+        PluralId = "people",
+        SingularName = "Person",
+        EntityAttributeFields =
         [
             new() { Id = "id", Kind = ValueKind.Integer },
             new() { Id = "name", Kind = ValueKind.Text },
@@ -32,28 +33,13 @@ internal static class CallFixture
         KeyFields = ["id"],
     };
 
-    /// <summary>What is said of all calls, and so of every population of calls.</summary>
-    public static readonly UniversalPopulation OfAllCalls = new()
+    /// <summary>The calls, with nothing said of all of them: each call, its fields, and the person it leads to.</summary>
+    public static readonly Population PlainCalls = new()
     {
-        Name = "All Calls",
-        SegmentFields =
-        [
-            new() { Id = "country", Kind = ValueKind.Text, Expression = Field("person", "country") },
-            new() { Id = "state", Kind = ValueKind.Text, Expression = Field("person", "state") },
-        ],
-        AttributeFields =
-        [
-            new() { Id = "total-calls", Kind = ValueKind.Integer, Expression = Apply("count") },
-            new() { Id = "average-duration", Kind = ValueKind.Number, Expression = Apply("average", Field("duration")) },
-        ],
-    };
-
-    /// <summary>The call, saying of all calls what is given: nothing, as an entity defined before there was such a thing, unless something is.</summary>
-    public static Entity Call(UniversalPopulation? ofAll = null) => new()
-    {
-        Id = "call",
-        Name = "Call",
-        AttributeFields =
+        SingularId = "call",
+        PluralId = "calls",
+        SingularName = "Call",
+        EntityAttributeFields =
         [
             new() { Id = "id", Kind = ValueKind.Integer },
             new() { Id = "status", Kind = ValueKind.Text },
@@ -61,9 +47,24 @@ internal static class CallFixture
             new() { Id = "placed-on", Kind = ValueKind.Date },
             new() { Id = "topics", Kind = ValueKind.Text, Forms = [ValueForm.List] },
         ],
-        RelationFields = [new() { Id = "person", Target = "person" }],
+        EntityRelationFields = [new() { Id = "person", Target = "person" }],
         KeyFields = ["id"],
-        UniversalPopulation = ofAll,
+    };
+
+    /// <summary>The calls, with what is said of all calls: the segments they are cut by, and how they are counted.</summary>
+    public static readonly Population Calls = PlainCalls with
+    {
+        PluralName = "All Calls",
+        PopulationSegmentFields =
+        [
+            new() { Id = "country", Kind = ValueKind.Text, Expression = Field("person", "country") },
+            new() { Id = "state", Kind = ValueKind.Text, Expression = Field("person", "state") },
+        ],
+        PopulationAttributeFields =
+        [
+            new() { Id = "total-calls", Kind = ValueKind.Integer, Expression = Apply("count") },
+            new() { Id = "average-duration", Kind = ValueKind.Number, Expression = Apply("average", Field("duration")) },
+        ],
     };
 
     /// <summary>
@@ -76,9 +77,9 @@ internal static class CallFixture
     /// <summary><see cref="IsHot"/> as the line of text a query that is typed says it by, for a query written as JSON between quotes.</summary>
     public const string IsHotText = """equals(status, \"hot\")""";
 
-    /// <summary>The people and the calls, with what is given to say of all calls.</summary>
-    public static SemanticModel CallModel(UniversalPopulation? ofAllCalls) => new() { Entities = [Person, Call(ofAllCalls)] };
+    /// <summary>The people and the calls, as the calls are given: <see cref="PlainCalls"/> with something else said of all of them.</summary>
+    public static SemanticModel CallModel(Population calls) => new() { Populations = [People, calls] };
 
     /// <summary>The model whole: the people, and the calls with what is said of all calls.</summary>
-    public static SemanticModel CallModel() => CallModel(OfAllCalls);
+    public static SemanticModel CallModel() => CallModel(Calls);
 }

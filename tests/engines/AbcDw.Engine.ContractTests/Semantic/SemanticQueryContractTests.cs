@@ -29,8 +29,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     public override async ValueTask InitializeAsync()
     {
         await base.InitializeAsync();
-        await Semantic.SaveAsync(CallFixture.Person);
-        await Semantic.SaveAsync(CallFixture.Call(CallFixture.OfAllCalls));
+        await Semantic.SaveAsync(CallFixture.People);
+        await Semantic.SaveAsync(CallFixture.Calls);
     }
 
     // The fixtures
@@ -58,7 +58,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
 
     /// <summary>
     /// Makes the relations of the calls and the people, fills them from the fixture, and maps
-    /// the two entities to them. There is one person for each state the fixture's calls go to,
+    /// the two populations to them. There is one person for each state the fixture's calls go to,
     /// and each call leads to the person of its state.
     /// </summary>
     /// <param name="callColumns">The columns of the table of calls as they are written, for a test that needs one of another type.</param>
@@ -98,8 +98,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         var people = SourceDataset.RelationOf(source.Id, "party");
 
         await Semantic.SaveAsync(Mapped(
-            "call", calls, ("id", "contact_key"), ("status", "outcome"), ("duration", "seconds"), ("placed-on", "made_on"), ("person", "callee_ref")));
-        await Semantic.SaveAsync(Mapped("person", people, ("id", "party_key"), ("name", "full_name"), ("country", "nation"), ("state", "region")));
+            "calls", calls, ("id", "contact_key"), ("status", "outcome"), ("duration", "seconds"), ("placed-on", "made_on"), ("person", "callee_ref")));
+        await Semantic.SaveAsync(Mapped("people", people, ("id", "party_key"), ("name", "full_name"), ("country", "nation"), ("state", "region")));
         return new(calls, peopleTable, people);
     }
 
@@ -111,7 +111,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         """
         {
           "root": {
-            "id": "calls", "kind": "members", "source": { "universalOf": "call" },
+            "id": "calls", "kind": "members", "source": { "population": "calls" },
             "fields": [{ "id": "who", "path": "person.name" }, { "id": "status", "path": "status" }]
           }
         }
@@ -189,7 +189,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "calls", "kind": "members", "source": { "universalOf": "call" },
+                "id": "calls", "kind": "members", "source": { "population": "calls" },
                 "fields": [{ "id": "who", "path": "person.name" }],
                 "sorts": [{ "output": "who", "direction": "descending" }]
               }
@@ -221,7 +221,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "calls", "kind": "members", "source": { "universalOf": "call" },
+                "id": "calls", "kind": "members", "source": { "population": "calls" },
                 "filter": "not-equals(status, \"hot\")",
                 "fields": [{ "id": "call-id", "path": "id" }]
               }
@@ -260,7 +260,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "hot-leads", "kind": "members", "source": { "universalOf": "call" }, "filter": "equals(status, \"hot\")",
+                "id": "hot-leads", "kind": "members", "source": { "population": "calls" }, "filter": "equals(status, \"hot\")",
                 "fields": [{ "id": "call-id", "path": "id" }, { "id": "status", "path": "status" }]
               }
             }
@@ -293,7 +293,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         $$"""
         {
           "root": {
-            "id": "calls", "kind": "members", "source": { "universalOf": "call" },
+            "id": "calls", "kind": "members", "source": { "population": "calls" },
             "fields": [{ "id": "id", "path": "id" }, { "id": "who", "path": "person.name" }],
             "filter": {{JsonSerializer.Serialize(condition)}}
           }
@@ -380,12 +380,9 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     // What stands for a thing
 
     /// <summary>The person, with the field that stands for one where it is shown, and more fields when given.</summary>
-    private static Entity PersonShownBy(string field, params EntityAttributeField[] more) => new()
+    private static Population PersonShownBy(string field, params EntityAttributeField[] more) => CallFixture.People with
     {
-        Id = CallFixture.Person.Id,
-        Name = CallFixture.Person.Name,
-        AttributeFields = [.. CallFixture.Person.AttributeFields, .. more],
-        KeyFields = CallFixture.Person.KeyFields,
+        EntityAttributeFields = [.. CallFixture.People.EntityAttributeFields, .. more],
         RepresentationField = field,
     };
 
@@ -397,7 +394,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "calls", "kind": "members", "source": { "universalOf": "call" },
+                "id": "calls", "kind": "members", "source": { "population": "calls" },
                 "fields": [{ "id": "id", "path": "id" }, { "id": "who", "path": "person" }],
                 "sorts": [{ "output": "who", "direction": "descending" }]
               }
@@ -424,21 +421,19 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         Assert.Equal(["id", "who"], page.Columns.Select(column => column.Id));
 
         // Rows that are grouped by a thing are told apart by its key and show what stands for it.
-        await Semantic.SaveAsync(CallFixture.Call(new UniversalPopulation
+        await Semantic.SaveAsync(CallFixture.Calls with
         {
-            Name = CallFixture.OfAllCalls.Name,
-            SegmentFields =
+            PopulationSegmentFields =
             [
-                .. CallFixture.OfAllCalls.SegmentFields,
+                .. CallFixture.Calls.PopulationSegmentFields,
                 new() { Id = "callee", Target = "person", Expression = CallFixture.Field("person") },
             ],
-            AttributeFields = CallFixture.OfAllCalls.AttributeFields,
-        }));
+        });
         var byPerson = await PageAsync(
             """
             {
               "root": {
-                "id": "people", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "people", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "callee", "segment": "callee" }],
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }],
                 "sorts": [{ "output": "callee" }]
@@ -457,7 +452,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         var notShown = Assert.Single(keyed.Representations);
         Assert.Equal(("who", "person", "nickname"), (notShown.Output, notShown.Entity, notShown.Field));
         Assert.Null(notShown.Kind);
-        Assert.StartsWith("Field 'nickname' of entity 'person' is not read from the entity's dataset.", notShown.NotShown);
+        Assert.StartsWith("Field 'nickname' of entity 'person' is not read from the dataset of population 'people'.", notShown.NotShown);
         Assert.All(keyed.Rows, row => Assert.Empty(row.Shown));
         Assert.Equal(new object?[] { 3L, 3L, 3L, 3L, 3L, 2L, 2L, 1L, 1L, 1L }, Of(keyed, "who"));
 
@@ -484,7 +479,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         $$"""
         {
           "root": {
-            "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+            "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
             "segments": [{ "id": "label", "segment": "country" }],
             "attributes": [{ "id": "calls", "attribute": "total-calls" }],
             "calculations": [
@@ -626,22 +621,22 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     {
         // The seconds are in a column wide enough for a number an exact division does not take.
         var data = await SeedAsync("contact_key bigint NOT NULL PRIMARY KEY, outcome varchar(20), seconds decimal(30, 2), made_on date, callee_ref int");
-        await Semantic.SaveAsync(CallFixture.Call(new UniversalPopulation
+        await Semantic.SaveAsync(CallFixture.PlainCalls with
         {
-            SegmentFields = CallFixture.OfAllCalls.SegmentFields,
-            AttributeFields =
+            PopulationSegmentFields = CallFixture.Calls.PopulationSegmentFields,
+            PopulationAttributeFields =
             [
-                .. CallFixture.OfAllCalls.AttributeFields,
+                .. CallFixture.Calls.PopulationAttributeFields,
                 new() { Id = "total-duration", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("duration")) },
                 new() { Id = "longest", Kind = ValueKind.Number, Expression = CallFixture.Apply("maximum", CallFixture.Field("duration")) },
                 new() { Id = "first-placed", Kind = ValueKind.Date, Expression = CallFixture.Apply("minimum", CallFixture.Field("placed-on")) },
             ],
-        }));
+        });
         const string lengths =
             """
             {
               "root": {
-                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "label", "segment": "country" }],
                 "attributes": [
                   { "id": "seconds", "attribute": "total-duration" }, { "id": "longest", "attribute": "longest" },
@@ -684,7 +679,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         $$"""
         {
           "root": {
-            "id": "states", "kind": "aggregate", "source": { "universalOf": "call" },
+            "id": "states", "kind": "aggregate", "source": { "population": "calls" },
             "segments": [{ "id": "label", "segment": "state" }],
             "attributes": [{ "id": "calls", "attribute": "total-calls" }],
             "calculations": [
@@ -706,7 +701,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "all", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "all", "kind": "aggregate", "source": { "population": "calls" },
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "length", "attribute": "average-duration" }],
                 "calculations": [
                   { "id": "hot", "measure": { "attribute": "total-calls", "scope": "current", "filter": "equals(status, \"hot\")" } },
@@ -798,7 +793,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "label", "segment": "country" }],
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "length", "attribute": "average-duration" }],
                 "calculations": [
@@ -892,10 +887,10 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "countries", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "countries", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "label", "segment": "country" }],
                 "children": [{ "scope": "parentMembers", "node": {
-                  "id": "states", "kind": "aggregate", "source": { "universalOf": "call" },
+                  "id": "states", "kind": "aggregate", "source": { "population": "calls" },
                   "filter": "equals(person.state, \"MA\")",
                   "segments": [{ "id": "label", "segment": "state" }],
                   "attributes": [{ "id": "calls", "attribute": "total-calls" }],
@@ -979,33 +974,31 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     public async Task ARowToldByTwoValuesIsOpenedByBothAndBothAreComparedAsTheyAreWritten()
     {
         // A line of an order is told by the order's number and its own: neither alone tells a line.
-        await Semantic.SaveAsync(new Entity
+        await Semantic.SaveAsync(new Population
         {
-            Id = "order-line",
-            AttributeFields =
+            SingularId = "order-line",
+            PluralId = "order-lines",
+            EntityAttributeFields =
             [
                 new() { Id = "order-number", Kind = ValueKind.Text }, new() { Id = "line-number", Kind = ValueKind.Integer },
                 new() { Id = "amount", Kind = ValueKind.Number },
             ],
             KeyFields = ["order-number", "line-number"],
-            UniversalPopulation = new()
-            {
-                AttributeFields = [new() { Id = "total", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) }],
-            },
+            PopulationAttributeFields = [new() { Id = "total", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) }],
         });
         var lines = new SqlObjectName("reference", Unique("line"));
         await Engine.RunSqlAsync(
             Controller, $"CREATE TABLE reference.{lines.Name} (doc varchar(10) NOT NULL, pos int NOT NULL, net decimal(12, 2), PRIMARY KEY (doc, pos))");
         await Engine.RunSqlAsync(Controller, $"GRANT SELECT ON reference.{lines.Name} TO abcdw_consumer");
         await InsertAsync(lines, ["doc", "pos", "net"], ["A", 1, 10.00m], ["A", 2, 20.00m], ["B", 1, 5.00m]);
-        await Semantic.SaveAsync(Mapped("order-line", lines, ("order-number", "doc"), ("line-number", "pos"), ("amount", "net")));
+        await Semantic.SaveAsync(Mapped("order-lines", lines, ("order-number", "doc"), ("line-number", "pos"), ("amount", "net")));
         const string query =
             """
             {
               "root": {
-                "id": "lines", "kind": "members", "source": { "universalOf": "order-line" }, "fields": [{ "id": "amount", "path": "amount" }],
+                "id": "lines", "kind": "members", "source": { "population": "order-lines" }, "fields": [{ "id": "amount", "path": "amount" }],
                 "children": [{ "scope": "parentMembers", "node": {
-                    "id": "of-the-line", "kind": "aggregate", "source": { "universalOf": "order-line" }, "attributes": [{ "id": "total", "attribute": "total" }] } }]
+                    "id": "of-the-line", "kind": "aggregate", "source": { "population": "order-lines" }, "attributes": [{ "id": "total", "attribute": "total" }] } }]
               }
             }
             """;
@@ -1035,39 +1028,39 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
 
     // What a thing leads to
 
-    /// <summary>Customers and their orders, each in a table with a key, and the two entities mapped to them.</summary>
+    /// <summary>Customers and their orders, each in a table with a key, and the two populations mapped to them.</summary>
     private async Task<(SqlObjectName Customers, SqlObjectName Orders)> SeedShopAsync()
     {
-        await Semantic.SaveAsync(new Entity
+        await Semantic.SaveAsync(new Population
         {
-            Id = "customer",
-            AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
+            SingularId = "customer",
+            PluralId = "customers",
+            EntityAttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
             KeyFields = ["id"],
         });
-        await Semantic.SaveAsync(new Entity
+        await Semantic.SaveAsync(new Population
         {
-            Id = "order",
-            AttributeFields =
+            SingularId = "order",
+            PluralId = "orders",
+            EntityAttributeFields =
             [
                 new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "status", Kind = ValueKind.Text }, new() { Id = "amount", Kind = ValueKind.Number },
             ],
-            RelationFields = [new() { Id = "customer", Target = "customer" }],
+            EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
             KeyFields = ["id"],
-            UniversalPopulation = new()
-            {
-                SegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
-                AttributeFields =
-                [
-                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
-                ],
-            },
+            PopulationSegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
+            PopulationAttributeFields =
+            [
+                new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
+                new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
+            ],
         });
-        await Semantic.SaveAsync(new Entity
+        await Semantic.SaveAsync(new Population
         {
-            Id = "customer",
-            AttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
-            PopulationFields = [new() { Id = "orders", Target = "order", Relation = "customer" }],
+            SingularId = "customer",
+            PluralId = "customers",
+            EntityAttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text }],
+            EntityPopulationFields = [new() { Id = "orders", Target = "orders", Relation = "customer" }],
             KeyFields = ["id"],
         });
 
@@ -1085,8 +1078,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             [101, "open", 10.00m, 1], [102, "open", 20.00m, 1], [103, "shipped", 20.00m, 1],
             [104, "open", 5.00m, 2],
             [105, "open", 7.00m, null]);
-        await Semantic.SaveAsync(Mapped("customer", customers, ("id", "account_no"), ("name", "title")));
-        await Semantic.SaveAsync(Mapped("order", orders, ("id", "sale_key"), ("status", "state"), ("amount", "net"), ("customer", "account_ref")));
+        await Semantic.SaveAsync(Mapped("customers", customers, ("id", "account_no"), ("name", "title")));
+        await Semantic.SaveAsync(Mapped("orders", orders, ("id", "sale_key"), ("status", "state"), ("amount", "net"), ("customer", "account_ref")));
         return (customers, orders);
     }
 
@@ -1094,15 +1087,15 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         """
         {
           "root": {
-            "id": "customers", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }],
+            "id": "customers", "kind": "members", "source": { "population": "customers" }, "fields": [{ "id": "name", "path": "name" }],
             "children": [
               { "scope": "related", "through": "orders", "node": {
-                "id": "by-status", "kind": "aggregate", "source": { "universalOf": "order" },
+                "id": "by-status", "kind": "aggregate", "source": { "population": "orders" },
                 "segments": [{ "id": "status", "segment": "status" }],
                 "attributes": [{ "id": "orders", "attribute": "order-count" }, { "id": "amount", "attribute": "total-amount" }],
                 "calculations": [{ "id": "share", "divide": [{ "attribute": "total-amount", "scope": "current" }, { "attribute": "total-amount", "scope": "total" }] }],
                 "children": [{ "scope": "parentMembers", "node": {
-                  "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }] } }] } }
+                  "id": "orders", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "amount", "path": "amount" }] } }] } }
             ]
           }
         }
@@ -1164,9 +1157,9 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }],
+                "id": "orders", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "amount", "path": "amount" }],
                 "children": [{ "scope": "related", "through": "customer", "node": {
-                  "id": "buyer", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }] } }]
+                  "id": "buyer", "kind": "members", "source": { "population": "customers" }, "fields": [{ "id": "name", "path": "name" }] } }]
               }
             }
             """;
@@ -1183,8 +1176,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     [Fact]
     public async Task AFieldWorkedOutAsTheWayToAnotherFieldIsReadFromTheColumnThatWayEndsAt()
     {
-        // Clients and their purchases, which are no entities of another test: what is defined here reads from one
-        // entity into the other, and stays in the layer the tests share.
+        // Clients and their purchases, which are no populations of another test: what is defined here reads from one
+        // population into the other, and stays in the layer the tests share.
         var clients = new SqlObjectName("reference", Unique("client"));
         var purchases = new SqlObjectName("reference", Unique("purchase"));
         await Engine.RunSqlAsync(Controller, $"CREATE TABLE reference.{clients.Name} (client_no int NOT NULL PRIMARY KEY, title varchar(40))");
@@ -1199,10 +1192,11 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         // A client's label is its name, and stands for the client. A purchase has the label of its client as a field
         // of its own, what it is worth is its amount, and its number is its key as a number: each is worked out as
         // the way to another field.
-        await Semantic.SaveAsync(new Entity
+        await Semantic.SaveAsync(new Population
         {
-            Id = "client",
-            AttributeFields =
+            SingularId = "client",
+            PluralId = "clients",
+            EntityAttributeFields =
             [
                 new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "name", Kind = ValueKind.Text },
                 new() { Id = "label", Kind = ValueKind.Text, Expression = CallFixture.Field("name") },
@@ -1210,26 +1204,27 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             KeyFields = ["id"],
             RepresentationField = "label",
         });
-        await Semantic.SaveAsync(new Entity
+        await Semantic.SaveAsync(new Population
         {
-            Id = "purchase",
-            AttributeFields =
+            SingularId = "purchase",
+            PluralId = "purchases",
+            EntityAttributeFields =
             [
                 new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "amount", Kind = ValueKind.Number },
                 new() { Id = "buyer", Kind = ValueKind.Text, Expression = CallFixture.Field("client", "label") },
                 new() { Id = "worth", Kind = ValueKind.Number, Expression = CallFixture.Field("amount") },
                 new() { Id = "number", Kind = ValueKind.Number, Expression = CallFixture.Field("id") },
             ],
-            RelationFields = [new() { Id = "client", Target = "client" }],
+            EntityRelationFields = [new() { Id = "client", Target = "client" }],
             KeyFields = ["id"],
         });
-        await Semantic.SaveAsync(Mapped("client", clients, ("id", "client_no"), ("name", "title")));
-        await Semantic.SaveAsync(Mapped("purchase", purchases, ("id", "purchase_key"), ("amount", "net"), ("client", "client_ref")));
+        await Semantic.SaveAsync(Mapped("clients", clients, ("id", "client_no"), ("name", "title")));
+        await Semantic.SaveAsync(Mapped("purchases", purchases, ("id", "purchase_key"), ("amount", "net"), ("client", "client_ref")));
         static string Purchases(string rest) =>
             $$"""
             {
               "root": {
-                "id": "purchases", "kind": "members", "source": { "universalOf": "purchase" },
+                "id": "purchases", "kind": "members", "source": { "population": "purchases" },
                 "fields": [
                   { "id": "buyer", "path": "buyer" }, { "id": "worth", "path": "worth" }, { "id": "number", "path": "number" },
                   { "id": "client", "path": "client" }
@@ -1268,12 +1263,12 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     /// placed in, and by where each ranks among the calls that are asked: by its duration in
     /// quarters, thirds, and tenths, by the person it leads to, and by its own key.
     /// </summary>
-    private static readonly UniversalPopulation RankedCalls = new()
+    private static readonly Population RankedCalls = CallFixture.PlainCalls with
     {
-        Name = "All Calls",
-        SegmentFields =
+        PluralName = "All Calls",
+        PopulationSegmentFields =
         [
-            .. CallFixture.OfAllCalls.SegmentFields,
+            .. CallFixture.Calls.PopulationSegmentFields,
             Worked("year", CallFixture.Apply("year", CallFixture.Field("placed-on"))),
             Worked("month", CallFixture.Apply("month", CallFixture.Field("placed-on"))),
             Worked("quartile", CallFixture.Apply("quartile", CallFixture.Field("duration"))),
@@ -1288,7 +1283,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
                 Expression = CallFixture.Apply("greater-than", CallFixture.Field("duration"), CallFixture.Value(ValueKind.Integer, "50")),
             },
         ],
-        AttributeFields = CallFixture.OfAllCalls.AttributeFields,
+        PopulationAttributeFields = CallFixture.Calls.PopulationAttributeFields,
     };
 
     private static PopulationSegmentField Worked(string id, Expression expression) =>
@@ -1299,11 +1294,11 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         $$"""
         {
           "root": {
-            "id": "ranks", "kind": "aggregate", "source": { "universalOf": "call" },
+            "id": "ranks", "kind": "aggregate", "source": { "population": "calls" },
             "segments": [{ "id": "rank", "segment": "{{segment}}" }],
             "attributes": [{ "id": "calls", "attribute": "total-calls" }, { "id": "average", "attribute": "average-duration" }],
             "children": [{ "scope": "parentMembers", "node": {
-              "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }] } }]{{rest}}
+              "id": "calls", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "id", "path": "id" }] } }]{{rest}}
           }
         }
         """;
@@ -1312,7 +1307,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     public async Task ASegmentThatIsAPartOfADateIsWorkedOutForEachMemberAndGroupedBy()
     {
         var data = await SeedAsync();
-        await Semantic.SaveAsync(CallFixture.Call(RankedCalls));
+        await Semantic.SaveAsync(RankedCalls);
 
         // Two calls of the last month of the year before, and one that does not say when it was placed.
         await Engine.RunSqlAsync(Controller, $"UPDATE reference.{data.Calls.Name} SET made_on = '2025-12-31' WHERE contact_key IN (1, 2)");
@@ -1321,11 +1316,11 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "months", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "months", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "year", "segment": "year" }, { "id": "month", "segment": "month" }],
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }],
                 "children": [{ "scope": "parentMembers", "node": {
-                  "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }] } }]
+                  "id": "calls", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "id", "path": "id" }] } }]
               }
             }
             """;
@@ -1347,7 +1342,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }],
+                "id": "calls", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "id", "path": "id" }],
                 "filter": "and(equals(year(placed-on), 2025), equals(month(placed-on), 12))"
               }
             }
@@ -1360,7 +1355,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     public async Task ARankPutsTheMembersInGroupsOfEqualSizeByAValueEachHas()
     {
         var data = await SeedAsync();
-        await Semantic.SaveAsync(CallFixture.Call(RankedCalls));
+        await Semantic.SaveAsync(RankedCalls);
 
         // Ten calls with durations of 10 to 100. Quarters of them are of three, three, two, and two, the shortest calls first.
         var quarters = await PageAsync(CallsBy("quartile"));
@@ -1417,7 +1412,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     public async Task ARankIsAmongTheMembersThatAreAskedWhateverNarrowsThem()
     {
         await SeedAsync();
-        await Semantic.SaveAsync(CallFixture.Call(RankedCalls));
+        await Semantic.SaveAsync(RankedCalls);
 
         // The hot leads are calls 1, 4, 5, and 6, by the filter of the node: each is a quarter of the hot leads.
         var ofHotLeads = await PageAsync(CallsBy("quartile", rest: """, "filter": "equals(status, \"hot\")" """));
@@ -1448,37 +1443,35 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         await SeedShopAsync();
 
         // All orders are also told apart by the half their amount falls in.
-        await Semantic.SaveAsync(new Entity
+        await Semantic.SaveAsync(new Population
         {
-            Id = "order",
-            AttributeFields =
+            SingularId = "order",
+            PluralId = "orders",
+            EntityAttributeFields =
             [
                 new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "status", Kind = ValueKind.Text }, new() { Id = "amount", Kind = ValueKind.Number },
             ],
-            RelationFields = [new() { Id = "customer", Target = "customer" }],
+            EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
             KeyFields = ["id"],
-            UniversalPopulation = new()
-            {
-                SegmentFields =
-                [
-                    new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") },
-                    Worked("half", CallFixture.Apply("ntile", CallFixture.Field("amount"), CallFixture.Value(ValueKind.Integer, "2"))),
-                ],
-                AttributeFields = [new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
-            },
+            PopulationSegmentFields =
+            [
+                new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") },
+                Worked("half", CallFixture.Apply("ntile", CallFixture.Field("amount"), CallFixture.Value(ValueKind.Integer, "2"))),
+            ],
+            PopulationAttributeFields = [new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
         });
         const string halves =
             """
             {
               "root": {
-                "id": "customers", "kind": "members", "source": { "universalOf": "customer" }, "fields": [{ "id": "name", "path": "name" }],
+                "id": "customers", "kind": "members", "source": { "population": "customers" }, "fields": [{ "id": "name", "path": "name" }],
                 "children": [
                   { "scope": "related", "through": "orders", "node": {
-                    "id": "halves", "kind": "aggregate", "source": { "universalOf": "order" },
+                    "id": "halves", "kind": "aggregate", "source": { "population": "orders" },
                     "segments": [{ "id": "half", "segment": "half" }],
                     "attributes": [{ "id": "orders", "attribute": "order-count" }],
                     "children": [{ "scope": "parentMembers", "node": {
-                      "id": "orders", "kind": "members", "source": { "universalOf": "order" }, "fields": [{ "id": "amount", "path": "amount" }] } }] } }
+                      "id": "orders", "kind": "members", "source": { "population": "orders" }, "fields": [{ "id": "amount", "path": "amount" }] } }] } }
                 ]
               }
             }
@@ -1507,17 +1500,17 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         """
         {
           "root": {
-            "id": "quarters", "kind": "aggregate", "source": { "universalOf": "call" },
+            "id": "quarters", "kind": "aggregate", "source": { "population": "calls" },
             "segments": [{ "id": "quarter", "segment": "quartile" }],
             "attributes": [{ "id": "calls", "attribute": "total-calls" }],
             "children": [
               { "scope": "parentMembers", "node": {
-                "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }] } },
+                "id": "calls", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "id", "path": "id" }] } },
               { "scope": "parentMembers", "node": {
-                "id": "hot", "kind": "members", "source": { "universalOf": "call" }, "filter": "equals(status, \"hot\")",
+                "id": "hot", "kind": "members", "source": { "population": "calls" }, "filter": "equals(status, \"hot\")",
                 "fields": [{ "id": "id", "path": "id" }] } },
               { "scope": "parentMembers", "node": {
-                "id": "thirds", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "thirds", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "third", "segment": "third" }],
                 "attributes": [{ "id": "calls", "attribute": "total-calls" }],
                 "calculations": [
@@ -1525,7 +1518,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
                   { "id": "of-all", "measure": { "attribute": "total-calls", "scope": "total" } }
                 ],
                 "children": [{ "scope": "parentMembers", "node": {
-                  "id": "calls-of-third", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "id", "path": "id" }] } }] } }
+                  "id": "calls-of-third", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "id", "path": "id" }] } }] } }
             ]
           }
         }
@@ -1535,7 +1528,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
     public async Task ARowThatARankTellsApartOpensIntoItsMembersAndIntoRanksAmongThem()
     {
         var data = await SeedAsync();
-        await Semantic.SaveAsync(CallFixture.Call(RankedCalls));
+        await Semantic.SaveAsync(RankedCalls);
         var quarters = await PageAsync(QuartersOpened);
         Assert.Equal<object?[]>([[1L, 3L], [2L, 3L], [3L, 2L], [4L, 2L]], Shown(quarters, "quarter", "calls"));
         var second = RowAt(quarters, 1);
@@ -1617,7 +1610,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         Assert.False(repeated.IsRead);
         Assert.Empty(repeated.Rows);
         Assert.Equal(QueryPageFailureCode.KeyDoesNotHold, repeated.Failure!.Code);
-        Assert.StartsWith("The dataset entity 'person' is mapped to has more than one row for the same key", repeated.Failure.Message);
+        Assert.StartsWith("The dataset population 'people' is mapped to has more than one row for the same key", repeated.Failure.Message);
 
         // Where the data is kept is told apart from the message, for those who may know it.
         Assert.DoesNotContain("party", repeated.Failure.Message);
@@ -1625,7 +1618,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
 
         // A query that does not read the people is not kept from being read by them.
         var callsAlone = await PageAsync(
-            """{ "root": { "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "call-id", "path": "id" }] } }""");
+            """{ "root": { "id": "calls", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "call-id", "path": "id" }] } }""");
         Assert.True(callsAlone.IsRead, callsAlone.Failure?.Message);
         Assert.Equal(10, callsAlone.Rows.Count);
 
@@ -1657,7 +1650,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
 
         // A query that asks for what the layer does not have.
         var unknown = await PageAsync(
-            """{ "root": { "id": "calls", "kind": "members", "source": { "universalOf": "call" }, "fields": [{ "id": "x", "path": "no-such-field" }] } }""");
+            """{ "root": { "id": "calls", "kind": "members", "source": { "population": "calls" }, "fields": [{ "id": "x", "path": "no-such-field" }] } }""");
         Assert.Equal(QueryPageFailureCode.InvalidQuery, unknown.Failure?.Code);
         Assert.NotEmpty(unknown.Failure!.Errors);
 
@@ -1668,7 +1661,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             """
             {
               "root": {
-                "id": "states", "kind": "aggregate", "source": { "universalOf": "call" },
+                "id": "states", "kind": "aggregate", "source": { "population": "calls" },
                 "segments": [{ "id": "label", "segment": "state" }],
                 "calculations": [{ "id": "of-parent", "measure": { "attribute": "total-calls", "scope": "parent" } }]
               }
@@ -1682,12 +1675,12 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             countries, node: "states", ancestors: new QueryRowKey("countries", new Dictionary<string, object?> { ["country"] = 7L }));
         Assert.Equal(QueryPageFailureCode.InvalidPath, mistyped.Failure?.Code);
 
-        // An entity mapped to a table that is none of what a query reads: the table the people are kept in, not their dataset.
-        await Semantic.SaveAsync(Mapped("person", data.PeopleTable, ("id", "party_key"), ("name", "full_name"), ("country", "nation"), ("state", "region")));
+        // A population mapped to a table that is none of what a query reads: the table the people are kept in, not their dataset.
+        await Semantic.SaveAsync(Mapped("people", data.PeopleTable, ("id", "party_key"), ("name", "full_name"), ("country", "nation"), ("state", "region")));
         var unbound = await PageAsync(hotLeads);
         Assert.Equal(QueryPageFailureCode.NotBound, unbound.Failure?.Code);
         var told = Assert.Single(unbound.Failure!.Diagnostics);
-        Assert.Equal((BindingDiagnosticCode.DatasetNotEligible, "entity 'person'"), (told.Code, told.Reference));
+        Assert.Equal((BindingDiagnosticCode.DatasetNotEligible, "population 'people'"), (told.Code, told.Reference));
         Assert.DoesNotContain("party", told.Message);
     }
 

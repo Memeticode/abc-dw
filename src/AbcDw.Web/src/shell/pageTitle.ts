@@ -59,7 +59,7 @@ const views: View[] = [
   { path: '/data-transformation/transformations/:id', says: ({ id }) => [id], tabbed: true },
   { path: '/data-transformation/transformations/:id/change', says: ({ id }) => [id, 'Change'] },
   { path: '/reference-data/:id', says: ({ id }) => [id], tabbed: true },
-  { path: '/semantic-layer/entities/:id', says: ({ id }) => [id], tabbed: true },
+  { path: '/semantic-layer/populations/:id', says: ({ id }) => [id], tabbed: true },
   { path: '/reports/new', says: () => ['New report'] },
   { path: '/reports/view/:id', says: ({ id }) => [id], tabbed: true },
 ]

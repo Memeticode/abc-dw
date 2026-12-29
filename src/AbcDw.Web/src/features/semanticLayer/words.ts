@@ -1,10 +1,27 @@
 import type { ValueForm, ValueKind } from '../../api/semantic'
 
 // How the pages of the semantic layer say a kind of value and the forms values are held in,
-// and where each entity has its page.
+// and where each population has its page.
 
 export const semanticPath = '/semantic-layer'
-export const entityPath = (id: string) => `${semanticPath}/entities/${encodeURIComponent(id)}`
+/** The page of a population, which its plural ID addresses. */
+export const populationPath = (pluralId: string) => `${semanticPath}/populations/${encodeURIComponent(pluralId)}`
+
+/**
+ * The ID a name suggests: its letters and digits in lower case, with an underscore wherever
+ * something else stands between them, such as `sales_order` for Sales Order. Nothing for a
+ * name with no letter or digit in it.
+ */
+export function idFrom(name: string): string {
+  const plain = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  // An ID starts with a letter or an underscore.
+  return (/^[0-9]/.test(plain) ? `_${plain}` : plain).slice(0, 100)
+}
 
 /** The kinds of value, in the order they are offered. */
 export const valueKinds: ValueKind[] = ['text', 'integer', 'number', 'boolean', 'date', 'dateTime', 'json']

@@ -18,16 +18,16 @@ public sealed record BindingDiagnostic(string Code, string Path, string? Node, s
 /// <summary>The codes of what can keep a described query from being read.</summary>
 public static class BindingDiagnosticCode
 {
-    /// <summary>An entity the query reads has no mapping.</summary>
-    public const string EntityNotMapped = "EntityNotMapped";
+    /// <summary>A population the query reads has no mapping.</summary>
+    public const string PopulationNotMapped = "PopulationNotMapped";
 
-    /// <summary>A field the query reads is not in its entity's mapping.</summary>
+    /// <summary>A field the query reads is not in its population's mapping.</summary>
     public const string FieldNotMapped = "FieldNotMapped";
 
-    /// <summary>An entity is mapped to a relation that a query does not read: it is no dataset of a source, reference, or table of a transformation, or it is not there.</summary>
+    /// <summary>A population is mapped to a relation that a query does not read: it is no dataset of a source, reference, or table of a transformation, or it is not there.</summary>
     public const string DatasetNotEligible = "DatasetNotEligible";
 
-    /// <summary>An entity is mapped to a relation the role queries run as cannot read.</summary>
+    /// <summary>A population is mapped to a relation the role queries run as cannot read.</summary>
     public const string DatasetNotReadable = "DatasetNotReadable";
 
     /// <summary>A column a mapping names is not in its relation.</summary>

@@ -1,19 +1,19 @@
 import { Link } from 'react-router'
-import { labelOf, type PopulationAttributeField, type PopulationSegmentField, type SemanticLayer } from '../../api/semantic'
+import { singularLabelOf, type PopulationAttributeField, type PopulationSegmentField, type SemanticLayer } from '../../api/semantic'
 import { TrashIcon } from '../../components/icons'
 import { inOrder } from './fieldOrder'
 import { FieldTable, type FieldRow } from './FieldTable'
-import { entityPath, kindHeldWord, kindWord } from './words'
+import { kindHeldWord, kindWord, populationPath } from './words'
 
-// What an entity says of all its things together, as one table: each field says its type, what
-// it holds, and the formula that works it out.
+// What a population says of all its entities together, as one table: each field says its type,
+// what it holds, and the formula that works it out.
 
 /** Something that is not there, said in its place. */
 const none = (text: string) => <span className="null">{text}</span>
 
 /**
- * The population fields of an entity: its segments and its attributes, in the order the entity
- * names for them.
+ * The population fields of a population: its segments and its attributes, in the order the
+ * population names for them.
  */
 export function PopulationFieldsTable({
   label,
@@ -32,7 +32,11 @@ export function PopulationFieldsTable({
   /** Takes a field away. */
   onRemove: (id: string) => void
 }) {
-  const one = (id: string) => <Link to={entityPath(id)}>{labelOf(layer.entities.find((each) => each.id === id) ?? { id })}</Link>
+  // What a segment tells apart by, where that is an entity: its population, which the segment names by its singular ID.
+  const one = (singularId: string) => {
+    const led = layer.populations.find((each) => each.singularId === singularId)
+    return led ? <Link to={populationPath(led.pluralId)}>{singularLabelOf(led)}</Link> : <span className="mono">{singularId}</span>
+  }
   const formula = (expression: string | undefined) =>
     expression ? (
       <>

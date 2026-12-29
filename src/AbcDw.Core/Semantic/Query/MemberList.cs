@@ -5,7 +5,7 @@ namespace AbcDw.Semantic;
 /// <summary>
 /// The members of a population as a list that nobody wrote a query for: a row for each
 /// member, with every field of their entity that has something to be read from, a column of
-/// the entity's dataset or an expression, in the order the entity shows its fields in. It
+/// the population's dataset or an expression, in the order the entity shows its fields in. It
 /// is the report AbcDw makes of a population by itself, from its definition and its mapping.
 /// </summary>
 /// <remarks>
@@ -82,27 +82,27 @@ public sealed class MemberList
         ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(source);
         var model = layer.Model;
-        if (source.UniversalOf is not { } all || model.FindEntity(all) is not { } entity)
+        if (source.Population is not { } all || model.FindByPlural(all) is not { } population)
         {
             return null;
         }
 
-        var keys = entity.KeyFields.ToHashSet(StringComparer.Ordinal);
-        var read = MappedOf(layer, entity.Id);
+        var keys = population.KeyFields.ToHashSet(StringComparer.Ordinal);
+        var read = MappedOf(layer, population.PluralId);
 
-        // A field that stands for a thing or tells it apart is compared where it is one value that is read from a column there.
-        EntityAttributeField? Plain(Entity of, string? id)
+        // A field that stands for an entity or tells it apart is compared where it is one value that is read from a column there.
+        EntityAttributeField? Plain(Population of, string? id)
         {
-            var there = MappedOf(layer, of.Id);
-            return of.AttributeFields.FirstOrDefault(field =>
+            var there = MappedOf(layer, of.PluralId);
+            return of.EntityAttributeFields.FirstOrDefault(field =>
                 field.Id == id && field.IsSingle && field.Kind is not ValueKind.JSON && field.Expression is null && there.Contains(field.Id));
         }
 
         var fields = new List<MemberListField>();
-        foreach (var id in InOrder(entity))
+        foreach (var id in InOrder(population))
         {
             var isKey = keys.Contains(id);
-            if (entity.AttributeFields.FirstOrDefault(field => field.Id == id) is { } attribute)
+            if (population.EntityAttributeFields.FirstOrDefault(field => field.Id == id) is { } attribute)
             {
                 // One value that a query reads, with something to read it from. What tells a member apart is always asked for.
                 if (attribute.IsSingle && attribute.Kind is not ValueKind.JSON && (isKey || read.Contains(id) || attribute.Expression is not null))
@@ -110,9 +110,9 @@ public sealed class MemberList
                     fields.Add(new(id, isKey, attribute.Expression, new(id, attribute.Kind)));
                 }
             }
-            else if (entity.RelationFields.FirstOrDefault(field => field.Id == id) is { } relation
+            else if (population.EntityRelationFields.FirstOrDefault(field => field.Id == id) is { } relation
                      && (isKey || read.Contains(id))
-                     && model.FindEntity(relation.Target) is { } target)
+                     && model.FindBySingular(relation.Target) is { } target)
             {
                 var by = Plain(target, target.RepresentationField) ?? (target.KeyFields is [var only] ? Plain(target, only) : null);
                 fields.Add(new(id, isKey, null, by is null ? null : new($"{id}.{by.Id}", by.Kind)));
@@ -122,21 +122,21 @@ public sealed class MemberList
         return new(layer, source, filter, sorts ?? [], segments ?? [], keys, fields, []);
     }
 
-    /// <summary>The IDs of the fields of an entity's dataset that a column is named for.</summary>
-    private static HashSet<string> MappedOf(SemanticLayer layer, string entity) =>
-        (layer.EntityMappings.FirstOrDefault(each => each.Entity == entity)?.Core.Fields ?? [])
+    /// <summary>The IDs of the fields of a population's dataset that a column is named for.</summary>
+    private static HashSet<string> MappedOf(SemanticLayer layer, string population) =>
+        (layer.PopulationMappings.FirstOrDefault(each => each.Population == population)?.Core.Fields ?? [])
         .Select(each => each.Field)
         .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
-    /// The IDs of the fields of an entity that hold a value or lead to one thing, in the
+    /// The IDs of the fields of an entity that hold a value or lead to one entity, in the
     /// order the entity shows its fields in: as it names them, and one it leaves out after
     /// those it names, where it stood.
     /// </summary>
-    private static IEnumerable<string> InOrder(Entity entity)
+    private static IEnumerable<string> InOrder(Population population)
     {
-        var fields = entity.AttributeFields.Select(field => field.Id).Concat(entity.RelationFields.Select(field => field.Id));
-        if (entity.FieldOrder is not { } order)
+        var fields = population.EntityAttributeFields.Select(field => field.Id).Concat(population.EntityRelationFields.Select(field => field.Id));
+        if (population.EntityFieldOrder is not { } order)
         {
             return fields;
         }
@@ -237,7 +237,7 @@ public sealed class MemberList
 /// <param name="Expression">The expression that works it out, for a field that has one in place of a column.</param>
 /// <param name="Compared">
 /// What a condition on the column compares: the field itself, and for a field that leads to
-/// a thing the field that stands for the thing, or the one that tells it apart. Null when
+/// an entity the field that stands for the entity, or the one that tells it apart. Null when
 /// there is neither to compare, and the column is then not narrowed by a value.
 /// </param>
 public sealed record MemberListField(string Id, bool IsKey, Expression? Expression, MemberListCompared? Compared);

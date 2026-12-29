@@ -6,7 +6,7 @@ export interface FieldRow {
   id: string
   name?: string
   description?: string
-  /** Whether it is part of the key of its entity. */
+  /** Whether it is part of the key that tells one entity from another. */
   isKey?: boolean
   /** Where the field comes from, when what shows it did not declare it: said after its ID. */
   origin?: ReactNode

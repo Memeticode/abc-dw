@@ -2,9 +2,9 @@ import type { APIRequestContext } from '@playwright/test'
 import { expect, test } from '../support/app.ts'
 import { readEnvironment, sql } from '../support/environment.ts'
 
-// Where an entity is read from: it names its dataset and the column of each field in the same
-// form that defines it, its data is then read from there, and its history says what was done
-// to it and to where it is read from.
+// Where a population is read from: it names its dataset and the column of each field in the
+// same form that defines it, its entities are then read from there, and its history says what
+// was done to it and to where it is read from.
 
 /** Sales orders, one row for each, and the customers they are of. */
 const shop = `
@@ -27,7 +27,7 @@ async function define(request: APIRequestContext, path: string, definition: unkn
   expect(answer.status(), await answer.text()).toBe(200)
 }
 
-test('an entity says where it is read from in its one form, is read from there, and says what was done to it', async ({
+test('a population says where it is read from in its one form, is read from there, and says what was done to it', async ({
   app,
   page,
   request,
@@ -38,12 +38,14 @@ test('an entity says where it is read from in its one form, is read from there, 
   await register(request, 'sales_orders', ['order_id', 'status', 'amount', 'customer_id'])
   await register(request, 'customers', ['customer_id', 'name'])
   // A customer is read from its own dataset, and its name stands for it where it is shown.
-  const customers = await request.put('/api/semantic/entities/customer', {
+  const customers = await request.put('/api/semantic/populations/customers', {
     data: {
       definition: {
-        id: 'customer',
-        name: 'Customer',
-        attributeFields: [
+        singularId: 'customer',
+        pluralId: 'customers',
+        singularName: 'Customer',
+        pluralName: 'Customers',
+        entityAttributeFields: [
           { id: 'customer-number', kind: 'integer' },
           { id: 'name', kind: 'text' },
         ],
@@ -51,7 +53,7 @@ test('an entity says where it is read from in its one form, is read from there, 
         representationField: 'name',
       },
       mapping: {
-        entity: 'customer',
+        population: 'customers',
         core: {
           dataset: { schema: 'source_shop', name: 'customers' },
           fields: [
@@ -63,27 +65,29 @@ test('an entity says where it is read from in its one form, is read from there, 
     },
   })
   expect(customers.status(), await customers.text()).toBe(200)
-  await define(request, '/entities/sales-order', {
-    id: 'sales-order',
-    name: 'Sales Order',
-    attributeFields: [
+  // The sales orders have no name together yet, so they go by their plural ID.
+  await define(request, '/populations/sales-orders', {
+    singularId: 'sales-order',
+    pluralId: 'sales-orders',
+    singularName: 'Sales Order',
+    entityAttributeFields: [
       { id: 'order-number', kind: 'text' },
       { id: 'status', kind: 'text' },
       { id: 'amount', kind: 'number' },
       { id: 'tags', kind: 'text', forms: ['list'] },
     ],
-    relationFields: [{ id: 'customer', target: 'customer' }],
+    entityRelationFields: [{ id: 'customer', target: 'customer' }],
     keyFields: ['order-number'],
   })
 
-  // An entity that names no dataset opens on its definition, and says so there and on its Entities tab.
-  await page.goto('/semantic-layer/entities/sales-order')
-  const views = page.getByRole('navigation', { name: 'Views of the entity' })
+  // A population that names no dataset opens on its definition, and says so there and on its Entities tab.
+  await page.goto('/semantic-layer/populations/sales-orders')
+  const views = page.getByRole('navigation', { name: 'Views of the population' })
   await expect(views.getByRole('link')).toHaveText(['Entities', 'Definition', 'History'])
   await expect(views.getByRole('link', { name: 'Definition' })).toHaveAttribute('aria-current', 'page')
   await views.getByRole('link', { name: 'Entities' }).click()
-  await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order\?tab=entities$/)
-  await expect(page).toHaveTitle('sales-order · Entities · Semantic Layer · AbcDw')
+  await expect(page).toHaveURL(/\/semantic-layer\/populations\/sales-orders\?tab=entities$/)
+  await expect(page).toHaveTitle('sales-orders · Entities · Semantic Layer · AbcDw')
   await expect(page.getByRole('heading', { name: 'There is no dataset to read from' })).toBeVisible()
   await page.getByRole('link', { name: 'its definition' }).click()
   await expect(page).toHaveURL(/\?tab=definition$/)
@@ -92,7 +96,7 @@ test('an entity says where it is read from in its one form, is read from there, 
   // What it is and where it is read from are one form: the dataset is chosen among what can be read, and a
   // field named as a column is has that column.
   await page.getByRole('button', { name: 'Change', exact: true }).click()
-  let form = page.getByRole('dialog', { name: 'Change entity sales-order' })
+  let form = page.getByRole('dialog', { name: 'Change population sales-orders' })
   const datasetOf = async (label: string) =>
     (await form.getByLabel('Dataset', { exact: true }).locator('option', { hasText: label }).getAttribute('value'))!
   await expect(form.getByLabel('Column of entity field 2')).toBeDisabled()
@@ -101,8 +105,8 @@ test('an entity says where it is read from in its one form, is read from there, 
   await expect(form.getByLabel('Column of entity field 3')).toHaveValue('amount')
   await expect(form.getByLabel('Column of entity field 1')).toHaveValue('')
   await expect(form.getByText('A list or a map is not read yet')).toBeVisible()
-  // A relation is read from the column that holds the key of what it leads to, which links it to that entity's dataset.
-  await expect(form.getByText(', the dataset of Customer')).toBeVisible()
+  // A relation is read from the column that holds the key of what it leads to, which links it to that population's dataset.
+  await expect(form.getByText(', the dataset of Customers')).toBeVisible()
 
   // What does not hold together is refused in the server's words: every key field is read, and a column holds what its field is.
   await form.getByRole('button', { name: 'Save changes' }).click()
@@ -124,20 +128,20 @@ test('an entity says where it is read from in its one form, is read from there, 
     /status\s*none\s*Attribute\s*Text\s*column\s*status/,
     /amount\s*none\s*Attribute\s*Number\s*column\s*amount/,
     /tags\s*none\s*Attribute\s*List of text\s*a list or a map is not read yet/,
-    /customer\s*none\s*Relation\s*Customer\s*column\s*customer_id\s*linked to\s*source_shop\.customers, the dataset of Customer/,
+    /customer\s*none\s*Relation\s*Customer\s*column\s*customer_id\s*linked to\s*source_shop\.customers, the dataset of Customers/,
   ])
 
-  // Its things, read through the mapping, in the order of their key. Now that it is mapped,
-  // they are what the entity opens on.
+  // Its entities, read through the mapping, in the order of their key. Now that it is mapped,
+  // they are what the population opens on.
   await views.getByRole('link', { name: 'Entities' }).click()
-  await expect(page).toHaveURL(/\/semantic-layer\/entities\/sales-order$/)
-  const things = page.getByRole('table', { name: 'The things of Sales Order' })
+  await expect(page).toHaveURL(/\/semantic-layer\/populations\/sales-orders$/)
+  const things = page.getByRole('table', { name: 'The entities of sales-orders' })
   // They are asked for as a query of the semantic layer. The customer of an order is shown by what
   // stands for a customer, its name, with its key at hand.
   await expect(things.locator('thead th')).toHaveText([/order-number\s*key/, 'status', 'amount', /customer\s*name/])
   await expect(things.locator('tbody tr')).toHaveText([/A-1\s*open\s*100\s*Zenith/, /A-2\s*shipped\s*50\.5\s*Zenith/, /B-3\s*open\s*250\s*Bolt/])
   await expect(things.locator('tbody tr').first().locator('td').last()).toHaveAttribute('title', 'Key 17')
-  await expect(page.getByText('1–3 of 3 things')).toBeVisible()
+  await expect(page.getByText('1–3 of 3 entities')).toBeVisible()
 
   // A field orders them when its heading is chosen: upwards, then downwards, then by the key again.
   const numbers = things.locator('tbody tr td:first-child')
@@ -149,7 +153,7 @@ test('an entity says where it is read from in its one form, is read from there, 
   await expect(numbers).toHaveText(['B-3', 'A-1', 'A-2'])
   await expect(things.locator('thead th').nth(2)).toHaveAttribute('aria-sort', 'descending')
 
-  // A field that leads to another entity is ordered by what stands for the thing: Bolt comes before Zenith.
+  // A field that leads to another entity is ordered by what stands for that one: Bolt comes before Zenith.
   const customer = things.getByRole('button', { name: /^customer/ })
   await customer.click()
   await expect(numbers).toHaveText(['B-3', 'A-1', 'A-2'])
@@ -160,7 +164,7 @@ test('an entity says where it is read from in its one form, is read from there, 
   await expect(numbers).toHaveText(['B-3', 'A-1', 'A-2'])
 
   // They are narrowed by filters on their fields, and counted as what is left. A field that
-  // leads to another entity is searched by what stands for the thing it leads to.
+  // leads to another entity is searched by what stands for the one it leads to.
   const filter = page.getByRole('form', { name: 'Add a filter' })
   await expect(filter.getByLabel('Column to filter on').locator('option')).toHaveText(['order-number', 'status', 'amount', 'customer'])
   await filter.getByLabel('Column to filter on').selectOption('status')
@@ -168,7 +172,7 @@ test('an entity says where it is read from in its one form, is read from there, 
   await filter.getByLabel('Value to compare with').fill('open')
   await filter.getByRole('button', { name: 'Filter' }).click()
   await expect(numbers).toHaveText(['B-3', 'A-1'])
-  await expect(page.getByText('1–2 of 2 things')).toBeVisible()
+  await expect(page.getByText('1–2 of 2 entities')).toBeVisible()
   await filter.getByLabel('Column to filter on').selectOption('customer')
   await filter.getByLabel('How to compare').selectOption({ label: 'contains' })
   await filter.getByLabel('Value to compare with').fill('BOL')
@@ -191,7 +195,7 @@ test('an entity says where it is read from in its one form, is read from there, 
   await expect(numbers).toHaveText(['B-3', 'A-1', 'A-2'])
   await amount.click()
   await expect(numbers).toHaveText(['A-1', 'A-2', 'B-3'])
-  await expect(page.getByText('1–3 of 3 things')).toBeVisible()
+  await expect(page.getByText('1–3 of 3 entities')).toBeVisible()
 
   // Its history: what was done to its definition, and to its mapping, with why.
   await views.getByRole('link', { name: 'History' }).click()
@@ -201,15 +205,15 @@ test('an entity says where it is read from in its one form, is read from there, 
   await expect(entries.nth(1)).toContainText('The orders as the shop keeps them.')
   await expect(entries.nth(1).locator('pre')).toContainText('"field": "order-number"')
 
-  // Both entities are read from datasets now, which the graph says with a full dot for each.
+  // Both populations are read from datasets now, which the graph says with a full dot for each.
   await page.goto('/semantic-layer')
   await expect(page.locator('.er-box .mapped-dot.mapped')).toHaveCount(2)
 
   // Where it is read from is changed in the same form: the status is no longer read. The history sets the mapping
   // against what it said before.
-  await page.goto('/semantic-layer/entities/sales-order?tab=definition')
+  await page.goto('/semantic-layer/populations/sales-orders?tab=definition')
   await page.getByRole('button', { name: 'Change', exact: true }).click()
-  form = page.getByRole('dialog', { name: 'Change entity sales-order' })
+  form = page.getByRole('dialog', { name: 'Change population sales-orders' })
   await expect(form.getByLabel('Dataset', { exact: true })).toHaveValue(/sales_orders$/)
   await form.getByLabel('Column of entity field 2').selectOption('')
   await form.getByRole('button', { name: 'Save changes' }).click()
@@ -217,17 +221,17 @@ test('an entity says where it is read from in its one form, is read from there, 
     /status\s*none\s*Attribute\s*Text\s*not read/,
   )
   await views.getByRole('link', { name: 'History' }).click()
-  await expect(page).toHaveTitle('sales-order · History · Semantic Layer · AbcDw')
+  await expect(page).toHaveTitle('sales-orders · History · Semantic Layer · AbcDw')
   await expect(entries).toHaveCount(3)
   await expect(entries.nth(1)).toContainText('Changed')
   await expect(entries.nth(1).locator('pre')).toContainText('"field": "status"')
   await expect(entries.nth(1).locator('pre del').first()).toBeVisible()
   await expect(entries.nth(1).getByLabel('Compare with revision 1')).toBeChecked()
 
-  // The dataset is taken away in the same form: the entity stays, the history stays, and its things can no longer be read.
+  // The dataset is taken away in the same form: the population stays, the history stays, and its entities can no longer be read.
   await views.getByRole('link', { name: 'Definition' }).click()
   await page.getByRole('button', { name: 'Change', exact: true }).click()
-  form = page.getByRole('dialog', { name: 'Change entity sales-order' })
+  form = page.getByRole('dialog', { name: 'Change population sales-orders' })
   await form.getByLabel('Dataset', { exact: true }).selectOption('')
   await form.getByLabel('Why').fill('The orders are being rebuilt.')
   await form.getByRole('button', { name: 'Save changes' }).click()
@@ -241,10 +245,10 @@ test('an entity says where it is read from in its one form, is read from there, 
   await expect(page.getByRole('heading', { name: 'There is no dataset to read from' })).toBeVisible()
 
   // It is read from its dataset again, as it was.
-  const again = await request.put('/api/semantic/entities/sales-order/mapping', {
+  const again = await request.put('/api/semantic/populations/sales-orders/mapping', {
     data: {
       definition: {
-        entity: 'sales-order',
+        population: 'sales-orders',
         core: {
           dataset: { schema: 'source_shop', name: 'sales_orders' },
           fields: [
@@ -260,31 +264,30 @@ test('an entity says where it is read from in its one form, is read from there, 
   expect(again.status(), await again.text()).toBe(200)
   const fieldValues = page.getByRole('group', { name: 'Population fields' })
 
-  // Once the things of the entity have a name together, they are counted by it.
-  await define(request, '/entities/sales-order', {
-    id: 'sales-order',
-    name: 'Sales Order',
-    attributeFields: [
+  // Once the entities of the population have a name together, they are counted by it.
+  await define(request, '/populations/sales-orders', {
+    singularId: 'sales-order',
+    pluralId: 'sales-orders',
+    singularName: 'Sales Order',
+    pluralName: 'Orders',
+    entityAttributeFields: [
       { id: 'order-number', kind: 'text' },
       { id: 'status', kind: 'text' },
       { id: 'amount', kind: 'number' },
       { id: 'tags', kind: 'text', forms: ['list'] },
     ],
-    relationFields: [{ id: 'customer', target: 'customer' }],
+    entityRelationFields: [{ id: 'customer', target: 'customer' }],
     keyFields: ['order-number'],
-    universalPopulation: {
-      name: 'Orders',
-      attributeFields: [
-        { id: 'how-many', name: 'Number of orders', kind: 'integer', expression: 'count()' },
-        { id: 'worth', kind: 'number', expression: 'sum(amount)' },
-      ],
-    },
+    populationAttributeFields: [
+      { id: 'how-many', name: 'Number of orders', kind: 'integer', expression: 'count()' },
+      { id: 'worth', kind: 'number', expression: 'sum(amount)' },
+    ],
   })
-  await page.goto('/semantic-layer/entities/sales-order')
+  await page.goto('/semantic-layer/populations/sales-orders')
   await expect(page.getByRole('heading', { name: 'Orders', exact: true })).toBeVisible()
   await expect(page.getByText('1–3 of 3 Orders')).toBeVisible()
 
-  // What the entity says of all of them stands over them with its values: the two levels of one definition.
+  // What the population says of all of them stands over them with its values: the two levels of one definition.
   // Both follow the filters that are set.
   await expect(fieldValues.getByText('Of all Orders')).toBeVisible()
   await expect(fieldValues.locator('figure')).toHaveText([/Number of orders\s*3/, /worth\s*400\.5/])
@@ -296,11 +299,11 @@ test('an entity says where it is read from in its one form, is read from there, 
   await expect(fieldValues.getByText('Of those that meet the filters')).toBeVisible()
   await expect(fieldValues.locator('figure')).toHaveText([/Number of orders\s*2/, /worth\s*350/])
 
-  // The fields are shown in the order the entity names for them, which its form sets: a field is moved up and
+  // The fields are shown in the order the population names for them, which its form sets: a field is moved up and
   // down there, across the types. What it says of all of them is ordered the same way.
-  await page.goto('/semantic-layer/entities/sales-order?tab=definition')
+  await page.goto('/semantic-layer/populations/sales-orders?tab=definition')
   await page.getByRole('button', { name: 'Change', exact: true }).click()
-  form = page.getByRole('dialog', { name: 'Change entity sales-order' })
+  form = page.getByRole('dialog', { name: 'Change population sales-orders' })
   await expect(form.getByLabel('ID of entity field 5')).toHaveValue('customer')
   for (const place of [5, 4, 3]) {
     await form.getByRole('button', { name: `Move entity field ${place} up` }).click()
@@ -316,16 +319,16 @@ test('an entity says where it is read from in its one form, is read from there, 
   const firstCells = (name: string) => page.getByRole('table', { name }).locator('tbody tr td:first-child')
   await expect(firstCells('Entity fields')).toHaveText([/order-number/, /customer/, /status/, /amount/, /tags/])
   await expect(firstCells('Population fields')).toHaveText([/worth/, /how-many/])
-  const ordered = (await (await request.get('/api/semantic?expressions=text')).json()).entities.find(
-    (each: { id: string }) => each.id === 'sales-order',
+  const ordered = (await (await request.get('/api/semantic?expressions=text')).json()).populations.find(
+    (each: { pluralId: string }) => each.pluralId === 'sales-orders',
   )
-  expect(ordered.fieldOrder).toEqual(['order-number', 'customer', 'status', 'amount', 'tags'])
+  expect(ordered.entityFieldOrder).toEqual(['order-number', 'customer', 'status', 'amount', 'tags'])
   // Fields of one type keep their order in the list of that type, which needs no order beside it.
-  expect(ordered.universalPopulation.attributeFields.map((each: { id: string }) => each.id)).toEqual(['worth', 'how-many'])
-  expect(ordered.universalPopulation.fieldOrder).toBeUndefined()
-  expect(ordered.attributeFields.map((each: { id: string }) => each.id)).toEqual(['order-number', 'status', 'amount', 'tags'])
+  expect(ordered.populationAttributeFields.map((each: { id: string }) => each.id)).toEqual(['worth', 'how-many'])
+  expect(ordered.populationFieldOrder).toBeUndefined()
+  expect(ordered.entityAttributeFields.map((each: { id: string }) => each.id)).toEqual(['order-number', 'status', 'amount', 'tags'])
 
-  // The columns of its things follow that order, and so do the values over them.
+  // The columns of its entities follow that order, and so do the values over them.
   await views.getByRole('link', { name: 'Entities' }).click()
   await expect(page.getByRole('table', { name: 'The Orders' }).locator('thead th')).toHaveText([
     /order-number\s*key/,
@@ -358,7 +361,7 @@ test('an entity says where it is read from in its one form, is read from there, 
         root: {
           id: 'quarters',
           kind: 'aggregate',
-          source: { universalOf: 'sales-order' },
+          source: { population: 'sales-orders' },
           segments: [{ id: 'quarter', segment: 'amount-quartile' }],
           attributes: [
             { id: 'orders', attribute: 'how-many' },

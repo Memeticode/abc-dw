@@ -21,9 +21,9 @@ internal static class QueryPageJson
 
     /// <summary>
     /// A page that was read. It says how many rows there are in all only when that was
-    /// counted. A column that holds a thing whose entity names a field to stand for it says
+    /// counted. A column that holds an entity whose population names a field to stand for it says
     /// so as <c>representation</c>, with why it is not read where it is not, and a row then
-    /// has what stands for each such thing under <c>shown</c>, beside its key under <c>values</c>.
+    /// has what stands for each such entity under <c>shown</c>, beside its key under <c>values</c>.
     /// </summary>
     public static JsonObject Write(QueryPage page)
     {

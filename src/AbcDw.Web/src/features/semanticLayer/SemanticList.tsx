@@ -1,23 +1,22 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, type CSSProperties } from 'react'
 import { NavLink, useNavigate } from 'react-router'
-import { allLabelOf, getSemanticLayer, labelOf, semanticKeys, type Entity } from '../../api/semantic'
+import { getSemanticLayer, pluralLabelOf, semanticKeys, type Population } from '../../api/semantic'
 import { ErrorNote, Loading } from '../../components/Feedback'
 import { HierarchyIcon, PlusIcon, SearchIcon } from '../../components/icons'
-import { EntityDialog } from './EntityDialog'
-import { entityPath, semanticPath } from './words'
+import { PopulationDialog } from './PopulationDialog'
+import { populationPath, semanticPath } from './words'
 
-const matches = (named: { id: string; name?: string; description?: string }, wanted: string) =>
-  [named.id, named.name ?? '', named.description ?? ''].some((text) => text.toLowerCase().includes(wanted))
-
-/** An entity is found by what one of its things is called and by what all of them are called together. */
-const entityMatches = (entity: Entity, wanted: string) =>
-  matches(entity, wanted) || (entity.universalPopulation?.name ?? '').toLowerCase().includes(wanted)
+/** A population is found by either of its IDs, by what one of its entities is called, by what all of them are called together, and by its description. */
+const matches = (population: Population, wanted: string) =>
+  [population.pluralId, population.singularId, population.pluralName ?? '', population.singularName ?? '', population.description ?? ''].some((text) =>
+    text.toLowerCase().includes(wanted),
+  )
 
 /**
- * The entities there are, each under what all its things are called together, with a way to
- * find one by its ID, a name, or its description, and to define a new one. Above them is the
- * way to the graph of them all.
+ * The populations there are, each under what all its entities are called together, with a
+ * way to find one by an ID, a name, or its description, and to define a new one. Above them is
+ * the way to the graph of them all.
  */
 export function SemanticList() {
   const layer = useQuery({ queryKey: semanticKeys.layer, queryFn: getSemanticLayer })
@@ -26,7 +25,7 @@ export function SemanticList() {
   const [defining, setDefining] = useState(false)
 
   const wanted = search.trim().toLowerCase()
-  const shown = (layer.data?.entities ?? []).filter((entity) => wanted === '' || entityMatches(entity, wanted))
+  const shown = (layer.data?.populations ?? []).filter((population) => wanted === '' || matches(population, wanted))
 
   return (
     <aside className="list-pane" aria-label="Semantic layer">
@@ -45,7 +44,7 @@ export function SemanticList() {
 
       <section className="list-pane-section">
         <header className="list-pane-header">
-          <h2>Entities</h2>
+          <h2>Populations</h2>
           <button type="button" className="button primary small for-change" disabled={!layer.isSuccess} onClick={() => setDefining(true)}>
             <PlusIcon />
             New
@@ -56,8 +55,8 @@ export function SemanticList() {
           <SearchIcon />
           <input
             type="search"
-            placeholder="Find an entity"
-            aria-label="Find an entity"
+            placeholder="Find a population"
+            aria-label="Find a population"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
@@ -71,25 +70,27 @@ export function SemanticList() {
           </div>
         ) : shown.length === 0 ? (
           <p className="list-pane-empty">
-            {layer.data.entities.length === 0 ? 'There are no entities yet.' : 'No entity has that in its ID, its name, or its description.'}
+            {layer.data.populations.length === 0
+              ? 'There are no populations yet.'
+              : 'No population has that in its IDs, its names, or its description.'}
           </p>
         ) : (
           <ul className="tree">
-            {shown.map((entity) => (
-              <li key={entity.id}>
+            {shown.map((population) => (
+              <li key={population.pluralId}>
                 <div className="tree-row" style={{ '--level': 0 } as CSSProperties}>
                   <span className="tree-toggle" />
                   <NavLink
-                    to={entityPath(entity.id)}
+                    to={populationPath(population.pluralId)}
                     className={({ isActive }) => (isActive ? 'tree-link active' : 'tree-link')}
                     title={[
-                      entity.universalPopulation?.name === undefined ? entity.id : `${entity.id} · each one: ${labelOf(entity)}`,
-                      entity.description,
+                      `${population.pluralId} · entity: ${population.singularId}${population.singularName === undefined ? '' : ` (${population.singularName})`}`,
+                      population.description,
                     ]
                       .filter((text) => text !== undefined)
                       .join('\n\n')}
                   >
-                    <span className="tree-name plain">{allLabelOf(entity)}</span>
+                    <span className="tree-name plain">{pluralLabelOf(population)}</span>
                   </NavLink>
                 </div>
               </li>
@@ -99,12 +100,12 @@ export function SemanticList() {
       </section>
 
       {layer.data && defining && (
-        <EntityDialog
+        <PopulationDialog
           layer={layer.data}
           onClose={() => setDefining(false)}
-          onSaved={(id) => {
+          onSaved={(pluralId) => {
             setDefining(false)
-            void navigate(entityPath(id))
+            void navigate(populationPath(pluralId))
           }}
         />
       )}

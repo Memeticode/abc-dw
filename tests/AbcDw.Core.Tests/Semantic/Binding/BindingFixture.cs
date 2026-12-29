@@ -17,20 +17,21 @@ internal static class BindingFixture
         Keys = key is null ? [] : [key],
     };
 
-    public static EntityMapping Mapped(string entity, string schema, string name, params (string Field, string Column)[] fields) => new()
+    /// <summary>The mapping of a population, by its plural ID, to a relation and the columns of its fields.</summary>
+    public static PopulationMapping Mapped(string population, string schema, string name, params (string Field, string Column)[] fields) => new()
     {
-        Entity = entity,
+        Population = population,
         Core = new() { Dataset = new(schema, name), Fields = fields.Select(field => new FieldColumn(field.Field, new(field.Column))).ToArray() },
     };
 
     /// <summary>The calls in a table a transformation publishes, which the database holds to its key.</summary>
-    public static readonly EntityMapping CallMapping = Mapped(
-        "call", "warehouse", "fact_contact",
+    public static readonly PopulationMapping CallMapping = Mapped(
+        "calls", "warehouse", "fact_contact",
         ("id", "contact_key"), ("status", "outcome"), ("duration", "seconds"), ("placed-on", "made_on"), ("person", "callee_ref"));
 
     /// <summary>The people in the view of a dataset of a source, which the database holds to nothing.</summary>
-    public static readonly EntityMapping PersonMapping = Mapped(
-        "person", "crm", "party",
+    public static readonly PopulationMapping PersonMapping = Mapped(
+        "people", "crm", "party",
         ("id", "party_key"), ("name", "full_name"), ("country", "nation"), ("state", "region"));
 
     public static readonly CatalogRelation Calls = Relation(
@@ -43,21 +44,21 @@ internal static class BindingFixture
         ("party_key", SqlDataKind.Int32, false), ("full_name", SqlDataKind.String, true), ("nation", SqlDataKind.String, true),
         ("region", SqlDataKind.String, true));
 
-    /// <summary>The model of calls with both entities mapped.</summary>
-    public static SemanticLayer Layer(SemanticModel? model = null, params EntityMapping[] mappings) => new()
+    /// <summary>The model of calls with both populations mapped.</summary>
+    public static SemanticLayer Layer(SemanticModel? model = null, params PopulationMapping[] mappings) => new()
     {
         Model = model ?? Query.QueryFixtures.Calls,
-        EntityMappings = mappings.Length > 0 ? mappings : [CallMapping, PersonMapping],
+        PopulationMappings = mappings.Length > 0 ? mappings : [CallMapping, PersonMapping],
     };
 
     public static BindingCatalog Catalog(params CatalogRelation[] relations) => new() { Relations = relations.Length > 0 ? relations : [Calls, People] };
 
     // Customers and their orders, in relations whose columns are named nothing like the fields
 
-    public static readonly EntityMapping CustomerMapping = Mapped("customer", "crm", "account", ("id", "account_no"), ("name", "title"));
+    public static readonly PopulationMapping CustomerMapping = Mapped("customers", "crm", "account", ("id", "account_no"), ("name", "title"));
 
-    public static readonly EntityMapping OrderMapping = Mapped(
-        "order", "warehouse", "fact_sale",
+    public static readonly PopulationMapping OrderMapping = Mapped(
+        "orders", "warehouse", "fact_sale",
         ("id", "sale_key"), ("status", "state_code"), ("amount", "net"), ("placed-on", "booked"), ("customer", "account_ref"));
 
     /// <summary>The customers in the table of a reference, which the database holds to its key.</summary>
@@ -70,22 +71,22 @@ internal static class BindingFixture
         ("sale_key", SqlDataKind.Int64, false), ("state_code", SqlDataKind.String, true), ("net", SqlDataKind.Decimal, true),
         ("booked", SqlDataKind.Date, true), ("account_ref", SqlDataKind.Int32, true));
 
-    /// <summary>The model of customers and what they have of their orders, with both entities mapped.</summary>
-    public static SemanticLayer SpendingLayer(SemanticModel? model = null, params EntityMapping[] mappings) => new()
+    /// <summary>The model of customers and what they have of their orders, with both populations mapped.</summary>
+    public static SemanticLayer SpendingLayer(SemanticModel? model = null, params PopulationMapping[] mappings) => new()
     {
         Model = model ?? Query.QueryFixtures.Spending,
-        EntityMappings = mappings.Length > 0 ? mappings : [CustomerMapping, OrderMapping],
+        PopulationMappings = mappings.Length > 0 ? mappings : [CustomerMapping, OrderMapping],
     };
 
     public static BindingCatalog SpendingCatalog(params CatalogRelation[] relations) => new() { Relations = relations.Length > 0 ? relations : [Accounts, Sales] };
 
     // The lines of the orders, a level further down
 
-    public static readonly EntityMapping LinedOrderMapping = Mapped(
-        "order", "warehouse", "fact_sale", ("id", "sale_key"), ("status", "state_code"), ("amount", "net"), ("customer", "account_ref"));
+    public static readonly PopulationMapping LinedOrderMapping = Mapped(
+        "orders", "warehouse", "fact_sale", ("id", "sale_key"), ("status", "state_code"), ("amount", "net"), ("customer", "account_ref"));
 
-    public static readonly EntityMapping LineMapping = Mapped(
-        "line", "staging", "sale_item", ("id", "item_key"), ("quantity", "units"), ("value", "item_net"), ("order", "sale_ref"));
+    public static readonly PopulationMapping LineMapping = Mapped(
+        "lines", "staging", "sale_item", ("id", "item_key"), ("quantity", "units"), ("value", "item_net"), ("order", "sale_ref"));
 
     /// <summary>The lines in the view of a dataset of a source, which the database holds to nothing. A line need not name an order.</summary>
     public static readonly CatalogRelation SaleItems = Relation(
@@ -93,11 +94,11 @@ internal static class BindingFixture
         ("item_key", SqlDataKind.Int64, false), ("units", SqlDataKind.Int32, true), ("item_net", SqlDataKind.Decimal, true),
         ("sale_ref", SqlDataKind.Int64, true));
 
-    /// <summary>The model of customers, their orders, and the lines of each order, with all three entities mapped.</summary>
-    public static SemanticLayer LinesLayer(SemanticModel? model = null, params EntityMapping[] mappings) => new()
+    /// <summary>The model of customers, their orders, and the lines of each order, with all three populations mapped.</summary>
+    public static SemanticLayer LinesLayer(SemanticModel? model = null, params PopulationMapping[] mappings) => new()
     {
         Model = model ?? Query.QueryFixtures.Lines,
-        EntityMappings = mappings.Length > 0 ? mappings : [CustomerMapping, LinedOrderMapping, LineMapping],
+        PopulationMappings = mappings.Length > 0 ? mappings : [CustomerMapping, LinedOrderMapping, LineMapping],
     };
 
     public static BindingCatalog LinesCatalog(params CatalogRelation[] relations) => new() { Relations = relations.Length > 0 ? relations : [Accounts, Sales, SaleItems] };

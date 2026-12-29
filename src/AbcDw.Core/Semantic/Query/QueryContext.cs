@@ -25,6 +25,6 @@ public sealed class QueryContext
 
 /// <summary>One thing that narrows the members of a query from outside it.</summary>
 /// <param name="Id">A stable ID, which nothing else in the context has.</param>
-/// <param name="Entity">The ID of the entity whose things it is about.</param>
+/// <param name="Entity">The singular ID of the population whose entities it is about.</param>
 /// <param name="Condition">Which of them are taken: an expression about one of them that is true or false.</param>
 public sealed record QueryCondition(string Id, string Entity, Expression Condition);

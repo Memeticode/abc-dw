@@ -74,7 +74,7 @@ public static class QueryErrorCode
     /// <summary>A node is its own descendant.</summary>
     public const string CyclicQuery = "CyclicQuery";
 
-    /// <summary>The model has no such entity to have a universal population.</summary>
+    /// <summary>The model has no such population.</summary>
     public const string UnknownPopulation = "UnknownPopulation";
 
     /// <summary>A node asks for nothing to show.</summary>

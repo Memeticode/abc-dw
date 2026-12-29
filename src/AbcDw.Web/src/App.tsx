@@ -27,7 +27,7 @@ import { TransformationDetail } from './features/dataTransformation/Transformati
 import { ChangeTransformation, NewTransformation } from './features/dataTransformation/TransformationEditor'
 import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
 import { ReferenceDetail } from './features/referenceData/ReferenceDetail'
-import { EntityDetail } from './features/semanticLayer/EntityDetail'
+import { PopulationDetail } from './features/semanticLayer/PopulationDetail'
 import { SemanticGraphView } from './features/semanticLayer/SemanticGraph'
 import { SemanticLayerPage } from './features/semanticLayer/SemanticLayerPage'
 import { NewReport } from './features/reports/NewReport'
@@ -149,7 +149,7 @@ function Shell() {
               </Route>
               <Route path="semantic-layer" element={<SemanticLayerPage />}>
                 <Route index element={<SemanticGraphView />} />
-                <Route path="entities/:id" element={<EntityDetail />} />
+                <Route path="populations/:id" element={<PopulationDetail />} />
               </Route>
               <Route path="reports" element={<ReportsPage />}>
                 <Route

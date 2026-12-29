@@ -7,21 +7,21 @@ node all: one row, at $.root
         works out for each row, from the members it leads to through lines, as r1r1
           reads entity 'line' from staging.sale_item as r1r1 (item_key, item_net, sale_ref)
             key: id = r1r1.item_key Integer
-          counts each thing once when
+          counts each entity once when
             staging.sale_item has one row for each (item_key) and none empty: to be checked as the node is read
           members
             leads back to the row by order: r1r1.sale_ref is r1.sale_key
           gives
-            sum(r1r1.item_net) Number, which is attribute 'total-value' of the universal population of entity 'line': nothing for a row that leads to no member, or to none that has a value
-      counts each thing once when
+            sum(r1r1.item_net) Number, which is attribute 'total-value' of population 'lines': nothing for a row that leads to no member, or to none that has a value
+      counts each entity once when
         warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
       members
         leads back to the row by customer: r1.account_ref is t0.account_no
       gives
-        sum(r1.net) Number, which is attribute 'total-amount' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
-        count() Integer, which is attribute 'order-count' of the universal population of entity 'order': zero for a row that leads to no member
-        sum(sum(r1r1.item_net) of r1r1) Number, which is attribute 'total-worth' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
-  counts each thing once when
+        sum(r1.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+        count() Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
+        sum(sum(r1r1.item_net) of r1r1) Number, which is attribute 'total-worth' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+  counts each entity once when
     crm.account has one row for each (account_no) and none empty: the database holds it to one row for each
   members
     starts from every row of the source
@@ -29,19 +29,19 @@ node all: one row, at $.root
     nothing: there is one
   outputs
     customers: Integer =
-      count() Integer, which is attribute 'customer-count' of the universal population of entity 'customer', over the row itself: once for all rows of the node, over
+      count() Integer, which is attribute 'customer-count' of population 'customers', over the row itself: once for all rows of the node, over
         starts from every row of the source
     spend: Number, may be empty =
-      sum(sum(r1.net) of r1) Number, which is attribute 'total-spend' of the universal population of entity 'customer', over the row itself: once for all rows of the node, over
+      sum(sum(r1.net) of r1) Number, which is attribute 'total-spend' of population 'customers', over the row itself: once for all rows of the node, over
         starts from every row of the source
     average: Number, may be empty =
-      average(sum(r1.net) of r1) Number, which is attribute 'average-spend' of the universal population of entity 'customer', over the row itself: once for all rows of the node, over
+      average(sum(r1.net) of r1) Number, which is attribute 'average-spend' of population 'customers', over the row itself: once for all rows of the node, over
         starts from every row of the source
     most: Integer, may be empty =
-      maximum(count() of r1) Integer, which is attribute 'most-purchases' of the universal population of entity 'customer', over the row itself: once for all rows of the node, over
+      maximum(count() of r1) Integer, which is attribute 'most-purchases' of population 'customers', over the row itself: once for all rows of the node, over
         starts from every row of the source
     worth: Number, may be empty =
-      sum(sum(sum(r1r1.item_net) of r1r1) of r1) Number, which is attribute 'total-worth' of the universal population of entity 'customer', over the row itself: once for all rows of the node, over
+      sum(sum(sum(r1r1.item_net) of r1r1) of r1) Number, which is attribute 'total-worth' of population 'customers', over the row itself: once for all rows of the node, over
         starts from every row of the source
   ordered by
   is read within
@@ -56,44 +56,44 @@ node all: one row, at $.root
             works out for each row, from the members it leads to through lines, as r1r1
               reads entity 'line' from staging.sale_item as r1r1 (item_key, item_net, sale_ref)
                 key: id = r1r1.item_key Integer
-              counts each thing once when
+              counts each entity once when
                 staging.sale_item has one row for each (item_key) and none empty: to be checked as the node is read
               members
                 leads back to the row by order: r1r1.sale_ref is r1.sale_key
               gives
-                sum(r1r1.item_net) Number, which is attribute 'total-value' of the universal population of entity 'line': nothing for a row that leads to no member, or to none that has a value
-                count() Integer, which is attribute 'line-count' of the universal population of entity 'line': zero for a row that leads to no member
-          counts each thing once when
+                sum(r1r1.item_net) Number, which is attribute 'total-value' of population 'lines': nothing for a row that leads to no member, or to none that has a value
+                count() Integer, which is attribute 'line-count' of population 'lines': zero for a row that leads to no member
+          counts each entity once when
             warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
           members
             leads back to the row by customer: r1.account_ref is t0.account_no
           gives
-            count() Integer, which is attribute 'order-count' of the universal population of entity 'order': zero for a row that leads to no member
-            sum(r1.net) Number, which is attribute 'total-amount' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
-            sum(sum(r1r1.item_net) of r1r1) Number, which is attribute 'total-worth' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
-            maximum(count() of r1r1) Integer, which is attribute 'most-lines' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
-            average(count() of r1r1) Number, which is attribute 'average-lines' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
+            count() Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
+            sum(r1.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+            sum(sum(r1r1.item_net) of r1r1) Number, which is attribute 'total-worth' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+            maximum(count() of r1r1) Integer, which is attribute 'most-lines' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+            average(count() of r1r1) Number, which is attribute 'average-lines' of population 'orders': nothing for a row that leads to no member, or to none that has a value
         works out for each row, from the members it leads to through large-orders, as r2
           reads entity 'order' from warehouse.fact_sale as r2 (account_ref, net, sale_key)
             key: id = r2.sale_key Integer
             works out for each row, from the members it leads to through lines, as r2r1
               reads entity 'line' from staging.sale_item as r2r1 (item_key, sale_ref)
                 key: id = r2r1.item_key Integer
-              counts each thing once when
+              counts each entity once when
                 staging.sale_item has one row for each (item_key) and none empty: to be checked as the node is read
               members
                 leads back to the row by order: r2r1.sale_ref is r2.sale_key
               gives
-                count() Integer, which is attribute 'line-count' of the universal population of entity 'line': zero for a row that leads to no member
-          counts each thing once when
+                count() Integer, which is attribute 'line-count' of population 'lines': zero for a row that leads to no member
+          counts each entity once when
             warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
           members
             leads back to the row by customer: r2.account_ref is t0.account_no
             meets the filter of field customer.large-orders: greater-than(count() of r2r1, :c0)
           gives
-            count() Integer, which is attribute 'order-count' of the universal population of entity 'order': zero for a row that leads to no member
-            sum(r2.net) Number, which is attribute 'total-amount' of the universal population of entity 'order': nothing for a row that leads to no member, or to none that has a value
-      counts each thing once when
+            count() Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
+            sum(r2.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+      counts each entity once when
         crm.account has one row for each (account_no) and none empty: the database holds it to one row for each
       members
         starts from every row of the source
@@ -114,12 +114,12 @@ node all: one row, at $.root
       is read within
         the one row of all
 made from
-  entity customer: 1352fefba6d798f9
-  entity line: df738049cb2d8ab3
-  entity order: 6194eae5a8cac604
-  mapping customer: df24073d34e81bd6
-  mapping line: a5cfd0e45cfd6800
-  mapping order: 0c39f03d6f1b8ec8
+  mapping customers: 410ec37c6f21be5a
+  mapping lines: 0e5f8a3fc804ed03
+  mapping orders: 94b2cdc200043d1a
+  population customers: 2b9b94a8045d550b
+  population lines: 7a89e4fe333e26fc
+  population orders: 1c66c22e9d9767a8
   relation crm.account: account_no Int32, title String
   relation staging.sale_item: item_key Int64, item_net Decimal, sale_ref Int64
   relation warehouse.fact_sale: account_ref Int32, net Decimal, sale_key Int64

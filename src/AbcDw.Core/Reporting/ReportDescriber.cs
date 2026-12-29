@@ -187,7 +187,7 @@ internal sealed class ReportDescriber(SemanticModel model)
     {
         var field = binding.Field ?? "";
         var of = $"entity '{root.Entity}', which query '{binding.Query}' asks";
-        if (model.FindEntity(root.Entity) is not { } entity)
+        if (model.FindBySingular(root.Entity) is not { } entity)
         {
             return;
         }

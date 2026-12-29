@@ -60,8 +60,8 @@ public abstract class ReportControllerContractTests(SqlEngineFixture engine)
         if (withTables)
         {
             var semantic = new SemanticController(database);
-            await semantic.SaveAsync(CallFixture.Person);
-            await semantic.SaveAsync(CallFixture.Call(CallFixture.OfAllCalls));
+            await semantic.SaveAsync(CallFixture.People);
+            await semantic.SaveAsync(CallFixture.Calls);
         }
 
         await test(database, new ReportController(database));
@@ -281,12 +281,10 @@ public abstract class ReportControllerContractTests(SqlEngineFixture engine)
 
         // The count of all calls gets another ID. Nothing holds the semantic layer to the report that names the old one.
         var semantic = new SemanticController(database);
-        await semantic.SaveAsync(CallFixture.Call(new UniversalPopulation
+        await semantic.SaveAsync(CallFixture.Calls with
         {
-            Name = CallFixture.OfAllCalls.Name,
-            SegmentFields = CallFixture.OfAllCalls.SegmentFields,
-            AttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
-        }));
+            PopulationAttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+        });
         var model = (await semantic.GetAsync()).Model;
 
         // The report is kept as it was, and is read. Described against the model as it is now, it tells what it no longer finds.

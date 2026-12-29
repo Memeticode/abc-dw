@@ -26,7 +26,7 @@ public sealed class PlannedMembership
 /// <summary>Where a condition comes from. They are kept apart: nothing a query says takes the place of what the application requires.</summary>
 public enum PredicateOrigin
 {
-    /// <summary>The filter of a field that leads to many things, which says which of them it leads to, as the model defines it.</summary>
+    /// <summary>The filter of a field that leads to many entities, which says which of them it leads to, as the model defines it.</summary>
     Field,
 
     /// <summary>A restriction of the context, which the application requires and a query cannot lift.</summary>
@@ -71,7 +71,7 @@ public sealed class PlannedStart
     /// <summary>The ID of the field of that row's entity that is followed.</summary>
     public required string Through { get; init; }
 
-    /// <summary>Whether the field leads to many: the members are then those that lead back to the row. Otherwise they are the one thing the row leads to.</summary>
+    /// <summary>Whether the field leads to many: the members are then those that lead back to the row. Otherwise they are the one entity the row leads to.</summary>
     public required bool IsToMany { get; init; }
 
     /// <summary>

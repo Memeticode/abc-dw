@@ -60,22 +60,23 @@ internal static class CustomerOrders
     public static async Task DefineAsync(TestApi own)
     {
         var model = QueryFixtures.Spending;
-        var customer = model.FindEntity("customer")!;
+        var customers = model.FindByPlural("customers")!;
         var semantic = new SemanticController(own.Sql);
-        await semantic.SaveAsync(new Entity
+        await semantic.SaveAsync(new Population
         {
-            Id = customer.Id,
-            AttributeFields = [.. customer.AttributeFields.Where(field => field.Expression is null)],
-            KeyFields = customer.KeyFields,
+            SingularId = customers.SingularId,
+            PluralId = customers.PluralId,
+            EntityAttributeFields = [.. customers.EntityAttributeFields.Where(field => field.Expression is null)],
+            KeyFields = customers.KeyFields,
         });
-        await semantic.SaveAsync(model.FindEntity("order")!);
-        await semantic.SaveAsync(customer);
+        await semantic.SaveAsync(model.FindByPlural("orders")!);
+        await semantic.SaveAsync(customers);
     }
 
     /// <summary>
     /// Puts the customers and the orders of the fixture in two tables the consumer may read,
-    /// whose columns are named nothing like the fields, and maps the two entities to them. An
-    /// order names its customer, and need not name one.
+    /// whose columns are named nothing like the fields, and maps the two populations to them.
+    /// An order names its customer, and need not name one.
     /// </summary>
     public static async Task SeedAsync(ApiFixture api, TestApi own, string database)
     {
@@ -91,15 +92,15 @@ internal static class CustomerOrders
             """,
             database);
 
-        static EntityMapping Mapped(string entity, string table, params (string Field, string Column)[] fields) => new()
+        static PopulationMapping Mapped(string population, string table, params (string Field, string Column)[] fields) => new()
         {
-            Entity = entity,
+            Population = population,
             Core = new() { Dataset = new("reference", table), Fields = fields.Select(field => new FieldColumn(field.Field, new(field.Column))).ToArray() },
         };
 
         var semantic = new SemanticController(own.Sql);
-        await semantic.SaveAsync(Mapped("customer", "account", ("id", "account_no"), ("name", "title")));
+        await semantic.SaveAsync(Mapped("customers", "account", ("id", "account_no"), ("name", "title")));
         await semantic.SaveAsync(Mapped(
-            "order", "sale", ("id", "sale_key"), ("status", "state"), ("amount", "net"), ("placed-on", "booked"), ("customer", "account_ref")));
+            "orders", "sale", ("id", "sale_key"), ("status", "state"), ("amount", "net"), ("placed-on", "booked"), ("customer", "account_ref")));
     }
 }

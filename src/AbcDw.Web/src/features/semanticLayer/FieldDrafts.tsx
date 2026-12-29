@@ -8,9 +8,9 @@ import { formsOf, formsWord, kindWord, offeredForms, valueKinds } from './words'
 // The fields of a definition as a form holds them: a table with a row to fill in for each
 // field, what does not fit a cell on lines of their own under it, and a button that adds a
 // field. A field says what it is and where it comes from in the same row: the column of the
-// dataset it is read from, or the formula that works it out. The form of an entity has one
-// table for its fields and one for what it says of all its things, where each row chooses
-// its type and can be moved up and down.
+// dataset it is read from, or the formula that works it out. The form of a population has one
+// table for the fields of each entity and one for what it says of all of them, where each row
+// chooses its type and can be moved up and down.
 
 /** The dataset a form reads from: its columns, and whether one is chosen at all. */
 export interface Reading {
@@ -32,11 +32,33 @@ function Column({ what, value, reading, onChoose }: { what: string; value: strin
   )
 }
 
-/** Something to choose in a list: an entity or a field. */
+/** Something to choose in a list, such as a field. */
 export interface Choice {
   id: string
   label: string
 }
+
+/**
+ * A population a field can lead to, with both of its IDs and what it goes by: a field that
+ * leads to one entity of it names its singular ID, and one that leads to many its plural ID.
+ * An ID is empty while the form that is defining the population has none typed yet.
+ */
+export interface PopulationChoice {
+  singularId: string
+  pluralId: string
+  /** What one of them is called. */
+  one: string
+  /** What all of them are called together. */
+  all: string
+}
+
+/** The populations to choose among where one entity is led to: each by its singular ID and what one of them is called. */
+const leadingToOne = (populations: PopulationChoice[]): Choice[] =>
+  populations.filter((each) => each.singularId !== '').map((each) => ({ id: each.singularId, label: each.one }))
+
+/** The populations to choose among where many are led to: each by its plural ID and what all of them are called. */
+const leadingToMany = (populations: PopulationChoice[]): Choice[] =>
+  populations.filter((each) => each.pluralId !== '').map((each) => ({ id: each.pluralId, label: each.all }))
 
 interface Draft {
   draftId: number
@@ -209,7 +231,7 @@ function Expression({
   placeholder: string
   span: number
   onChange: (value: string) => void
-  /** What the formula is of the field: the formula that works it out, or the filter that says which things it leads to. */
+  /** What the formula is of the field: the formula that works it out, or the filter that says which entities it leads to. */
   label?: 'Formula' | 'Filter'
 }) {
   return (
@@ -293,19 +315,19 @@ const entityFieldTypes: { type: EntityFieldType; label: string }[] = [
 ]
 
 /**
- * The fields of an entity, of every type in one table, in the order they are shown in. A row
- * chooses its type, and the rest of it follows from that. An attribute holds a kind of value
- * and is read from a column or worked out by a formula. A relation leads to one thing of an
- * entity and is read from the column that holds its key, which links it to the dataset of that
- * entity. A population leads to many things of an entity, each of which leads back through a
- * relation field of its own, and has no column: it is linked to the dataset of that entity. A
- * filter says which of them it leads to, and left empty it leads to all of them.
+ * The fields of each entity of a population, of every type in one table, in the order they
+ * are shown in. A row chooses its type, and the rest of it follows from that. An attribute
+ * holds a kind of value and is read from a column or worked out by a formula. A relation
+ * leads to one entity of a population and is read from the column that holds its key, which
+ * links it to the dataset of that population. A population leads to many entities of a
+ * population, each of which leads back through a relation field of its own, and has no
+ * column: it is linked to the dataset of that population. A filter says which of them it
+ * leads to, and left empty it leads to all of them.
  */
 export function EntityFieldDrafts({
   drafts,
   onChange,
-  entities,
-  entitiesTogether,
+  populations,
   relationsOf,
   reading,
   linkedTo,
@@ -313,25 +335,30 @@ export function EntityFieldDrafts({
 }: {
   drafts: EntityFieldDraft[]
   onChange: (drafts: EntityFieldDraft[]) => void
-  /** The entities a relation field leads to one of, each by what one of its things is called. */
-  entities: Choice[]
-  /** The same entities for a population field, which leads to many: each by what all its things are called together. */
-  entitiesTogether: Choice[]
-  /** The relation fields of an entity that lead back to the entity of the form. */
-  relationsOf: (entity: string) => Choice[]
+  /** The populations a field can lead to: a relation field to one entity of one, and a population field to many. */
+  populations: PopulationChoice[]
+  /** The relation fields of a population, named by its plural ID, that lead back to the population of the form. */
+  relationsOf: (pluralId: string) => Choice[]
   /** The dataset the fields are read from. */
   reading: Reading
-  /** The dataset of the entity a relation field leads to, in words. */
-  linkedTo: (entity: string) => ReactNode
-  /** The dataset of the entity a population field leads to, and how its things lead back through a relation field, in words. */
-  linkedBack: (entity: string, relation: string) => ReactNode
+  /** The dataset of the population a relation field leads to, which the field names by its singular ID, in words. */
+  linkedTo: (singularId: string) => ReactNode
+  /** The dataset of the population a population field leads to, which the field names by its plural ID, and how its entities lead back through a relation field, in words. */
+  linkedBack: (pluralId: string, relation: string) => ReactNode
 }) {
   const { update, remove, move } = changing(drafts, onChange)
   const span = 7
+  // What a field leads to as another type of field names it: one entity of a population by its singular ID, and many
+  // by its plural ID. No ID of one population is an ID of another, so either ID finds the population that was chosen.
+  const targetAs = (type: EntityFieldType, target: string) => {
+    if (type === 'attribute') return target
+    const led = populations.find((each) => target !== '' && (each.singularId === target || each.pluralId === target))
+    return led === undefined ? '' : type === 'population' ? led.pluralId : led.singularId
+  }
   return (
     <Drafts
       legend="Entity fields"
-      hint="What is known of each one. An attribute is a value, read from a column of the dataset or worked out by a formula. A relation leads to one thing of an entity, such as the customer of an order: its column holds the key of that thing. A population leads to many things of an entity, such as the orders of a customer, or with a filter to some of them, such as the open orders. Tick Key for what tells one from another: a key field is read from a column. The arrows move a field up and down."
+      hint="What is known of each one. An attribute is a value, read from a column of the dataset or worked out by a formula. A relation leads to one entity of a population, such as the customer of an order: its column holds the key of that one. A population leads to many entities of a population, such as the orders of a customer, or with a filter to some of them, such as the open orders. Tick Key for what tells one from another: a key field is read from a column. The arrows move a field up and down."
       none="It has no field yet."
       addLabel="Add field"
       onAdd={() => onChange([...drafts, blankEntityField()])}
@@ -375,10 +402,12 @@ export function EntityFieldDrafts({
                   aria-label={`Type of ${what}`}
                   value={draft.type}
                   onChange={(event) => {
-                    // What it leads to stays. For many, the relation field that leads back is the one there is when there is one.
+                    // What it leads to stays, named as the type names it. For many, the relation field that leads back
+                    // is the one there is when there is one.
                     const type = event.target.value as EntityFieldType
-                    const back = type === 'population' ? relationsOf(draft.target) : []
-                    change({ type, relation: back.length === 1 ? back[0].id : '' })
+                    const target = targetAs(type, draft.target)
+                    const back = type === 'population' ? relationsOf(target) : []
+                    change({ type, target, relation: back.length === 1 ? back[0].id : '' })
                   }}
                 >
                   {entityFieldTypes.map((each) => (
@@ -395,13 +424,19 @@ export function EntityFieldDrafts({
                     <FormsChoice forms={draft.forms} what={what} onChoose={(forms) => change({ forms })} />
                   </div>
                 ) : draft.type === 'relation' ? (
-                  <Chooser label={`Entity that ${what} leads to`} value={draft.target} choices={entities} none="Choose an entity…" onChoose={(target) => change({ target })} />
+                  <Chooser
+                    label={`Population that ${what} leads to one of`}
+                    value={draft.target}
+                    choices={leadingToOne(populations)}
+                    none="Choose a population…"
+                    onChoose={(target) => change({ target })}
+                  />
                 ) : (
                   <Chooser
-                    label={`Entity whose things ${what} leads to`}
+                    label={`Population that ${what} leads to many of`}
                     value={draft.target}
-                    choices={entitiesTogether}
-                    none="Choose an entity…"
+                    choices={leadingToMany(populations)}
+                    none="Choose a population…"
                     onChoose={(target) => {
                       // When only one relation field leads back, that is the one.
                       const back = relationsOf(target)
@@ -480,21 +515,21 @@ const saidFieldTypes: { type: SaidFieldType; label: string }[] = [
 ]
 
 /**
- * What an entity says of all its things together, of both types in one table, in the order it
- * is shown in. A segment is what they are told apart by: a field of each one, or a formula
- * over its fields. An attribute is a value worked out over them, such as how many there are.
- * Each is worked out over whichever of them are asked: all, those of a row, or those a filter
- * lets in. They have no column: a formula works each out.
+ * What a population says of all its entities together, of both types in one table, in the
+ * order it is shown in. A segment is what they are told apart by: a field of each one, or a
+ * formula over its fields. An attribute is a value worked out over them, such as how many
+ * there are. Each is worked out over whichever of them are asked: all, those of a row, or
+ * those a filter lets in. They have no column: a formula works each out.
  */
 export function SaidDrafts({
   drafts,
   onChange,
-  entities,
+  populations,
 }: {
   drafts: SaidDraft[]
   onChange: (drafts: SaidDraft[]) => void
-  /** The entities whose things they can be told apart by. */
-  entities: Choice[]
+  /** The populations whose entities they can be told apart by. A segment names one by its singular ID. */
+  populations: PopulationChoice[]
 }) {
   const { update, remove, move } = changing(drafts, onChange)
   // Nothing can be told apart by JSON, which is never looked into.
@@ -533,7 +568,7 @@ export function SaidDrafts({
                   value={draft.type}
                   onChange={(event) => {
                     const type = event.target.value as SaidFieldType
-                    // An attribute holds a kind of value: only a segment tells apart by the things of an entity.
+                    // An attribute holds a kind of value: only a segment tells apart by the entities of a population.
                     change({ type, holds: type === 'attribute' && draft.holds === anEntity ? 'text' : draft.holds })
                   }}
                 >
@@ -572,7 +607,13 @@ export function SaidDrafts({
                       <option value={anEntity}>An entity</option>
                     </select>
                     {draft.holds === anEntity && (
-                      <Chooser label={`Entity of ${what}`} value={draft.target} choices={entities} none="Choose an entity…" onChoose={(target) => change({ target })} />
+                      <Chooser
+                        label={`Population of ${what}`}
+                        value={draft.target}
+                        choices={leadingToOne(populations)}
+                        none="Choose a population…"
+                        onChoose={(target) => change({ target })}
+                      />
                     )}
                   </div>
                 )}

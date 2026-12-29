@@ -6,8 +6,8 @@ namespace AbcDw.Semantic;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The members of a row are what is left of the things of an entity after everything that
-/// narrows them, and all of it holds together. A root starts from every thing of its entity
+/// The members of a row are what is left of the entities of a population after everything that
+/// narrows them, and all of it holds together. A root starts from every entity of its population
 /// and takes what the context lets through. Each node then takes the members of its
 /// population and of its filter. A child that starts from the members of a row has those of
 /// that row, and one that follows a field starts anew, from what the row leads to.
@@ -25,7 +25,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     private readonly HashSet<QueryNode> _underWay = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>What a child is told of the node above it: the node, its entity, the members of one of its rows, and the nodes down to it.</summary>
-    private sealed record Above(QueryNode Node, Entity? Entity, QueryMembers? RowMembers, IReadOnlyList<string> RowPath);
+    private sealed record Above(QueryNode Node, Population? Entity, QueryMembers? RowMembers, IReadOnlyList<string> RowPath);
 
     public QueryDescription Describe(SemanticQuery query)
     {
@@ -88,8 +88,8 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         QueryMembers? members;
         if (via is null)
         {
-            var narrowing = CheckContext(asked?.Entity);
-            members = asked is null ? null : new() { Entity = asked.Entity.Id, Context = narrowing };
+            var narrowing = CheckContext(asked);
+            members = asked is null ? null : new() { Entity = asked.SingularId, Context = narrowing };
         }
         else
         {
@@ -97,7 +97,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         }
 
         if (node.Filter is not null && asked is not null
-            && CheckCondition(asked.Entity, node.Filter, $"{path}.filter", id, $"The filter of node '{id}'"))
+            && CheckCondition(asked, node.Filter, $"{path}.filter", id, $"The filter of node '{id}'"))
         {
             members = members?.WithFilterOf(id);
         }
@@ -170,7 +170,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         }
 
         IReadOnlyList<string> rowPath = [.. above?.RowPath ?? [], id];
-        var here = new Above(node, asked?.Entity, rowMembers, rowPath);
+        var here = new Above(node, asked, rowMembers, rowPath);
         var children = new List<QueryChildDescription>();
         for (var at = 0; at < node.Children.Count; at++)
         {
@@ -193,7 +193,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                 Id = id,
                 Kind = node is MemberQueryNode ? QueryNodeKind.Members : QueryNodeKind.Aggregate,
                 Source = asked.Reference,
-                Entity = asked.Entity.Id,
+                Entity = asked.SingularId,
                 Rows = rows,
                 RowPath = rowPath,
                 Identity = identity,
@@ -206,7 +206,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
 
     // What a node asks
 
-    private ResolvedPopulation? ResolveSource(QueryNode node, string path)
+    private Population? ResolveSource(QueryNode node, string path)
     {
         var where = $"{path}.source";
         if (node.Source is not { } source)
@@ -239,7 +239,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     }
 
     /// <summary>Checks what narrows the query from outside, and gives the IDs of what does.</summary>
-    private IReadOnlyList<string> CheckContext(Entity? root)
+    private IReadOnlyList<string> CheckContext(Population? root)
     {
         if (context is null)
         {
@@ -274,12 +274,12 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                     continue;
                 }
 
-                if (condition.Entity != root.Id)
+                if (condition.Entity != root.SingularId)
                 {
                     Fail(
                         QueryErrorCode.IncompatibleContext, $"{where}.entity", null,
                         $"The {what} '{condition.Id}' of the context is about entity '{condition.Entity}', and the query starts " +
-                        $"from entity '{root.Id}'. For now, what narrows a query from outside is about the entity its root asks.");
+                        $"from entity '{root.SingularId}'. For now, what narrows a query from outside is about the entity its root asks.");
                 }
                 else if (condition.Condition is null)
                 {
@@ -299,12 +299,12 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     }
 
     /// <summary>The members a child starts from, which depends on how it hangs under the row above.</summary>
-    private QueryMembers? MembersOfChild(QueryNode node, string path, ResolvedPopulation? asked, Above above, QueryChild via, string viaPath)
+    private QueryMembers? MembersOfChild(QueryNode node, string path, Population? asked, Above above, QueryChild via, string viaPath)
     {
         var id = node.Id;
 
         // What is gone on with after a refusal, so that the rest of the node can still be checked.
-        QueryMembers? Alone() => asked is null ? null : new() { Entity = asked.Entity.Id };
+        QueryMembers? Alone() => asked is null ? null : new() { Entity = asked.SingularId };
 
         switch (via.Scope)
         {
@@ -322,13 +322,13 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                     return Alone();
                 }
 
-                if (asked.Entity.Id != above.Entity.Id)
+                if (asked.SingularId != above.Entity.SingularId)
                 {
                     Fail(
                         QueryErrorCode.IncompatibleChildSource, $"{path}.source", id,
-                        $"Node '{id}' starts from the members of a row of node '{above.Node.Id}', which are things of entity " +
-                        $"'{above.Entity.Id}', and asks {asked.Reference.InWords}, whose members are things of entity " +
-                        $"'{asked.Entity.Id}'. To go from one entity to another, follow a field, with the scope related.");
+                        $"Node '{id}' starts from the members of a row of node '{above.Node.Id}', which are of " +
+                        $"{above.Entity.Reference.InWords}, and asks {asked.Reference.InWords}. To go from one population to " +
+                        "another, follow a field, with the scope related.");
                     return Alone();
                 }
 
@@ -366,16 +366,16 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                     return null;
                 }
 
-                if (asked.Entity.Id != target)
+                if (asked.SingularId != target)
                 {
                     Fail(
                         QueryErrorCode.IncompatibleChildSource, $"{path}.source", id,
-                        $"Node '{id}' follows field '{via.Through}' of entity '{above.Entity.Id}', which leads to entity " +
-                        $"'{target}', and asks {asked.Reference.InWords}, whose members are things of entity '{asked.Entity.Id}'.");
+                        $"Node '{id}' follows field '{via.Through}' of entity '{above.Entity.SingularId}', which leads to entity " +
+                        $"'{target}', and asks {asked.Reference.InWords}, whose entities go by '{asked.SingularId}'.");
                     return Alone();
                 }
 
-                // What the row leads to through the field: the one thing, or the many that lead back and meet the filter of the field.
+                // What the row leads to through the field: the one entity, or the many that lead back and meet the filter of the field.
                 return new() { Entity = target, Start = new(above.Node.Id, via.Through) };
 
             default:
@@ -385,28 +385,28 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     }
 
     /// <summary>
-    /// Where one field of an entity leads: the ID of the entity it leads to one thing of, or
-    /// to many. Null, with the fault told, when it leads nowhere.
+    /// Where one field of an entity leads: the singular ID of the population it leads to one
+    /// entity of, or to many. Null, with the fault told, when it leads nowhere.
     /// </summary>
-    private string? TargetOf(Entity from, string field, string node, string where)
+    private string? TargetOf(Population from, string field, string node, string where)
     {
-        if (from.RelationFields.FirstOrDefault(each => each.Id == field) is { } relation)
+        if (from.EntityRelationFields.FirstOrDefault(each => each.Id == field) is { } relation)
         {
             return relation.Target;
         }
 
-        if (from.PopulationFields.FirstOrDefault(each => each.Id == field) is { } many && model.FindEntity(many.Target) is not null)
+        if (from.EntityPopulationFields.FirstOrDefault(each => each.Id == field) is { } many && model.FindByPlural(many.Target) is { } members)
         {
-            return many.Target;
+            return members.SingularId;
         }
 
-        var label = $"Node '{node}' follows field '{field}' of entity '{from.Id}'";
+        var label = $"Node '{node}' follows field '{field}' of entity '{from.SingularId}'";
         Fail(
             QueryErrorCode.UnknownRelationship, where, node,
             field.Contains('.')
                 ? $"{label}, which is a path. One field is followed at a time: follow the first, and the next in a child of that node."
-                : from.AttributeFields.Any(each => each.Id == field)
-                    ? $"{label}, which is a value and leads nowhere. A field that is followed leads to one of another entity, or to a population."
+                : from.EntityAttributeFields.Any(each => each.Id == field)
+                    ? $"{label}, which is a value and leads nowhere. A field that is followed leads to one entity, or to many."
                     : $"{label}, which the entity does not have.");
         return null;
     }
@@ -416,7 +416,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     private void DescribeFields(
         MemberQueryNode node,
         string path,
-        ResolvedPopulation? asked,
+        Population? asked,
         Func<string?, string, bool> output,
         List<QueryColumn> columns,
         List<QueryIdentity> identity)
@@ -455,7 +455,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
             ExpressionResult result;
             try
             {
-                result = model.ResultOf(asked.Entity, new FieldExpression { Path = steps });
+                result = model.ResultOf(asked, new FieldExpression { Path = steps });
             }
             catch (ArgumentException refusal)
             {
@@ -473,59 +473,59 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
             }
 
             // A member has its own key, and a count of the members it leads to, whatever else it lacks.
-            var related = RelatedOf(asked.Entity, steps, id, out var isCount);
+            var related = RelatedOf(asked, steps, id, out var isCount);
             columns.Add(new()
             {
                 Id = field.Id,
                 Kind = result.Kind,
                 Entity = result.Entity,
-                Nullable = !(steps.Length == 1 && asked.Entity.KeyFields.Contains(steps[0])) && !isCount,
+                Nullable = !(steps.Length == 1 && asked.KeyFields.Contains(steps[0])) && !isCount,
                 Path = field.Path,
                 Related = related,
             });
         }
 
         // A member is told from another by the key of its entity, whether a field shows it or not.
-        foreach (var key in asked?.Entity.KeyFields ?? [])
+        foreach (var key in asked?.KeyFields ?? [])
         {
             var shown = node.Fields.FirstOrDefault(field => field?.Path == key)?.Id;
             identity.Add(new(
                 shown,
                 Segment: null,
                 Field: key,
-                asked!.Entity.AttributeFields.FirstOrDefault(each => each.Id == key)?.Kind,
-                asked.Entity.RelationFields.FirstOrDefault(each => each.Id == key)?.Target));
+                asked!.EntityAttributeFields.FirstOrDefault(each => each.Id == key)?.Kind,
+                asked.EntityRelationFields.FirstOrDefault(each => each.Id == key)?.Target));
         }
     }
 
     /// <summary>
     /// What a field of a member comes to when it is what is said of the members the member
-    /// itself leads to: the way goes through a field of its entity that leads to many things,
+    /// itself leads to: the way goes through a field of its entity that leads to many entities,
     /// straight away or once the expressions that work fields out as a way are followed. Null
-    /// for any other field, and for one that reaches such things only by way of another thing.
+    /// for any other field, and for one that reaches such entities only by way of another entity.
     /// </summary>
     /// <param name="isCount">Whether what the population says is a count, which is a number for every member: zero for one that leads to none.</param>
-    private QueryRelatedDescription? RelatedOf(Entity entity, IReadOnlyList<string> path, string node, out bool isCount)
+    private QueryRelatedDescription? RelatedOf(Population entity, IReadOnlyList<string> path, string node, out bool isCount)
     {
         isCount = false;
         var way = model.Unfold(entity, path);
         if (way.Circle is not null
             || way.Steps is not [var through, var said]
-            || entity.PopulationFields.FirstOrDefault(each => each.Id == through) is not { } many
-            || model.FindEntity(many.Target) is not { } members
-            || new ResolvedPopulation(members).FindAttribute(said) is not { } attribute)
+            || entity.EntityPopulationFields.FirstOrDefault(each => each.Id == through) is not { } many
+            || model.FindByPlural(many.Target) is not { } members
+            || members.FindAttribute(said) is not { } attribute)
         {
             return null;
         }
 
-        isCount = attribute.Field.Expression is FunctionExpression { Function: "count", Arguments.Count: 0 };
+        isCount = attribute.Expression is FunctionExpression { Function: "count", Arguments.Count: 0 };
         return new()
         {
             Through = through,
-            Attribute = attribute.Field.Id,
-            DeclaredBy = attribute.DeclaredBy,
-            IsWorkedOut = attribute.IsWorkedOut,
-            Members = new() { Entity = members.Id, Start = new(node, through) },
+            Attribute = attribute.Id,
+            DeclaredBy = members.Reference,
+            IsWorkedOut = attribute.Expression is not null,
+            Members = new() { Entity = members.SingularId, Start = new(node, through) },
         };
     }
 
@@ -533,7 +533,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     private List<string> DescribeSegments(
         AggregateQueryNode node,
         string path,
-        ResolvedPopulation? asked,
+        Population? asked,
         Func<string?, string, bool> output,
         List<QueryColumn> columns,
         List<QueryIdentity> identity)
@@ -575,14 +575,14 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
             }
 
             segments.Add(segment.Segment);
-            identity.Add(new(segment.Id, segment.Segment, Field: null, found.Field.Kind, found.Field.Target));
+            identity.Add(new(segment.Id, segment.Segment, Field: null, found.Kind, found.Target));
             columns.Add(new()
             {
                 Id = segment.Id,
-                Kind = found.Field.Kind,
-                Entity = found.Field.Target,
+                Kind = found.Kind,
+                Entity = found.Target,
                 Nullable = true,
-                Segment = new(segment.Segment, found.DeclaredBy, found.IsWorkedOut),
+                Segment = new(segment.Segment, asked.Reference, found.Expression is not null),
             });
         }
 
@@ -592,7 +592,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     private void DescribeMeasures(
         AggregateQueryNode node,
         string path,
-        ResolvedPopulation? asked,
+        Population? asked,
         QueryMembers? members,
         QueryMembers? rowMembers,
         Above? above,
@@ -711,7 +711,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         QueryMeasure? measure,
         string where,
         string node,
-        ResolvedPopulation? asked,
+        Population? asked,
         QueryMembers? members,
         QueryMembers? rowMembers,
         Above? above,
@@ -730,7 +730,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
 
         // A measure counts among the members that meet its filter, which is about one member of the node's entity.
         var isFiltered = measure.Filter is null
-            || CheckCondition(asked.Entity, measure.Filter, $"{where}.filter", node, $"The filter of a measure of node '{node}'");
+            || CheckCondition(asked, measure.Filter, $"{where}.filter", node, $"The filter of a measure of node '{node}'");
 
         var attribute = measure.Attribute is null ? null : asked.FindAttribute(measure.Attribute);
         if (attribute is null)
@@ -784,14 +784,14 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         return (
             new()
             {
-                Attribute = attribute.Field.Id,
+                Attribute = attribute.Id,
                 Scope = measure.Scope,
                 Filter = measure.Filter,
-                DeclaredBy = attribute.DeclaredBy,
-                IsWorkedOut = attribute.IsWorkedOut,
+                DeclaredBy = asked.Reference,
+                IsWorkedOut = attribute.Expression is not null,
                 Members = over,
             },
-            attribute.Field);
+            attribute);
     }
 
     // Shared checks
@@ -817,8 +817,8 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         }
     }
 
-    /// <summary>Checks that an expression is true or false for each thing of an entity, and tells whether it is.</summary>
-    private bool CheckCondition(Entity about, Expression condition, string where, string? node, string what)
+    /// <summary>Checks that an expression is true or false for each entity of a population, and tells whether it is.</summary>
+    private bool CheckCondition(Population about, Expression condition, string where, string? node, string what)
     {
         ExpressionResult result;
         try

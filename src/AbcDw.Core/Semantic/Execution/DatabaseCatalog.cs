@@ -9,7 +9,7 @@ namespace AbcDw.Semantic;
 /// <remarks>
 /// <para>
 /// A query reads the tables of transformations, the references, and the datasets of data
-/// sources, as AbcDw has them registered. A relation an entity is mapped to that is none of
+/// sources, as AbcDw has them registered. A relation a population is mapped to that is none of
 /// these is left out of the catalog, and so is one that is not there.
 /// </para>
 /// <para>
@@ -29,7 +29,7 @@ internal static class DatabaseCatalog
     public static async Task<BindingCatalog> ReadAsync(
         ISqlDbController sql, SemanticLayer layer, SqlContext? context, CancellationToken cancellationToken)
     {
-        var mapped = layer.EntityMappings.Select(mapping => mapping.Core.Dataset).Distinct().ToArray();
+        var mapped = layer.PopulationMappings.Select(mapping => mapping.Core.Dataset).Distinct().ToArray();
         if (mapped.Length == 0)
         {
             return new() { Relations = [] };

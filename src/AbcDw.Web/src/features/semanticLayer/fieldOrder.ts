@@ -1,17 +1,17 @@
 import type {
-  Entity,
   EntityAttributeField,
   EntityPopulationField,
   EntityRelationField,
+  Population,
   PopulationAttributeField,
   PopulationSegmentField,
-  UniversalPopulation,
 } from '../../api/semantic'
 
-// The order the fields of an entity are shown in. An entity keeps its fields in a list for
-// each type, and says the order across them with the IDs in a row, so that a relation field
-// can stand between two attribute fields. The same goes for what it says of all its things:
-// its segments and its attributes. Every place that lists fields reads them through here.
+// The order the fields of a population are shown in. A population keeps its entity fields in
+// a list for each type, and says the order across them with the IDs in a row, so that a
+// relation field can stand between two attribute fields. The same goes for what it says of
+// all its entities: its segments and its attributes. Every place that lists fields reads them
+// through here.
 
 /** A field of an entity, with which type of field it is. */
 export type EntityField =
@@ -19,7 +19,7 @@ export type EntityField =
   | ({ type: 'relation' } & EntityRelationField)
   | ({ type: 'population' } & EntityPopulationField)
 
-/** A field an entity says of all its things, with which type of field it is. */
+/** A field a population says of all its entities, with which type of field it is. */
 export type SaidField = ({ type: 'segment' } & PopulationSegmentField) | ({ type: 'attribute' } & PopulationAttributeField)
 
 /** Fields in the order that is named. One the order leaves out comes after those it lists, where it stood. */
@@ -33,26 +33,26 @@ export function inOrder<T extends { id: string }>(fields: T[], order: string[] |
   return [...fields].sort((a, b) => placeOf(a) - placeOf(b))
 }
 
-/** The fields of an entity in the order they are shown in. */
-export function entityFieldsOf(entity: Entity): EntityField[] {
+/** The entity fields of a population in the order they are shown in. */
+export function entityFieldsOf(population: Population): EntityField[] {
   return inOrder<EntityField>(
     [
-      ...entity.attributeFields.map((field) => ({ type: 'attribute' as const, ...field })),
-      ...entity.relationFields.map((field) => ({ type: 'relation' as const, ...field })),
-      ...entity.populationFields.map((field) => ({ type: 'population' as const, ...field })),
+      ...population.entityAttributeFields.map((field) => ({ type: 'attribute' as const, ...field })),
+      ...population.entityRelationFields.map((field) => ({ type: 'relation' as const, ...field })),
+      ...population.entityPopulationFields.map((field) => ({ type: 'population' as const, ...field })),
     ],
-    entity.fieldOrder,
+    population.entityFieldOrder,
   )
 }
 
-/** What an entity says of all its things, in the order it is shown in. */
-export function saidFieldsOf(said: UniversalPopulation | undefined): SaidField[] {
+/** What a population says of all its entities, its population fields, in the order they are shown in. */
+export function saidFieldsOf(population: Population): SaidField[] {
   return inOrder<SaidField>(
     [
-      ...(said?.segmentFields ?? []).map((field) => ({ type: 'segment' as const, ...field })),
-      ...(said?.attributeFields ?? []).map((field) => ({ type: 'attribute' as const, ...field })),
+      ...population.populationSegmentFields.map((field) => ({ type: 'segment' as const, ...field })),
+      ...population.populationAttributeFields.map((field) => ({ type: 'attribute' as const, ...field })),
     ],
-    said?.fieldOrder,
+    population.populationFieldOrder,
   )
 }
 

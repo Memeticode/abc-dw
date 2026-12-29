@@ -3,7 +3,7 @@
     "id": "customers",
     "kind": "members",
     "source": {
-      "universalOf": "customer"
+      "population": "customers"
     },
     "entity": "customer",
     "rows": "eachMember",
@@ -40,7 +40,7 @@
           "through": "orders",
           "attribute": "order-count",
           "declaredBy": {
-            "universalOf": "order"
+            "population": "orders"
           },
           "workedOut": true,
           "members": {
@@ -65,7 +65,7 @@
           "through": "orders",
           "attribute": "total-amount",
           "declaredBy": {
-            "universalOf": "order"
+            "population": "orders"
           },
           "workedOut": true,
           "members": {
@@ -90,7 +90,7 @@
           "through": "orders",
           "attribute": "total-amount",
           "declaredBy": {
-            "universalOf": "order"
+            "population": "orders"
           },
           "workedOut": true,
           "members": {
@@ -115,7 +115,7 @@
           "through": "open-orders",
           "attribute": "order-count",
           "declaredBy": {
-            "universalOf": "order"
+            "population": "orders"
           },
           "workedOut": true,
           "members": {
@@ -140,7 +140,7 @@
           "through": "open-orders",
           "attribute": "total-amount",
           "declaredBy": {
-            "universalOf": "order"
+            "population": "orders"
           },
           "workedOut": true,
           "members": {

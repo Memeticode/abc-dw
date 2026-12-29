@@ -3,7 +3,7 @@
     "id": "all",
     "kind": "aggregate",
     "source": {
-      "universalOf": "customer"
+      "population": "customers"
     },
     "attributes": [
       {
@@ -34,7 +34,7 @@
           "id": "customers",
           "kind": "members",
           "source": {
-            "universalOf": "customer"
+            "population": "customers"
           },
           "fields": [
             {

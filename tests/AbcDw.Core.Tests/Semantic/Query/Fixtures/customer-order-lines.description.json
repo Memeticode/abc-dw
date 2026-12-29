@@ -3,7 +3,7 @@
     "id": "all",
     "kind": "aggregate",
     "source": {
-      "universalOf": "customer"
+      "population": "customers"
     },
     "entity": "customer",
     "rows": "one",
@@ -27,7 +27,7 @@
           "attribute": "customer-count",
           "scope": "current",
           "declaredBy": {
-            "universalOf": "customer"
+            "population": "customers"
           },
           "workedOut": true,
           "members": {
@@ -47,7 +47,7 @@
           "attribute": "total-spend",
           "scope": "current",
           "declaredBy": {
-            "universalOf": "customer"
+            "population": "customers"
           },
           "workedOut": true,
           "members": {
@@ -67,7 +67,7 @@
           "attribute": "average-spend",
           "scope": "current",
           "declaredBy": {
-            "universalOf": "customer"
+            "population": "customers"
           },
           "workedOut": true,
           "members": {
@@ -87,7 +87,7 @@
           "attribute": "most-purchases",
           "scope": "current",
           "declaredBy": {
-            "universalOf": "customer"
+            "population": "customers"
           },
           "workedOut": true,
           "members": {
@@ -107,7 +107,7 @@
           "attribute": "total-worth",
           "scope": "current",
           "declaredBy": {
-            "universalOf": "customer"
+            "population": "customers"
           },
           "workedOut": true,
           "members": {
@@ -127,7 +127,7 @@
           "id": "customers",
           "kind": "members",
           "source": {
-            "universalOf": "customer"
+            "population": "customers"
           },
           "entity": "customer",
           "rows": "eachMember",
@@ -165,7 +165,7 @@
                 "through": "orders",
                 "attribute": "order-count",
                 "declaredBy": {
-                  "universalOf": "order"
+                  "population": "orders"
                 },
                 "workedOut": true,
                 "members": {
@@ -190,7 +190,7 @@
                 "through": "orders",
                 "attribute": "total-amount",
                 "declaredBy": {
-                  "universalOf": "order"
+                  "population": "orders"
                 },
                 "workedOut": true,
                 "members": {
@@ -215,7 +215,7 @@
                 "through": "orders",
                 "attribute": "total-worth",
                 "declaredBy": {
-                  "universalOf": "order"
+                  "population": "orders"
                 },
                 "workedOut": true,
                 "members": {
@@ -240,7 +240,7 @@
                 "through": "orders",
                 "attribute": "total-worth",
                 "declaredBy": {
-                  "universalOf": "order"
+                  "population": "orders"
                 },
                 "workedOut": true,
                 "members": {
@@ -265,7 +265,7 @@
                 "through": "orders",
                 "attribute": "most-lines",
                 "declaredBy": {
-                  "universalOf": "order"
+                  "population": "orders"
                 },
                 "workedOut": true,
                 "members": {
@@ -290,7 +290,7 @@
                 "through": "orders",
                 "attribute": "average-lines",
                 "declaredBy": {
-                  "universalOf": "order"
+                  "population": "orders"
                 },
                 "workedOut": true,
                 "members": {
@@ -315,7 +315,7 @@
                 "through": "large-orders",
                 "attribute": "order-count",
                 "declaredBy": {
-                  "universalOf": "order"
+                  "population": "orders"
                 },
                 "workedOut": true,
                 "members": {
@@ -340,7 +340,7 @@
                 "through": "large-orders",
                 "attribute": "total-amount",
                 "declaredBy": {
-                  "universalOf": "order"
+                  "population": "orders"
                 },
                 "workedOut": true,
                 "members": {

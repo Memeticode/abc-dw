@@ -11,7 +11,7 @@ namespace AbcDw.Server;
 /// <remarks>
 /// <para>
 /// The words here are what the agent reads to choose a tool and to call it rightly, so they
-/// say what an entity and a mapping are, and how a definition is written.
+/// say what a population, an entity, and a mapping are, and how a definition is written.
 /// </para>
 /// <para>
 /// A tool that reads, or that asks of the data through a mapping, is run when the agent uses
@@ -25,14 +25,16 @@ internal static class SemanticAgentTools
 
     public static AgentToolArea Area { get; } = new(
         AreaName,
-        "The semantic layer: what the data means, said apart from where it is kept. An entity is a kind of thing with an " +
-        "identity of its own, such as a sales order, with fields that hold a value, lead to one of another entity, or lead " +
-        "to many of another entity: all that lead back, or those of them a filter lets in. All the things of an entity " +
-        "together are its population, of which the entity says segments its things can be told apart by and attributes " +
-        "that hold for all of them together, such as their count. Some of them, such as the open sales orders, are no " +
-        "definition of their own: they are asked for with a filter where they are meant. A mapping says which table or " +
-        "view an entity is read from. Through the mappings the data is asked in these terms: the things of an entity, " +
-        "and what is said of all of them, counted and added up by segment.");
+        "The semantic layer: what the data means, said apart from where it is kept. A population is things of one kind " +
+        "taken together, such as the sales orders, and one of them is an entity, with an identity of its own. A population " +
+        "goes by two IDs: a plural one for all of them (sales_orders), which is its address and what a query asks, and a " +
+        "singular one for one of them (sales_order). It has entity fields, which hold a value for each entity, lead to one " +
+        "entity of a population, or lead to many: all that lead back, or those of them a filter lets in. And it has " +
+        "population fields, said of all of them together: segments its entities can be told apart by, and attributes such " +
+        "as their count. Some of them, such as the open sales orders, are no definition of their own: they are asked for " +
+        "with a filter where they are meant. A mapping says which table or view a population is read from. Through the " +
+        "mappings the data is asked in these terms: the entities of a population, and what is said of all of them, " +
+        "counted and added up by segment.");
 
     private const string ExpressionNote =
         "An expression is written as a line of text. A field is its ID, with dots on the way to a field of something it " +
@@ -53,7 +55,7 @@ internal static class SemanticAgentTools
 
     // What the tools take, piece by piece.
 
-    private static (string, JsonObject) Id(string of) => ("id", Text($"The ID of the {of}, as semantic_get gives it."));
+    private static (string, JsonObject) Id(string of) => ("id", Text($"The plural ID of the {of}, as semantic_get gives it, such as sales_orders."));
 
     private static (string, JsonObject)[] Named =>
     [
@@ -78,118 +80,125 @@ internal static class SemanticAgentTools
 
     private static JsonObject Column => Thing("The column.", [("name", Text("Its name."))], "name");
 
-    private static JsonObject EntityDefinition => Thing(
-        "The entity, all of it: what is left out is taken away.",
+    private static JsonObject PopulationDefinition => Thing(
+        "The population, all of it: what is left out is taken away.",
         [
-            .. Named,
-            ("attributeFields", ListOf(
+            ("singularId", Text(
+                "The stable ID of one of them, such as sales_order: lower-case letters, digits, underscores, and hyphens, starting " +
+                $"with a letter, at most {DefinitionRules.MaxIdLength} characters. Relation fields name it as their target. It " +
+                "stays as it was given: a population that is there keeps its singular ID.")),
+            ("pluralId", Text(
+                "The stable ID of all of them, such as sales_orders, written by the same rule. It is the address of the population, " +
+                "what a query asks, and what a field that leads to many names as its target. No other population has either ID.")),
+            ("singularName", Text("What one of them is called where it is shown to people, such as Sales Order, when that is not the singular ID.")),
+            ("pluralName", Text("What all of them are called where they are shown to people, such as Sales Orders, when that is not the plural ID.")),
+            ("description", Text("What the population is, in a few sentences of plain text.")),
+            ("keyFields", Texts("The IDs of the entity fields that together tell one entity from another: attribute fields that hold one value, or relation fields. At least one.")),
+            ("representationField", Text(
+                "The ID of the attribute field that stands for one entity where it is shown to people, such as the name of a " +
+                "customer in place of its number. One plain value. Left out, nothing stands for one but its key.")),
+            ("entityAttributeFields", ListOf(
                 Thing(
                     null,
                     [
                         .. Named, Kind, FormsOf,
                         ("expression", Text(
                             "How the value is worked out for each one from its other fields and what they lead to, written as " +
-                            "every expression is: multiply(quantity, unit-price), customer.country, or orders.total-amount " +
-                            "for what all orders say of themselves, over the orders each one leads to through its field " +
-                            "orders. Numbers are worked out with add, subtract, multiply, and divide. A query reads the " +
+                            "every expression is: multiply(quantity, unit-price), customer.country, or sales_orders.total-amount " +
+                            "for what all sales orders say of themselves, over the sales orders each one leads to through its " +
+                            "field sales_orders. Numbers are worked out with add, subtract, multiply, and divide. A query reads the " +
                             "field from the data where its expression is the way to another field, as the last two are, and " +
                             "not yet where it is a calculation. Left out, the field is read from a mapping: a " +
                             "field has one source, so one that is worked out is not mapped too, and a key field is never worked out.")),
                     ],
                     "id",
                     "kind"),
-                "What is known about each one as a value.")),
-            ("relationFields", ListOf(
-                Thing(null, [.. Named, ("target", Text("The ID of the entity the field leads to one of."))], "id", "target"),
-                "What is known about each one as another thing, such as the customer of a sales order.")),
-            ("populationFields", ListOf(
+                "What is known about each entity as a value.")),
+            ("entityRelationFields", ListOf(
+                Thing(
+                    null,
+                    [.. Named, ("target", Text("The singular ID of the population the field leads to one entity of, such as customer."))],
+                    "id",
+                    "target"),
+                "What is known about each entity as one entity of a population, such as the customer of a sales order.")),
+            ("entityPopulationFields", ListOf(
                 Thing(
                     null,
                     [
                         .. Named,
-                        ("target", Text("The ID of the entity whose things the field leads to.")),
-                        ("relation", Text("The ID of the relation field of that entity that leads back to this entity.")),
+                        ("target", Text("The plural ID of the population whose entities the field leads to, such as sales_orders.")),
+                        ("relation", Text("The ID of the relation field of that population that leads back to this one.")),
                         ("filter", Expression(
-                            "Which of the things that lead back the field leads to: true or false for each of them, over the fields " +
-                            "of the entity the field leads to, such as equals(status, \"open\") for the open orders of a customer. " +
-                            "Left out, the field leads to all of them.")),
+                            "Which of the entities that lead back the field leads to: true or false for each of them, over the " +
+                            "fields of the population the field leads to, such as equals(status, \"open\") for the open orders of a " +
+                            "customer. Left out, the field leads to all of them.")),
                     ],
                     "id",
                     "target",
                     "relation"),
-                "What is known about each one as many things of another entity, such as the sales orders of a customer, or the " +
+                "What is known about each entity as many entities of a population, such as the sales orders of a customer, or the " +
                 "open ones among them: the other side of a relation field.")),
-            ("keyFields", Texts("The IDs of the fields that together tell one from another: attribute fields that hold one value, or relation fields. At least one.")),
-            ("representationField", Text(
-                "The ID of the attribute field that stands for one of them where it is shown to people, such as the name of a " +
-                "customer in place of its number. One plain value. Left out, nothing stands for one but its key.")),
-            ("fieldOrder", Texts(
-                "The IDs of the fields in the order they are shown in, across the three kinds: a relation field can stand " +
-                "between two attribute fields. Only fields of the entity, each once. A field left out comes after those " +
-                "listed. Left out altogether, attribute fields come first, then relation fields, then population fields.")),
-            ("universalPopulation", Thing(
-                "What the entity says of all its things together, which is its population. Left out, what is kept of it stays " +
-                "as it is. Stated, it replaces what is kept, and {} clears it.",
-                [
-                    ("name", Text("What all the things together are called where they are shown to people, such as Sales Orders.")),
-                    ("description", Text("What they are, in a few sentences of plain text.")),
-                    ("segmentFields", ListOf(
-                        Thing(
-                            null,
-                            [
-                                .. Named,
-                                ("kind", OneOf("The kind of value a member has for the segment, when it is a plain value. Not json.", Kinds)),
-                                ("target", Text("The ID of the entity a member has one of, when it is no plain value. Give this or kind, not both.")),
-                                ("expression", Expression(
-                                    "What a member has for the segment, from the fields of the entity: status, customer.country, a part " +
-                                    "of a date as year(ordered-on) or month(ordered-on), or the rank of the member among the members " +
-                                    "that are asked, as decile(amount), quartile(amount), or ntile(amount, 5). A rank is for a segment " +
-                                    "alone. Left out, nothing tells which value a member has, and a query cannot group by it.")),
-                                ("values", Texts("The values the segment has, when they are known beforehand, each once.")),
-                            ],
-                            "id"),
-                        "What each thing has that all of them can be told apart by.")),
-                    ("attributeFields", ListOf(
-                        Thing(
-                            null,
-                            [
-                                .. Named, Kind, FormsOf,
-                                ("expression", Expression(
-                                    "How the value is worked out for all the members together, such as the sum of an amount. A query " +
-                                    "works it out from the data where it is count(), or one sum, average, minimum, or maximum of " +
-                                    "something each member has, which can be a field worked out as the way to what is said of the " +
-                                    "things it leads to: sum(spend), where the spend of a customer is orders.total-amount. It is " +
-                                    "worked out over whichever members are asked: all of them, those of a row, or those a filter " +
-                                    "lets in. Left out, nothing says how it is worked out, and a query cannot read it.")),
-                            ],
-                            "id",
-                            "kind"),
-                        "What is known about all the things together, as a value.")),
-                    ("fieldOrder", Texts(
-                        "The IDs of these fields in the order they are shown in, across segments and attributes, each once. A " +
-                        "field left out comes after those listed.")),
-                ])),
+            ("entityFieldOrder", Texts(
+                "The IDs of the entity fields in the order they are shown in, across the three kinds: a relation field can stand " +
+                "between two attribute fields. Only entity fields, each once. A field left out comes after those listed. Left " +
+                "out altogether, attribute fields come first, then relation fields, then population fields.")),
+            ("populationSegmentFields", ListOf(
+                Thing(
+                    null,
+                    [
+                        .. Named,
+                        ("kind", OneOf("The kind of value a member has for the segment, when it is a plain value. Not json.", Kinds)),
+                        ("target", Text("The singular ID of the population a member has one entity of, when it is no plain value. Give this or kind, not both.")),
+                        ("expression", Expression(
+                            "What a member has for the segment, from the entity fields: status, customer.country, a part " +
+                            "of a date as year(ordered-on) or month(ordered-on), or the rank of the member among the members " +
+                            "that are asked, as decile(amount), quartile(amount), or ntile(amount, 5). A rank is for a segment " +
+                            "alone. Left out, nothing tells which value a member has, and a query cannot group by it.")),
+                        ("values", Texts("The values the segment has, when they are known beforehand, each once.")),
+                    ],
+                    "id"),
+                "What each entity has that all of them can be told apart by.")),
+            ("populationAttributeFields", ListOf(
+                Thing(
+                    null,
+                    [
+                        .. Named, Kind, FormsOf,
+                        ("expression", Expression(
+                            "How the value is worked out for all the members together, such as the sum of an amount. A query " +
+                            "works it out from the data where it is count(), or one sum, average, minimum, or maximum of " +
+                            "something each member has, which can be a field worked out as the way to what is said of the " +
+                            "entities it leads to: sum(spend), where the spend of a customer is sales_orders.total-amount. It " +
+                            "is worked out over whichever members are asked: all of them, those of a row, or those a filter " +
+                            "lets in. Left out, nothing says how it is worked out, and a query cannot read it.")),
+                    ],
+                    "id",
+                    "kind"),
+                "What is known about all the entities together, as a value.")),
+            ("populationFieldOrder", Texts(
+                "The IDs of the population fields in the order they are shown in, across segments and attributes, each once. A " +
+                "field left out comes after those listed.")),
         ],
-        "id",
+        "singularId",
+        "pluralId",
         "keyFields");
 
     private static JsonObject FieldColumns(string what) => ListOf(
         Thing(null, [("field", Text($"The ID of the {what}.")), ("column", Column)], "field", "column"), $"Each {what} with its column.");
 
-    private static JsonObject EntityMappingDefinition => Thing(
-        "The mapping of the entity.",
+    private static JsonObject PopulationMappingDefinition => Thing(
+        "The mapping of the population.",
         [
-            ("entity", Text("The ID of the entity.")),
+            ("population", Text("The plural ID of the population.")),
             ("core", Thing(
-                "The dataset that holds one row for each thing.",
+                "The dataset that holds one row for each entity.",
                 [
                     ("dataset", Dataset),
-                    ("fields", FieldColumns("field: an attribute field that holds one value, or a relation field, whose column holds the key of the thing it leads to. Every key field is among them")),
+                    ("fields", FieldColumns("field: an attribute field that holds one value, or a relation field, whose column holds the key of the entity it leads to. Every key field is among them")),
                 ],
                 "dataset",
                 "fields")),
         ],
-        "entity",
+        "population",
         "core");
 
     private static AgentToolBinding Reads(string name, string route, string summary, string takes) =>
@@ -214,18 +223,18 @@ internal static class SemanticAgentTools
         Reads(
             "semantic_get",
             "/semantic",
-            "Reads everything the semantic layer holds: its entities, and the mapping of each that has one.",
+            "Reads everything the semantic layer holds: its populations, and the mapping of each that has one.",
             Takes([Expressions])) with
         {
             Details =
-                "The answer has 'entities' and 'entityMappings', each written as its definition is given. " +
+                "The answer has 'populations' and 'populationMappings', each written as its definition is given. " +
                 "Ask with expressions 'text' to read each expression as it is written. " + ExpressionNote,
         },
 
         Reads("semantic_functions", "/semantic/functions", "Lists the functions an expression can apply, each with what it does and whether it makes one of many.", Takes([])),
 
-        Reads("semantic_entity_history", "/semantic/entities/{id}/history", "Reads what was done to an entity, the latest first, with who, when, and why, and its definition after each time.", Takes([Id("entity"), Expressions], "id")),
-        Reads("semantic_entity_mapping_history", "/semantic/entities/{id}/mapping/history", "Reads what was done to the mapping of an entity, the latest first.", Takes([Id("entity")], "id")),
+        Reads("semantic_population_history", "/semantic/populations/{id}/history", "Reads what was done to a population, the latest first, with who, when, and why, and its definition after each time.", Takes([Id("population"), Expressions], "id")),
+        Reads("semantic_population_mapping_history", "/semantic/populations/{id}/mapping/history", "Reads what was done to the mapping of a population, the latest first.", Takes([Id("population")], "id")),
 
         // Asking of the data
 
@@ -233,21 +242,21 @@ internal static class SemanticAgentTools
             "semantic_query_page",
             "/semantic/queries/pages",
             "Asks a query of the semantic layer and reads one page of its answer from the data, as the person asking may see it: " +
-            "the things of an entity with their fields, or counted and added up by segment.",
+            "the entities of a population with their fields, or counted and added up by segment.",
             Takes(
                 [
                     ("query", Free(
                         "The query: an object with 'root', a node. A node has 'id', 'kind' ('members' for a row for each member, " +
-                        "'aggregate' for a row for each combination of segment values), and 'source', the entity whose things it asks, " +
-                        "written {\"universalOf\": \"entity ID\"}. A members " +
+                        "'aggregate' for a row for each combination of segment values), and 'source', the population it asks, " +
+                        "written {\"population\": \"plural ID\"}, such as {\"population\": \"sales_orders\"}. A members " +
                         "node has 'fields', each {\"id\", \"path\"} with the way to a field such as status or customer.country, or, " +
-                        "through a field that leads to many things, to what their entity says of all its things, over the ones each " +
-                        "row leads to, such as orders.order-count or orders.total-amount: one value for the row, a count of 0 where " +
+                        "through a field that leads to many entities, to what their population says of all of them, over the ones each " +
+                        "row leads to, such as sales_orders.order-count or sales_orders.total-amount: one value for the row, a count of 0 where " +
                         "it leads to none, and nothing for what they come to there. A field that is worked out as such a way is asked for by its own ID. An " +
                         "aggregate node has 'segments', each {\"id\", \"segment\"}, and 'attributes', each {\"id\", \"attribute\"}. " +
                         "Either can say 'filter', a condition on one member written as an expression, such as " +
-                        "and(equals(status, \"open\"), contains(customer.name, \"acme\")) or greater-than(orders.total-amount, 100), " +
-                        "which is how some of the things of an entity are asked for, and 'sorts', each {\"output\", \"direction\"} " +
+                        "and(equals(status, \"open\"), contains(customer.name, \"acme\")) or greater-than(sales_orders.total-amount, 100), " +
+                        "which is how some of the entities of a population are asked for, and 'sorts', each {\"output\", \"direction\"} " +
                         "with ascending or descending. How a query is written in full is said with report_describe.")),
                     ("node", Text("The ID of the node whose rows to read. Left out, the root.")),
                     ("total", new JsonObject
@@ -262,23 +271,23 @@ internal static class SemanticAgentTools
             MaxLimit = MaxRows,
             Details =
                 "The answer has 'columns', 'rows', each with its 'identity' and its 'values' by output, 'hasMore', and 'total' when it was " +
-                "asked for. A column that holds a thing whose entity names a representation field says so, and each row then has " +
-                "what stands for the thing under 'shown', beside its key under 'values'. To read the things of an entity, ask for a " +
-                "members node over the entity with the fields wanted.",
+                "asked for. A column that holds an entity whose population names a representation field says so, and each row then " +
+                "has what stands for the entity under 'shown', beside its key under 'values'. To read the entities of a population, " +
+                "ask for a members node over the population with the fields wanted.",
         },
 
         Asks(
             "semantic_members_page",
             "/semantic/members/pages",
-            "Lists the things of an entity, one page of them, without a query being written: a row for each, with every field of " +
-            "the entity that can be read from the data.",
+            "Lists the entities of a population, one page of them, without a query being written: a row for each, with every " +
+            "entity field that can be read from the data.",
             Takes(
                 [
                     ("source", Free(
-                        "The entity whose things to list, written {\"universalOf\": \"entity ID\"}.")),
+                        "The population whose entities to list, written {\"population\": \"plural ID\"}, such as {\"population\": \"sales_orders\"}.")),
                     ("filter", Text(
-                        "A condition a thing meets to be listed, written as an expression, such as equals(status, \"open\") or " +
-                        "greater-than(orders.total-amount, 100). Left out, every one is listed.")),
+                        "A condition an entity meets to be listed, written as an expression, such as equals(status, \"open\") or " +
+                        "greater-than(sales_orders.total-amount, 100). Left out, every one is listed.")),
                     ("sorts", ListOf(
                         Thing(
                             null,
@@ -290,7 +299,7 @@ internal static class SemanticAgentTools
                         "What the rows are ordered by: the first, and among equals the next. Left out, the order of the key.")),
                     ("chosen", Free(
                         "The value of each segment the members listed are to have, by the ID of the segment, as a page that told the " +
-                        "members apart by it gave the value. A segment that ranks, ranks among all the things of the entity.")),
+                        "members apart by it gave the value. A segment that ranks, ranks among all the entities of the population.")),
                     ("total", new JsonObject
                     {
                         ["type"] = "boolean",
@@ -306,18 +315,18 @@ internal static class SemanticAgentTools
                 "is read from a column or worked out by an expression is a column. Each column says 'key' when it tells a member " +
                 "apart, the 'formula' that works it out when one does, and 'comparedBy', the path a condition on that column " +
                 "compares. 'leftOut' names each field that could not be read, with why: such a field is left out so that the " +
-                "rest is listed, and is never shown as nothing. Use this to look at the things of an entity. To choose the " +
+                "rest is listed, and is never shown as nothing. Use this to look at the entities of a population. To choose the " +
                 "fields, to count, or to add up, write a query for semantic_query_page.",
         },
 
         // Defining and mapping
 
-        Changes("semantic_entity_save", "PUT", "/semantic/entities/{id}", "Registers an entity, or gives the entity of that ID another definition in place of the one it has.",
-            Takes([Id("entity, which is also the id of the definition"), ("definition", EntityDefinition)], "id", "definition")),
-        Changes("semantic_entity_map", "PUT", "/semantic/entities/{id}/mapping", "Gives an entity its mapping, in place of the one it has: the dataset that holds one row for each thing, and the column of each field.",
-            Takes([Id("entity"), ("definition", EntityMappingDefinition)], "id", "definition")),
+        Changes("semantic_population_save", "PUT", "/semantic/populations/{id}", "Registers a population, or gives the population of that plural ID another definition in place of the one it has.",
+            Takes([Id("population, which is also the pluralId of the definition"), ("definition", PopulationDefinition)], "id", "definition")),
+        Changes("semantic_population_map", "PUT", "/semantic/populations/{id}/mapping", "Gives a population its mapping, in place of the one it has: the dataset that holds one row for each entity, and the column of each field.",
+            Takes([Id("population"), ("definition", PopulationMappingDefinition)], "id", "definition")),
 
-        Changes("semantic_entity_remove", "DELETE", "/semantic/entities/{id}", "Removes an entity. It is refused while something names it or it has a mapping. Its history stays.", Takes([Id("entity")], "id")),
-        Changes("semantic_entity_unmap", "DELETE", "/semantic/entities/{id}/mapping", "Removes the mapping of an entity, which can then no longer be read.", Takes([Id("entity")], "id")),
+        Changes("semantic_population_remove", "DELETE", "/semantic/populations/{id}", "Removes a population. It is refused while something names it or it has a mapping. Its history stays.", Takes([Id("population")], "id")),
+        Changes("semantic_population_unmap", "DELETE", "/semantic/populations/{id}/mapping", "Removes the mapping of a population, which can then no longer be read.", Takes([Id("population")], "id")),
     ];
 }

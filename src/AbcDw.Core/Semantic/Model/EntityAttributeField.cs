@@ -1,7 +1,7 @@
 namespace AbcDw.Semantic;
 
 /// <summary>
-/// Something that is known about each one of an entity, as a value: the date a sales order
+/// Something that is known about each entity of a population, as a value: the date a sales order
 /// was placed, the name of a customer, the tags of a product.
 /// </summary>
 /// <remarks>
@@ -12,7 +12,7 @@ namespace AbcDw.Semantic;
 /// <para>
 /// A field has one source. One that has an <see cref="Expression"/> is worked out from other
 /// fields, and is not read from a dataset too. One without is read from a column, once the
-/// entity is mapped.
+/// population is mapped.
 /// </para>
 /// </remarks>
 public sealed class EntityAttributeField
