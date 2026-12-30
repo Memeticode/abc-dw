@@ -84,7 +84,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         // The measures that are worked out once for all rows, each with the rows that count for
         // it. Those that count the same rows are read together: the rows are one thing, made
         // here once, with the joins everything worked out from them needs.
-        var measures = node.Outputs.SelectMany(output => output.Divide ?? (output.Measure is { } one ? [one] : [])).ToArray();
+        var measures = node.Outputs.SelectMany(output => MeasuresIn(output.Value)).ToArray();
         var overAll = measures
             .Where(measure => !measure.IsPerRow)
             .GroupBy(measure => MembersOf(measure.Members))
@@ -93,10 +93,11 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 same => source.Rows(same.First().Members, same.Select(measure => measure.Argument).OfType<PlannedExpression>()),
                 StringComparer.Ordinal);
 
-        SqlReadAggregate Aggregated(PlannedOutput output, PlannedMeasure measure, SqlReadExpression? when) => new(
+        SqlReadAggregate Aggregated(PlannedMeasure measure, SqlReadExpression? when) => new(
             FunctionOf(measure.Aggregate)
                 ?? throw new NotSupportedException(
-                    $"Output '{output.Id}' of node '{node.Id}' is worked out by '{measure.Aggregate}', which is not read yet."),
+                    $"Attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}, which node '{node.Id}' asks for, is worked out " +
+                    $"by '{measure.Aggregate}', which is not read yet."),
             measure.Argument is { } argument ? source.Said(argument) : null,
             when);
 
@@ -108,11 +109,11 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         // the rows of the node.
         var ofTheNode = node.Members.Predicates.Select(predicate => (predicate.Origin, predicate.Reference)).ToHashSet();
         var within = WithinOf(node.Members);
-        SqlReadExpression Measured(PlannedOutput output, PlannedMeasure measure)
+        SqlReadExpression Measured(PlannedMeasure measure)
         {
             if (!measure.IsPerRow)
             {
-                return new SqlReadOnce(overAll[MembersOf(measure.Members)], Aggregated(output, measure, null));
+                return new SqlReadOnce(overAll[MembersOf(measure.Members)], Aggregated(measure, null));
             }
 
             var asked = measure.Members.Predicates.Select(predicate => (predicate.Origin, predicate.Reference)).ToHashSet();
@@ -120,52 +121,33 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             {
                 // A measure of the row itself counts among the row's members. One that left a condition of the node out would not.
                 throw new NotSupportedException(
-                    $"Output '{output.Id}' of node '{node.Id}' counts rows the node itself does not have. Such a measure is not read yet.");
+                    $"Attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}, as node '{node.Id}' asks for it, counts rows " +
+                    "the node itself does not have. Such a measure is not read yet.");
             }
 
             var more = measure.Members.Predicates
                 .Where(predicate => !ofTheNode.Contains((predicate.Origin, predicate.Reference)))
                 .Select(predicate => source.Said(predicate.Condition))
                 .ToArray();
-            return Aggregated(output, measure, All(more));
+            return Aggregated(measure, All(more));
         }
 
         // What a row shows comes first, in the order of the outputs. What tells a row apart
-        // and is not shown follows, so that it is read and is no column of the page.
+        // and is not shown follows, so that it is read and is no column of the page. An output
+        // is one expression, whatever it is of: what each member has, one measure, or
+        // several measures calculated with, each of which is worked out over its own rows.
+        source.Measured = Measured;
         var outputs = new List<SqlReadExpression>();
         var shown = new List<(string Id, int Place, ValueKind Kind)>();
         foreach (var output in node.Outputs)
         {
-            SqlReadExpression read;
-            if (output.Value is { } value && IsRead(value) && output.Kind != ValueKind.JSON)
+            if (output.Kind is ValueKind.JSON)
             {
-                read = source.Said(value);
-            }
-            else if (isGrouped && output.Measure is { } measure)
-            {
-                read = Measured(output, measure);
-            }
-            else if (isGrouped && output.Divide is [var divided, var by])
-            {
-                read = new SqlReadDivision(Measured(output, divided), Measured(output, by));
-            }
-            else
-            {
-                throw new NotSupportedException(
-                    $"Output '{output.Id}' of node '{node.Id}' is worked out by an expression that is not read yet, or holds JSON. A " +
-                    "field, a part of a date, a rank, what a population says of the members a row leads to, a measure, and a " +
-                    "division of two measures are read.");
+                throw new NotSupportedException($"Output '{output.Id}' of node '{node.Id}' holds JSON, which is not read yet.");
             }
 
             shown.Add((output.Id, outputs.Count, output.Kind));
-            outputs.Add(read);
-        }
-
-        if (isGrouped && node.Identity.Any(part => !IsRead(part.Expression)))
-        {
-            throw new NotSupportedException(
-                $"A segment of node '{node.Id}' is worked out by an expression that is not read yet. One that is a field, a part of " +
-                "a date, a rank, or what a population says of the members a row leads to is read.");
+            outputs.Add(source.Said(output.Value));
         }
 
         var identity = new List<(string Component, int Place, ValueKind Kind)>();
@@ -207,7 +189,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         var rows = source.Rows(
             node.Members,
             node.Identity.Select(part => part.Expression)
-                .Concat(node.Outputs.Select(output => output.Value).OfType<PlannedExpression>())
+                .Concat(node.Outputs.Select(output => output.Value))
                 .Concat(node.Outputs.Select(output => output.Shown).OfType<PlannedExpression>())
                 .Concat(measures
                     .Where(measure => measure.IsPerRow)
@@ -330,19 +312,6 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         _ => new SqlReadLogic(SqlReadLogicOperator.And, conditions),
     };
 
-    /// <summary>
-    /// Whether an expression about one member is one a read gives as a value of its own: a
-    /// field, what a population says of the members the member leads to, a part of a date,
-    /// or a rank, of such. A condition is not, and neither is a calculation yet.
-    /// </summary>
-    private static bool IsRead(PlannedExpression expression) => expression switch
-    {
-        PlannedColumn or PlannedRelatedValue => true,
-        PlannedFunction { Function: "year" or "month", Arguments: [var date] } => IsRead(date),
-        PlannedRank rank => IsRead(rank.Value),
-        _ => false,
-    };
-
     /// <summary>What makes one of many, by the name an expression gives it. Null for what is none of them.</summary>
     private static SqlReadAggregateFunction? FunctionOf(string aggregate) => aggregate switch
     {
@@ -352,6 +321,14 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         "minimum" => SqlReadAggregateFunction.Minimum,
         "maximum" => SqlReadAggregateFunction.Maximum,
         _ => null,
+    };
+
+    /// <summary>The measures an expression about all the members is made of: itself, or those a function of measures is applied to, however deep.</summary>
+    private static IEnumerable<PlannedMeasure> MeasuresIn(PlannedExpression expression) => expression switch
+    {
+        PlannedMeasure measure => [measure],
+        PlannedFunction function => function.Arguments.SelectMany(MeasuresIn),
+        _ => [],
     };
 
     /// <summary>The ranks a set of expressions asks for. What a rank is worked out from is not looked into: it holds no rank.</summary>
@@ -407,6 +384,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         {
             ComparesExactly = found.ComparesExactly,
             IsNullable = isNullable || found.IsNullable,
+            Scale = found.Scale,
         };
     }
 
@@ -446,9 +424,21 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             .SelectMany(source => source.Joins.Select(join => join.Alias))
             .ToHashSet(StringComparer.Ordinal);
 
+        // What is worked out from the members an entity leads to, by the name the plan knows it by, at whatever depth.
+        private readonly Dictionary<string, PlannedRelated> _related = SourcesOf(node.Source)
+            .SelectMany(source => source.Related)
+            .ToDictionary(related => related.Alias, StringComparer.Ordinal);
+
         /// <summary>A source, and every source of the members its rows lead to, however deep.</summary>
         private static IEnumerable<PlannedSource> SourcesOf(PlannedSource source) =>
             source.Related.SelectMany(related => SourcesOf(related.Source)).Prepend(source);
+
+        /// <summary>
+        /// Gives what works a measure out over the rows that count for it, where the node
+        /// takes rows together: an aggregate of the rows of a group, or a value worked out
+        /// once from rows of its own. It is for whoever reads the node to say.
+        /// </summary>
+        public Func<PlannedMeasure, SqlReadExpression>? Measured { get; set; }
 
         // What is joined may be missing for a row, whatever its own column allows.
         private SqlReadColumn Column(string alias, SqlColumnName column) =>
@@ -466,8 +456,11 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                     // for twice, as a count and the same count in a share, reads as the same thing.
                     var stated = compiler.Plan.Constants.First(each => each.Parameter == constant.Parameter);
                     var first = compiler.Plan.Constants.First(each => each.Kind == stated.Kind && each.Text == stated.Text);
-                    compiler._values[first.Parameter] = new(first.Parameter, DataKindOf(first.Kind), ValueText.Parse(first.Kind, first.Text));
-                    return new SqlReadParameter(first.Parameter, DataKindOf(first.Kind));
+                    var sent = ValueText.Parse(first.Kind, first.Text);
+                    compiler._values[first.Parameter] = new(first.Parameter, DataKindOf(first.Kind), sent);
+
+                    // How many decimal places a number is stated with is told, for a calculation it is a part of.
+                    return new SqlReadParameter(first.Parameter, DataKindOf(first.Kind)) { Scale = sent is decimal number ? number.Scale : null };
 
                 case PlannedFunction { Function: "and" or "or" or "not" } combined:
                     return new SqlReadLogic(
@@ -481,6 +474,12 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
 
                 case PlannedFunction { Arguments: [var left, var right] } compared when Comparisons.TryGetValue(compared.Function, out var how):
                     return new SqlReadComparison(how, Said(left), Said(right));
+
+                // A calculation is worked out two numbers at a time, from the first on: three numbers added up are the
+                // first two added, and the third added to that.
+                case PlannedFunction { Arguments.Count: >= 2 } calculated when Calculations.TryGetValue(calculated.Function, out var does):
+                    return calculated.Arguments.Skip(1).Aggregate(
+                        Said(calculated.Arguments[0]), (worked, next) => new SqlReadArithmetic(does, worked, Said(next)));
 
                 // What is looked for is a stated text, which the plan made sure of. It goes with the search, and is no value of its own.
                 case PlannedFunction { Function: "contains" or "starts-with", Arguments: [var text, PlannedConstant sought] } search:
@@ -500,9 +499,19 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                     return new SqlReadRank(node.Source.Alias, Tile(rank));
 
                 // What a population says of the members a row leads to is read from those members taken together for each
-                // row, which Rows joins to whatever asks for it.
+                // row, which Rows joins to whatever asks for it. Where they are the members of an entity the row leads to,
+                // a row that leads to no such entity has nothing, which is told by the key they are set against.
                 case PlannedRelatedValue related:
-                    return new SqlReadGroupedValue(related.Input, Aggregate(related.Measure));
+                    return new SqlReadGroupedValue(related.Input, Aggregate(related.Measure))
+                    {
+                        Owner = related.IsOfAnEntityLedTo ? (SqlReadColumn)Said(_related[related.Input].Owner) : null,
+                    };
+
+                // One of many is worked out over the rows that count for it, and is a value like any other from there on:
+                // it is calculated with, compared, and set beside what other measures come to.
+                case PlannedMeasure measure:
+                    return Measured?.Invoke(measure)
+                        ?? throw new NotSupportedException($"Node '{node.Id}' asks for what its members come to together where no rows are taken together.");
 
                 case PlannedFunction function:
                     throw new NotSupportedException($"Function '{function.Function}' is not read yet.");
@@ -516,10 +525,28 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         /// The condition that something each row has is what a row above has there: equal to
         /// its value, or nothing where the row above has nothing, which is a value of its own.
         /// </summary>
-        public SqlReadExpression Is(PlannedExpression expression, string parameter) => new SqlReadComparison(
-            compiler._above[parameter].Value is null ? SqlReadComparisonOperator.Same : SqlReadComparisonOperator.Equal,
-            Said(expression),
-            compiler.Above(parameter));
+        /// <remarks>
+        /// Where what each row has is itself a condition, it is asked as it stands: that it
+        /// holds for a row above it holds for, that it does not for one it does not hold for,
+        /// and that neither can be told for one it could not be told for. Nothing is sent to
+        /// set it against.
+        /// </remarks>
+        public SqlReadExpression Is(PlannedExpression expression, string parameter)
+        {
+            var said = Said(expression);
+            var above = compiler._above[parameter].Value;
+            return said switch
+            {
+                SqlReadComparison or SqlReadLogic or SqlReadTextSearch or SqlReadIsNothing => above switch
+                {
+                    true => said,
+                    false => new SqlReadLogic(SqlReadLogicOperator.Not, [said]),
+                    _ => new SqlReadIsNothing(said),
+                },
+                _ => new SqlReadComparison(
+                    above is null ? SqlReadComparisonOperator.Same : SqlReadComparisonOperator.Equal, said, compiler.Above(parameter)),
+            };
+        }
 
         /// <summary>The rank a read gives rows for a planned rank: by what, and in how many groups.</summary>
         private SqlReadTile Tile(PlannedRank rank) => new(Said(rank.Value), rank.Groups);
@@ -554,12 +581,6 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         {
             var worked = alsoUsed.ToList();
             var within = members.Rows.SelectMany(row => row.Values).ToList();
-            if (within.FirstOrDefault(value => !IsRead(value.Expression)) is { } notYet)
-            {
-                throw new NotSupportedException(
-                    $"Node '{node.Id}' is read within a row that '{notYet.Component}' tells apart, which is worked out by an " +
-                    "expression that is not read yet. One that is a field, a part of a date, or a rank is read.");
-            }
 
             // The ranks that are asked of these rows, and the members that are ranked first: the
             // widest any of them is among, which everything narrower is within.
@@ -593,8 +614,10 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 used.Add(start.Column);
             }
 
-            var joins = JoinsFor(used, node.Source.Joins);
+            // What is worked out from the members of an entity a row leads to is set against that entity, which is joined
+            // for it. Where the rows are ranked first, it is worked out where they are ranked, and joined there.
             var related = RelatedIn(used, node.Source.Related);
+            var joins = JoinsFor(among is null ? [.. used, .. related.Select(each => each.Input.Owner)] : used, node.Source.Joins);
             var relation = new SqlReadSource(node.Source.Relation, node.Source.Alias);
             if (among is not null)
             {
@@ -700,11 +723,12 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             compiler._relatedChecks.AddRange(related.KeyChecks);
             var conditions = related.Predicates.Select(predicate => predicate.Condition).ToArray();
             var used = conditions.Concat(measures.Select(measure => measure.Argument).OfType<PlannedExpression>()).ToArray();
+            var deeper = RelatedIn(used, related.Source.Related);
             var rows = new SqlReadRows(
                 new(related.Source.Relation, related.Alias),
                 [
-                    .. JoinsFor(used, related.Source.Joins).Select(Joined),
-                    .. RelatedIn(used, related.Source.Related).Select(each => Joined(each.Input, each.Measures)),
+                    .. JoinsFor([.. used, .. deeper.Select(each => each.Input.Owner)], related.Source.Joins).Select(Joined),
+                    .. deeper.Select(each => Joined(each.Input, each.Measures)),
                 ],
                 All(conditions.Select(Said).ToArray()));
             var back = (SqlReadColumn)Said(related.Back);
@@ -831,6 +855,14 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         ["less-than-or-equals"] = SqlReadComparisonOperator.LessThanOrEqual,
         ["greater-than"] = SqlReadComparisonOperator.GreaterThan,
         ["greater-than-or-equals"] = SqlReadComparisonOperator.GreaterThanOrEqual,
+    };
+
+    private static readonly Dictionary<string, SqlReadArithmeticOperator> Calculations = new(StringComparer.Ordinal)
+    {
+        ["add"] = SqlReadArithmeticOperator.Add,
+        ["subtract"] = SqlReadArithmeticOperator.Subtract,
+        ["multiply"] = SqlReadArithmeticOperator.Multiply,
+        ["divide"] = SqlReadArithmeticOperator.Divide,
     };
 
     /// <summary>The kind of data a value of a kind is sent as, which is what <see cref="ValueText.Parse"/> gives for the kind.</summary>

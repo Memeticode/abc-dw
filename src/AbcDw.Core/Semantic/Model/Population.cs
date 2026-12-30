@@ -128,6 +128,23 @@ public sealed record Population
     /// <summary>The attribute of all of them with an ID, or null when the population has none.</summary>
     public PopulationAttributeField? FindAttribute(string id) => PopulationAttributeFields.FirstOrDefault(each => each.Id == id);
 
+    /// <summary>
+    /// The attribute a name stands for in the expression of one of the population's
+    /// attributes, where the name stands outside every function that makes one of many: the
+    /// attribute of that ID. Null where there is none, and the name is a field of the entity,
+    /// as it is everywhere else. An attribute's own ID is the field of the entity that goes
+    /// by it, where there is one: an attribute is worked out from others, and not from itself.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <param name="within">The ID of the attribute whose expression it stands in.</param>
+    public PopulationAttributeField? FindAttributeNamed(string name, string within) =>
+        name == within
+        && (EntityAttributeFields.Any(each => each.Id == name)
+            || EntityRelationFields.Any(each => each.Id == name)
+            || EntityPopulationFields.Any(each => each.Id == name))
+            ? null
+            : FindAttribute(name);
+
     /// <summary>Checks the population, as far as the population alone can tell.</summary>
     /// <exception cref="ArgumentException">
     /// An ID, a name, or the description breaks a rule of <see cref="DefinitionRules"/>, a

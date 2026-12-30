@@ -106,9 +106,11 @@ internal static class SemanticAgentTools
                             "How the value is worked out for each one from its other fields and what they lead to, written as " +
                             "every expression is: multiply(quantity, unit-price), customer.country, or sales_orders.total-amount " +
                             "for what all sales orders say of themselves, over the sales orders each one leads to through its " +
-                            "field sales_orders. Numbers are worked out with add, subtract, multiply, and divide. A query reads the " +
-                            "field from the data where its expression is the way to another field, as the last two are, and " +
-                            "not yet where it is a calculation. Left out, the field is read from a mapping: a " +
+                            "field sales_orders. Numbers are worked out with add, subtract, multiply, and divide, and a field of " +
+                            "kind boolean with a comparison or with and, or, and not, as greater-than(discount-rate, 0). A query " +
+                            "reads the field as what its expression comes to, wherever it is shown, compared, ordered by, added " +
+                            "up, or named by another field's expression, so a field that is worked out is used as one read from a " +
+                            "column is. Left out, the field is read from a mapping: a " +
                             "field has one source, so one that is worked out is not mapped too, and a key field is never worked out.")),
                     ],
                     "id",
@@ -131,7 +133,9 @@ internal static class SemanticAgentTools
                         ("filter", Expression(
                             "Which of the entities that lead back the field leads to: true or false for each of them, over the " +
                             "fields of the population the field leads to, such as equals(status, \"open\") for the open orders of a " +
-                            "customer. Left out, the field leads to all of them.")),
+                            "customer, greater-than(multiply(quantity, unit-price), 100) for the large lines of an order, or the " +
+                            "ID of a field of that population that is true or false, as is-discounted. Left out, the field leads " +
+                            "to all of them.")),
                     ],
                     "id",
                     "target",
@@ -151,9 +155,11 @@ internal static class SemanticAgentTools
                         ("target", Text("The singular ID of the population a member has one entity of, when it is no plain value. Give this or kind, not both.")),
                         ("expression", Expression(
                             "What a member has for the segment, from the entity fields: status, customer.country, a part " +
-                            "of a date as year(ordered-on) or month(ordered-on), or the rank of the member among the members " +
-                            "that are asked, as decile(amount), quartile(amount), or ntile(amount, 5). A rank is for a segment " +
-                            "alone. Left out, nothing tells which value a member has, and a query cannot group by it.")),
+                            "of a date as year(ordered-on) or month(ordered-on), a number that is worked out, as " +
+                            "multiply(quantity, unit-price), a condition, as greater-than(amount, 100), which tells the members " +
+                            "apart by whether it holds, or the rank of the member among the members that are asked, as " +
+                            "decile(amount), quartile(amount), or ntile(amount, 5). A rank is for a segment alone. Left out, " +
+                            "nothing tells which value a member has, and a query cannot group by it.")),
                         ("values", Texts("The values the segment has, when they are known beforehand, each once.")),
                     ],
                     "id"),
@@ -165,11 +171,17 @@ internal static class SemanticAgentTools
                         .. Named, Kind, FormsOf,
                         ("expression", Expression(
                             "How the value is worked out for all the members together, such as the sum of an amount. A query " +
-                            "works it out from the data where it is count(), or one sum, average, minimum, or maximum of " +
-                            "something each member has, which can be a field worked out as the way to what is said of the " +
+                            "works it out from the data where it is count(), or a sum, average, minimum, or maximum of " +
+                            "something each member has, which can be a number that is worked out, as " +
+                            "sum(multiply(quantity, unit-price)), or a field worked out as the way to what is said of the " +
                             "entities it leads to: sum(spend), where the spend of a customer is sales_orders.total-amount. It " +
-                            "is worked out over whichever members are asked: all of them, those of a row, or those a filter " +
-                            "lets in. Left out, nothing says how it is worked out, and a query cannot read it.")),
+                            "can also calculate with several of those, with stated values, and with other attributes of the " +
+                            "same population by their IDs, or compare them: subtract(sum(gross-amount), sum(discount-amount)), " +
+                            "divide(total-amount, order-count), greater-than(order-count, 100). A field of the entity stands " +
+                            "only inside sum, average, minimum, or maximum: what each member has is made one of first. " +
+                            "It is worked out over whichever members are asked: all of them, those of a row, or those a " +
+                            "filter lets in, every sum in it over the same ones. Left out, nothing says how it is worked out, " +
+                            "and a query cannot read it.")),
                     ],
                     "id",
                     "kind"),

@@ -68,14 +68,16 @@ internal sealed class AgentTools(
     /// <summary>The areas the tools fall into, in the order they are listed.</summary>
     private static readonly AgentToolArea[] Areas =
     [
-        ReferenceAgentTools.Area, DataSourceAgentTools.Area, TransformationAgentTools.Area, ValidationAgentTools.Area,
+        ReferenceAgentTools.Area, DataSourceAgentTools.Area, DirectoryAgentTools.Area, TransformationAgentTools.Area,
+        ValidationAgentTools.Area,
         SemanticAgentTools.Area, ReportAgentTools.Area,
     ];
 
     /// <summary>The tools, each bound to its endpoint, in the order they are listed.</summary>
     private static readonly AgentToolBinding[] Bindings =
     [
-        .. ReferenceAgentTools.Tools, .. DataSourceAgentTools.Tools, .. TransformationAgentTools.Tools, .. ValidationAgentTools.Tools,
+        .. ReferenceAgentTools.Tools, .. DataSourceAgentTools.Tools, .. DirectoryAgentTools.Tools, .. TransformationAgentTools.Tools,
+        .. ValidationAgentTools.Tools,
         .. SemanticAgentTools.Tools, .. ReportAgentTools.Tools,
     ];
 

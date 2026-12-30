@@ -85,8 +85,9 @@ public abstract partial class SqlDbController
     /// both are exact, the result is a decimal rounded to ten decimal places, a half going
     /// away from zero, with the same digits on every engine: each side is taken to ten
     /// decimal places first, the first with up to sixteen digits before them. Otherwise it
-    /// is a floating-point number.
+    /// is a floating-point number, each side taken as one of 64 bits first.
     /// </summary>
+    /// <remarks>An exact division is written as one thing, and any other as two things with a sign between them.</remarks>
     protected abstract string DivisionSql(string numerator, string denominator, bool isExact);
 
     /// <summary>Whether an exception is the database saying a number it worked out does not fit its type.</summary>
@@ -97,14 +98,102 @@ public abstract partial class SqlDbController
     /// <param name="date">The date, with or without a time of day, as it is written.</param>
     protected abstract string DatePartSql(SqlReadDatePartOf part, string date);
 
-    private static bool IsNumber(SqlDataKind kind) =>
-        SqlReadAggregate.IsExact(kind) || kind is SqlDataKind.Float32 or SqlDataKind.Float64;
+    private static bool IsNumber(SqlDataKind kind) => SqlReadExpression.IsNumber(kind);
+
+    /// <summary>A whole number taken as one of 64 bits, so that what is worked out from it is worked out in 64 bits.</summary>
+    /// <param name="value">The number, as it is written.</param>
+    /// <param name="isOneThing">Whether it is written as one thing, as a name or a call is, and not as several set beside each other.</param>
+    protected abstract string WholeNumberSql(string value, bool isOneThing);
+
+    /// <summary>A number taken as a floating-point number of 64 bits.</summary>
+    /// <param name="value">The number, as it is written.</param>
+    /// <param name="isOneThing">Whether it is written as one thing, as a name or a call is, and not as several set beside each other.</param>
+    protected abstract string FloatSql(string value, bool isOneThing);
+
+    /// <summary>How what a number is written as holds together: as one thing, as a name or a call is, as things multiplied or divided, or as things added or subtracted.</summary>
+    private const int OneThing = 0, Product = 1, Sum = 2;
+
+    /// <summary>A number of a calculation as it is written.</summary>
+    /// <param name="Sql">How it is written.</param>
+    /// <param name="Binds">How what is written holds together: <see cref="OneThing"/>, <see cref="Product"/>, or <see cref="Sum"/>.</param>
+    /// <param name="Places">For an exact number: how many decimal places it has at most as it is written, or null when that is not known.</param>
+    private readonly record struct WrittenNumber(string Sql, int Binds, int? Places);
+
+    /// <summary>An exact number as a calculation is given it, with what the writer knows of it.</summary>
+    /// <param name="Sql">How it is written.</param>
+    /// <param name="Places">How many decimal places it has at most, or null when that is not known.</param>
+    /// <param name="IsWorkedOut">Whether it is what an exact calculation gave, or what such numbers come to over rows: a decimal the statement itself made one of ten places.</param>
+    protected readonly record struct SqlExactNumber(string Sql, int? Places, bool IsWorkedOut);
+
+    /// <summary>
+    /// An exact number as it is multiplied where a decimal is among the numbers: taken to ten
+    /// decimal places, a half going away from zero. Null where it is multiplied as it stands.
+    /// </summary>
+    /// <param name="number">The number.</param>
+    /// <param name="isFirst">Whether it is the first of the two that are multiplied.</param>
+    protected abstract string? ExactFactorSql(SqlExactNumber number, bool isFirst);
+
+    /// <summary>
+    /// An exact number as it is added or subtracted where a decimal is among the numbers:
+    /// taken to ten decimal places, a half going away from zero, so that the sum is exact
+    /// and has ten places at most. Null where it is added as it stands.
+    /// </summary>
+    protected abstract string? ExactTermSql(SqlExactNumber number);
+
+    /// <summary>
+    /// The product of two exact numbers rounded to ten decimal places, a half going away
+    /// from zero. Null where the product stands as it is written: it has no more places, or
+    /// the engine rounds it there by itself.
+    /// </summary>
+    /// <param name="product">The two numbers, as <see cref="ExactFactorSql"/> gave them, multiplied.</param>
+    /// <param name="places">How many decimal places the two numbers have together at most, or null when that is not known.</param>
+    protected abstract string? ExactProductSql(string product, int? places);
 
     /// <summary>A value that is true or false, as a condition.</summary>
     protected virtual string TruthSql(string value) => value;
 
+    /// <summary>A condition as a value: true, false, or nothing where it cannot be told whether it holds.</summary>
+    protected virtual string TruthValueSql(string condition) => $"({condition})";
+
     /// <summary>What the statement returns in one place, said to be of the type its kind is read as, for an engine that asks for that.</summary>
-    protected virtual string ReadAsKindSql(string expression, SqlDataKind kind) => expression;
+    /// <param name="expression">What is returned there.</param>
+    /// <param name="kind">Its kind.</param>
+    /// <param name="hasTenPlaces">
+    /// Whether it is a decimal an exact calculation gave, which is written with ten decimal
+    /// places on every engine. An engine whose calculations come out with fewer says so here.
+    /// </param>
+    protected virtual string ReadAsKindSql(string expression, SqlDataKind kind, bool hasTenPlaces = false) => expression;
+
+    /// <summary>
+    /// Whether a number is what an exact calculation gave, or what such numbers come to over
+    /// rows: their sum, their average, the smallest, or the largest of them. It is a decimal
+    /// the statement itself made one of ten places, on every engine.
+    /// </summary>
+    private static bool IsWorkedOut(SqlReadExpression? number) => number switch
+    {
+        SqlReadArithmetic { Kind: SqlDataKind.Decimal } => true,
+        SqlReadAggregate { Function: SqlReadAggregateFunction.Average, Kind: SqlDataKind.Decimal } => true,
+        SqlReadAggregate { Function: SqlReadAggregateFunction.Sum or SqlReadAggregateFunction.Minimum or SqlReadAggregateFunction.Maximum } of =>
+            IsWorkedOut(of.Of),
+        SqlReadGroupedValue given => IsWorkedOut(given.Aggregate),
+        SqlReadOnce once => IsWorkedOut(once.Aggregate),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Whether what a read returns in one place is a decimal that exact numbers added,
+    /// subtracted, or multiplied gave, or what such numbers come to over rows: it is written
+    /// with ten decimal places. A division has ten as it is worked out.
+    /// </summary>
+    private static bool HasTenPlaces(SqlReadExpression? output) => output switch
+    {
+        SqlReadArithmetic { Kind: SqlDataKind.Decimal, Operator: not SqlReadArithmeticOperator.Divide } => true,
+        SqlReadAggregate { Function: SqlReadAggregateFunction.Sum or SqlReadAggregateFunction.Minimum or SqlReadAggregateFunction.Maximum } of =>
+            HasTenPlaces(of.Of),
+        SqlReadGroupedValue given => HasTenPlaces(given.Aggregate),
+        SqlReadOnce once => HasTenPlaces(once.Aggregate),
+        _ => false,
+    };
 
     /// <summary>
     /// What ends the statement of a read that also counts all its rows, on an engine that has
@@ -229,6 +318,9 @@ public abstract partial class SqlDbController
 
         var aliases = AliasesOf(read.From, read.Joins);
 
+        // The values that hold what a text is searched for, by what is looked for.
+        var patterns = new Dictionary<string, string>(StringComparer.Ordinal);
+
         // Whether a row can have nothing for what an expression gives, as far as the read tells.
         static bool MayBeNothing(SqlReadExpression expression) => expression switch
         {
@@ -236,8 +328,11 @@ public abstract partial class SqlDbController
             SqlReadDatePart part => MayBeNothing(part.Of),
             SqlReadRank rank => MayBeNothing(rank.Tile.Of),
 
-            // A count is zero for a row that is joined to no group.
-            SqlReadGroupedValue { Aggregate.Function: SqlReadAggregateFunction.Count } => false,
+            // A count is zero for a row that is joined to no group, where what it is counted for is the row itself.
+            SqlReadGroupedValue { Aggregate.Function: SqlReadAggregateFunction.Count, Owner: null } => false,
+
+            // Whether there is nothing can always be told.
+            SqlReadIsNothing => false,
             _ => true,
         };
 
@@ -379,8 +474,17 @@ public abstract partial class SqlDbController
             return column.IsFixedWidth && column.DataKind == SqlDataKind.String ? UnpaddedSql(name) : name;
         }
 
+        // Where an output of a grouped read is written, what it is made of is read from the groups: this gives the
+        // name a group has for something, or nothing for what is written from other things. It is set only then.
+        Func<SqlReadExpression, string?>? inAGroup = null;
+
         string Value(SqlReadExpression expression)
         {
+            if (inAGroup?.Invoke(expression) is { } ofTheGroup)
+            {
+                return ofTheGroup;
+            }
+
             switch (expression)
             {
                 case SqlReadColumn column:
@@ -416,7 +520,14 @@ public abstract partial class SqlDbController
                         && IndexOf(grouped.Aggregates, given.Aggregate) is >= 0 and var found)
                     {
                         var name = $"{given.Alias}.{GroupedNames(grouped)[found]}";
-                        return given.Aggregate.Function == SqlReadAggregateFunction.Count ? $"COALESCE({name}, 0)" : name;
+                        if (given.Aggregate.Function != SqlReadAggregateFunction.Count)
+                        {
+                            return name;
+                        }
+
+                        // Where the groups are of something the row is joined to, a row that found nothing of it has
+                        // no count either: none is what there are of something that is there.
+                        return given.Owner is { } owner ? $"CASE WHEN {Value(owner)} IS NOT NULL THEN COALESCE({name}, 0) END" : $"COALESCE({name}, 0)";
                     }
 
                     // Or from rows that are ranked, which read it where they were ranked and hand it on.
@@ -435,11 +546,92 @@ public abstract partial class SqlDbController
                         ? $"@{numbered}"
                         : throw new ArgumentException($"The read names value '{parameter.Name}', which it is not given.");
 
+                case SqlReadArithmetic calculation:
+                    return Calculation(calculation, Number).Sql;
+
+                // A condition is a value where a value is asked for: true, false, or nothing where it cannot be told.
+                case SqlReadComparison or SqlReadLogic or SqlReadTextSearch or SqlReadIsNothing or SqlReadAmong:
+                    return TruthValueSql(Condition(expression));
+
                 default:
                     throw new NotSupportedException(
-                        "A read takes a column, a value, a part of a date, a rank, or what a group gives there: a condition is " +
-                        "no value, and an aggregate is an output of a grouped read.");
+                        "A read takes a column, a value, a calculation, a condition, a part of a date, a rank, or what a group " +
+                        "gives there: an aggregate is an output of a grouped read.");
             }
+        }
+
+        // What a number of a calculation is written as, or null for one that is itself a calculation, which is worked
+        // out from its own numbers. Among the groups of a grouped read, a calculation the read is grouped by is read
+        // from the groups like anything else they give, and is not worked out again.
+        string? Number(SqlReadExpression number) => inAGroup?.Invoke(number) ?? (number is SqlReadArithmetic ? null : Value(number));
+
+        // A calculation as it is written. A number of it that holds together less tightly than what it stands in, or
+        // as tightly without standing first, is put in brackets, so that everything is worked out in the order it
+        // was asked. What a number is written as that is no calculation to be worked out here is for the reader given.
+        WrittenNumber Calculation(SqlReadArithmetic calculation, Func<SqlReadExpression, string?> read)
+        {
+            WrittenNumber Written(SqlReadExpression number) =>
+                !IsNumber(number.Kind) ? throw new ArgumentException($"A calculation is of two numbers, and is given a value of kind {number.Kind}.")
+                : read(number) is { } sql ? new(sql, OneThing, number.Places)
+                : number is SqlReadArithmetic inner ? Calculation(inner, read)
+                : throw new ArgumentException($"A calculation is given a value of kind {number.Kind} that is not read where it stands.");
+
+            // Each of the two numbers is written once, however often what is written is looked at.
+            var (first, second) = (calculation.Left, calculation.Right);
+            var (left, right) = (Written(first), Written(second));
+            static string In(WrittenNumber number, int within, bool isFirst) =>
+                number.Binds > within || (number.Binds == within && !isFirst) ? $"({number.Sql})" : number.Sql;
+
+            if (calculation.Operator is SqlReadArithmeticOperator.Divide)
+            {
+                var isExact = calculation.Kind is SqlDataKind.Decimal;
+                return new(DivisionSql(left.Sql, right.Sql, isExact), isExact ? OneThing : Product, isExact ? 10 : null);
+            }
+
+            var level = calculation.Operator is SqlReadArithmeticOperator.Multiply ? Product : Sum;
+            var sign = calculation.Operator switch
+            {
+                SqlReadArithmeticOperator.Add => "+",
+                SqlReadArithmeticOperator.Subtract => "-",
+                SqlReadArithmeticOperator.Multiply => "*",
+                _ => throw new NotSupportedException($"A read does not calculate by {calculation.Operator}."),
+            };
+            switch (calculation.Kind)
+            {
+                // Every number is taken as a floating-point number of 64 bits first, whatever it was.
+                case SqlDataKind.Float64:
+                    string Float(SqlReadExpression number, WrittenNumber written, bool isFirst) =>
+                        number.Kind is SqlDataKind.Float64 ? In(written, level, isFirst) : FloatSql(written.Sql, written.Binds == OneThing);
+
+                    return new($"{Float(first, left, isFirst: true)} {sign} {Float(second, right, isFirst: false)}", level, null);
+
+                // The first number is taken as one of 64 bits, and so all that is worked out from it with the second is.
+                case SqlDataKind.Int64:
+                    var wide = first.Kind is SqlDataKind.Int64 ? In(left, level, isFirst: true) : WholeNumberSql(left.Sql, left.Binds == OneThing);
+                    return new($"{wide} {sign} {In(right, level, isFirst: false)}", level, 0);
+            }
+
+            // An exact number as it stands among decimals: as the engine takes it to ten places, which it then has, or
+            // as it is written, with the places it has. What an exact calculation gave is a decimal of ten already.
+            WrittenNumber Exact(SqlReadExpression number, WrittenNumber written, bool isFirst)
+            {
+                var exact = new SqlExactNumber(written.Sql, written.Places, IsWorkedOut(number));
+                return (level == Product ? ExactFactorSql(exact, isFirst) : ExactTermSql(exact)) is { } taken
+                    ? new(taken, OneThing, 10)
+                    : new(In(written, level, isFirst), OneThing, written.Places);
+            }
+
+            var (one, another) = (Exact(first, left, isFirst: true), Exact(second, right, isFirst: false));
+            var calculated = $"{one.Sql} {sign} {another.Sql}";
+            if (level == Sum)
+            {
+                // A sum has the places of the number that has more: nothing is lost, and nothing is rounded.
+                return new(calculated, Sum, one.Places is { } some && another.Places is { } more ? Math.Max(some, more) : null);
+            }
+
+            // A product has the places of both its numbers together, and is rounded where those may be more than ten.
+            var together = one.Places + another.Places;
+            return ExactProductSql(calculated, together) is { } rounded ? new(rounded, OneThing, 10) : new(calculated, Product, together);
         }
 
         // Text the database itself compares character for character is compared as it is.
@@ -487,7 +679,7 @@ public abstract partial class SqlDbController
                 // The sum over the count of the rows that have a value, divided as any two
                 // numbers are: the engines' own averages round differently.
                 case { Function: SqlReadAggregateFunction.Average, Of: { } of } when IsNumber(of.Kind):
-                    return DivisionSql(SumSql(Taken(Value(of)), of.Kind), CountSql(Taken(Value(of))), SqlReadAggregate.IsExact(of.Kind));
+                    return DivisionSql(SumSql(Taken(Value(of)), of.Kind), CountSql(Taken(Value(of))), SqlReadExpression.IsExact(of.Kind));
 
                 case { Function: SqlReadAggregateFunction.Minimum or SqlReadAggregateFunction.Maximum, Of: { } of }
                     when IsNumber(of.Kind) || of.Kind is SqlDataKind.Date or SqlDataKind.Time or SqlDataKind.DateTime or SqlDataKind.DateTimeOffset:
@@ -553,9 +745,15 @@ public abstract partial class SqlDbController
                     }
 
                     // What is looked for is sent as a value, with what has a meaning in a pattern taken as it is written.
-                    var pattern = $"p{values.Count}";
-                    values.Add(new SqlParameterValue(
-                        pattern, SqlDataKind.String, $"{(search.AtStart ? "" : "%")}{EscapeLike(search.Sought)}%"));
+                    // The same search is the same value wherever it is written, so that a search rows are grouped by
+                    // reads the same where it is returned and where it is grouped by.
+                    var lookedFor = $"{(search.AtStart ? "" : "%")}{EscapeLike(search.Sought)}%";
+                    if (!patterns.TryGetValue(lookedFor, out var pattern))
+                    {
+                        patterns[lookedFor] = pattern = $"p{values.Count}";
+                        values.Add(new SqlParameterValue(pattern, SqlDataKind.String, lookedFor));
+                    }
+
                     return TextMatchSql(Value(search.Text), pattern);
 
                 case SqlReadIsNothing nothing:
@@ -645,7 +843,7 @@ public abstract partial class SqlDbController
                 return $"m{at.ToString(CultureInfo.InvariantCulture)}";
             }
 
-            // An aggregate of the group, or a value worked out once: what an output is, or is divided from.
+            // An aggregate of the group, or a value worked out once: what an output is, or is worked out from.
             string? Operand(SqlReadExpression expression)
             {
                 switch (expression)
@@ -668,21 +866,11 @@ public abstract partial class SqlDbController
                 }
             }
 
-            string Grouped(SqlReadExpression expression)
+            // The name the groups have for something an output is, or is made of: something the read is grouped by, an
+            // aggregate of the group, or a value worked out once. Nothing for what is written from other things, a
+            // calculation or a condition of those, and for a value sent with the read. Anything else is of no one group.
+            string? OfTheGroup(SqlReadExpression expression)
             {
-                if (Operand(expression) is { } operand)
-                {
-                    return operand;
-                }
-
-                if (expression is SqlReadDivision division)
-                {
-                    return Operand(division.Numerator) is { } numerator && Operand(division.Denominator) is { } denominator
-                        && IsNumber(division.Numerator.Kind) && IsNumber(division.Denominator.Kind)
-                        ? DivisionSql(numerator, denominator, division.Kind == SqlDataKind.Decimal)
-                        : throw new ArgumentException("A division is of two numbers, each an aggregate or a value worked out once.");
-                }
-
                 for (var at = 0; at < groups.Count; at++)
                 {
                     if (groups[at] == expression)
@@ -691,9 +879,28 @@ public abstract partial class SqlDbController
                     }
                 }
 
-                throw new ArgumentException(
-                    "An output of a grouped read is one of what it is grouped by, an aggregate, a value worked out once, or a " +
-                    "division of two of those.");
+                return expression switch
+                {
+                    _ when Operand(expression) is { } operand => operand,
+                    SqlReadArithmetic or SqlReadComparison or SqlReadLogic or SqlReadIsNothing or SqlReadParameter => null,
+                    _ => throw new ArgumentException(
+                        "An output of a grouped read is one of what it is grouped by, an aggregate, a value worked out once, or a " +
+                        "calculation or a condition of those and of values sent with the read."),
+                };
+            }
+
+            // An output is written from what the groups give, and from nothing of a row.
+            string Grouped(SqlReadExpression expression)
+            {
+                inAGroup = OfTheGroup;
+                try
+                {
+                    return Value(expression);
+                }
+                finally
+                {
+                    inAGroup = null;
+                }
             }
 
             string Selected(IEnumerable<SqlReadAggregate> among) => string.Join(
@@ -763,7 +970,8 @@ public abstract partial class SqlDbController
             counts.Select(count => ReadAsKindSql($"k.{count}", SqlDataKind.Int64))
                 .Append(ReadAsKindSql("r.n", SqlDataKind.Int64))
                 .Concat(query.CountsRows ? [ReadAsKindSql("r.t", SqlDataKind.Int64)] : Array.Empty<string>())
-                .Concat(kinds.Select((kind, at) => ReadAsKindSql($"r.c{at.ToString(CultureInfo.InvariantCulture)}", kind))));
+                .Concat(kinds.Select((kind, at) =>
+                    ReadAsKindSql($"r.c{at.ToString(CultureInfo.InvariantCulture)}", kind, HasTenPlaces(read.Outputs[at])))));
 
         // With nothing to check, the rows are numbered and the page is cut from them. With
         // checks, the one row of k holds each of them, and the rows are joined to it only

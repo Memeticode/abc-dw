@@ -106,16 +106,16 @@ public sealed record SqlRead
     /// What the rows read are grouped by, or null when each row read is a row of the answer.
     /// With it, the answer has a row for each combination of these values, nothing being a
     /// value of its own, and one row when the list is empty. Text is grouped character for
-    /// character. A group is a column, a part of a date, a rank, or what the rows a
-    /// relation is grouped into give for the row.
+    /// character. A group is a column, a part of a date, a rank, what the rows a relation is
+    /// grouped into give for the row, or a calculation or a condition of such.
     /// </summary>
     public IReadOnlyList<SqlReadExpression>? GroupBy { get; init; }
 
     /// <summary>
     /// What each row returns, in order. A value of the answer is found by its place here.
     /// In a grouped read an output is one of <see cref="GroupBy"/>, a
-    /// <see cref="SqlReadAggregate"/>, a <see cref="SqlReadOnce"/>, or a
-    /// <see cref="SqlReadDivision"/> of two of the last two kinds.
+    /// <see cref="SqlReadAggregate"/>, a <see cref="SqlReadOnce"/>, or a calculation or a
+    /// condition of those and of values sent with the read.
     /// </summary>
     public required IReadOnlyList<SqlReadExpression> Outputs { get; init; }
 
@@ -199,10 +199,10 @@ public sealed record SqlReadResult
 }
 
 /// <summary>
-/// A number a <see cref="ReadQuery"/> works out does not fit what a result can hold: a sum
-/// of more than 38 digits, or an exact division whose numerator has more than sixteen digits
-/// before its decimal point. Nothing is returned, and no number is given less exactly in
-/// its place.
+/// A number a <see cref="ReadQuery"/> works out does not fit what holds it: a sum of more
+/// than 38 digits, a whole number beyond 64 bits, or an exact calculation whose numbers have
+/// more digits before the decimal point than <see cref="SqlReadArithmetic"/> says it takes.
+/// Nothing is returned, and no number is given less exactly in its place.
 /// </summary>
 public sealed class SqlNumberOutOfRangeException(Exception inner)
     : InvalidOperationException("A number the read works out has more digits than a result can hold.", inner);

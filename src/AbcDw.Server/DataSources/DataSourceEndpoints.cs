@@ -8,12 +8,12 @@ namespace AbcDw.Server;
 /// <remarks>
 /// <list type="table">
 /// <item><term>GET /data-sources</term><description>Lists the data sources, each with its description and the IDs of its datasets, with the relation each reads and its description.</description></item>
-/// <item><term>POST /data-sources</term><description>Creates a data source, which reads this database or one database on a connection, with a description or none. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /data-sources</term><description>Creates a data source, which reads this database, one database on a connection, or, with <c>directory</c>, the files of one directory of a connection to a directory, with a description or none. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}</term><description>Reads a data source and its datasets.</description></item>
 /// <item><term>PUT /data-sources/{id}/description</term><description>Gives the data source another description, or takes it away when <c>description</c> is empty, as a new revision. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>GET /data-sources/{id}/descriptions</term><description>Reads every revision of the data source's description, the latest first.</description></item>
 /// <item><term>GET /data-sources/{id}/diagram</term><description>Reads what a diagram of the source is drawn from: its datasets with their columns, the primary keys and foreign keys of the relations behind them, and the relations those refer to that no dataset reads, with their columns, all as the database has them now. When the keys cannot be read, the datasets come without them and <c>keysError</c> says why.</description></item>
-/// <item><term>GET /data-sources/{id}/state</term><description>Reaches the database of a linked source and says whether it answered.</description></item>
+/// <item><term>GET /data-sources/{id}/state</term><description>Reaches the database of a linked source and says whether it answered, or looks into the directory of a source that is one and says whether it can be read.</description></item>
 /// <item><term>DELETE /data-sources/{id}</term><description>Drops a data source that has no datasets. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}/relations</term><description>Lists the relations that can be registered under the data source.</description></item>
 /// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/columns</term><description>Reads the columns of such a relation, with the kind each would have and the comment its database keeps with each.</description></item>
@@ -85,8 +85,9 @@ internal static class DataSourceEndpoints
             source.Id,
             source.Type,
             source.Schema,
-            source.ConnectionId,
+            source.ConnectionId ?? source.DirectoryConnectionId,
             source.Database,
+            source.Directory,
             source.Description,
             datasets[source.Id].Count(),
             datasets[source.Id].Select(DatasetNameDto.From).ToArray())));
@@ -101,11 +102,16 @@ internal static class DataSourceEndpoints
     {
         var sources = new DataSourceController(sql);
         var context = ApiUser.Context(http);
+        // A source that names a directory is one, and its connection is then a connection to a directory.
+        var connectionId = string.IsNullOrEmpty(request.ConnectionId) ? null : request.ConnectionId;
+        var isDirectory = request.Directory is not null;
         var source = new DataSource
         {
             Id = request.Id ?? "",
-            ConnectionId = string.IsNullOrEmpty(request.ConnectionId) ? null : request.ConnectionId,
+            ConnectionId = isDirectory ? null : connectionId,
             Database = string.IsNullOrEmpty(request.Database) ? null : request.Database,
+            DirectoryConnectionId = isDirectory ? connectionId : null,
+            Directory = request.Directory,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description,
         };
 
@@ -133,16 +139,20 @@ internal static class DataSourceEndpoints
     }
 
     private static async Task<IResult> GetStateAsync(
-        string id, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+        string id, HttpContext http, ISqlDbController sql, AllowedDirectories directories, CancellationToken cancellationToken)
     {
         var sources = new DataSourceController(sql);
         var context = ApiUser.Context(http);
-        if (await sources.GetAsync(id, context, cancellationToken) is null)
+        if (await sources.GetAsync(id, context, cancellationToken) is not { } source)
         {
             return NoSuchSource(id);
         }
 
-        return Results.Ok(DataSourceStateDto.From(await sources.GetStateAsync(id, context, cancellationToken)));
+        // What a directory has to reach is on the host, and it is the host that looks.
+        var state = source.Type is DataSourceType.Directory
+            ? await new FileDatasetController(sql, directories).GetStateAsync(id, context, cancellationToken)
+            : await sources.GetStateAsync(id, context, cancellationToken);
+        return Results.Ok(DataSourceStateDto.From(state));
     }
 
     private static async Task<IResult> GetAsync(

@@ -4,6 +4,8 @@ import { pluralLabelOf, savePopulation, semanticKeys, type Population, type Sema
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
 import { entityFieldsOf, orderToSave, saidFieldsOf } from './fieldOrder'
+import { FormulaHelp } from './FormulaHelp'
+import { kindWord, valueKinds } from './words'
 
 /** A field of each entity that a population field can be of: what it holds, or the singular ID of the population it leads to one entity of. */
 interface Of {
@@ -15,8 +17,8 @@ interface Of {
 /**
  * What a population field can be, as the form offers it: whether it is said of all of them
  * together or tells them apart, what it says, which entity fields it can be of, the formula
- * that works it out, and the kind of value that gives. Another is added here. Any other
- * formula is written in the form that changes the population.
+ * that works it out, and the kind of value that gives. Another is added here. The last of each
+ * type is a formula that is typed, for whatever the others do not say.
  */
 interface FieldKind {
   id: string
@@ -25,8 +27,11 @@ interface FieldKind {
   says: string
   /** Which entity fields it can be of. Left out, it is of no field, as a count is. */
   takes?: (field: Of) => boolean
-  formula: (field: string) => string
-  /** The kind of value it gives. Left out, what the field it is of holds. */
+  /** The formula the form writes, of the field chosen. Left out where the formula is typed. */
+  formula?: (field: string) => string
+  /** For a formula that is typed: one to show as an example, and the kind of value offered first. */
+  typed?: { example: string; kind: ValueKind }
+  /** The kind of value it gives. Left out, what the field it is of holds, or what is chosen for a typed formula. */
   gives?: ValueKind
 }
 
@@ -68,6 +73,13 @@ const kinds: FieldKind[] = [
     says: 'The largest or latest of what each one has for a field.',
     takes: isOrdered,
     formula: (field) => `maximum(${field})`,
+  },
+  {
+    id: 'attribute-formula',
+    label: 'A formula',
+    type: 'attribute',
+    says: 'Whatever a formula works out over all of them. Inside a function that makes one of many, such as sum, a name is a field of each one. Outside one it is another field said of all of them together, so a formula can set several of those beside each other.',
+    typed: { example: 'divide(total-amount, order-count)', kind: 'number' },
   },
   {
     id: 'field',
@@ -113,7 +125,17 @@ const kinds: FieldKind[] = [
     formula: (field) => `decile(${field})`,
     gives: 'integer',
   },
+  {
+    id: 'segment-formula',
+    label: 'A formula',
+    type: 'segment',
+    says: 'They are told apart by what a formula works out for each one from its fields: a number, or a condition, which tells them apart by whether it holds.',
+    typed: { example: 'greater-than(amount, 100)', kind: 'boolean' },
+  },
 ]
+
+/** The kinds of value a typed formula can be said to give. */
+const typedKinds = valueKinds.filter((each) => each !== 'json')
 
 /** The kinds that rank each one among the others, which the form says a word more about. */
 const ranks = new Set(['quartile', 'decile'])
@@ -148,6 +170,8 @@ export function PopulationFieldDialog({
   const [description, setDescription] = useState('')
   const [kindId, setKindId] = useState('count')
   const [fieldId, setFieldId] = useState('')
+  const [typed, setTyped] = useState('')
+  const [typedKind, setTypedKind] = useState<ValueKind>('number')
   const [why, setWhy] = useState('')
   const kind = kinds.find((each) => each.id === kindId) ?? kinds[0]
 
@@ -167,21 +191,27 @@ export function PopulationFieldDialog({
   const offered = (of: FieldKind) => (of.takes === undefined ? [] : fields.filter(of.takes))
   const choices = offered(kind)
   const chosen = choices.find((field) => field.id === fieldId) ?? choices[0]
-  const formula = kind.formula(chosen?.id ?? '')
+  const formula = kind.formula === undefined ? typed.trim() : kind.formula(chosen?.id ?? '')
 
   const choose = (next: string) => {
     setKindId(next)
+    const to = kinds.find((each) => each.id === next) ?? kinds[0]
     // A field that the kind chosen cannot be of gives way to the first it can.
-    const can = offered(kinds.find((each) => each.id === next) ?? kinds[0])
+    const can = offered(to)
     if (!can.some((field) => field.id === fieldId)) {
       setFieldId(can[0]?.id ?? '')
+    }
+
+    // A formula that is typed starts as the kind of value such a formula mostly gives.
+    if (to.typed !== undefined) {
+      setTypedKind(to.typed.kind)
     }
   }
 
   const save = useMutation({
     mutationFn: () => {
       const named = { id: id.trim(), name: said(name), description: said(description) }
-      const gives = kind.gives ?? chosen?.kind ?? 'text'
+      const gives = kind.typed !== undefined ? typedKind : (kind.gives ?? chosen?.kind ?? 'text')
       const segments = [
         ...population.populationSegmentFields,
         ...(kind.type !== 'segment'
@@ -295,15 +325,48 @@ export function PopulationFieldDialog({
                 </select>
               </div>
             )}
+            {kind.typed !== undefined && (
+              <div className="field">
+                <label htmlFor={`${formId}-gives`}>Kind</label>
+                <select id={`${formId}-gives`} value={typedKind} onChange={(event) => setTypedKind(event.target.value as ValueKind)}>
+                  {typedKinds.map((each) => (
+                    <option key={each} value={each}>
+                      {kindWord(each)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
+          {kind.typed !== undefined && (
+            <div className="field">
+              <label htmlFor={`${formId}-formula`}>Formula</label>
+              <input
+                id={`${formId}-formula`}
+                type="text"
+                className="mono"
+                value={typed}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={kind.typed.example}
+                onChange={(event) => setTyped(event.target.value)}
+              />
+            </div>
+          )}
           <p className="field-hint after-row">
-            {kind.says} Its formula is <span className="mono">{formula}</span>.{' '}
+            {kind.says}{' '}
+            {kind.typed === undefined && (
+              <>
+                Its formula is <span className="mono">{formula}</span>.{' '}
+              </>
+            )}
             {kind.type === 'attribute'
               ? `It is worked out over whichever ${pluralLabelOf(population)} are asked: all of them, those of a row, or those a filter lets in.`
               : ranks.has(kind.id)
                 ? `Each is ranked among those that are asked: all ${pluralLabelOf(population)}, or those a filter leaves.`
                 : `${pluralLabelOf(population)} are told apart by it wherever they are asked.`}
           </p>
+          {kind.typed !== undefined && <FormulaHelp />}
 
           <div className="field">
             <label htmlFor={`${formId}-description`}>

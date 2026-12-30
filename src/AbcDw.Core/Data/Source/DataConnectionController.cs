@@ -87,6 +87,13 @@ public sealed class DataConnectionController(ISqlDbController sql)
             throw new InvalidOperationException($"Connection '{connection.Id}' already exists.");
         }
 
+        // A connection to a server and one to a directory never share an ID.
+        if (await DirectoryRegistry.FindConnectionAsync(sql, connection.Id, context, cancellationToken) is not null)
+        {
+            throw new InvalidOperationException(
+                $"Connection '{connection.Id}' already exists, as a connection to a directory.");
+        }
+
         // A link that is there already is someone else's, and is not taken over.
         if (await sql.QueryAsync(new GetLinkQuery(connection.Link), context, cancellationToken) is not null)
         {

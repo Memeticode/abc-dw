@@ -303,6 +303,14 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
 
     private static SqlReadAggregate Sum(SqlReadExpression of, SqlReadExpression? when = null) => new(SqlReadAggregateFunction.Sum, of, when);
 
+    private static SqlReadArithmetic Add(SqlReadExpression one, SqlReadExpression other) => new(SqlReadArithmeticOperator.Add, one, other);
+
+    private static SqlReadArithmetic Subtract(SqlReadExpression from, SqlReadExpression what) => new(SqlReadArithmeticOperator.Subtract, from, what);
+
+    private static SqlReadArithmetic Multiply(SqlReadExpression one, SqlReadExpression other) => new(SqlReadArithmeticOperator.Multiply, one, other);
+
+    private static SqlReadArithmetic Divide(SqlReadExpression what, SqlReadExpression by) => new(SqlReadArithmeticOperator.Divide, what, by);
+
     private static string? Written(object? number) => number switch
     {
         null => null,
@@ -340,14 +348,14 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
                 region,
                 Count(),
                 Count(onTheWeb),
-                new SqlReadDivision(Count(onTheWeb), Count()),
+                Divide(Count(onTheWeb), Count()),
                 Sum(units),
                 Sum(amount),
                 Sum(weight),
                 new SqlReadAggregate(SqlReadAggregateFunction.Minimum, Column("t0", "sold_on", SqlDataKind.Date)),
                 new SqlReadAggregate(SqlReadAggregateFunction.Maximum, amount),
-                new SqlReadDivision(Sum(amount), Sum(units)),
-                new SqlReadDivision(Sum(weight), Count()),
+                Divide(Sum(amount), Sum(units)),
+                Divide(Sum(weight), Count()),
                 Sum(amount, onTheWeb),
             ],
             OrderBy = [new(0)],
@@ -390,7 +398,7 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
         Assert.Equal(["MA", "NH", null], onTheWebOnly.Rows.Select(row => (string?)row[0]));
 
         // Grouped by nothing, the answer is one row, also where no row is read: none of them, and no sum.
-        var one = read with { GroupBy = [], Outputs = [Count(), Sum(amount), new SqlReadDivision(Count(onTheWeb), Count())], OrderBy = [] };
+        var one = read with { GroupBy = [], Outputs = [Count(), Sum(amount), Divide(Count(onTheWeb), Count())], OrderBy = [] };
         Assert.Equal<object?[]>([[7L, 112.74m, 0.5714285714m]], (await ReadAsync(one, values: values)).Rows.Select(row => row.ToArray()));
         var none = await ReadAsync(
             one with { Where = Compare(SqlReadComparisonOperator.LessThan, Column("t0", "id", SqlDataKind.Int32), Named("least", SqlDataKind.Int32)) },
@@ -447,7 +455,7 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
                 ('g by nothing', 1, 0, 1), ('h of nothing', NULL, 1, 1), ('i long', 0.12345678905, 1, 1), ('j large', 1234567890123456, 7, 1)
             """);
         var name = Column("t0", "name", SqlDataKind.String);
-        var quotient = new SqlReadDivision(Sum(Column("t0", "upper_part", SqlDataKind.Decimal)), Sum(Column("t0", "lower_part", SqlDataKind.Decimal)));
+        var quotient = Divide(Sum(Column("t0", "upper_part", SqlDataKind.Decimal)), Sum(Column("t0", "lower_part", SqlDataKind.Decimal)));
         var read = new SqlRead { From = new(edges, "t0"), GroupBy = [name], Outputs = [name, quotient], OrderBy = [new(0)] };
 
         // A half goes away from zero, what is just under a half does not, and nothing comes of dividing by nothing or by zero.
@@ -514,10 +522,10 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
                 Average(weight),
                 Average(points, scored),
                 new SqlReadAggregate(SqlReadAggregateFunction.Count, rating),
-                new SqlReadDivision(Count(), new SqlReadOnce(all, Count())),
+                Divide(Count(), new SqlReadOnce(all, Count())),
                 new SqlReadOnce(all, Count()),
                 new SqlReadOnce(all, Average(points)),
-                new SqlReadDivision(Sum(points), new SqlReadOnce(others, Sum(points))),
+                Divide(Sum(points), new SqlReadOnce(others, Sum(points))),
             ],
             OrderBy = [new(0)],
         };
@@ -552,7 +560,7 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
                 From = new(scores, "t0"),
                 Where = Compare(SqlReadComparisonOperator.Equal, team, Named("team", SqlDataKind.String)),
                 GroupBy = [],
-                Outputs = [new SqlReadOnce(all, Count()), new SqlReadDivision(new SqlReadOnce(others, Count()), new SqlReadOnce(all, Count()))],
+                Outputs = [new SqlReadOnce(all, Count()), Divide(new SqlReadOnce(others, Count()), new SqlReadOnce(all, Count()))],
             },
             values: values);
         Assert.Equal<object?[]>([[6L, 0.8333333333m]], alone.Rows.Select(row => row.ToArray()));
@@ -568,15 +576,396 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
 
         // What is neither grouped by nor worked out from the rows of a group is of no one group.
         await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Grouped(word, id)));
-        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Grouped(new SqlReadDivision(Count(), id))));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Grouped(Divide(Count(), id))));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Grouped(Add(Count(), Multiply(id, Count())))));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Grouped(Compare(SqlReadComparisonOperator.GreaterThan, id, Count()))));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Grouped(new SqlReadIsNothing(id))));
         await Assert.ThrowsAsync<NotSupportedException>(() => ReadAsync(Grouped(Sum(word))));
         await Assert.ThrowsAsync<NotSupportedException>(() => ReadAsync(Grouped(new SqlReadAggregate(SqlReadAggregateFunction.Average, word))));
-        await Assert.ThrowsAsync<ArgumentException>(
-            () => ReadAsync(Grouped(new SqlReadDivision(Count(), new SqlReadDivision(Count(), Count())))));
         await Assert.ThrowsAsync<NotSupportedException>(() => ReadAsync(Grouped(new SqlReadAggregate(SqlReadAggregateFunction.Maximum, word))));
+
+        // A calculation is of numbers, in a group as in a row.
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Grouped(Add(Count(), word))));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => ReadAsync(new SqlRead { From = new(words, "t0"), Outputs = [Multiply(id, word)] }));
 
         // An aggregate is of a group: a read that is not grouped has none.
         await Assert.ThrowsAsync<NotSupportedException>(() => ReadAsync(new SqlRead { From = new(words, "t0"), Outputs = [Count()] }));
+    }
+
+    // Calculations, and conditions as values
+
+    /// <summary>
+    /// Numbers to calculate with: whole ones of 32 and of 64 bits, decimals of ten, five, twelve, and two places,
+    /// and floating-point numbers of 64 and of 32 bits. One row has nothing in most of them, and one has zeros.
+    /// </summary>
+    private async Task<SqlObjectName> NumbersAsync()
+    {
+        var numbers = await MakeAsync(
+            "numbers",
+            "name varchar(12) NOT NULL PRIMARY KEY, units int, more_units int, big bigint, price decimal(38, 10), rate decimal(6, 5), " +
+            "fine decimal(30, 12), amount decimal(18, 2), weight float, ratio real");
+
+        // Written as SQL, so that each number arrives digit for digit.
+        await Engine.RunSqlAsync(
+            Controller,
+            $"""
+            INSERT INTO warehouse.{numbers.Name} (name, units, more_units, big, price, rate, fine, amount, weight, ratio) VALUES
+                ('a plain', 3, 4, 5, 1.2345678901, 0.5, 0.123456789012, 10.25, 0.5, 0.25),
+                ('b half', 1, 1, 1, 0.00001, 0.00001, 0.00000000005, 0.01, 1.5, 0.5),
+                ('c minus', -2, 5, -3, -0.00001, 0.00001, -0.00000000005, -10.25, -2.25, 0.5),
+                ('d nothing', NULL, NULL, 1, NULL, 0.5, NULL, NULL, NULL, NULL),
+                ('e large', 2000000000, 2000000000, 4000000000, 1234.5678901234, 0.5, 1, 1234567890123.45, 10000000000, 2),
+                ('f fine', 1, 3, 1, 1000, 0.33333, 0.00000000005, 100.00, 3, 0.125),
+                ('g zero', 5, 0, 0, 2, 0, 0, 0.00, 0, 0)
+            """);
+        return numbers;
+    }
+
+    /// <summary>The columns of the numbers, with or without how many decimal places each decimal holds.</summary>
+    private static (SqlReadColumn Name, SqlReadColumn Units, SqlReadColumn MoreUnits, SqlReadColumn Big, SqlReadColumn Price, SqlReadColumn Rate,
+        SqlReadColumn Fine, SqlReadColumn Amount, SqlReadColumn Weight, SqlReadColumn Ratio) Numbers(bool placesAreTold)
+    {
+        SqlReadColumn Decimal(string name, int places) => Column("t0", name, SqlDataKind.Decimal) with { Scale = placesAreTold ? places : null };
+        return (
+            Column("t0", "name", SqlDataKind.String), Column("t0", "units", SqlDataKind.Int32), Column("t0", "more_units", SqlDataKind.Int32),
+            Column("t0", "big", SqlDataKind.Int64), Decimal("price", 10), Decimal("rate", 5), Decimal("fine", 12), Decimal("amount", 2),
+            Column("t0", "weight", SqlDataKind.Float64), Column("t0", "ratio", SqlDataKind.Float32));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACalculationOfExactNumbersHasTheSameDigitsOnEveryEngineWhateverIsKnownOfItsNumbers(bool placesAreTold)
+    {
+        var numbers = await NumbersAsync();
+        var (name, units, moreUnits, big, price, rate, fine, amount, _, _) = Numbers(placesAreTold);
+        var read = new SqlRead
+        {
+            From = new(numbers, "t0"),
+            Outputs =
+            [
+                name,
+                Multiply(units, moreUnits),                                 // whole numbers, past 32 bits
+                Subtract(Multiply(units, moreUnits), big),                  // one calculation of whole numbers in another
+                Multiply(units, price),                                     // a whole number and a decimal
+                Multiply(price, rate),                                      // two decimals, whose product has more than ten places
+                Multiply(price, fine),                                      // a number of twelve places is taken to ten first
+                Add(price, fine),                                           // in a sum as well
+                Subtract(amount, Multiply(amount, rate)),                   // an amount less a part of it
+                Multiply(Multiply(units, price), rate),                     // three numbers, two at a time
+                Divide(units, moreUnits),                                   // whole numbers divided are a decimal
+                Divide(price, rate),
+                Add(Add(amount, amount), amount),                           // a sum of numbers of two places has ten
+                Subtract(amount, Add(amount, price)),                       // what is taken away is worked out first
+                Multiply(price, Named("factor", SqlDataKind.Decimal) with { Scale = placesAreTold ? 1 : null }),
+                Multiply(amount, Named("long", SqlDataKind.Decimal) with { Scale = placesAreTold ? 11 : null }),
+                Add(Multiply(units, moreUnits), price),                     // whole numbers worked out first, among decimals
+            ],
+            OrderBy = [new(0)],
+        };
+        SqlReadValue[] values = [new("factor", SqlDataKind.Decimal, 1.1m), new("long", SqlDataKind.Decimal, 0.12345678905m)];
+
+        var rows = (await ReadAsync(read, values: values)).Rows;
+
+        // A half goes away from zero in the tenth place, a number with more places is taken to ten before anything is
+        // worked out from it, nothing comes of nothing or of dividing by zero, and every decimal is written with ten places.
+        Assert.Equal<string?[]>(
+            [
+                ["a plain", "12", "7", "3.7037036703", "0.6172839451", "0.1524157875", "1.3580246791", "5.1250000000", "1.8518518352", "0.7500000000", "2.4691357802", "30.7500000000", "-1.2345678901", "1.3580246791", "1.2654320883", "13.2345678901"],
+                ["b half", "1", "0", "0.0000100000", "0.0000000001", "0.0000000000", "0.0000100001", "0.0099999000", "0.0000000001", "1.0000000000", "1.0000000000", "0.0300000000", "-0.0000100000", "0.0000110000", "0.0012345679", "1.0000100000"],
+                ["c minus", "-10", "-7", "0.0000200000", "-0.0000000001", "0.0000000000", "-0.0000100001", "-10.2498975000", "0.0000000002", "-0.4000000000", "-1.0000000000", "-30.7500000000", "0.0000100000", "-0.0000110000", "-1.2654320883", "-10.0000100000"],
+                ["d nothing", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+                ["e large", "4000000000000000000", "3999999996000000000", "2469135780246.8000000000", "617.2839450617", "1234.5678901234", "1235.5678901234", "617283945061.7250000000", "1234567890123.4000000000", "1.0000000000", "2469.1357802468", "3703703670370.3500000000", "-1234.5678901234", "1358.0246791357", "152415787640.6027396144", "4000000000000001234.5678901234"],
+                ["f fine", "3", "2", "1000.0000000000", "333.3300000000", "0.0000001000", "1000.0000000001", "66.6670000000", "333.3300000000", "0.3333333333", "3000.0300003000", "300.0000000000", "-1000.0000000000", "1100.0000000000", "12.3456789100", "1003.0000000000"],
+                ["g zero", "0", "0", "10.0000000000", "0.0000000000", "0.0000000000", "2.0000000000", "0.0000000000", "0.0000000000", null, null, "0.0000000000", "-2.0000000000", "2.2000000000", "0.0000000000", "2.0000000000"],
+            ],
+            rows.Select(row => row.Select(Written).ToArray()));
+
+        // Whole numbers come out whole, and anything with a decimal in it or divided comes out a decimal.
+        Assert.All(rows.Where(row => row[1] is not null), row =>
+        {
+            Assert.IsType<long>(row[1]);
+            Assert.IsType<long>(row[2]);
+            Assert.All(row.Skip(3), value => Assert.True(value is null or decimal));
+        });
+
+        // A calculation is asked about in a condition, and ordered by, as any value is.
+        var dear = await ReadAsync(
+            read with
+            {
+                Where = Compare(SqlReadComparisonOperator.GreaterThan, Multiply(units, price), Named("least", SqlDataKind.Int64)),
+                Outputs = [name, Multiply(units, price)],
+                OrderBy = [new(1, Descending: true)],
+            },
+            values: new SqlReadValue("least", SqlDataKind.Int64, 5L));
+        Assert.Equal(["e large", "f fine", "g zero"], dear.Rows.Select(row => (string)row[0]!));
+    }
+
+    [Fact]
+    public async Task ACalculationWithAFloatingPointNumberInItIsOneAndANumberThatDoesNotFitIsRefused()
+    {
+        var numbers = await NumbersAsync();
+        var (name, units, moreUnits, big, price, rate, _, amount, weight, ratio) = Numbers(placesAreTold: true);
+        var read = new SqlRead
+        {
+            From = new(numbers, "t0"),
+            Outputs =
+            [
+                name,
+                Multiply(weight, units),
+                Divide(weight, moreUnits),
+                Multiply(ratio, ratio),
+                Add(ratio, price),
+                Subtract(Multiply(weight, units), amount),
+                Multiply(Add(units, moreUnits), weight),
+            ],
+            OrderBy = [new(0)],
+        };
+
+        var rows = (await ReadAsync(read)).Rows;
+
+        // Every one is a floating-point number of 64 bits, also where both numbers were of 32, and nothing where a
+        // number is missing or the divisor is zero.
+        Assert.All(rows.SelectMany(row => row.Skip(1)), value => Assert.True(value is null or double));
+        double?[][] expected =
+        [
+            [1.5, 0.125, 0.0625, 1.4845678901, -8.75, 3.5],
+            [1.5, 1.5, 0.25, 0.50001, 1.49, 3],
+            [4.5, -0.45, 0.25, 0.49999, 14.75, -6.75],
+            [null, null, null, null, null, null],
+            [2e19, 5, 4, 1236.5678901234, 2e19 - 1234567890123.45, 4e19],
+            [3, 1, 0.015625, 1000.125, -97, 12],
+            [0, null, 0, 2, 0, 0],
+        ];
+        Assert.Equal(expected.Length, rows.Count);
+        for (var at = 0; at < expected.Length; at++)
+        {
+            for (var of = 0; of < expected[at].Length; of++)
+            {
+                var (wanted, given) = (expected[at][of], (double?)rows[at][of + 1]);
+                Assert.True(
+                    wanted is null ? given is null : given is not null && Math.Abs(given.Value - wanted.Value) <= Math.Abs(wanted.Value) * 1e-12,
+                    $"Row {at}, output {of + 1}: {given} where {wanted} was expected.");
+            }
+        }
+
+        // A whole number beyond 64 bits is refused, and is not worked out as a number that could hold it.
+        await Assert.ThrowsAsync<SqlNumberOutOfRangeException>(
+            () => ReadAsync(new SqlRead { From = new(numbers, "t0"), Outputs = [Multiply(big, big)] }));
+
+        // So is a division whose first number has more digits than an exact division takes.
+        await Engine.RunSqlAsync(
+            Controller,
+            $"INSERT INTO warehouse.{numbers.Name} (name, units, more_units, big, price, rate, amount) VALUES ('h huge', 1, 1, 1, 12345678901234567.5, 0.5, 1)");
+        await Assert.ThrowsAsync<SqlNumberOutOfRangeException>(
+            () => ReadAsync(new SqlRead { From = new(numbers, "t0"), Outputs = [Divide(price, rate)] }));
+
+        // A product takes thirteen digits before the decimal point of its first number on every engine. One with
+        // more is refused or worked out right, as the engine can, and is never given less exactly.
+        await Engine.RunSqlAsync(Controller, $"UPDATE warehouse.{numbers.Name} SET price = 12345678901234.5 WHERE name = 'h huge'");
+        var huge = new SqlRead
+        {
+            From = new(numbers, "t0"),
+            Where = Compare(SqlReadComparisonOperator.Equal, name, Named("name", SqlDataKind.String)),
+            Outputs = [Multiply(price, rate)],
+        };
+        try
+        {
+            Assert.Equal("6172839450617.2500000000", Written(Assert.Single((await ReadAsync(huge, values: new SqlReadValue("name", SqlDataKind.String, "h huge"))).Rows)[0]));
+        }
+        catch (SqlNumberOutOfRangeException)
+        {
+        }
+    }
+
+    [Fact]
+    public async Task AConditionIsAValueThatIsTrueOrFalseOrNothingWhereItCannotBeTold()
+    {
+        var sales = Warehouse("flagged");
+        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = sales,
+            Columns =
+            [
+                new SqlColumn { Name = new("id"), DataKind = SqlDataKind.Int32, IsNullable = false },
+                new SqlColumn { Name = new("amount"), DataKind = SqlDataKind.Decimal, Precision = 12, Scale = 2 },
+                new SqlColumn { Name = new("label"), DataKind = SqlDataKind.String, MaxLength = 10 },
+                new SqlColumn { Name = new("is_open"), DataKind = SqlDataKind.Boolean },
+            ],
+            KeyColumns = [new("id")],
+        }));
+        await InsertAsync(
+            sales,
+            ["id", "amount", "label", "is_open"],
+            [1, 10.00m, "a", true],
+            [2, 60.00m, "b", false],
+            [3, null, "a", true],
+            [4, 75.00m, null, null],
+            [5, 5.00m, "A", false]);
+        var id = Column("t0", "id", SqlDataKind.Int32);
+        var isOpen = Column("t0", "is_open", SqlDataKind.Boolean);
+        var label = Column("t0", "label", SqlDataKind.String);
+        var isLarge = Compare(SqlReadComparisonOperator.GreaterThan, Column("t0", "amount", SqlDataKind.Decimal), Named("fifty", SqlDataKind.Int64));
+        SqlReadValue[] values =
+        [
+            new("fifty", SqlDataKind.Int64, 50L), new("a", SqlDataKind.String, "a"), new("unknown", SqlDataKind.Boolean, null),
+            new("yes", SqlDataKind.Boolean, true),
+        ];
+        var read = new SqlRead
+        {
+            From = new(sales, "t0"),
+            Outputs =
+            [
+                id,
+                isLarge,
+                new SqlReadLogic(SqlReadLogicOperator.And, [isOpen, isLarge]),
+                new SqlReadLogic(SqlReadLogicOperator.Or, [isOpen, isLarge]),
+                new SqlReadLogic(SqlReadLogicOperator.Not, [isOpen]),
+                new SqlReadIsNothing(Column("t0", "amount", SqlDataKind.Decimal)),
+                Compare(SqlReadComparisonOperator.Equal, label, Named("a", SqlDataKind.String)),
+                new SqlReadTextSearch(label, "a", AtStart: true),
+                Compare(SqlReadComparisonOperator.Equal, isOpen, isLarge),
+                Compare(SqlReadComparisonOperator.Same, isLarge, Named("unknown", SqlDataKind.Boolean)),
+            ],
+            OrderBy = [new(0)],
+        };
+
+        var rows = (await ReadAsync(read, values: values)).Rows;
+
+        // Where what is compared is nothing, the comparison is neither true nor false, and neither is what is made of
+        // it, unless the other side settles it: nothing and false is false, and nothing or true is true. Whether there
+        // is nothing, and whether two things are the same, can always be told.
+        Assert.Equal<object?[]>(
+            [
+                [1, false, false, true, false, false, true, true, false, false],
+                [2, true, false, true, true, false, false, false, false, false],
+                [3, null, null, true, false, true, true, true, null, true],
+                [4, true, null, true, null, false, null, null, null, false],
+                [5, false, false, false, true, false, false, true, true, false],
+            ],
+            rows.Select(row => row.ToArray()));
+
+        // Rows are grouped by a condition as by any value, those it cannot be told for in a row of their own, which comes last.
+        var grouped = await ReadAsync(new SqlRead { From = new(sales, "t0"), GroupBy = [isLarge], Outputs = [isLarge, Count()], OrderBy = [new(0)] }, values: values);
+        Assert.Equal<object?[]>([[false, 2L], [true, 2L], [null, 1L]], grouped.Rows.Select(row => row.ToArray()));
+        var largestFirst = await ReadAsync(
+            new SqlRead { From = new(sales, "t0"), GroupBy = [isLarge], Outputs = [isLarge, Count()], OrderBy = [new(0, Descending: true)] }, values: values);
+        Assert.Equal<object?[]>([[true, 2L], [false, 2L], [null, 1L]], largestFirst.Rows.Select(row => row.ToArray()));
+
+        // A search of a text is a condition like any other, and is one value of the statement wherever it is written:
+        // where it is returned and where the rows are grouped by it.
+        var startsWithA = new SqlReadTextSearch(label, "a", AtStart: true);
+        var bySearch = await ReadAsync(
+            new SqlRead { From = new(sales, "t0"), GroupBy = [startsWithA], Outputs = [startsWithA, Count()], OrderBy = [new(0)] }, values: values);
+        Assert.Equal<object?[]>([[false, 1L], [true, 3L], [null, 1L]], bySearch.Rows.Select(row => row.ToArray()));
+
+        // As a condition a row is taken only where it holds: not where it does not, and not where it cannot be told.
+        async Task<int[]> TakenAsync(SqlReadExpression where) =>
+            (await ReadAsync(new SqlRead { From = new(sales, "t0"), Where = where, Outputs = [id], OrderBy = [new(0)] }, values: values))
+            .Rows.Select(row => (int)row[0]!).ToArray();
+        Assert.Equal(new[] { 2, 4 }, await TakenAsync(isLarge));
+        Assert.Equal(new[] { 1, 5 }, await TakenAsync(new SqlReadLogic(SqlReadLogicOperator.Not, [isLarge])));
+        Assert.Equal(new[] { 5 }, await TakenAsync(Compare(SqlReadComparisonOperator.Equal, isOpen, isLarge)));
+        Assert.Equal(new[] { 2, 4 }, await TakenAsync(Compare(SqlReadComparisonOperator.Equal, isLarge, Named("yes", SqlDataKind.Boolean))));
+        Assert.Equal(new[] { 3 }, await TakenAsync(new SqlReadIsNothing(isLarge)));
+    }
+
+    [Fact]
+    public async Task WhatIsCalculatedIsAddedUpAndWhatAGroupComesToIsCalculatedWith()
+    {
+        var numbers = await NumbersAsync();
+        var (_, units, moreUnits, _, price, rate, _, amount, weight, _) = Numbers(placesAreTold: true);
+        var discount = Sum(Multiply(amount, rate));
+        var net = Subtract(Sum(amount), discount);
+        var all = new SqlReadRows(new(numbers, "t0"), [], null);
+        var read = new SqlRead
+        {
+            From = new(numbers, "t0"),
+            GroupBy = [],
+            Outputs =
+            [
+                Sum(Multiply(units, price)),                                // what is calculated for each row, added up
+                Sum(Multiply(units, moreUnits)),
+                net,                                                        // what two sums come to, one less the other
+                Divide(net, Count()),                                       // and a calculation of that
+                Add(Count(), Count()),                                      // whole numbers stay whole
+                Multiply(Sum(amount), Named("factor", SqlDataKind.Decimal) with { Scale = 1 }),
+                Divide(Sum(amount), Sum(units)),
+                new SqlReadAggregate(SqlReadAggregateFunction.Average, Multiply(price, rate)),
+                new SqlReadAggregate(SqlReadAggregateFunction.Maximum, Subtract(amount, Multiply(amount, rate))),
+                Subtract(new SqlReadOnce(all, Sum(amount)), Sum(amount)),   // with what is worked out once for all rows
+                Multiply(Sum(weight), Count()),                             // a floating-point number where one goes in
+            ],
+        };
+        SqlReadValue[] values = [new("factor", SqlDataKind.Decimal, 1.1m)];
+
+        var row = Assert.Single((await ReadAsync(read, values: values)).Rows);
+
+        Assert.Equal(
+            [
+                "2469135781260.5037336703", "4000000000000000006", "617283945123.2771024000", "88183420731.8967289143", "14",
+                "1358024679245.8060000000", "617.2839426426", "158.5385381678", "617283945061.7250000000", "0.0000000000",
+            ],
+            row.Take(10).Select(Written));
+        Assert.IsType<long>(row[4]);
+        Assert.Equal(10000000002.75 * 7, Assert.IsType<double>(row[10]), 6);
+
+        // Grouped by what is calculated, each group is told by it, and is ordered and opened by it.
+        var byNet = await ReadAsync(
+            new SqlRead
+            {
+                From = new(numbers, "t0"),
+                GroupBy = [Multiply(units, moreUnits), Compare(SqlReadComparisonOperator.GreaterThan, Multiply(units, price), Named("least", SqlDataKind.Int64))],
+                Outputs =
+                [
+                    Multiply(units, moreUnits),
+                    Compare(SqlReadComparisonOperator.GreaterThan, Multiply(units, price), Named("least", SqlDataKind.Int64)),
+                    Count(),
+                ],
+                OrderBy = [new(0), new(1)],
+            },
+            values: new SqlReadValue("least", SqlDataKind.Int64, 5L));
+        Assert.Equal<object?[]>(
+            [[-10L, false, 1L], [0L, true, 1L], [1L, false, 1L], [3L, true, 1L], [12L, false, 1L], [4000000000000000000L, true, 1L], [null, null, 1L]],
+            byNet.Rows.Select(row => row.ToArray()));
+
+        // A condition of what a group comes to is a value of the group as a calculation of it is: true, false, or
+        // nothing where it cannot be told, unless the other side of an 'and' or an 'or' settles it. It is asked of a
+        // sum, of a sum no row of the group counts for, which is nothing, of a count, and of what is worked out once
+        // for all rows, and the groups are ordered by it.
+        var least = Named("least", SqlDataKind.Int64);
+        var one = Named("one", SqlDataKind.Int64);
+        var ofMany = Sum(amount, Compare(SqlReadComparisonOperator.GreaterThan, units, least));
+        var isLarge = Compare(SqlReadComparisonOperator.GreaterThan, Sum(amount), least);
+        var isSmall = Compare(SqlReadComparisonOperator.LessThan, ofMany, least);
+        var byRate = await ReadAsync(
+            new SqlRead
+            {
+                From = new(numbers, "t0"),
+                GroupBy = [rate],
+                Outputs =
+                [
+                    rate,
+                    isLarge,
+                    new SqlReadLogic(SqlReadLogicOperator.And, [Compare(SqlReadComparisonOperator.GreaterThan, Count(), one), isLarge]),
+                    isSmall,
+                    new SqlReadIsNothing(ofMany),
+                    new SqlReadLogic(SqlReadLogicOperator.Or, [isSmall, Compare(SqlReadComparisonOperator.Equal, Count(), one)]),
+                    Compare(SqlReadComparisonOperator.GreaterThan, Sum(amount), Divide(new SqlReadOnce(all, Sum(amount)), new SqlReadOnce(all, Count()))),
+                    new SqlReadLogic(SqlReadLogicOperator.Not, [isLarge]),
+                ],
+                OrderBy = [new(1, Descending: true), new(0)],
+            },
+            values: [new SqlReadValue("least", SqlDataKind.Int64, 5L), new SqlReadValue("one", SqlDataKind.Int64, 1L)]);
+        Assert.Equal<object?[]>(
+            [
+                [0.33333m, true, false, null, true, true, false, false],
+                [0.5m, true, true, false, false, false, true, false],
+                [0m, false, false, null, true, true, false, true],
+                [0.00001m, false, false, null, true, null, false, true],
+            ],
+            byRate.Rows.Select(row => row.ToArray()));
     }
 
     // A part of a date, and rows that are ranked
@@ -817,6 +1206,56 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
     }
 
     [Fact]
+    public async Task WhatTheRowsOfSomethingARowIsJoinedToComeToIsNothingWhereTheRowFindsNothingOfIt()
+    {
+        // Owners, the things that name their owner, and notes that name an owner too: one names none, and one an owner
+        // that is not among the owners.
+        var owners = await MakeAsync("holders", "id int NOT NULL PRIMARY KEY");
+        var things = await MakeAsync("holdings", "id int NOT NULL PRIMARY KEY, owner_id int, worth decimal(9, 2)");
+        var notes = await MakeAsync("notes", "id int NOT NULL PRIMARY KEY, owner_ref int");
+        await InsertAsync(owners, ["id"], [1], [2], [4]);
+        await InsertAsync(things, ["id", "owner_id", "worth"], [1, 1, 10.00m], [2, 1, 20.00m], [3, 2, 5.00m], [4, null, 7.00m]);
+        await InsertAsync(notes, ["id", "owner_ref"], [1, 1], [2, 2], [3, 4], [4, null], [5, 99]);
+        var id = Column("t0", "id", SqlDataKind.Int32) with { IsNullable = false };
+        var owner = Column("j1", "id", SqlDataKind.Int32);
+        var ownerId = Column("r1", "owner_id", SqlDataKind.Int32);
+        var worth = Column("r1", "worth", SqlDataKind.Decimal);
+
+        // What the things of the owner of a note come to: the things are taken together for each owner, and set
+        // against the owner the note is joined to, and never against what the note itself holds.
+        SqlReadGroupedValue OfTheOwner(SqlReadAggregate aggregate) => new("r1", aggregate) { Owner = owner };
+        var read = new SqlRead
+        {
+            From = new(notes, "t0"),
+            Joins =
+            [
+                new(new(owners, "j1"), Compare(SqlReadComparisonOperator.Equal, owner, Column("t0", "owner_ref", SqlDataKind.Int32))),
+                new(
+                    new SqlReadSource(things, "r1") { Grouped = new(new(new(things, "r1"), [], null), [ownerId], [Count(), Sum(worth)]) },
+                    Compare(SqlReadComparisonOperator.Equal, ownerId, owner)),
+            ],
+            Outputs = [id, OfTheOwner(Count()), OfTheOwner(Sum(worth))],
+            OrderBy = [new(0)],
+        };
+
+        var page = await ReadAsync(read);
+
+        // An owner with no thing has none of them, which is zero. A note with no owner, or with an owner that is not
+        // there, has nothing: there is nobody to have had none.
+        Assert.Equal<object?[]>(
+            [[1, 2L, 30.00m], [2, 1L, 5.00m], [3, 0L, null], [4, null, null], [5, null, null]], page.Rows.Select(row => row.ToArray()));
+
+        // So a condition that asks for none finds the note of the owner that has none, and not the notes of nobody,
+        // and an order by the count puts the notes of nobody last, whichever way it goes.
+        var none = await ReadAsync(
+            read with { Where = Compare(SqlReadComparisonOperator.Equal, OfTheOwner(Count()), Named("none", SqlDataKind.Int64)) },
+            values: new SqlReadValue("none", SqlDataKind.Int64, 0L));
+        Assert.Equal(new object?[] { 3 }, none.Rows.Select(row => row[0]));
+        Assert.Equal(new object?[] { 3, 2, 1, 4, 5 }, (await ReadAsync(read with { OrderBy = [new(1), new(0)] })).Rows.Select(row => row[0]));
+        Assert.Equal(new object?[] { 1, 2, 3, 4, 5 }, (await ReadAsync(read with { OrderBy = [new(1, Descending: true), new(0)] })).Rows.Select(row => row[0]));
+    }
+
+    [Fact]
     public async Task WhatRowsComeToIsMadeOneOfAgainAtTheGrainOfEachLevel()
     {
         // Owners, the things of an owner, and the parts of a thing. A thing can have no parts, and a thing or a part
@@ -977,8 +1416,6 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
         await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Reading(word) with { OrderBy = [new(3)] }));
         await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Reading(word) with { Where = word }));
         await Assert.ThrowsAsync<NotSupportedException>(() => ReadAsync(Reading(Column("t0", "word", SqlDataKind.JSON))));
-        await Assert.ThrowsAsync<NotSupportedException>(
-            () => ReadAsync(Reading(Compare(SqlReadComparisonOperator.Equal, word, word))));
         Assert.Throws<ArgumentOutOfRangeException>(
             () => new ReadQuery { Read = Reading(word), Limit = 0, RunAs = AbcDwRoles.ConsumerReads });
         Assert.Throws<ArgumentOutOfRangeException>(

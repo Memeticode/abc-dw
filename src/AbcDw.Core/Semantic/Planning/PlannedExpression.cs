@@ -48,7 +48,11 @@ public sealed class PlannedConstant : PlannedExpression
     public required string Parameter { get; init; }
 }
 
-/// <summary>A function of the catalogue applied to other pieces: a comparison, a combination of conditions, or a part of a date.</summary>
+/// <summary>
+/// A function of the catalogue applied to other pieces: a calculation, a comparison, a
+/// combination of conditions, or a part of a date. Its <see cref="PlannedExpression.Kind"/>
+/// is what the function says it gives for the kinds it was applied to.
+/// </summary>
 public sealed class PlannedFunction : PlannedExpression
 {
     /// <summary>The ID of the function, one of <see cref="ExpressionFunction.All"/>.</summary>
@@ -87,8 +91,18 @@ public sealed class PlannedRelatedValue : PlannedExpression
     /// <summary>The way to it from the entity of the node, such as <c>orders.total-amount</c>.</summary>
     public required string Path { get; init; }
 
-    /// <summary>Whether a row can have nothing here. It cannot where a count is asked: a row that leads to no member has zero.</summary>
-    public bool IsNullable => Measure.IsNullable;
+    /// <summary>
+    /// Whether the members are those of an entity the row leads to, and not of the row itself,
+    /// as the orders of the customer of an order are. A row that leads to no such entity has
+    /// nothing here, also where a count is asked: what the count would be of is not there.
+    /// </summary>
+    public bool IsOfAnEntityLedTo { get; init; }
+
+    /// <summary>
+    /// Whether a row can have nothing here. It cannot where a count is asked of the members
+    /// the row itself leads to: a row that leads to no member has zero.
+    /// </summary>
+    public bool IsNullable => Measure.IsNullable || IsOfAnEntityLedTo;
 }
 
 /// <summary>

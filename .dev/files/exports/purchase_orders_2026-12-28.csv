@@ -1,0 +1,4 @@
+Order ID,Customer,Amount,Ordered On,Shipped
+1001,Acme Tools,249.90,2026-12-28,true
+1002,Globex,1250.00,2026-12-28,true
+1003,Initech,89.50,2026-12-28,false

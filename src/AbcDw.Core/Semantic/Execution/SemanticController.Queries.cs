@@ -134,16 +134,25 @@ public sealed partial class SemanticController
 
         catch (SqlNumberOutOfRangeException)
         {
-            var worked = read.Node.Outputs
-                .Where(output => output.Divide is not null
-                    || output.Measure is { Aggregate: "sum" or "average" }
-                    || output.Value is PlannedRelatedValue { Measure.Aggregate: "sum" or "average" })
-                .Select(output => $"'{output.Id}'");
+            // What works a number out: a sum, an average, or a calculation, wherever in the expression it stands.
+            static bool WorksOut(PlannedExpression? expression) => expression switch
+            {
+                PlannedMeasure measure => measure.Aggregate is "sum" or "average" || WorksOut(measure.Argument),
+                PlannedRelatedValue { Measure: var measure } => measure.Aggregate is "sum" or "average" || WorksOut(measure.Argument),
+                PlannedFunction function => function.Function is "add" or "subtract" or "multiply" or "divide" || function.Arguments.Any(WorksOut),
+                PlannedRank rank => WorksOut(rank.Value),
+                _ => false,
+            };
+            var worked = read.Node.Outputs.Where(output => WorksOut(output.Value)).Select(output => $"'{output.Id}'").ToArray();
             return Refused(
                 QueryPageFailureCode.NumberOutOfRange,
-                $"A number worked out for node '{read.Node.Id}' has more digits than a result can hold: a sum of more than 28 digits, " +
-                "or a division whose numerator has more than sixteen digits before its decimal point. Nothing was given less " +
-                $"exactly in its place. The outputs that add up or divide are {string.Join(", ", worked)}.");
+                $"A number worked out for node '{read.Node.Id}' does not fit what holds it: a sum or another decimal of more than " +
+                "28 digits, a whole number beyond 64 bits, a division whose first number has more than sixteen digits before its " +
+                "decimal point, or a product whose numbers have more than thirteen and fourteen. Nothing was given less exactly " +
+                "in its place. " +
+                (worked.Length > 0
+                    ? $"The outputs that add up, divide, or calculate are {string.Join(", ", worked)}."
+                    : "It is worked out by a condition, and by nothing a row shows."));
         }
 
         if (answer.BrokenKeyCheck is { } broken)

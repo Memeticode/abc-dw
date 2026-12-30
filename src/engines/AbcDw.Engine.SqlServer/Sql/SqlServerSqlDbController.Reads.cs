@@ -27,6 +27,25 @@ public sealed partial class SqlServerSqlDbController
         ? $"CAST(ROUND(CAST({numerator} AS decimal(26, 10)) / NULLIF(CAST({denominator} AS decimal(38, 10)), 0), 10) AS decimal(38, 10))"
         : $"CAST({numerator} AS float) / NULLIF(CAST({denominator} AS float), 0)";
 
+    protected override string WholeNumberSql(string value, bool isOneThing) => $"CAST({value} AS bigint)";
+
+    protected override string FloatSql(string value, bool isOneThing) => $"CAST({value} AS float)";
+
+    // SQL Server gives a product the decimal places its type has room for once the digits before the point are
+    // seen to: two decimals as columns hold them leave it six, cut off. Taken as these two types, the product is a
+    // decimal(38, 10), which SQL Server rounds to its ten places itself, a half going away from zero. They leave
+    // the first number thirteen digits before its decimal point and the second fourteen.
+    protected override string? ExactFactorSql(SqlExactNumber number, bool isFirst) =>
+        $"CAST({number.Sql} AS decimal({(isFirst ? 23 : 24)}, 10))";
+
+    // A sum has the places its type has room for as well, which for two decimals of different types can be fewer
+    // than either has. Each taken as a decimal(38, 10), the sum is one too, and exact. What an exact calculation
+    // gave is one already.
+    protected override string? ExactTermSql(SqlExactNumber number) =>
+        number.IsWorkedOut ? null : $"CAST({number.Sql} AS decimal(38, 10))";
+
+    protected override string? ExactProductSql(string product, int? places) => null;
+
     protected override bool IsNumberOutOfRange(Exception exception) =>
         exception is SqlException error && error.Errors.Cast<SqlError>().Any(each => each.Number == 8115);
 
@@ -49,6 +68,11 @@ public sealed partial class SqlServerSqlDbController
 
     // SQL Server has no value that is itself a condition: a bit is set against one.
     protected override string TruthSql(string value) => $"{value} = 1";
+
+    // Nor is a condition a value there: it is a bit of one where it holds, of zero where it does not, and nothing
+    // where neither can be told.
+    protected override string TruthValueSql(string condition) =>
+        $"CASE WHEN {condition} THEN CAST(1 AS bit) WHEN NOT ({condition}) THEN CAST(0 AS bit) END";
 
     // The statement is one statement. SQL Server gives all of it the data as it was at one
     // moment only where the database is set to: the read is refused before this where it is not.

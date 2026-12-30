@@ -2,11 +2,18 @@ namespace AbcDw;
 
 /// <summary>
 /// A piece of a <see cref="ReadQuery"/> that gives a value for each row: a column, a value
-/// sent with the query, a comparison, a combination of conditions, a part of a date, the
-/// rank of the row among the rows that are read, or what the rows of another relation that
-/// belong to the row come to together.
+/// sent with the query, a calculation, a comparison, a combination of conditions, a part of a
+/// date, the rank of the row among the rows that are read, or what the rows of another
+/// relation that belong to the row come to together.
 /// </summary>
-/// <remarks>The set is closed, and holds what the reads that exist need and nothing more.</remarks>
+/// <remarks>
+/// <para>The set is closed, and holds what the reads that exist need and nothing more.</para>
+/// <para>
+/// A condition is a value too: true, false, or nothing where it cannot be told whether it
+/// holds, as where what it compares is nothing. Where a read asks whether a row is taken, a
+/// row is taken only where the condition is true.
+/// </para>
+/// </remarks>
 public abstract record SqlReadExpression
 {
     private protected SqlReadExpression()
@@ -15,6 +22,27 @@ public abstract record SqlReadExpression
 
     /// <summary>The kind of value it gives.</summary>
     public abstract SqlDataKind Kind { get; }
+
+    /// <summary>
+    /// For an exact number: how many decimal places it has at most, where that is known,
+    /// which is none for a whole number. Null where it is not known, and for what is no
+    /// exact number.
+    /// </summary>
+    /// <remarks>
+    /// A calculation takes a decimal that is known to have ten places or fewer as it stands,
+    /// and any other to ten places first. An engine that multiplies exactly rounds a product
+    /// only where the places of its two numbers may come to more than ten together.
+    /// </remarks>
+    public virtual int? Places => IsWhole(Kind) ? 0 : null;
+
+    /// <summary>Whether a kind of number is a whole number.</summary>
+    internal static bool IsWhole(SqlDataKind? kind) => kind is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64;
+
+    /// <summary>Whether a kind of number is held exactly: an integer or a decimal, and not a floating-point number.</summary>
+    internal static bool IsExact(SqlDataKind? kind) => IsWhole(kind) || kind is SqlDataKind.Decimal;
+
+    /// <summary>Whether a kind of data is a number.</summary>
+    internal static bool IsNumber(SqlDataKind? kind) => IsExact(kind) || kind is SqlDataKind.Float32 or SqlDataKind.Float64;
 }
 
 /// <summary>A column of a relation the read names.</summary>
@@ -42,6 +70,15 @@ public sealed record SqlReadColumn(string Alias, SqlColumnName Column, SqlDataKi
     /// put such rows last. True unless it is known not to.
     /// </summary>
     public bool IsNullable { get; init; } = true;
+
+    /// <summary>
+    /// For a decimal: how many digits every value of the column has after the decimal point,
+    /// where the database says. Null where it does not, as for a decimal that holds any
+    /// number of them.
+    /// </summary>
+    public int? Scale { get; init; }
+
+    public override int? Places => DataKind is SqlDataKind.Decimal ? Scale : base.Places;
 }
 
 /// <summary>
@@ -62,6 +99,104 @@ public sealed record SqlReadAmong(SqlReadExpression Value, SqlReadRows In, SqlRe
 public sealed record SqlReadParameter(string Name, SqlDataKind DataKind) : SqlReadExpression
 {
     public override SqlDataKind Kind => DataKind;
+
+    /// <summary>For a decimal: how many digits after the decimal point the value that is sent is written with, where whoever sends it says.</summary>
+    public int? Scale { get; init; }
+
+    public override int? Places => DataKind is SqlDataKind.Decimal ? Scale : base.Places;
+}
+
+/// <summary>
+/// Two numbers added, subtracted, multiplied, or divided. It is nothing where either number
+/// is nothing, and a division is nothing where the second number is zero.
+/// </summary>
+/// <param name="Operator">What is done with the two numbers.</param>
+/// <param name="Left">The first number.</param>
+/// <param name="Right">The second number.</param>
+/// <remarks>
+/// <para>
+/// What it gives follows from what is done and from the numbers that go in, and is the same
+/// on every engine, digit for digit where the numbers are exact:
+/// </para>
+/// <list type="bullet">
+/// <item>
+/// Whole numbers added, subtracted, or multiplied give a whole number, worked out in 64 bits
+/// whatever the width of the numbers that go in.
+/// </item>
+/// <item>
+/// With a decimal among them, they give a decimal. Each number is taken to ten decimal places
+/// first, a half going away from zero. A sum and a difference are then exact, and a product
+/// is rounded to ten places the same way.
+/// </item>
+/// <item>
+/// A division of exact numbers gives a decimal rounded to ten places, also where both are
+/// whole: one divided by three is 0.3333333333.
+/// </item>
+/// <item>With a floating-point number among them, they give a floating-point number of 64 bits, each number taken as one first.</item>
+/// </list>
+/// <para>
+/// A number that does not fit fails the read with <see cref="SqlNumberOutOfRangeException"/>,
+/// and is never given less exactly in its place. Every engine takes a whole number of up to
+/// 64 bits, a product whose first number has up to thirteen digits before its decimal point
+/// and whose second has up to fourteen, a division whose first number has up to sixteen, and
+/// returns a decimal of up to 28 digits in all, which with ten decimal places leaves eighteen
+/// before them. An engine that takes more gives the same digits where it gives a number.
+/// </para>
+/// <para>
+/// In a grouped read it is an output where each of its numbers is an aggregate of the group,
+/// a <see cref="SqlReadOnce"/>, something the read is grouped by, a value sent with the read,
+/// or such a calculation in turn.
+/// </para>
+/// </remarks>
+public sealed record SqlReadArithmetic(SqlReadArithmeticOperator Operator, SqlReadExpression Left, SqlReadExpression Right)
+    : SqlReadExpression
+{
+    public override SqlDataKind Kind =>
+        !IsExact(Left.Kind) || !IsExact(Right.Kind) ? SqlDataKind.Float64
+        : Operator is not SqlReadArithmeticOperator.Divide && IsWhole(Left.Kind) && IsWhole(Right.Kind) ? SqlDataKind.Int64
+        : SqlDataKind.Decimal;
+
+    /// <summary>
+    /// For a decimal, the places that follow from what is done: ten where the numbers are
+    /// divided, those of the number that has more where they are added or subtracted, and
+    /// those of both together where they are multiplied, which is ten at most. A number
+    /// that has more than ten places, or does not say how many, counts with the ten it is
+    /// taken to.
+    /// </summary>
+    public override int? Places
+    {
+        get
+        {
+            if (Kind is not SqlDataKind.Decimal)
+            {
+                return base.Places;
+            }
+
+            static int Taken(SqlReadExpression number) => number.Places is { } places && places <= 10 ? places : 10;
+            return Operator switch
+            {
+                SqlReadArithmeticOperator.Divide => 10,
+                SqlReadArithmeticOperator.Multiply => Math.Min(10, Taken(Left) + Taken(Right)),
+                _ => Math.Max(Taken(Left), Taken(Right)),
+            };
+        }
+    }
+}
+
+/// <summary>What a <see cref="SqlReadArithmetic"/> does with its two numbers.</summary>
+public enum SqlReadArithmeticOperator
+{
+    /// <summary>The two added up.</summary>
+    Add,
+
+    /// <summary>The first less the second.</summary>
+    Subtract,
+
+    /// <summary>The two multiplied.</summary>
+    Multiply,
+
+    /// <summary>The first divided by the second. Nothing where the second is zero.</summary>
+    Divide,
 }
 
 /// <summary>
@@ -149,6 +284,13 @@ public enum SqlReadComparisonOperator
 public sealed record SqlReadLogic(SqlReadLogicOperator Operator, IReadOnlyList<SqlReadExpression> Operands) : SqlReadExpression
 {
     public override SqlDataKind Kind => SqlDataKind.Boolean;
+
+    /// <summary>Two are the same where they combine the same conditions the same way, so that one stated twice is one thing to a read.</summary>
+    public bool Equals(SqlReadLogic? other) =>
+        other is not null && Operator == other.Operator && Operands.SequenceEqual(other.Operands);
+
+    public override int GetHashCode() =>
+        Operands.Aggregate(Operator.GetHashCode(), (hash, operand) => HashCode.Combine(hash, operand));
 }
 
 /// <summary>How conditions are combined.</summary>
@@ -183,7 +325,7 @@ public enum SqlReadLogicOperator
 /// What goes in exact comes out exact. A count is a 64-bit integer. A sum of integers or
 /// decimals is a decimal, worked out so that a sum of integers cannot run out of 64 bits,
 /// and a sum of floating-point numbers is one. An average is the sum over the count of the
-/// rows that have a value, divided as <see cref="SqlReadDivision"/> divides: exact to ten
+/// rows that have a value, divided as <see cref="SqlReadArithmetic"/> divides: exact to ten
 /// decimal places where the values are exact, and never the engine's own average, which
 /// the engines round differently. The smallest and the largest are of the kind they are
 /// taken of.
@@ -198,9 +340,13 @@ public sealed record SqlReadAggregate(SqlReadAggregateFunction Function, SqlRead
         _ => Of?.Kind ?? SqlDataKind.Int64,
     };
 
-    /// <summary>Whether a kind of number is held exactly: an integer or a decimal, and not a floating-point number.</summary>
-    internal static bool IsExact(SqlDataKind? kind) =>
-        kind is SqlDataKind.Int16 or SqlDataKind.Int32 or SqlDataKind.Int64 or SqlDataKind.Decimal;
+    public override int? Places => Function switch
+    {
+        // An average is a division, which has ten places.
+        SqlReadAggregateFunction.Average => Kind is SqlDataKind.Decimal ? 10 : null,
+        SqlReadAggregateFunction.Count => 0,
+        _ => Of?.Places,
+    };
 }
 
 /// <summary>What a <see cref="SqlReadAggregate"/> works out.</summary>
@@ -292,11 +438,22 @@ public sealed record SqlReadGrouped(SqlReadRows Rows, IReadOnlyList<SqlReadColum
 /// <remarks>
 /// A row that is joined to no group has zero for a count, and nothing for a sum, an average,
 /// a smallest, or a largest. It is a value of the row like a column is: it is returned,
-/// compared, ordered by, grouped by, ranked by, and a date among them is taken a part of.
+/// compared, ordered by, grouped by, ranked by, calculated with, and a date among them is
+/// taken a part of.
 /// </remarks>
 public sealed record SqlReadGroupedValue(string Alias, SqlReadAggregate Aggregate) : SqlReadExpression
 {
     public override SqlDataKind Kind => Aggregate.Kind;
+
+    public override int? Places => Aggregate.Places;
+
+    /// <summary>
+    /// The column the groups are set against, where that is a column of something the row is
+    /// joined to, which a row may find nothing of: such a row has nothing here, also for a
+    /// count, since what would be counted for is not there. Null where the groups are set
+    /// against the row itself, which is always there.
+    /// </summary>
+    public SqlReadColumn? Owner { get; init; }
 }
 
 /// <summary>
@@ -312,23 +469,6 @@ public sealed record SqlReadGroupedValue(string Alias, SqlReadAggregate Aggregat
 public sealed record SqlReadOnce(SqlReadRows Over, SqlReadAggregate Aggregate) : SqlReadExpression
 {
     public override SqlDataKind Kind => Aggregate.Kind;
-}
 
-/// <summary>
-/// One value divided by another, in a grouped read: each an aggregate of the group or a
-/// <see cref="SqlReadOnce"/>. It is nothing where either is nothing or the second is zero.
-/// </summary>
-/// <param name="Numerator">What is divided.</param>
-/// <param name="Denominator">What it is divided by.</param>
-/// <remarks>
-/// Where both are exact, so is the result: a decimal rounded to ten decimal places, a half
-/// going away from zero, the same digits on every engine. It takes a numerator of up to
-/// sixteen digits before its decimal point and ten after, and fails with
-/// <see cref="SqlNumberOutOfRangeException"/> beyond that. Where either is a floating-point
-/// number, so is the result.
-/// </remarks>
-public sealed record SqlReadDivision(SqlReadExpression Numerator, SqlReadExpression Denominator) : SqlReadExpression
-{
-    public override SqlDataKind Kind =>
-        SqlReadAggregate.IsExact(Numerator.Kind) && SqlReadAggregate.IsExact(Denominator.Kind) ? SqlDataKind.Decimal : SqlDataKind.Float64;
+    public override int? Places => Aggregate.Places;
 }

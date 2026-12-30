@@ -8,10 +8,13 @@ namespace AbcDw;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A source reads either this database, or one database on another server through a
-/// <see cref="DataConnection"/>. A source of the second kind is a linked source. It has a
+/// A source reads this database, or one database on another server through a
+/// <see cref="DataConnection"/>, or the files of one directory under the directory of a
+/// <see cref="DirectoryConnection"/>. A source of the second kind is a linked source. It has a
 /// link of its own to its database, which gets its login from the connection's link, and a
-/// second schema that holds one linked table for each of its datasets.
+/// second schema that holds one linked table for each of its datasets. A source of the third
+/// kind has a second schema too, which holds for each of its datasets the table the rows of
+/// its files are copied into.
 /// </para>
 /// <para>
 /// A database on another server is the source of one ID only, whichever connection reaches
@@ -34,9 +37,15 @@ public sealed class DataSource
     public const string LinkedSchemaPrefix = "remote_";
 
     /// <summary>
+    /// What the name of the schema starts with that holds the tables the files of a directory
+    /// are copied into.
+    /// </summary>
+    public const string IngestSchemaPrefix = "ingest_";
+
+    /// <summary>
     /// The longest data source ID allowed. PostgreSQL limits names to 63 characters, and the
-    /// names of the source's schemas add the 7 of <see cref="SchemaPrefix"/> or of
-    /// <see cref="LinkedSchemaPrefix"/>.
+    /// names of the source's schemas add the 7 of <see cref="SchemaPrefix"/>, of
+    /// <see cref="LinkedSchemaPrefix"/>, or of <see cref="IngestSchemaPrefix"/>.
     /// </summary>
     public const int MaxIdLength = 56;
 
@@ -76,11 +85,37 @@ public sealed class DataSource
     /// </remarks>
     public string? Description { get; init; }
 
+    /// <summary>
+    /// The ID of the <see cref="DirectoryConnection"/> under whose directory the source's files
+    /// are, or null for a source that is no directory.
+    /// </summary>
+    public string? DirectoryConnectionId { get; init; }
+
+    /// <summary>
+    /// The directory that holds the source's files, written from its connection's directory as
+    /// the names of the directories on the way with a <c>/</c> between them, such as
+    /// <c>exports/2026</c>, or as nothing for the connection's directory itself. Null for a
+    /// source that is no directory. <see cref="AllowedDirectories.CheckRelative"/> lists its rules.
+    /// </summary>
+    public string? Directory { get; init; }
+
     /// <summary>How the data of the source is reached.</summary>
-    public DataSourceType Type => ConnectionId is null ? DataSourceType.ExistingRelations : DataSourceType.LinkedDatabase;
+    public DataSourceType Type =>
+        DirectoryConnectionId is not null ? DataSourceType.Directory
+        : ConnectionId is null ? DataSourceType.ExistingRelations
+        : DataSourceType.LinkedDatabase;
 
     /// <summary>The schema that holds the view of each of the source's datasets.</summary>
     public string Schema => SchemaOf(Id);
+
+    /// <summary>
+    /// The schema that holds, for each dataset of a source that is a directory, the table the
+    /// rows of its files are copied into. The views in <see cref="Schema"/> read those tables.
+    /// </summary>
+    public string IngestSchema => IngestSchemaPrefix + Id;
+
+    /// <summary>The table the rows of a dataset's files are copied into, for a source that is a directory.</summary>
+    public SqlObjectName IngestTableOf(string datasetId) => new(IngestSchema, datasetId);
 
     /// <summary>
     /// The schema that holds the linked table of each dataset of a linked source. The views in
@@ -103,7 +138,8 @@ public sealed class DataSource
     /// <summary>Whether a schema is one that belongs to a data source, going by its name.</summary>
     public static bool IsSourceSchema(string schema) =>
         schema.StartsWith(SchemaPrefix, StringComparison.OrdinalIgnoreCase)
-        || schema.StartsWith(LinkedSchemaPrefix, StringComparison.OrdinalIgnoreCase);
+        || schema.StartsWith(LinkedSchemaPrefix, StringComparison.OrdinalIgnoreCase)
+        || schema.StartsWith(IngestSchemaPrefix, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Checks that an ID can name a data source.</summary>
     /// <exception cref="ArgumentException">The ID breaks a rule listed on <see cref="Id"/>.</exception>
@@ -119,13 +155,37 @@ public sealed class DataSource
 
     /// <summary>Checks that the data source can be created.</summary>
     /// <exception cref="ArgumentException">
-    /// An ID is not valid, the description breaks a rule of <see cref="DescriptionRules"/>, or a
-    /// database is named without a connection, or a connection without a database.
+    /// An ID is not valid, the description breaks a rule of <see cref="DescriptionRules"/>, a
+    /// database is named without a connection, or a connection without a database, a directory
+    /// is named without its connection, or its connection without a directory, the directory
+    /// breaks a rule of <see cref="AllowedDirectories.CheckRelative"/>, or the source is said to
+    /// be both a database and a directory.
     /// </exception>
     public void Check()
     {
         CheckId(Id);
         DescriptionRules.Check($"data source '{Id}'", Description);
+        if (DirectoryConnectionId is not null)
+        {
+            DataConnection.CheckId(DirectoryConnectionId);
+            if (ConnectionId is not null || Database is not null)
+            {
+                throw new ArgumentException(
+                    $"Data source '{Id}' is said to be a directory and a database both. It is one or the other.");
+            }
+
+            AllowedDirectories.CheckRelative(
+                Directory ?? throw new ArgumentException(
+                    $"Data source '{Id}' does not say which directory of connection '{DirectoryConnectionId}' it reads."));
+            return;
+        }
+
+        if (Directory is not null)
+        {
+            throw new ArgumentException(
+                $"Data source '{Id}' names the directory '{Directory}' and no connection whose directory it is under.");
+        }
+
         if (ConnectionId is null)
         {
             if (Database is not null)
@@ -176,4 +236,11 @@ public enum DataSourceType
     /// connection. Registering one creates a linked table and a view over it, and copies nothing.
     /// </summary>
     LinkedDatabase,
+
+    /// <summary>
+    /// The files of one directory, under the directory of a <see cref="DirectoryConnection"/>.
+    /// Registering files as a dataset creates a table and a view over it, and a load copies
+    /// the rows of the files into the table, as <see cref="FileDataset"/> describes.
+    /// </summary>
+    Directory,
 }

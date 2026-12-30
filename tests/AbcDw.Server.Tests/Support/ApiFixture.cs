@@ -64,6 +64,12 @@ public sealed class ApiFixture : IAsyncLifetime
     /// <summary>The API every test shares, for a client that is signed in as someone else, or as nobody.</summary>
     public TestApi Shared => Api;
 
+    /// <summary>
+    /// The one directory that every API a test starts lets be read, as a deployment's setting
+    /// would list it. A test makes a directory of its own under it.
+    /// </summary>
+    public string AllowedDirectory { get; } = Directory.CreateTempSubdirectory("abcdw-api-files-").FullName;
+
     /// <summary>The controller the API uses, for setup that the API has no endpoint for.</summary>
     public ISqlDbController Sql => Api.Sql;
 
@@ -147,6 +153,7 @@ public sealed class ApiFixture : IAsyncLifetime
         }
 
         builder.Services.AddSingleton(schedules ?? RefreshScheduleSettings.Off);
+        builder.Services.AddSingleton(new AllowedDirectories([AllowedDirectory], [AppContext.BaseDirectory]));
         builder.Services.AddAbcDwHttps(https ?? new HttpsSettings());
         builder.Services.AddAbcDwApi();
         builder.Services.AddSingleton<ISqlDbController>(controller);
@@ -359,6 +366,8 @@ public sealed class ApiFixture : IAsyncLifetime
         {
             await _server.DisposeAsync();
         }
+
+        Directory.Delete(AllowedDirectory, recursive: true);
     }
 }
 

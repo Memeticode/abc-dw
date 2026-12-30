@@ -312,6 +312,13 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     {
         public required string Alias { get; init; }
 
+        /// <summary>
+        /// The way to the field that leads to the members, from the entity of the scope: the
+        /// field alone where it is a field of that entity, and after the relation fields that
+        /// lead to the entity that has it where it is a field of an entity a row leads to.
+        /// </summary>
+        public required IReadOnlyList<string> Way { get; init; }
+
         public required EntityPopulationField Through { get; init; }
 
         /// <summary>The relation of the members and what is joined to it, read under names that start with <see cref="Alias"/>.</summary>
@@ -330,7 +337,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         public PlannedRelated Planned => new()
         {
             Alias = Alias,
-            Through = Through.Id,
+            Through = string.Join('.', Way),
             Relation = Through.Relation,
             Source = new()
             {
@@ -359,9 +366,9 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     /// what an aggregate adds up to be a column: it is whatever the scope binds an expression
     /// to. So the members a row leads to can lead to members of their own, and what a row has
     /// of its members can be made one of again over all the rows: each level is a scope, and
-    /// is taken together at its own grain. One rule of what a query reads so far is left, and
-    /// is told in <see cref="Walk"/> where a path is gone: a field that leads to a population
-    /// is followed from the row of the scope itself, and not from an entity that row leads to.
+    /// is taken together at its own grain. A field that leads to a population is followed from
+    /// the row of the scope itself and from any entity that row leads to alike: the members
+    /// are then those of that entity, set against its key where it is joined.
     /// </remarks>
     /// <param name="alias">The name the relation of the scope is read under. What is joined to it, and what is worked out beside it, is named after it, so that no two scopes of a node share a name.</param>
     private sealed class Scope(QueryBinder binder, BoundEntity root, string node, string alias = Scope.RootAlias)
@@ -412,13 +419,15 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         /// holds the key of an entity a row leads to. A field an expression works out is none.
         /// </summary>
         public PlannedColumn? Column(IReadOnlyList<string> steps, string where) =>
-            Walk(steps, string.Join('.', steps), kindAs: null, where, isColumn: true) as PlannedColumn;
+            Walk(steps, kindAs: null, where, isColumn: true) as PlannedColumn;
 
         /// <summary>
         /// Finds what is at the end of a path from the scope's entity, as the data gives it: a
-        /// column, reached by joining what the way goes through, or what a population says of
-        /// the members a row leads to. A field on the way that an expression works out as the
-        /// way to another field is followed to that field, however many follow one another.
+        /// column, reached by joining what the way goes through, what a population says of the
+        /// members an entity on the way leads to, or what the expression of a field comes to. A
+        /// field that an expression works out as the way to another field is followed to that
+        /// field, however many follow one another, and one that a calculation or a condition
+        /// works out is that expression, found in the data from the entity the field is of.
         /// </summary>
         public PlannedExpression? Value(IReadOnlyList<string> steps, string where)
         {
@@ -449,14 +458,13 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 }
             }
 
-            return Walk(way.Steps, asked, way.DeclaredKind, where, isColumn: false);
+            return Walk(way.Steps, way.DeclaredKind, where, isColumn: false);
         }
 
         /// <summary>Goes the way a path names, joining what it goes through. The same way is joined once, however often it is gone.</summary>
         /// <param name="steps">The way, with no field on it that an expression works out as another way.</param>
-        /// <param name="asked">The path as it was asked, which messages name.</param>
         /// <param name="kindAs">The kind of what is found, when the field that was asked for declares it. Otherwise the kind of the field the way ends at.</param>
-        private PlannedExpression? Walk(IReadOnlyList<string> steps, string asked, ValueKind? kindAs, string where, bool isColumn)
+        private PlannedExpression? Walk(IReadOnlyList<string> steps, ValueKind? kindAs, string where, bool isColumn)
         {
             var at = root;
             var from = alias;
@@ -477,17 +485,24 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                         return null;
                     }
 
-                    if (attribute.Expression is not null)
+                    if (attribute.Expression is { } formula)
                     {
-                        binder.Tell(
-                            BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{id}' of {of}",
-                            isColumn
-                                ? $"Field '{id}' of {of} is worked out by an expression, and has no column to read. What tells one " +
-                                  "row from another, and what holds the key of an entity a row leads to, is read from a column."
-                                : $"Field '{id}' of {of} is worked out by an expression, and has no column to read. A query reads " +
-                                  "such a field where its expression is the way to another field, and cannot work a calculation " +
-                                  "or a comparison out from the data yet.");
-                        return null;
+                        var worked = $"field '{id}' of {of}";
+                        if (isColumn)
+                        {
+                            binder.Tell(
+                                BindingDiagnosticCode.UnsupportedExpression, where, node, worked,
+                                $"Field '{id}' of {of} is worked out by an expression, and has no column to read. What tells one " +
+                                "row from another, and what holds the key of an entity a row leads to, is read from a column.");
+                            return null;
+                        }
+
+                        // The field is what its expression comes to for the entity it is of, which is where the way so far
+                        // leads: every field the expression names is found from there, by the same joins. It is of the kind
+                        // the field declares, whatever the expression gives. A field that names itself, by whatever way
+                        // round, is told and not followed.
+                        return binder.Following(
+                            worked, where, node, () => Bind(formula, where, worked, from: steps.Take(step).ToArray(), kindAs: kindAs ?? attribute.Kind));
                     }
 
                     if (binder.ColumnOf(at, id, attribute.Kind, where, node) is not { } column)
@@ -557,21 +572,11 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                         return null;
                     }
 
-                    // What a query reads so far, as a rule and not as the shape of a plan: such a field is followed from the
-                    // row of the scope itself, whichever scope that is, the rows of a node or the members such a field led to.
-                    // From an entity the row leads to it is not, which is told, and never read as something else.
-                    if (joined)
-                    {
-                        var path = asked == way ? $"The path '{asked}'" : $"The path '{asked}', which comes to '{way}',";
-                        binder.Tell(
-                            BindingDiagnosticCode.UnsupportedExpression, where, node, reference,
-                            $"{path} goes through {reference}, which leads to a population, after going on from the member to " +
-                            "another entity. A query reads what a population says of the members a row itself leads to, and not of " +
-                            "those that an entity the row leads to has, yet.");
-                        return null;
-                    }
-
-                    return RelatedFor(many, where) is { } input ? RelatedValue(input, steps[step + 1], kindAs, way, where) : null;
+                    // The members are those of the entity the way has led to: the row of the scope itself, or an entity
+                    // that row leads to, which is joined, and whose key they are set against.
+                    return RelatedFor(steps.Take(step).ToArray(), at, many, where) is { } input
+                        ? RelatedValue(input, steps[step + 1], kindAs, way, where)
+                        : null;
                 }
 
                 // Neither a model that was checked nor a query that was described names such a way.
@@ -585,14 +590,19 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         }
 
         /// <summary>
-        /// The members a row leads to through a field that leads to many entities, found in the
-        /// data once for the node however many entities are asked of them: the relation their
+        /// The members an entity leads to through a field that leads to many entities, found in
+        /// the data once for the node however many things are asked of them: the relation their
         /// population is mapped to, the key that keeps each from being counted twice, the column
-        /// by which a member names its row, and the filter of the field.
+        /// by which a member names the entity it belongs to, and the filter of the field.
         /// </summary>
-        private RelatedInput? RelatedFor(EntityPopulationField many, string where)
+        /// <param name="to">The relation fields that lead from the entity of the scope to the entity that has the field. None where that is the entity of the scope itself.</param>
+        /// <param name="owner">The entity that has the field.</param>
+        /// <param name="many">The field.</param>
+        private RelatedInput? RelatedFor(IReadOnlyList<string> to, BoundEntity owner, EntityPopulationField many, string where)
         {
-            if (_related.FirstOrDefault(each => each.Through.Id == many.Id) is { } known)
+            // The same field by the same way is the same members. By another way it is those of another entity.
+            string[] byWay = [.. to, many.Id];
+            if (_related.FirstOrDefault(each => each.Way.SequenceEqual(byWay)) is { } known)
             {
                 return known;
             }
@@ -601,8 +611,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             if (binder._model.FindByPlural(many.Target) is not { } led)
             {
                 binder.Tell(
-                    BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{many.Id}' of entity '{root.Entity.SingularId}'",
-                    $"Field '{many.Id}' of entity '{root.Entity.SingularId}' leads to population '{many.Target}', which the model does not have.");
+                    BindingDiagnosticCode.UnsupportedExpression, where, node, $"field '{many.Id}' of entity '{owner.Entity.SingularId}'",
+                    $"Field '{many.Id}' of entity '{owner.Entity.SingularId}' leads to population '{many.Target}', which the model does not have.");
                 return null;
             }
 
@@ -639,10 +649,11 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 isWhole = false;
             }
 
-            // A member names its row by the relation field that leads back to it, which holds the one value
-            // that tells the row. Where more than one value tells a row, that field is not followed, and says so.
+            // A member names the entity it belongs to by the relation field that leads back to it, which holds the one
+            // value that tells that entity. Where more than one value tells it, that field is not followed, and says so.
+            // The entity is told by its key: a column of the scope's own relation, or of the relation it is joined by.
             var back = inner.Column([many.Relation], where);
-            var owner = back is not null && root.Entity.KeyFields is [var only] ? Column([only], where) : null;
+            var holder = back is not null && owner.Entity.KeyFields is [var only] ? Column([.. to, only], where) : null;
 
             // The members are those the field leads to: of the entities that lead back, the ones its filter lets in. The
             // filter is stated with the field, in the definition of the row's entity, which the plan is made from already.
@@ -651,10 +662,10 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             {
                 // What a member meets is whatever its scope binds the filter to, also what a population says of the
                 // members that member leads to in turn.
-                var what = FilterOf(root.Entity, many);
+                var what = FilterOf(owner.Entity, many);
                 if (binder.Following(what, where, node, () => inner.Bind(filter, where, what)) is { } met)
                 {
-                    predicates.Add(new(PredicateOrigin.Field, $"{root.Entity.SingularId}.{many.Id}", met));
+                    predicates.Add(new(PredicateOrigin.Field, $"{owner.Entity.SingularId}.{many.Id}", met));
                 }
                 else
                 {
@@ -662,7 +673,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 }
             }
 
-            if (!isWhole || back is null || owner is null)
+            if (!isWhole || back is null || holder is null)
             {
                 return null;
             }
@@ -670,10 +681,11 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             var found = new RelatedInput
             {
                 Alias = input,
+                Way = byWay,
                 Through = many,
                 Inner = inner,
                 Key = key,
-                Owner = owner,
+                Owner = holder,
                 Back = back,
                 Predicates = predicates,
             };
@@ -683,11 +695,12 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
         /// <summary>
         /// One thing that is said of the members a row leads to, as a value of the row: the
-        /// attribute as the members' population says it of all its entities, worked out by the one
-        /// aggregate its expression is. The same attribute is worked out once, however often
-        /// and by whatever way it is asked.
+        /// attribute as the members' population says it of all its entities, which is its
+        /// expression found in the members' own source. Each piece of it that makes one of
+        /// many is worked out from the members once, however often and by whatever way it is
+        /// asked, and whichever attributes are worked out from it.
         /// </summary>
-        private PlannedRelatedValue? RelatedValue(RelatedInput input, string said, ValueKind? kindAs, string way, string where)
+        private PlannedExpression? RelatedValue(RelatedInput input, string said, ValueKind? kindAs, string way, string where)
         {
             // A query that was described asks for an attribute the members' entity declares.
             var population = input.Inner.Root.Entity;
@@ -699,41 +712,51 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 return null;
             }
 
-            if (input.Measures.FirstOrDefault(each => each.Attribute == said && each.DeclaredBy == population.Reference) is not { } measure)
+            return binder.BindAttribute(population, found, kindAs, where, node, one =>
             {
-                if (binder.AggregateOf(found, population.Reference, where, node) is not { } applied)
+                // The same aggregate is the same thing the members come to, whichever attribute asks for it.
+                var written = ExpressionText.Write(one.Applied);
+                if (input.Measures.FirstOrDefault(each => each.Said == written) is not { } measure)
                 {
-                    return null;
-                }
+                    // What each member gives is whatever the members' own scope binds it to: a column, a calculation, or
+                    // what a population says of the members that member leads to, which that scope works out beside
+                    // each member first.
+                    PlannedExpression? argument = null;
+                    if (one.Applied.Arguments is [var each])
+                    {
+                        argument = input.Inner.Bind(each, where, one.What);
+                        if (argument is null)
+                        {
+                            return null;
+                        }
+                    }
 
-                // What each member gives is whatever the members' own scope binds it to: a column, or what a population
-                // says of the members that member leads to, which that scope works out beside each member first.
-                PlannedExpression? argument = null;
-                if (applied.Arguments.Count == 1)
-                {
-                    var what = $"attribute '{said}' of {population.Reference.InWords}";
-                    argument = binder.Following(what, where, node, () => input.Inner.Bind(applied.Arguments[0], where, what));
-                    if (argument is null)
+                    if ((one.Kind ?? binder.KindOf(one.Function, argument is null ? [] : [argument], where, node, one.What)) is not { } kind)
                     {
                         return null;
                     }
+
+                    measure = new()
+                    {
+                        Attribute = one.Attribute.Id,
+                        DeclaredBy = population.Reference,
+                        Said = written,
+                        IsPart = one.IsPart,
+                        Aggregate = one.Applied.Function,
+                        Argument = argument,
+                        Kind = kind,
+
+                        // A count is a number whatever it counts, also where it counts nothing.
+                        IsNullable = one.Applied.Function is not "count",
+                    };
+                    input.Measures.Add(measure);
                 }
 
-                measure = new()
+                return new PlannedRelatedValue
                 {
-                    Attribute = said,
-                    DeclaredBy = population.Reference,
-                    Aggregate = applied.Function,
-                    Argument = argument,
-                    Kind = found.Kind,
-
-                    // A count is a number whatever it counts, also where it counts nothing.
-                    IsNullable = applied.Function is not "count",
+                    Kind = one.Kind ?? measure.Kind, Input = input.Alias, Measure = measure, Path = way, IsOfAnEntityLedTo = input.Way.Count > 1,
                 };
-                input.Measures.Add(measure);
-            }
-
-            return new() { Kind = kindAs ?? measure.Kind, Input = input.Alias, Measure = measure, Path = way };
+            });
         }
 
         private Join? JoinFor(
@@ -768,39 +791,37 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             return join;
         }
 
-        /// <summary>Finds every field of an expression about one member, and holds each value it states as a parameter.</summary>
+        /// <summary>Finds every field of an expression about one entity, and holds each value it states as a parameter.</summary>
         /// <param name="ranked">
         /// For the expression of a segment: the node that tells its members apart by it, whose
         /// members a rank is among. Null for anything else, where the description lets no rank stand.
         /// </param>
-        public PlannedExpression? Bind(Expression expression, string where, string what, Ranked? ranked = null)
+        /// <param name="from">
+        /// The relation fields that lead from the entity of the scope to the entity the expression
+        /// is about, for the expression of a field of an entity a row leads to: every field it
+        /// names is found from there. Null for an expression about the entity of the scope itself.
+        /// </param>
+        /// <param name="kindAs">The kind of what the expression gives, when the field it works out declares it. Otherwise what its outermost piece gives.</param>
+        public PlannedExpression? Bind(
+            Expression expression, string where, string what, Ranked? ranked = null, IReadOnlyList<string>? from = null, ValueKind? kindAs = null)
         {
             switch (expression)
             {
                 case FieldExpression field:
-                    return Value(field.Path, where);
+                    return Value(from is null ? field.Path : [.. from, .. field.Path], where);
 
                 case ValueExpression value:
                     var parameter = $"c{binder._constants.Count}";
                     binder._constants.Add(new(parameter, value.Kind, value.Text));
-                    return new PlannedConstant { Kind = value.Kind, Parameter = parameter };
+                    return new PlannedConstant { Kind = kindAs ?? value.Kind, Parameter = parameter };
 
                 case FunctionExpression applied:
-                    if (ExpressionFunction.Find(applied.Function) is not { IsOfMany: false })
+                    if (ExpressionFunction.Find(applied.Function) is not { IsOfMany: false } function)
                     {
                         binder.Tell(
                             BindingDiagnosticCode.UnsupportedExpression, where, node, what,
                             $"{char.ToUpperInvariant(what[0])}{what[1..]} applies '{applied.Function}' to what one member has, a " +
                             "list or a map. A query cannot work that out from the data yet.");
-                        return null;
-                    }
-
-                    if (applied.Function is "add" or "subtract" or "multiply" or "divide")
-                    {
-                        binder.Tell(
-                            BindingDiagnosticCode.UnsupportedExpression, where, node, what,
-                            $"{char.ToUpperInvariant(what[0])}{what[1..]} works a number out with '{applied.Function}'. A query " +
-                            "cannot work that out from the data yet.");
                         return null;
                     }
 
@@ -826,7 +847,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
                         // What the members are put in the order of is something each has by itself, and the
                         // members are those of the node, found in this node's source.
-                        var value = Bind(applied.Arguments[0], where, what);
+                        var value = Bind(applied.Arguments[0], where, what, from: from);
                         var among = ranked.Members();
                         return value is null || among is null
                             ? null
@@ -841,19 +862,46 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                             };
                     }
 
-                    var arguments = applied.Arguments.Select(argument => Bind(argument, where, what, ranked)).ToArray();
-                    return arguments.Any(argument => argument is null)
+                    var arguments = applied.Arguments.Select(argument => Bind(argument, where, what, ranked, from)).ToArray();
+                    return arguments.Any(argument => argument is null) || binder.KindOf(function, arguments!, where, node, what) is not { } kind
                         ? null
-                        : new PlannedFunction
-                        {
-                            Kind = applied.Function is "year" or "month" ? ValueKind.Integer : ValueKind.Boolean,
-                            Function = applied.Function,
-                            Arguments = arguments!,
-                        };
+                        : new PlannedFunction { Kind = kindAs ?? kind, Function = applied.Function, Arguments = arguments! };
 
                 default:
                     throw new InvalidOperationException("An expression is a field, a value, or a function.");
             }
+        }
+    }
+
+    /// <summary>
+    /// The kind of value a function gives for what it was found applied to in the data, as the
+    /// function itself says it: true or false for a comparison, a whole number for whole
+    /// numbers added, subtracted, or multiplied, and a number that may have a fraction where
+    /// one of them may have, or where they are divided.
+    /// </summary>
+    /// <remarks>A model that was checked applies no function to what it does not take, so the refusal is for one that never was.</remarks>
+    private ValueKind? KindOf(ExpressionFunction function, IReadOnlyList<PlannedExpression> arguments, string where, string node, string what)
+    {
+        try
+        {
+            return function
+                .Gives(arguments
+                    .Select(argument => new ExpressionResult
+                    {
+                        // A stated value is of no one member.
+                        Level = argument is PlannedConstant ? null : ExpressionLevel.Member,
+                        Kind = argument.Entity is null ? argument.Kind : null,
+                        Entity = argument.Entity,
+                    })
+                    .ToArray())
+                .Kind;
+        }
+        catch (ArgumentException refusal)
+        {
+            Tell(
+                BindingDiagnosticCode.UnsupportedExpression, where, node, what,
+                $"{char.ToUpperInvariant(what[0])}{what[1..]} cannot be read. {refusal.Message}");
+            return null;
         }
     }
 
@@ -1046,7 +1094,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                         : null;
                     if (output is not null)
                     {
-                        identity.Add(new(segment.Segment, $"{id}.{segment.Segment}", output.Value!, IsNullable: true, column.Id));
+                        identity.Add(new(segment.Segment, $"{id}.{segment.Segment}", output.Value, IsNullable: true, column.Id));
                     }
                 }
                 else if (column.Measure is { } measure)
@@ -1056,18 +1104,25 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                         ? $"{path}.attributes[{attributeAt}].attribute"
                         : $"{path}.calculations[{attributeAt - aggregate.Attributes.Count}].measure.attribute";
                     output = BindMeasure(measure, scope, where, id) is { } bound
-                        ? new() { Id = column.Id, Kind = bound.Kind, IsNullable = column.Nullable, Measure = bound }
+                        ? new() { Id = column.Id, Kind = bound.Kind, IsNullable = column.Nullable, Value = bound }
                         : null;
                 }
                 else
                 {
+                    // The two are kept apart: each is worked out over its own rows, and only then is one divided by the other.
                     var calculation = at - aggregate.Segments.Count - aggregate.Attributes.Count;
                     var parts = column.Divide!
                         .Select((part, of) => BindMeasure(part, scope, $"{path}.calculations[{calculation}].divide[{of}].attribute", id))
                         .ToArray();
                     output = parts.Any(part => part is null)
                         ? null
-                        : new() { Id = column.Id, Kind = ValueKind.Number, IsNullable = true, Divide = parts! };
+                        : new()
+                        {
+                            Id = column.Id,
+                            Kind = ValueKind.Number,
+                            IsNullable = true,
+                            Value = new PlannedFunction { Kind = ValueKind.Number, Function = "divide", Arguments = parts! },
+                        };
                 }
 
                 if (output is null)
@@ -1161,13 +1216,14 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     }
 
     /// <summary>
-    /// A measure as it is worked out: the expression of its attribute, where the attribute
-    /// is declared, over the rows the description says it is over.
+    /// A measure as it is worked out: the expression of its attribute, where the attribute is
+    /// declared, over the rows the description says it is over. Every piece of the expression
+    /// that makes one of many is worked out over those same rows.
     /// </summary>
-    private PlannedMeasure? BindMeasure(QueryMeasureDescription measure, Scope scope, string where, string node)
+    private PlannedExpression? BindMeasure(QueryMeasureDescription measure, Scope scope, string where, string node)
     {
-        var declared = _model.ResolvePopulation(measure.DeclaredBy).FindAttribute(measure.Attribute)!;
-        var reference = $"attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}";
+        var population = _model.ResolvePopulation(measure.DeclaredBy);
+        var declared = population.FindAttribute(measure.Attribute)!;
         var members = BindMembers(measure.Members, scope, where, node, out var isPerRow);
 
         // What the measure itself asks of the members it counts is one more condition they meet, kept apart from
@@ -1187,69 +1243,140 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 };
         }
 
-        if (AggregateOf(declared, measure.DeclaredBy, where, node) is not { } applied)
+        // Where the members cannot be found, the expression is still looked for, so that all that is in the way is told at once.
+        var over = members ?? new() { Predicates = [], Rows = [] };
+        var found = BindAttribute(population, declared, kindAs: null, where, node, one =>
         {
-            return null;
-        }
-
-        // What each member gives is whatever the scope binds it to, also what a population says of the members that
-        // member leads to: what a customer's orders come to, added up over the customers.
-        PlannedExpression? argument = null;
-        if (applied.Arguments.Count == 1)
-        {
-            argument = Following(reference, where, node, () => scope.Bind(applied.Arguments[0], where, reference));
-            if (argument is null)
+            // What each member gives is whatever the scope binds it to, also what a population says of the members
+            // that member leads to: what a customer's orders come to, added up over the customers.
+            PlannedExpression? argument = null;
+            if (one.Applied.Arguments is [var each])
             {
-                return null;
+                argument = scope.Bind(each, where, one.What);
+                if (argument is null)
+                {
+                    return null;
+                }
             }
-        }
 
-        return members is null
-            ? null
-            : new()
-            {
-                Attribute = measure.Attribute,
-                DeclaredBy = measure.DeclaredBy,
-                Scope = measure.Scope,
-                Aggregate = applied.Function,
-                Argument = argument,
-                Kind = declared.Kind,
-                Members = members,
-                IsPerRow = isPerRow,
-            };
+            return (one.Kind ?? KindOf(one.Function, argument is null ? [] : [argument], where, node, one.What)) is not { } kind
+                ? null
+                : new PlannedMeasure
+                {
+                    Attribute = one.Attribute.Id,
+                    DeclaredBy = measure.DeclaredBy,
+                    IsPart = one.IsPart,
+                    Scope = measure.Scope,
+                    Aggregate = one.Applied.Function,
+                    Argument = argument,
+                    Kind = kind,
+                    Members = over,
+                    IsPerRow = isPerRow,
+                };
+        });
+        return members is null ? null : found;
     }
 
     /// <summary>
-    /// The one aggregate an attribute is worked out by, where it is one a query works out from
-    /// the data: a count, or the sum, average, smallest, or largest of one thing each member
-    /// has. The same holds whether the attribute is asked of the members of a row or of the
-    /// members a row leads to.
+    /// One piece of what a population says of all its members that makes one of many: a
+    /// count, or the sum, average, smallest, or largest of one thing each member has.
     /// </summary>
-    private FunctionExpression? AggregateOf(PopulationAttributeField declared, PopulationRef declaredBy, string where, string node)
+    /// <param name="Attribute">The attribute whose expression the piece stands in.</param>
+    /// <param name="Applied">The piece.</param>
+    /// <param name="Function">Its function.</param>
+    /// <param name="Kind">The kind of what it gives, when the piece is the whole of an expression whose attribute declares it. Null for a piece of a larger expression, which gives what its function gives.</param>
+    /// <param name="IsPart">Whether the attribute is worked out from more than this piece.</param>
+    /// <param name="What">The attribute, in the words a message names it by.</param>
+    private sealed record OneOfMany(
+        PopulationAttributeField Attribute, FunctionExpression Applied, ExpressionFunction Function, ValueKind? Kind, bool IsPart, string What);
+
+    /// <summary>
+    /// Finds what a population says of all its members in the data: the expression of an
+    /// attribute, piece for piece. A piece that makes one of many is handed to whoever asks,
+    /// who knows which members there are: those of a row, or those a row leads to. A name
+    /// that stands outside every such piece is another attribute of the population, whose
+    /// expression takes its place, over the same members. Everything else is a function of
+    /// those pieces and of stated values, as it is written.
+    /// </summary>
+    /// <param name="of">The population that declares the attribute.</param>
+    /// <param name="declared">The attribute.</param>
+    /// <param name="kindAs">The kind of what is found, when a field that is worked out as the way to the attribute declares it. Otherwise the kind the attribute declares.</param>
+    /// <param name="made">Gives what works one piece that makes one of many out over the members at hand, or null when it cannot be found.</param>
+    private PlannedExpression? BindAttribute(
+        Population of, PopulationAttributeField declared, ValueKind? kindAs, string where, string node, Func<OneOfMany, PlannedExpression?> made)
     {
-        var reference = $"attribute '{declared.Id}' of {declaredBy.InWords}";
-        if (declared.Expression is null)
+        var said = $"Attribute '{declared.Id}' of {of.Reference.InWords}";
+        var reference = $"attribute '{declared.Id}' of {of.Reference.InWords}";
+        if (declared.Expression is not { } expression)
         {
             Tell(
                 BindingDiagnosticCode.AttributeNotWorkedOut, where, node, reference,
-                $"Attribute '{declared.Id}' of {declaredBy.InWords} has no expression, so nothing says how it is worked out " +
+                $"{said} has no expression, so nothing says how it is worked out " +
                 "from the members. Give the attribute an expression for a query to work it out.");
             return null;
         }
 
-        if (declared.Expression is not FunctionExpression { Function: "count" or "sum" or "average" or "minimum" or "maximum" } applied
-            || !declared.IsSingle
-            || applied.Arguments.Count != (applied.Function is "count" ? 0 : 1))
+        if (!declared.IsSingle)
         {
             Tell(
                 BindingDiagnosticCode.UnsupportedExpression, where, node, reference,
-                $"Attribute '{declared.Id}' of {declaredBy.InWords} is worked out by something other than one " +
-                "count, sum, average, minimum, or maximum of one thing each member has. A query works out only those from " +
-                "the data yet.");
+                $"{said} holds a list or a map, which a query cannot work out from the data yet.");
             return null;
         }
 
-        return applied;
+        // An attribute that names itself, by whatever way round, is told and not followed.
+        return Following(reference, where, node, () => Piece(expression, kindAs ?? declared.Kind, isWhole: true));
+
+        PlannedExpression? Piece(Expression piece, ValueKind? kind, bool isWhole)
+        {
+            switch (piece)
+            {
+                case ValueExpression value:
+                    var parameter = $"c{_constants.Count}";
+                    _constants.Add(new(parameter, value.Kind, value.Text));
+                    return new PlannedConstant { Kind = kind ?? value.Kind, Parameter = parameter };
+
+                // Another thing the population says of the same members: its expression stands in its place.
+                case FieldExpression { Path: [var other] } when of.FindAttributeNamed(other, within: declared.Id) is { } named:
+                    return BindAttribute(of, named, kind, where, node, made);
+
+                // Neither a model that was checked nor a query that was described sets what each member has beside what all have.
+                case FieldExpression field:
+                    Tell(
+                        BindingDiagnosticCode.UnsupportedExpression, where, node, reference,
+                        $"{said} names '{string.Join('.', field.Path)}' outside every function that makes one of many, where a " +
+                        $"name is something else {of.Reference.InWords} says of all its members, and it says no such thing. What " +
+                        "each member has is made one of first, as by a sum.");
+                    return null;
+
+                case FunctionExpression applied when ExpressionFunction.Find(applied.Function) is { IsOfMany: true } function:
+                    if (applied.Arguments.Count != (applied.Function is "count" ? 0 : 1))
+                    {
+                        Tell(
+                            BindingDiagnosticCode.UnsupportedExpression, where, node, reference,
+                            $"{said} applies '{applied.Function}' to what one member has, a list or a map. A query cannot work " +
+                            "that out from the data yet.");
+                        return null;
+                    }
+
+                    return made(new(declared, applied, function, kind, IsPart: !isWhole, reference));
+
+                case FunctionExpression applied:
+                    if (ExpressionFunction.Find(applied.Function) is not { } combines)
+                    {
+                        Tell(BindingDiagnosticCode.UnsupportedExpression, where, node, reference, $"{said} cannot be read. There is no function '{applied.Function}'.");
+                        return null;
+                    }
+
+                    var arguments = applied.Arguments.Select(argument => Piece(argument, kind: null, isWhole: false)).ToArray();
+                    return arguments.Any(argument => argument is null) || KindOf(combines, arguments!, where, node, reference) is not { } gives
+                        ? null
+                        : new PlannedFunction { Kind = kind ?? gives, Function = applied.Function, Arguments = arguments! };
+
+                default:
+                    throw new InvalidOperationException("An expression is a field, a value, or a function.");
+            }
+        }
     }
 
     // Which rows count

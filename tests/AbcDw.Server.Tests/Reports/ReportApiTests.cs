@@ -791,4 +791,127 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         Assert.True(JsonNode.DeepEquals(preview["rows"], saved["rows"]), "The saved report shows the rows its preview showed.");
         Assert.True((await ReadAsync(await consumer.GetAsync($"{Path}/customer-orders"), HttpStatusCode.OK))["holds"]!.GetValue<bool>());
     }
+
+    [Fact]
+    public async Task AReportShowsWhatAFormulaOfTotalsSaysAndIsNarrowedByAConditionAFieldWorksOut()
+    {
+        var connection = await Api.CreateDatabaseAsync();
+        await using var own = await Api.StartApiAsync(connection);
+        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
+        await CustomerOrders.DefineAsync(own);
+        await CustomerOrders.SeedAsync(Api, own, new NpgsqlConnectionStringBuilder(connection).Database!);
+        var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
+
+        // One condition, said once as a field of an order: whether twice its amount is more than fifteen. It narrows a
+        // query as its filter, and says which orders the large orders of a customer are, as the filter of the field
+        // that leads to them. All orders say what an order comes to on average, and whether there is more than one.
+        var semantic = new SemanticController(own.Sql);
+        var model = (await semantic.GetAsync()).Model;
+        var (customers, orders) = (model.FindByPlural("customers")!, model.FindByPlural("orders")!);
+        await semantic.SaveAsync(orders with
+        {
+            EntityAttributeFields =
+            [
+                .. orders.EntityAttributeFields,
+                new() { Id = "is-large", Kind = ValueKind.Boolean, Expression = ExpressionText.Read("greater-than(multiply(amount, 2), 15)") },
+            ],
+            PopulationAttributeFields =
+            [
+                .. orders.PopulationAttributeFields,
+                new() { Id = "mean-amount", Kind = ValueKind.Number, Expression = ExpressionText.Read("divide(total-amount, order-count)") },
+                new() { Id = "is-busy", Kind = ValueKind.Boolean, Expression = ExpressionText.Read("greater-than(order-count, 1)") },
+            ],
+        });
+        await semantic.SaveAsync(customers with
+        {
+            EntityPopulationFields =
+            [
+                .. customers.EntityPopulationFields,
+                new() { Id = "large-orders", Target = "orders", Relation = "customer", Filter = ExpressionText.Read("is-large") },
+            ],
+        });
+
+        var report = JsonNode.Parse(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "large-orders",
+              "title": "Large orders",
+              "queries": [
+                {
+                  "id": "by-status",
+                  "query": {
+                    "root": {
+                      "id": "statuses", "kind": "aggregate", "source": { "population": "orders" }, "filter": "is-large",
+                      "segments": [{ "id": "status", "segment": "status" }],
+                      "attributes": [
+                        { "id": "orders", "attribute": "order-count" }, { "id": "mean", "attribute": "mean-amount" },
+                        { "id": "busy", "attribute": "is-busy" }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "id": "customers",
+                  "query": {
+                    "root": {
+                      "id": "customers", "kind": "members", "source": { "population": "customers" },
+                      "fields": [
+                        { "id": "name", "path": "name" }, { "id": "large", "path": "large-orders.order-count" },
+                        { "id": "large-mean", "path": "large-orders.mean-amount" }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "root": {
+                "id": "body", "kind": "flow",
+                "children": [
+                  {
+                    "id": "statuses", "kind": "table", "title": "Large orders by status", "query": "by-status",
+                    "levels": [{ "node": "statuses", "columns": [
+                      { "output": "status", "label": "Status" }, { "output": "orders", "label": "Orders", "format": "integer" },
+                      { "output": "mean", "label": "Average" }, { "output": "busy", "label": "More than one" }
+                    ] }]
+                  },
+                  {
+                    "id": "customers", "kind": "table", "title": "Customers", "query": "customers",
+                    "levels": [{ "node": "customers", "columns": [
+                      { "output": "name", "label": "Customer" }, { "output": "large", "label": "Large orders", "format": "integer" },
+                      { "output": "large-mean", "label": "Average large order" }
+                    ] }]
+                  }
+                ]
+              }
+            }
+            """)!.AsObject();
+
+        // Checked without being saved, it holds, and each output is of the kind its attribute declares.
+        var holds = await ReadAsync(await consumer.PostAsJsonAsync($"{Path}/describe", new { definition = report }), HttpStatusCode.OK);
+        Assert.True(holds["holds"]!.GetValue<bool>(), holds.ToJsonString());
+        Assert.Equal(
+            [("status", "text"), ("orders", "integer"), ("mean", "number"), ("busy", "boolean")],
+            holds["queries"]![0]!["description"]!["root"]!["columns"]!.AsArray()
+                .Select(column => (column!["id"]!.GetValue<string>(), column["kind"]!.GetValue<string>())));
+
+        // Three orders are large: two open ones that come to thirty, and one that shipped. The others are in no row.
+        var statuses = await ReadAsync(await PageAsync(consumer, new { definition = report, query = "by-status", node = "statuses" }), HttpStatusCode.OK);
+        Assert.Equal(["open", "shipped"], Of(statuses, "status"));
+        Assert.Equal(["2", "1"], Of(statuses, "orders"));
+        Assert.Equal(["15", "20"], Of(statuses, "mean"));
+        Assert.Equal(["true", "false"], Of(statuses, "busy"));
+
+        // The same condition says which orders of a customer are its large ones: all three of Ada's, and none of the
+        // others', whose average is then nothing.
+        var listed = await ReadAsync(await PageAsync(consumer, new { definition = report, query = "customers", node = "customers" }), HttpStatusCode.OK);
+        Assert.Equal(["Ada", "Grace", "Edsger"], Of(listed, "name"));
+        Assert.Equal(["3", "0", "0"], Of(listed, "large"));
+        Assert.Equal(["16.6666666667", null, null], Of(listed, "large-mean"));
+
+        // Saved, it shows the rows its preview showed.
+        Assert.Equal(1, (await ReadAsync(await PutAsync(consumer, report), HttpStatusCode.OK))["revision"]!.GetValue<int>());
+        var saved = await ReadAsync(
+            await PageAsync(consumer, new { report = "large-orders", revision = 1, query = "by-status", node = "statuses" }), HttpStatusCode.OK);
+        Assert.True(JsonNode.DeepEquals(statuses["rows"], saved["rows"]), "The saved report shows the rows its preview showed.");
+    }
 }

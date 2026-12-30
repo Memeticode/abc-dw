@@ -1392,20 +1392,21 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             [[1L, 3L, 20m], [2L, 3L, 50m], [3L, 2L, 75m], [4L, 2L, 95m], [null, 1L, null]], Shown(withOneUnranked, "rank", "calls", "average"));
         Assert.Equal(new object?[] { 11L }, Of(await OpenAsync(CallsBy("quartile"), "calls", [RowAt(withOneUnranked, 4)]), "id"));
 
+        // A segment that is a condition of its own tells the calls apart by whether it holds: the calls it does not
+        // hold for, those it holds for, and the call it cannot be told for, which comes last. Each row opens into its calls.
+        var byLength = await PageAsync(CallsBy("is-long"));
+        Assert.True(byLength.IsRead, byLength.Failure?.Message);
+        Assert.Equal<object?[]>([[false, 5L, 30m], [true, 5L, 80m], [null, 1L, null]], Shown(byLength, "rank", "calls", "average"));
+        Assert.Equal(ValueKind.Boolean, byLength.Columns[0].Kind);
+        Assert.Equal(new object?[] { 6L, 7L, 8L, 9L, 10L }, Of(await OpenAsync(CallsBy("is-long"), "calls", [RowAt(byLength, 1)]), "id"));
+        Assert.Equal(new object?[] { 11L }, Of(await OpenAsync(CallsBy("is-long"), "calls", [RowAt(byLength, 2)]), "id"));
+
         // Calls of one and the same duration are ranked in the order of their key, the same each time.
         await Engine.RunSqlAsync(Controller, $"UPDATE reference.{data.Calls.Name} SET seconds = 5 WHERE seconds IS NOT NULL");
         var alike = await PageAsync(CallsBy("quartile"));
         Assert.Equal<object?[]>([[1L, 3L], [2L, 3L], [3L, 2L], [4L, 2L], [null, 1L]], Shown(alike, "rank", "calls"));
         Assert.Equal(new object?[] { 1L, 2L, 3L }, Of(await OpenAsync(CallsBy("quartile"), "calls", [RowAt(alike, 0)]), "id"));
         Assert.Equal(new object?[] { 9L, 10L }, Of(await OpenAsync(CallsBy("quartile"), "calls", [RowAt(alike, 3)]), "id"));
-
-        // A segment that is a condition of its own is still not read, which is said and is no page with no rows.
-        var notYet = await PageAsync(CallsBy("is-long"));
-        Assert.Equal(QueryPageFailureCode.NotReadYet, notYet.Failure?.Code);
-        Assert.Contains(
-            "A field, a part of a date, a rank, what a population says of the members a row leads to, a measure, and a division of two " +
-            "measures are read.",
-            notYet.Failure!.Message);
     }
 
     [Fact]

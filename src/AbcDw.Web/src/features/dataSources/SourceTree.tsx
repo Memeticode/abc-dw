@@ -8,18 +8,28 @@ import {
   productNames,
   type Connection,
 } from "../../api/connections";
+import { isNotSetUp } from "../../api/client";
 import {
   dataSourceKeys,
+  directoryText,
   listDataSources,
   listRelations,
   relationText,
   type DataSourceSummary,
   type Relation,
 } from "../../api/dataSources";
+import {
+  directoryKeys,
+  getDirectoryConnectionState,
+  listDirectoryConnections,
+  listSourceFiles,
+  type DirectoryConnection,
+} from "../../api/directories";
 import { ErrorNote, Loading } from "../../components/Feedback";
 import {
   ChevronRightIcon,
   DatabaseIcon,
+  FolderIcon,
   PlusIcon,
   SearchIcon,
   ServerIcon,
@@ -28,6 +38,7 @@ import {
 import { useAllowed } from "../../shell/session";
 import { NewDataSourceDialog } from "./NewDataSourceDialog";
 import { RegisterManyDialog } from "./RegisterManyDialog";
+import { fileGroups, type FileGroup } from "./files";
 import { datasetsByRelation, sourceReading } from "./registered";
 
 /**
@@ -41,6 +52,8 @@ const connectionsPath = "/data-sources/connections";
 
 const connectionPath = (id: string) =>
   `/data-sources/connections/${encodeURIComponent(id)}`;
+const directoryPath = (id: string) =>
+  `/data-sources/directories/${encodeURIComponent(id)}`;
 const sourcePath = (id: string) =>
   `/data-sources/sources/${encodeURIComponent(id)}`;
 const datasetPath = (sourceId: string, id: string) =>
@@ -49,6 +62,11 @@ const datasetPath = (sourceId: string, id: string) =>
 // What a branch is called in the set of branches that are open. A colon is in no ID.
 const thisDatabaseBranch = "connection:";
 const connectionBranch = (id: string) => `connection:${id}`;
+const directoryBranch = (id: string) => `directory:${id}`;
+
+// The two groups of the tree start open, so what is kept of each is that it was closed.
+const databasesClosed = "closed:databases";
+const directoriesClosed = "closed:directories";
 const sourceBranch = (id: string) => `source:${id}`;
 const unregisteredBranch = (sourceId: string) => `unregistered:${sourceId}`;
 
@@ -79,10 +97,16 @@ function storeOpen(open: Set<string>) {
   }
 }
 
-/** What a new source is being made for: a connection, or this database when there is none, and a database on it. */
+/**
+ * What a new source is being made for: a connection, or this database when there is none, and
+ * a database on it, or, for a connection to a directory, a directory under its own.
+ */
 interface NewSource {
   connectionId?: string;
   database?: string;
+  /** True when the connection is one to a directory. */
+  isDirectory?: boolean;
+  directory?: string;
 }
 
 /** What the branches need to know of the tree they are part of. */
@@ -112,6 +136,7 @@ const itselfMatches = (
 const sourceMatches = (source: DataSourceSummary, wanted: string) =>
   itselfMatches(source, wanted) ||
   matches(source.database, wanted) ||
+  matches(source.directory, wanted) ||
   source.datasets.some((dataset) => itselfMatches(dataset, wanted));
 
 /** What a row says when it is pointed at: the description, when there is one, and then what it reads. */
@@ -120,12 +145,14 @@ const pointedAt = (description: string | null, reads: string | null) =>
   undefined;
 
 /**
- * Everything there is to read data from, under two headings. Connections, at the top, shows
+ * Everything there is to read data from, under three headings. Connections, at the top, shows
  * nothing here: it opens the view where connections are managed beside the list, for those
- * who are shown how a connection signs in. Sources is a tree: connections, the sources on
- * each, and the datasets of each source. Beside what is registered it shows what is not yet:
- * the databases of a connection's server that are no source, and the tables and views of a
- * source that are no dataset. Those are asked for when their branch is opened, and each can
+ * who are shown how a connection signs in. Under it is one tree in two groups, by what a
+ * connection goes to: Databases, with this database first, and Directories. Each group has
+ * its connections, the sources on each, and the datasets of each source. Beside what is
+ * registered the tree shows what is not yet: the databases of a connection's server and the
+ * directories under a connection's own that are no source, and the tables, views, and files of
+ * a source that are no dataset. Those are asked for when their branch is opened, and each can
  * be registered from here.
  */
 export function SourceTree() {
@@ -137,6 +164,13 @@ export function SourceTree() {
   const sources = useQuery({
     queryKey: dataSourceKeys.all,
     queryFn: listDataSources,
+  });
+
+  // A database that was set up before there were directories says so, and the rest of the tree is shown all the same.
+  const directories = useQuery({
+    queryKey: directoryKeys.all,
+    queryFn: listDirectoryConnections,
+    retry: (count, error) => !isNotSetUp(error) && count < 2,
   });
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(readOpen);
@@ -164,7 +198,9 @@ export function SourceTree() {
       branches.push(
         source.connectionId === null
           ? thisDatabaseBranch
-          : connectionBranch(source.connectionId),
+          : source.type === "Directory"
+            ? directoryBranch(source.connectionId)
+            : connectionBranch(source.connectionId),
       );
 
       // A source is opened only on the way to one of its datasets, not when it is itself what is open.
@@ -204,16 +240,35 @@ export function SourceTree() {
   };
 
   const allSources = sources.data ?? [];
-  const sourcesOn = (connectionId: string | null) =>
-    allSources.filter((source) => source.connectionId === connectionId);
-  const shows = (name: string, connectionId: string | null) =>
+
+  // A connection to a server and one to a directory never have the same ID, and the kind of a source says which it is on.
+  const sourcesOn = (connectionId: string | null, isDirectory = false) =>
+    allSources.filter(
+      (source) =>
+        source.connectionId === connectionId &&
+        (source.type === "Directory") === isDirectory,
+    );
+  const shows = (
+    name: string,
+    connectionId: string | null,
+    isDirectory = false,
+  ) =>
     wanted === "" ||
     matches(name, wanted) ||
-    sourcesOn(connectionId).some((source) => sourceMatches(source, wanted));
+    sourcesOn(connectionId, isDirectory).some((source) =>
+      sourceMatches(source, wanted),
+    );
   const shownConnections = (connections.data ?? []).filter((connection) =>
     shows(connection.id, connection.id),
   );
+  const shownDirectories = (directories.data ?? []).filter((connection) =>
+    shows(connection.id, connection.id, true),
+  );
   const showsThisDatabase = shows("this database", null);
+
+  // What is being looked for is shown wherever it is, in a group that was closed too.
+  const databasesOpen = wanted !== "" || !open.has(databasesClosed);
+  const directoriesOpen = wanted !== "" || !open.has(directoriesClosed);
 
   return (
     <aside
@@ -239,11 +294,7 @@ export function SourceTree() {
       )}
 
       <section className="list-pane-section">
-        <header className="list-pane-header">
-          <h2>Sources</h2>
-        </header>
-
-        <label className="search">
+        <label className="search tree-search">
           <SearchIcon />
           <input
             type="search"
@@ -269,27 +320,71 @@ export function SourceTree() {
         ) : (
           <>
             <ul className="tree">
-              {showsThisDatabase && (
+              <GroupHeading
+                title="Databases"
+                open={databasesOpen}
+                onToggle={() => tree.toggle(databasesClosed)}
+              />
+              {databasesOpen && showsThisDatabase && (
                 <ThisDatabase sources={sourcesOn(null)} tree={tree} />
               )}
-              {shownConnections.map((connection) => (
-                <ConnectionBranch
-                  key={connection.id}
-                  connection={connection}
-                  sources={sourcesOn(connection.id)}
-                  tree={tree}
-                />
-              ))}
-              {!showsThisDatabase && shownConnections.length === 0 && (
+              {databasesOpen &&
+                shownConnections.map((connection) => (
+                  <ConnectionBranch
+                    key={connection.id}
+                    connection={connection}
+                    sources={sourcesOn(connection.id)}
+                    tree={tree}
+                  />
+                ))}
+              {databasesOpen &&
+                !showsThisDatabase &&
+                shownConnections.length === 0 && (
+                  <li className="tree-note">
+                    No database has that in its name, or in the name or the
+                    description of what is registered on it.
+                  </li>
+                )}
+
+              <GroupHeading
+                title="Directories"
+                open={directoriesOpen}
+                onToggle={() => tree.toggle(directoriesClosed)}
+              />
+              {directoriesOpen &&
+                shownDirectories.map((connection) => (
+                  <DirectoryBranch
+                    key={connection.id}
+                    connection={connection}
+                    sources={sourcesOn(connection.id, true)}
+                    tree={tree}
+                  />
+                ))}
+              {directoriesOpen && directories.isPending && (
+                <li className="tree-note">Loading…</li>
+              )}
+              {directoriesOpen && directories.isError && (
                 <li className="tree-note">
-                  Nothing that is registered has that in its name or its
-                  description.
+                  {isNotSetUp(directories.error)
+                    ? "Directories are recorded in tables the database does not have yet. Setting it up again on the Administration page creates them."
+                    : `The directories could not be listed. ${directories.error.message}`}
                 </li>
               )}
+              {directoriesOpen &&
+                directories.isSuccess &&
+                shownDirectories.length === 0 && (
+                  <li className="tree-note">
+                    {wanted !== ""
+                      ? "No directory has that in its name, or in the name or the description of what is registered on it."
+                      : allowed.seeAdministration
+                        ? "No directory is connected to yet. One is under Connections, above."
+                        : "No directory is connected to yet."}
+                  </li>
+                )}
             </ul>
             <p className="tree-legend">
-              What is shown in grey is on a server and not registered yet.{" "}
-              <PlusIcon /> registers it.
+              What is shown in grey is on a server or in a directory and not
+              registered yet. <PlusIcon /> registers it.
             </p>
           </>
         )}
@@ -309,6 +404,8 @@ export function SourceTree() {
         <NewDataSourceDialog
           connectionId={newSource.connectionId}
           database={newSource.database}
+          isDirectory={newSource.isDirectory}
+          directory={newSource.directory}
           onClose={() => setNewSource(null)}
           onCreated={(id) => {
             setNewSource(null);
@@ -317,6 +414,35 @@ export function SourceTree() {
         />
       )}
     </aside>
+  );
+}
+
+/** The heading of one of the two groups of the tree, which folds the group away and brings it back. */
+function GroupHeading({
+  title,
+  open,
+  onToggle,
+}: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <li className="tree-group">
+      <h2>
+        <button
+          type="button"
+          className="list-pane-heading"
+          aria-expanded={open}
+          onClick={onToggle}
+        >
+          <span className={open ? "tree-toggle open" : "tree-toggle"}>
+            <ChevronRightIcon />
+          </span>
+          {title}
+        </button>
+      </h2>
+    </li>
   );
 }
 
@@ -591,8 +717,138 @@ function ConnectionBranch({
 }
 
 /**
+ * A connection to a directory, with the sources that are directories of it and, in grey, the
+ * directories in its own that are no source yet. The host looks into the directory when the
+ * branch is opened.
+ */
+function DirectoryBranch({
+  connection,
+  sources,
+  tree,
+}: {
+  connection: DirectoryConnection;
+  sources: DataSourceSummary[];
+  tree: Tree;
+}) {
+  const allowed = useAllowed();
+  const branch = directoryBranch(connection.id);
+  const shown = shownSources(sources, connection.id, tree.wanted);
+  const opened = tree.isOpen(branch);
+  const open = opened || (tree.wanted !== "" && shown.length > 0);
+
+  // Only a branch the user opened has the host look: looking for something does not.
+  const state = useQuery({
+    queryKey: directoryKeys.state(connection.id),
+    queryFn: () => getDirectoryConnectionState(connection.id),
+    enabled: opened,
+  });
+
+  // A directory is a source once, whatever capitals its name is written in.
+  const taken = new Set(
+    sources.map((source) => (source.directory ?? "").toLowerCase()),
+  );
+  const unregistered = (state.data?.directories ?? []).filter(
+    (directory) =>
+      !taken.has(directory.toLowerCase()) &&
+      (tree.wanted === "" || matches(directory, tree.wanted)),
+  );
+  const unreached = state.data && !state.data.reached;
+  const addSource = (directory?: string) =>
+    tree.addSource({
+      connectionId: connection.id,
+      isDirectory: true,
+      directory,
+    });
+
+  return (
+    <Row
+      level={0}
+      icon={<FolderIcon />}
+      open={open}
+      holds={`the sources and directories of ${connection.id}`}
+      onToggle={() => tree.toggle(branch)}
+      action={
+        <AddButton
+          label={`New source on ${connection.id}`}
+          onClick={() => addSource()}
+        />
+      }
+      branch={
+        <>
+          {shown.map((source) => (
+            <SourceBranch key={source.id} source={source} tree={tree} />
+          ))}
+          {opened && state.isPending && (
+            <li className="tree-note" style={{ "--level": 1 } as CSSProperties}>
+              Looking into the directory…
+            </li>
+          )}
+          {opened && (unreached || state.isError) && (
+            <li className="tree-note" style={{ "--level": 1 } as CSSProperties}>
+              The directory was not read, so the directories in it are not
+              listed.
+            </li>
+          )}
+          {allowed.change &&
+            unregistered.map((directory) => (
+              <Row
+                key={directory}
+                level={1}
+                icon={<FolderIcon />}
+                action={
+                  <AddButton
+                    label={`Add the directory ${directory} as a source`}
+                    onClick={() => addSource(directory)}
+                  />
+                }
+              >
+                <button
+                  type="button"
+                  className="tree-link unregistered"
+                  title={`${directory}, a directory that is not a source yet`}
+                  onClick={() => addSource(directory)}
+                >
+                  <span className="tree-name">{directory}</span>
+                  <span className="tree-meta">not a source</span>
+                </button>
+              </Row>
+            ))}
+          {opened &&
+            state.data?.reached &&
+            shown.length === 0 &&
+            unregistered.length === 0 && (
+              <li
+                className="tree-note"
+                style={{ "--level": 1 } as CSSProperties}
+              >
+                {tree.wanted === ""
+                  ? "There is no directory in it that is not a source already."
+                  : "Nothing here has that in its name or its description."}
+              </li>
+            )}
+        </>
+      }
+    >
+      <RowLink to={directoryPath(connection.id)}>
+        <span className="tree-name">{connection.id}</span>
+        {unreached ? (
+          <span
+            className="tree-meta danger"
+            title={state.data.error ?? undefined}
+          >
+            not read
+          </span>
+        ) : (
+          <span className="tree-meta">directory</span>
+        )}
+      </RowLink>
+    </Row>
+  );
+}
+
+/**
  * A source, with its datasets and, under a branch of their own, the tables and views it
- * could read that are no dataset of it yet.
+ * could read, or the files its directory holds, that are no dataset of it yet.
  */
 function SourceBranch({
   source,
@@ -608,10 +864,12 @@ function SourceBranch({
     : source.datasets;
   const open = tree.isOpen(branch) || (found && datasets.length > 0);
 
+  const isDirectory = source.type === "Directory";
+
   return (
     <Row
       level={1}
-      icon={<DatabaseIcon />}
+      icon={isDirectory ? <FolderIcon /> : <DatabaseIcon />}
       open={open}
       holds={`the datasets of ${source.id}`}
       onToggle={() => tree.toggle(branch)}
@@ -630,7 +888,11 @@ function SourceBranch({
               </RowLink>
             </Row>
           ))}
-          <UnregisteredRelations source={source} tree={tree} />
+          {isDirectory ? (
+            <UnregisteredFiles source={source} tree={tree} />
+          ) : (
+            <UnregisteredRelations source={source} tree={tree} />
+          )}
         </>
       }
     >
@@ -639,9 +901,11 @@ function SourceBranch({
         end
         title={pointedAt(
           source.description,
-          source.database === null
-            ? null
-            : `Reads the database ${source.database}`,
+          isDirectory
+            ? `Holds the files of ${directoryText(source.directory)}`
+            : source.database === null
+              ? null
+              : `Reads the database ${source.database}`,
         )}
       >
         <span className="tree-name">{source.id}</span>
@@ -754,6 +1018,120 @@ function UnregisteredRelations({
       >
         <span className="tree-name plain">Not registered</span>
         {relations.data && (
+          <span className="tree-meta">{unregistered.length}</span>
+        )}
+      </button>
+    </Row>
+  );
+}
+
+/**
+ * The files of a source's directory that no dataset takes yet. The host lists them when the
+ * branch is opened. Files whose names differ only in their digits, as the files of one export
+ * do from day to day, are shown as one line, with the pattern that takes them all.
+ */
+function UnregisteredFiles({
+  source,
+  tree,
+}: {
+  source: DataSourceSummary;
+  tree: Tree;
+}) {
+  const allowed = useAllowed();
+  const branch = unregisteredBranch(source.id);
+  const open = tree.isOpen(branch);
+  const navigate = useNavigate();
+  const { state } = useLocation();
+
+  const files = useQuery({
+    queryKey: directoryKeys.files(source.id),
+    queryFn: () => listSourceFiles(source.id),
+    enabled: open,
+  });
+  const unregistered = fileGroups(
+    (files.data ?? [])
+      .filter((file) => file.datasetId === null)
+      .map((file) => file.name),
+  ).filter(
+    (group) =>
+      tree.wanted === "" ||
+      matches(group.pattern, tree.wanted) ||
+      group.files.some((file) => matches(file, tree.wanted)),
+  );
+
+  // Registering is done on the source's page, which is told which files were picked.
+  const register = (group: FileGroup) =>
+    navigate(sourcePath(source.id), {
+      state: {
+        ...state,
+        registerFiles: { file: group.files[0], pattern: group.pattern },
+      },
+    });
+
+  return (
+    <Row
+      level={2}
+      icon={<TableIcon />}
+      open={open}
+      holds={`the files of ${source.id} that are not registered`}
+      onToggle={() => tree.toggle(branch)}
+      branch={
+        files.isPending ? (
+          <li className="tree-note" style={{ "--level": 3 } as CSSProperties}>
+            Looking for files…
+          </li>
+        ) : files.isError ? (
+          <li className="tree-note" style={{ "--level": 3 } as CSSProperties}>
+            They could not be listed. {files.error.message}
+          </li>
+        ) : unregistered.length === 0 ? (
+          <li className="tree-note" style={{ "--level": 3 } as CSSProperties}>
+            {tree.wanted === ""
+              ? "Every file is a file of a dataset."
+              : "None has that in its name."}
+          </li>
+        ) : (
+          unregistered.map((group) => (
+            <Row
+              key={group.pattern}
+              level={3}
+              icon={<TableIcon />}
+              action={
+                <AddButton
+                  label={`Register ${group.pattern} as a dataset of ${source.id}`}
+                  onClick={() => register(group)}
+                />
+              }
+            >
+              {/* Whoever may not register is shown the files and is offered nothing to do with them. */}
+              <button
+                type="button"
+                className="tree-link unregistered"
+                title={
+                  group.files.length === 1
+                    ? `${group.pattern}, a file that is not a dataset yet`
+                    : `${group.files.length} files that are not a dataset yet: ${group.files.join(", ")}`
+                }
+                disabled={!allowed.change}
+                onClick={() => register(group)}
+              >
+                <span className="tree-name">{group.pattern}</span>
+                {group.files.length > 1 && (
+                  <span className="tree-meta">{group.files.length} files</span>
+                )}
+              </button>
+            </Row>
+          ))
+        )
+      }
+    >
+      <button
+        type="button"
+        className="tree-link unregistered"
+        onClick={() => tree.toggle(branch)}
+      >
+        <span className="tree-name plain">Not registered</span>
+        {files.data && (
           <span className="tree-meta">{unregistered.length}</span>
         )}
       </button>

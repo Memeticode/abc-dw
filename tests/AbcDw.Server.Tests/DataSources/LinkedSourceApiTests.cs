@@ -76,8 +76,9 @@ public sealed class LinkedSourceApiTests(ApiFixture api) : ApiTests(api), IAsync
         var created = await ReadAsync(response, HttpStatusCode.Created);
         Assert.Equal($"/api/data-sources/{id}", response.Headers.Location?.OriginalString);
         Assert.Equal(
-            ["id", "type", "schema", "connectionId", "database", "description", "datasets"],
+            ["id", "type", "schema", "connectionId", "database", "directory", "description", "datasets"],
             created.AsObject().Select(property => property.Key));
+        Assert.Null(created["directory"]);
         Assert.Equal("LinkedDatabase", created["type"]!.GetValue<string>());
         Assert.Equal($"source_{id}", created["schema"]!.GetValue<string>());
         Assert.Equal(_connection, created["connectionId"]!.GetValue<string>());

@@ -20,6 +20,8 @@ interface DatasetColumnsProps {
   view: string
   /** The table or view that supplies the rows, as text. */
   backing: string
+  /** What is to be said under a column's name besides its comments, by the column's name: that AbcDw added it, for one. */
+  notes?: Record<string, string>
 }
 
 /**
@@ -27,7 +29,7 @@ interface DatasetColumnsProps {
  * the comment the source keeps with it and the users' own, which can be changed here. Then the
  * columns of the table or view it reads that it does not have, as they are now.
  */
-export function DatasetColumns({ dataset, view, backing }: DatasetColumnsProps) {
+export function DatasetColumns({ dataset, view, backing, notes }: DatasetColumnsProps) {
   const queryClient = useQueryClient()
 
   // The form that is open, for the column whose comment is being changed. It stays open under
@@ -65,6 +67,7 @@ export function DatasetColumns({ dataset, view, backing }: DatasetColumnsProps) 
                 <tr key={column.name}>
                   <td>
                     <span className="mono">{column.name}</span>
+                    {notes?.[column.name] && <div className="muted">{notes[column.name]}</div>}
                     <ColumnComment origin="Source" text={column.sourceComment} />
                     <ColumnComment origin="User" text={column.comment} />
                   </td>

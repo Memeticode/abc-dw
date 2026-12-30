@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using System.Text;
 using Npgsql;
 
 namespace AbcDw.Engine.Postgres;
@@ -142,6 +143,145 @@ public sealed partial class PostgresSqlDbController
             }
 
             return rows;
+        }
+    }
+
+    // Many rows at once go to PostgreSQL with COPY, as text. Each value is written as
+    // PostgreSQL writes a value of its kind, and PostgreSQL reads it as the type of its
+    // column: whichever type of that kind the column has, and wherever PostGIS is.
+    protected override async Task WriteRowsAsync(SqlRowsWrite write, CancellationToken cancellationToken)
+    {
+        var copy =
+            $"COPY {Quote(write.Table)} ({string.Join(", ", write.Columns.Select(column => Quote(column.Name)))}) " +
+            "FROM STDIN";
+        Record(copy);
+        var writer = await ((NpgsqlConnection)write.Connection).BeginTextImportAsync(copy, cancellationToken);
+        writer.Timeout = (int)Math.Min(write.Seconds * 1000L, int.MaxValue);
+        try
+        {
+            var line = new StringBuilder();
+            await foreach (var row in write.Rows.WithCancellation(cancellationToken))
+            {
+                line.Clear();
+                for (var i = 0; i < write.Columns.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        line.Append('\t');
+                    }
+
+                    AppendCopied(line, row[i], write.Columns[i].DataKind);
+                }
+
+                line.Append('\n');
+                await writer.WriteAsync(line, cancellationToken);
+            }
+        }
+        catch
+        {
+            // PostgreSQL is told that the rows end here in failure, and keeps none of them.
+            try
+            {
+                await writer.CancelAsync();
+            }
+            catch (Exception gone) when (gone is NpgsqlException or InvalidOperationException or IOException)
+            {
+                // The connection is lost, or PostgreSQL has ended the copy itself: either way no row is kept.
+            }
+
+            throw;
+        }
+
+        // PostgreSQL says what it refuses once it has been told that the rows have ended.
+        await writer.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Writes a value as COPY takes one in its text form: null as <c>\N</c>, and a backslash, a
+    /// tab, and the end of a line each behind a backslash, so that no value can be taken for
+    /// the end of a column, of a row, or of the rows.
+    /// </summary>
+    private static void AppendCopied(StringBuilder line, object? value, SqlDataKind kind)
+    {
+        const string moment = "yyyy-MM-dd HH:mm:ss.ffffff";
+        var invariant = CultureInfo.InvariantCulture;
+        switch (value)
+        {
+            case null:
+                line.Append("\\N");
+                break;
+            case bool flag:
+                line.Append(flag ? 't' : 'f');
+                break;
+            case string shape when SqlShapeText.IsShape(kind):
+                CheckShapeIsHeld(shape, kind);
+                AppendEscaped(line, shape);
+                break;
+            case string text:
+                AppendEscaped(line, text);
+                break;
+            case byte[] bytes:
+                line.Append("\\\\x").Append(Convert.ToHexString(bytes));
+                break;
+            case float number:
+                line.Append(
+                    float.IsNaN(number) ? "NaN"
+                    : float.IsPositiveInfinity(number) ? "Infinity"
+                    : float.IsNegativeInfinity(number) ? "-Infinity"
+                    : number.ToString("R", invariant));
+                break;
+            case double number:
+                line.Append(
+                    double.IsNaN(number) ? "NaN"
+                    : double.IsPositiveInfinity(number) ? "Infinity"
+                    : double.IsNegativeInfinity(number) ? "-Infinity"
+                    : number.ToString("R", invariant));
+                break;
+            case DateOnly date:
+                line.Append(date.ToString("yyyy-MM-dd", invariant));
+                break;
+            case TimeOnly time:
+                line.Append(time.ToString("HH:mm:ss.ffffff", invariant));
+                break;
+            case DateTime dateTime:
+                line.Append(dateTime.ToString(moment, invariant));
+                break;
+
+            // An instant is written in UTC and says so, whatever time zone the session is in.
+            case DateTimeOffset instant:
+                line.Append(instant.UtcDateTime.ToString(moment, invariant)).Append("+00");
+                break;
+            case short or int or long or decimal or Guid:
+                line.Append(((IFormattable)value).ToString(null, invariant));
+                break;
+            default:
+                throw new NotSupportedException(
+                    $"The PostgreSQL engine cannot copy a value of type {value.GetType().Name} into a table.");
+        }
+    }
+
+    private static void AppendEscaped(StringBuilder line, string text)
+    {
+        foreach (var character in text)
+        {
+            switch (character)
+            {
+                case '\\':
+                    line.Append("\\\\");
+                    break;
+                case '\t':
+                    line.Append("\\t");
+                    break;
+                case '\n':
+                    line.Append("\\n");
+                    break;
+                case '\r':
+                    line.Append("\\r");
+                    break;
+                default:
+                    line.Append(character);
+                    break;
+            }
         }
     }
 

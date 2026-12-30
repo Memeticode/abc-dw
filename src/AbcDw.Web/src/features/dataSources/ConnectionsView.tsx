@@ -2,6 +2,7 @@ import { EmptyState } from '../../components/Feedback'
 import { useAllowed } from '../../shell/session'
 import { ConnectionKindsCard } from './ConnectionKindsCard'
 import { ConnectionsCard } from './ConnectionsCard'
+import { DirectoriesCard } from './DirectoriesCard'
 
 /**
  * Where connections are managed, which the heading at the top of the list opens: what the
@@ -25,13 +26,15 @@ export function ConnectionsView() {
             made, changed, and deleted here and nowhere else, by an administrator. In the list on the left each
             connection heads its sources, and sources are registered on it there. What the database can connect to
             depends on its engine, on what is installed in it, and on what its login may do, and what a kind of
-            connection needs is installed here too.
+            connection needs is installed here too. A connection can also go to a directory of files, which the
+            host reads itself: those are under Directories, below.
           </p>
         </div>
       </header>
       <div className="detail-body">
         <ConnectionKindsCard />
         <ConnectionsCard />
+        <DirectoriesCard />
       </div>
     </section>
   ) : (

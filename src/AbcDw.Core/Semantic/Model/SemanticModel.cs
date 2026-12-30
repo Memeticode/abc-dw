@@ -98,8 +98,8 @@ public sealed class SemanticModel
 
     /// <summary>
     /// What an expression reads that is itself worked out: what is said of the entities a field
-    /// leads to, and the fields of entities that an expression works out, each by the words a
-    /// message names it with.
+    /// leads to, the fields of entities that an expression works out, and what else a
+    /// population says of all its entities, each by the words a message names it with.
     /// </summary>
     private sealed record Noted(List<PopulationRead> OfPopulations, List<string> WorkedOutFields);
 
@@ -109,13 +109,30 @@ public sealed class SemanticModel
     /// <summary>A field of an entity, as a message names it.</summary>
     private static string FieldOfEntity(Population population, string field) => $"field '{field}' of entity '{population.SingularId}'";
 
+    /// <summary>Something a population says of all its entities, as a message names it.</summary>
+    private static string FieldOfPopulation(PopulationRef population, string field) => $"field '{field}' of {population.InWords}";
+
     /// <summary>Works out what an expression gives, and notes what it reads that is worked out too.</summary>
-    private ExpressionResult Read(Population about, Expression expression, Noted? reads)
+    /// <param name="ofAll">
+    /// The ID of the attribute whose expression it is, where the expression says something of
+    /// all the entities of the population together. A name that stands outside every function
+    /// that makes one of many is then another attribute of the population, where it has one of
+    /// that ID (<see cref="Population.FindAttributeNamed"/>): one value for all the entities, as
+    /// the expression itself gives. What such a function is applied to is about one entity,
+    /// and a name there is a field of the entity, as everywhere else. Null for an expression
+    /// about one entity.
+    /// </param>
+    private ExpressionResult Read(Population about, Expression expression, Noted? reads, string? ofAll = null)
     {
         ArgumentNullException.ThrowIfNull(about);
         ArgumentNullException.ThrowIfNull(expression);
         switch (expression)
         {
+            case FieldExpression { Path: [var said] } when ofAll is not null && about.FindAttributeNamed(said, within: ofAll) is { } attribute:
+                // What the other attribute is declared to be, whatever works it out.
+                reads?.WorkedOutFields.Add(FieldOfPopulation(about.Reference, said));
+                return new() { Level = ExpressionLevel.Set, Kind = attribute.Kind, Forms = attribute.Forms };
+
             case FieldExpression field:
                 return Follow(about, field.Path, reads);
 
@@ -131,7 +148,7 @@ public sealed class SemanticModel
             case FunctionExpression applied:
                 var function = ExpressionFunction.Find(applied.Function)
                     ?? throw new ArgumentException($"There is no function '{applied.Function}'.");
-                return function.Gives(applied.Arguments.Select(argument => Read(about, argument, reads)).ToArray());
+                return function.Gives(applied.Arguments.Select(argument => Read(about, argument, reads, function.IsOfMany ? null : ofAll)).ToArray());
 
             default:
                 throw new ArgumentException("The expression holds a kind of piece that does not exist.");
@@ -313,10 +330,10 @@ public sealed class SemanticModel
         // the ones a definition states, in the order they are read here.
         var readBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var stated = new List<string>();
-        static string FieldOf(PopulationRef population, string field) => $"field '{field}' of {population.InWords}";
+        static string FieldOf(PopulationRef population, string field) => FieldOfPopulation(population, field);
 
         // Reads one expression about the entities of a population, and tells what it reads that is worked out too.
-        List<string> ReadsOf(Population about, string what, Expression? expression, Action<ExpressionResult> check)
+        List<string> ReadsOf(Population about, string what, Expression? expression, Action<ExpressionResult> check, string? ofAll = null)
         {
             var reads = new Noted([], []);
             if (expression is not null)
@@ -324,7 +341,7 @@ public sealed class SemanticModel
                 ExpressionResult result;
                 try
                 {
-                    result = Read(about, expression, reads);
+                    result = Read(about, expression, reads, ofAll);
                 }
                 catch (ArgumentException refusal)
                 {
@@ -368,16 +385,19 @@ public sealed class SemanticModel
             foreach (var field in about.PopulationAttributeFields)
             {
                 var what = FieldOf(population, field.Id);
-                var reads = ReadsOf(about, what, field.Expression, result =>
-                {
-                    if (result.Level is not ExpressionLevel.Set || !Fits(field.Kind, field.Forms, result))
+                var reads = ReadsOf(
+                    about, what, field.Expression,
+                    result =>
                     {
-                        var holds = new ExpressionResult { Kind = field.Kind, Forms = field.Forms }.InWords;
-                        throw new ArgumentException(
-                            $"Field '{field.Id}' of {population.InWords} is {holds} for all the members together, " +
-                            $"and its expression gives {InWords(result)}.");
-                    }
-                });
+                        if (result.Level is not ExpressionLevel.Set || !Fits(field.Kind, field.Forms, result))
+                        {
+                            var holds = new ExpressionResult { Kind = field.Kind, Forms = field.Forms }.InWords;
+                            throw new ArgumentException(
+                                $"Field '{field.Id}' of {population.InWords} is {holds} for all the members together, " +
+                                $"and its expression gives {InWords(result)}.");
+                        }
+                    },
+                    ofAll: field.Id);
 
                 readBy[what] = reads;
                 stated.Add(what);

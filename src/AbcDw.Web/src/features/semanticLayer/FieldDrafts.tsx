@@ -538,7 +538,7 @@ export function SaidDrafts({
   return (
     <Drafts
       legend="Population fields"
-      hint="What is said of all of them together. A segment is what they are told apart by, such as the status of an order: its formula says what each one has for it, which can be a part of a date or where it ranks among the others, as decile(amount) does. An attribute is a value worked out over them, such as count() or sum(amount)."
+      hint="What is said of all of them together. A segment is what they are told apart by, such as the status of an order: its formula says what each one has for it, which can be a part of a date or where it ranks among the others, as decile(amount) does. An attribute is a value worked out over them, such as count() or sum(amount), or a formula of such values, as divide(total-amount, order-count) is."
       none="Nothing is said of all of them yet."
       addLabel="Add population field"
       onAdd={() => onChange([...drafts, blankSaid()])}

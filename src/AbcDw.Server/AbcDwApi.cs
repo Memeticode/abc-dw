@@ -63,6 +63,11 @@ public static class AbcDwApi
         // key, or is given secrets from outside, says so before this is called.
         services.TryAddSingleton(SecretStoreSettings.None);
 
+        // Which directories are read is decided where connections to them are made. A host that
+        // says nothing more sets no limit on that, and keeps the folder it runs from unread. One
+        // that sets a limit, or has more folders of its own, says so before this is called.
+        services.TryAddSingleton(new AllowedDirectories(hostFolders: [AppContext.BaseDirectory]));
+
         // Who a request is made by is the user whose session its cookie is the token of, and
         // every endpoint is held to the role it asks for.
         services.TryAddSingleton(TimeProvider.System);
@@ -168,6 +173,7 @@ public static class AbcDwApi
         api.MapReferenceEndpoints();
         api.MapConnectionEndpoints();
         api.MapDataSourceEndpoints();
+        api.MapDirectoryEndpoints();
         api.MapTransformationEndpoints();
         api.MapRefreshScheduleEndpoints();
         api.MapTransformationTagEndpoints();

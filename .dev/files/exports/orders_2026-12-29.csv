@@ -1,0 +1,3 @@
+Order ID,Customer,Amount,Ordered On,Shipped
+1004,Hooli,410.00,2026-12-29,true
+1005,"Stark, Wayne and Co.",3999.99,2026-12-29,false

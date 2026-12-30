@@ -91,12 +91,74 @@ public sealed class DelimitedText
         var rows = new List<DelimitedTextRow>();
         var problems = new List<DelimitedTextProblem>();
         var hasMoreRows = false;
+        using var reader = new StringReader(text);
+        foreach (var row in ReadRows(reader, between, quote, problems))
+        {
+            if (rows.Count == maxRows)
+            {
+                hasMoreRows = true;
+                break;
+            }
+
+            rows.Add(row);
+        }
+
+        return new DelimitedText(between, rows, problems, hasMoreRows);
+    }
+
+    /// <summary>
+    /// Reads text as rows of cells a row at a time, as the text is read, so that text of any
+    /// length is never held as a whole.
+    /// </summary>
+    /// <param name="text">What the text is read from. It is read as far as the rows are asked for.</param>
+    /// <param name="delimiter">The character between the cells of a row.</param>
+    /// <param name="quote">The character a cell is put in to hold what it otherwise could not, or null when the text uses none.</param>
+    /// <param name="problems">
+    /// Takes what is wrong with the text as it is written, each with the line it is on, as it
+    /// is found. A row that has a problem is still returned, and text with a problem is not to
+    /// be relied on, so whoever reads the rows looks here after each of them and when they have ended.
+    /// </param>
+    /// <returns>
+    /// The rows, in the order the text holds them. They end where the text does, or at a cell
+    /// that opens with a quote and is never closed.
+    /// </returns>
+    /// <exception cref="ArgumentException">
+    /// The delimiter or the quote is a character that ends a line, or they are the same character.
+    /// </exception>
+    public static IEnumerable<DelimitedTextRow> ReadRows(
+        TextReader text, char delimiter, char? quote, ICollection<DelimitedTextProblem> problems)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(problems);
+        if (delimiter is '\r' or '\n' || quote is '\r' or '\n')
+        {
+            throw new ArgumentException("Neither the delimiter nor the quote can be a character that ends a line.");
+        }
+
+        if (delimiter == quote)
+        {
+            throw new ArgumentException("The delimiter and the quote cannot be the same character.");
+        }
+
+        return RowsOf(text, delimiter, quote, problems);
+    }
+
+    private static IEnumerable<DelimitedTextRow> RowsOf(
+        TextReader text, char between, char? quote, ICollection<DelimitedTextProblem> problems)
+    {
+        // A mark at the start that says how the text is encoded is no part of it.
+        if (text.Peek() == '\uFEFF')
+        {
+            text.Read();
+        }
+
         var line = 1;
         var cell = new StringBuilder();
 
-        bool EndsCell(int at) => text[at] == between || text[at] is '\r' or '\n';
+        // The end of the text ends a cell as well.
+        bool EndsCell(int character) => character == between || character is '\r' or '\n' or -1;
 
-        while (position < text.Length)
+        while (text.Peek() != -1)
         {
             var rowLine = line;
             var cells = new List<string?>();
@@ -105,36 +167,33 @@ public sealed class DelimitedText
 
             while (true)
             {
-                if (quote is { } mark && position < text.Length && text[position] == mark)
+                cell.Clear();
+                if (quote is { } mark && text.Peek() == mark)
                 {
                     var openedOn = line;
                     var closed = false;
-                    position++;
-                    cell.Clear();
-                    while (position < text.Length && !closed)
+                    text.Read();
+                    while (text.Peek() != -1 && !closed)
                     {
-                        var character = text[position];
+                        var character = (char)text.Read();
                         if (character != mark)
                         {
                             // A carriage return with a line feed after it is one end of a line, counted at the line feed.
-                            if (character == '\n'
-                                || (character == '\r' && !(position + 1 < text.Length && text[position + 1] == '\n')))
+                            if (character == '\n' || (character == '\r' && text.Peek() != '\n'))
                             {
                                 line++;
                             }
 
                             cell.Append(character);
-                            position++;
                         }
-                        else if (position + 1 < text.Length && text[position + 1] == mark)
+                        else if (text.Peek() == mark)
                         {
                             cell.Append(mark);
-                            position += 2;
+                            text.Read();
                         }
                         else
                         {
                             closed = true;
-                            position++;
                         }
                     }
 
@@ -149,33 +208,32 @@ public sealed class DelimitedText
 
                     cells.Add(cell.ToString());
                     holdsSomething = true;
-                    if (position < text.Length && !EndsCell(position))
+                    if (!EndsCell(text.Peek()))
                     {
                         problems.Add(new DelimitedTextProblem(
                             line,
                             "A cell goes on after its closing quote. A quote inside a cell that is in quotes is written twice."));
-                        while (position < text.Length && !EndsCell(position))
+                        while (!EndsCell(text.Peek()))
                         {
-                            position++;
+                            text.Read();
                         }
                     }
                 }
                 else
                 {
-                    var start = position;
-                    while (position < text.Length && !EndsCell(position))
+                    while (!EndsCell(text.Peek()))
                     {
-                        position++;
+                        cell.Append((char)text.Read());
                     }
 
-                    var content = text[start..position];
+                    var content = cell.ToString();
                     cells.Add(content.Length == 0 ? null : content);
                     holdsSomething |= !string.IsNullOrWhiteSpace(content);
                 }
 
-                if (position < text.Length && text[position] == between)
+                if (text.Peek() == between)
                 {
-                    position++;
+                    text.Read();
                     continue;
                 }
 
@@ -184,31 +242,25 @@ public sealed class DelimitedText
 
             if (unclosed)
             {
-                break;
+                yield break;
             }
 
             // The end of the line, when the text does not end here.
-            if (position < text.Length)
+            if (text.Peek() != -1)
             {
-                position += text[position] == '\r' && position + 1 < text.Length && text[position + 1] == '\n' ? 2 : 1;
+                if (text.Read() == '\r' && text.Peek() == '\n')
+                {
+                    text.Read();
+                }
+
                 line++;
             }
 
-            if (!holdsSomething)
+            if (holdsSomething)
             {
-                continue;
+                yield return new DelimitedTextRow(rowLine, cells);
             }
-
-            if (rows.Count == maxRows)
-            {
-                hasMoreRows = true;
-                break;
-            }
-
-            rows.Add(new DelimitedTextRow(rowLine, cells));
         }
-
-        return new DelimitedText(between, rows, problems, hasMoreRows);
     }
 
     /// <summary>

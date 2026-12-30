@@ -35,6 +35,7 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
         [
             "/api/administration/database", "/api/administration/secrets", "/api/administration/users",
             "/api/administration/sign-in-methods", "/api/administration/password-sign-in", "/api/administration/agent",
+            "/api/administration/directories",
         ];
 
     /// <summary>
@@ -47,7 +48,8 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
         ["/api/agent", "/api/reports/describe", "/api/reports/pages", "/api/semantic/queries/pages", "/api/semantic/members/pages"];
 
     /// <summary>The parts of the API that only an administrator changes.</summary>
-    private static readonly string[] ForAdministratorsToChange = ["/api/administration/", "/api/connections"];
+    private static readonly string[] ForAdministratorsToChange =
+        ["/api/administration/", "/api/connections", "/api/directory-connections"];
 
     private static Task<HttpResponseMessage> SendAsync(HttpClient client, (string Method, string Path) endpoint) =>
         client.SendAsync(new HttpRequestMessage(new HttpMethod(endpoint.Method), endpoint.Path)

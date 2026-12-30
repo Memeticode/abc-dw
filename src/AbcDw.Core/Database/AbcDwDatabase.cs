@@ -39,8 +39,9 @@ public sealed class AbcDwDatabase
         new(DataValidationView.Schema, AbcDwSchemaGroup.Warehouse,
             "The views of the validations: each returns what fails one check."),
         new(DataSourceRegistry.Schema, AbcDwSchemaGroup.Catalog,
-            "The connections to other servers, and the data sources with their datasets and the columns of each, " +
-            "with every revision of the comments users gave those columns."),
+            "The connections to other servers and to directories, and the data sources with their datasets and " +
+            "the columns of each, with every revision of the comments users gave those columns, and for datasets " +
+            "of files how the files are read and what each load copied."),
         new(DataTransformationRegistry.Schema, AbcDwSchemaGroup.Catalog,
             "The transformations: the SQL of each revision, the columns of each one's table, what each one reads, " +
             "and what refreshing them did."),
@@ -72,6 +73,7 @@ public sealed class AbcDwDatabase
     public static IReadOnlyList<SqlTable> OwnTables { get; } =
     [
         .. DataSourceRegistry.Tables,
+        .. DirectoryRegistry.Tables,
         .. DataTransformationRegistry.Tables,
         .. DataRefreshRegistry.Tables,
         .. DataRefreshScheduleRegistry.Tables,

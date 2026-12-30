@@ -195,6 +195,8 @@ public abstract class DatabaseContractTests(SqlEngineFixture engine) : SqlContra
             [
                 "connection", "data_source", "data_source_database", "dataset", "dataset_column", "dataset_column_comment",
                 "data_source_description", "dataset_description",
+                "directory_connection", "data_source_directory", "file_dataset", "file_dataset_column", "dataset_file",
+                "dataset_load",
                 "transformation", "transformation_change", "transformation_revision", "transformation_revision_column",
                 "transformation_column", "transformation_dependency", "transformation_identity_column",
                 "transformation_incremental_fragment",

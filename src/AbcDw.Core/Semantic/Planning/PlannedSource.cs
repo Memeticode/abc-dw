@@ -70,7 +70,12 @@ public sealed class PlannedRelated
     /// <summary>The name it is known by in the node: what a <see cref="PlannedRelatedValue"/> names it by, and the alias its relation is read under.</summary>
     public required string Alias { get; init; }
 
-    /// <summary>The ID of the field of the node's entity that leads to the members.</summary>
+    /// <summary>
+    /// The field that leads to the members, as the way to it from the entity of the source: its
+    /// ID where it is a field of that entity, such as <c>orders</c>, and after the relation
+    /// fields that lead to the entity that has it where the members are those of an entity a
+    /// row leads to, such as <c>customer.orders</c>.
+    /// </summary>
     public required string Through { get; init; }
 
     /// <summary>The ID of the relation field of the members' entity that leads back to the row.</summary>
@@ -89,7 +94,11 @@ public sealed class PlannedRelated
     /// </summary>
     public required IReadOnlyList<PlannedKeyCheck> KeyChecks { get; init; }
 
-    /// <summary>What tells the row: the key column of the node's own relation, under the node's alias.</summary>
+    /// <summary>
+    /// What tells the entity the members belong to: the key column of the source's own relation,
+    /// under its alias, or the key column of the relation an entity a row leads to is joined
+    /// by, under the alias of that join. A row that leads to no such entity is set against nothing.
+    /// </summary>
     public required PlannedColumn Owner { get; init; }
 
     /// <summary>What a member names its row by: the column of the members' relation that holds the key of the row. A member that has nothing there belongs to no row.</summary>
@@ -107,22 +116,34 @@ public sealed class PlannedRelated
 }
 
 /// <summary>
-/// One thing that is said of the members a row leads to, as a plan works it out: one
-/// aggregate, of one value that is worked out for each member.
+/// One thing the members a row leads to come to, as a plan works it out: one aggregate, of one
+/// value that is worked out for each member. It is what an attribute of the members'
+/// population is, where the attribute is one aggregate, and a piece of the expression of an
+/// attribute that is worked out from several.
 /// </summary>
 /// <remarks>
 /// What each member gives is an expression about one member, bound in the members' own
 /// source. It is not held to be a column: it can be a field, a field of what the member
-/// leads to, a part of a date, and in time a calculation, or what a population says of the
-/// members that member leads to, which is one value for the member like any other.
+/// leads to, a part of a date, a calculation, or what a population says of the members
+/// that member leads to, which is one value for the member like any other.
 /// </remarks>
 public sealed class PlannedRelatedMeasure
 {
-    /// <summary>The ID of the attribute.</summary>
+    /// <summary>The ID of the attribute whose expression it is, or is a piece of: the first that asked for it.</summary>
     public required string Attribute { get; init; }
 
     /// <summary>The population that declares the attribute, which is where its expression is: the population of the members.</summary>
     public required PopulationRef DeclaredBy { get; init; }
+
+    /// <summary>
+    /// The aggregate as the population writes it, such as <c>sum(amount)</c>. It is what tells
+    /// one thing the members come to from another: the same aggregate is worked out once,
+    /// whichever attributes are worked out from it.
+    /// </summary>
+    public required string Said { get; init; }
+
+    /// <summary>Whether it is a piece of the attribute's expression, which is worked out from more than this. Otherwise it is the attribute.</summary>
+    public bool IsPart { get; init; }
 
     /// <summary>The function that makes one of many: <c>count</c>, <c>sum</c>, <c>average</c>, <c>minimum</c>, or <c>maximum</c>.</summary>
     public required string Aggregate { get; init; }

@@ -2,7 +2,8 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { connectionKeys, getConnectionState, listConnections } from '../../api/connections'
-import { createDataSource, dataSourceKeys, listDataSources } from '../../api/dataSources'
+import { createDataSource, dataSourceKeys, directoryText, listDataSources } from '../../api/dataSources'
+import { directoryKeys, getDirectoryConnectionState, listDirectoryConnections } from '../../api/directories'
 import { maxDescriptionLength } from '../../api/references'
 import { Dialog } from '../../components/Dialog'
 import { ErrorNote } from '../../components/Feedback'
@@ -14,24 +15,54 @@ interface NewDataSourceDialogProps {
   connectionId?: string
   /** The database on that connection the dialog starts with. */
   database?: string
+  /** True when the connection the dialog starts with is one to a directory. */
+  isDirectory?: boolean
+  /** The directory under that connection's own that the dialog starts with. */
+  directory?: string
   onClose: () => void
   /** Called with the new source's ID once it has been created. */
   onCreated: (id: string) => void
 }
 
 /**
- * Asks what a new source reads and what it is called, and creates it. A source reads either
- * this database, or one database on the server of a connection. A database that is a source
- * already is shown as one and cannot be chosen.
+ * Asks what a new source reads and what it is called, and creates it. A source reads this
+ * database, or one database on the server of a connection, or is one directory under the
+ * directory of a connection to one. A database or a directory that is a source already is
+ * shown as one and cannot be chosen.
  */
-export function NewDataSourceDialog({ connectionId, database, onClose, onCreated }: NewDataSourceDialogProps) {
+export function NewDataSourceDialog({
+  connectionId,
+  database,
+  isDirectory = false,
+  directory,
+  onClose,
+  onCreated,
+}: NewDataSourceDialogProps) {
   const queryClient = useQueryClient()
   const formId = useId()
   const [id, setId] = useState('')
   const [description, setDescription] = useState('')
   const [chosenConnection, setChosenConnection] = useState(connectionId ?? '')
   const [chosenDatabase, setChosenDatabase] = useState(database ?? '')
-  const linked = chosenConnection !== ''
+
+  // A connection to a server and one to a directory never have the same ID, and which of the
+  // two the chosen one is, is kept beside it.
+  const [onDirectory, setOnDirectory] = useState(isDirectory)
+  const [chosenDirectory, setChosenDirectory] = useState(directory ?? '')
+  const linked = chosenConnection !== '' && !onDirectory
+
+  const directoryConnections = useQuery({
+    queryKey: directoryKeys.all,
+    queryFn: listDirectoryConnections,
+    retry: false,
+  })
+
+  // The directories to choose from are the ones the connection's directory holds right now.
+  const directoryState = useQuery({
+    queryKey: directoryKeys.state(chosenConnection),
+    queryFn: onDirectory && chosenConnection !== '' ? () => getDirectoryConnectionState(chosenConnection) : skipToken,
+    staleTime: 0,
+  })
 
   const connections = useQuery({ queryKey: connectionKeys.all, queryFn: listConnections })
 
@@ -48,13 +79,25 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
   const connection = connections.data?.find((each) => each.id === chosenConnection)
   const reading = (name: string) =>
     connection && sourceReading(connection, name, sources.data ?? [], connections.data ?? [])
-  const registered = reading(chosenDatabase.trim())
+  const registered = linked ? reading(chosenDatabase.trim()) : undefined
+
+  // A directory is a source once too, whatever capitals its name is written in.
+  const wantedDirectory = chosenDirectory.trim().replace(/^\/+|\/+$/g, '')
+  const registeredDirectory = onDirectory
+    ? (sources.data ?? []).find(
+        (source) =>
+          source.type === 'Directory' &&
+          source.connectionId === chosenConnection &&
+          (source.directory ?? '').toLowerCase() === wantedDirectory.toLowerCase(),
+      )
+    : undefined
 
   const create = useMutation({
     mutationFn: () =>
       createDataSource({
         id: id.trim(),
         ...(linked ? { connectionId: chosenConnection, database: chosenDatabase.trim() } : {}),
+        ...(onDirectory ? { connectionId: chosenConnection, directory: wantedDirectory } : {}),
         description: commentToSend(description),
       }),
     onSuccess: async (source) => {
@@ -70,38 +113,52 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
     create.mutate()
   }
 
-  const incomplete = id.trim() === '' || (linked && chosenDatabase.trim() === '') || registered !== undefined
+  const incomplete =
+    id.trim() === '' ||
+    (linked && chosenDatabase.trim() === '') ||
+    registered !== undefined ||
+    registeredDirectory !== undefined
 
   return (
     <Dialog title="New source" onClose={onClose}>
       <form className="dialog-form" onSubmit={submit} noValidate>
         <div className="dialog-body">
           <p>
-            A source holds datasets, each made from one table or view. Creating one only records it: its
-            schema is created with its first dataset.
+            A source holds datasets, each made from one table or view, or from the files of a directory. Creating
+            one only records it: its schema is created with its first dataset.
           </p>
 
           <div className="field">
             <label htmlFor={`${formId}-connection`}>Reads from</label>
             <select
               id={`${formId}-connection`}
-              value={chosenConnection}
+              value={chosenConnection === '' ? '' : `${onDirectory ? 'directory' : 'server'}:${chosenConnection}`}
               onChange={(event) => {
-                setChosenConnection(event.target.value)
+                const [kind, ...rest] = event.target.value.split(':')
+                setChosenConnection(rest.join(':'))
+                setOnDirectory(kind === 'directory')
                 setChosenDatabase('')
+                setChosenDirectory('')
               }}
             >
               <option value="">This database</option>
               {(connections.data ?? []).map((connection) => (
-                <option key={connection.id} value={connection.id}>
+                <option key={connection.id} value={`server:${connection.id}`}>
                   Connection {connection.id} ({connection.server})
+                </option>
+              ))}
+              {(directoryConnections.data ?? []).map((connection) => (
+                <option key={connection.id} value={`directory:${connection.id}`}>
+                  Directory {connection.id} ({connection.path})
                 </option>
               ))}
             </select>
             <p className="field-hint">
-              {linked
-                ? 'The tables and views of one database on that server, read where they are.'
-                : 'The tables and views that are already in the database AbcDw runs on.'}
+              {onDirectory
+                ? 'The files of one directory, whose rows are copied into tables the warehouse keeps when a dataset is loaded.'
+                : linked
+                  ? 'The tables and views of one database on that server, read where they are.'
+                  : 'The tables and views that are already in the database AbcDw runs on.'}
             </p>
             {connections.isError && <ErrorNote error={connections.error} onRetry={() => connections.refetch()} />}
           </div>
@@ -171,6 +228,55 @@ export function NewDataSourceDialog({ connectionId, database, onClose, onCreated
                   connection. Nothing is typed again.
                 </p>
               )}
+            </div>
+          )}
+
+          {onDirectory && (
+            <div className="field">
+              <label htmlFor={`${formId}-directory`}>
+                <span>Directory</span>
+                <span className="field-kind">Empty for the connection's own</span>
+              </label>
+              <input
+                id={`${formId}-directory`}
+                type="text"
+                className="mono"
+                value={chosenDirectory}
+                autoComplete="off"
+                spellCheck={false}
+                list={`${formId}-directories`}
+                placeholder="exports, or exports/2026"
+                aria-describedby={`${formId}-directory-hint`}
+                onChange={(event) => setChosenDirectory(event.target.value)}
+              />
+              <datalist id={`${formId}-directories`}>
+                {(directoryState.data?.directories ?? []).map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+              {registeredDirectory && (
+                <div className="note warning" role="alert">
+                  <p>
+                    <span className="mono">{directoryText(wantedDirectory)}</span> is already registered as source{' '}
+                    <Link
+                      className="mono"
+                      to={`/data-sources/sources/${encodeURIComponent(registeredDirectory.id)}`}
+                      onClick={onClose}
+                    >
+                      {registeredDirectory.id}
+                    </Link>
+                    . A directory can be a source once.
+                  </p>
+                </div>
+              )}
+              <p className="field-hint" id={`${formId}-directory-hint`}>
+                Where the files are from the connection's directory, as the names of the directories on the way with
+                a / between them. Only the files in that directory itself are its files, not those in directories
+                under it.
+                {directoryState.data && !directoryState.data.reached && (
+                  <> The connection's directory was not read, so the directories in it cannot be offered.</>
+                )}
+              </p>
             </div>
           )}
 

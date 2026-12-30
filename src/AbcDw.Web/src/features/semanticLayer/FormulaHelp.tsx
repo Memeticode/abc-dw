@@ -18,7 +18,10 @@ export function FormulaHelp() {
         <code>2026-03-01</code>. A function is written with what it is applied to in brackets:{' '}
         <code>equals(status, &quot;open&quot;)</code>, <code>sum(amount)</code>, <code>count()</code>,{' '}
         <code>multiply(quantity, unit-price)</code>. There are no signs between values: an ID may hold a hyphen, so
-        everything is said by a function, sums and products too.
+        everything is said by a function, sums and products too. In what is said of all of them together, a name
+        inside a function that makes one of many is a field of each one, and outside one it is another field said
+        of all of them: <code>subtract(sum(gross-amount), sum(discount-amount))</code>,{' '}
+        <code>divide(total-amount, order-count)</code>.
       </p>
       {functions.isError && <ErrorNote error={functions.error} onRetry={() => functions.refetch()} />}
       {functions.data && (

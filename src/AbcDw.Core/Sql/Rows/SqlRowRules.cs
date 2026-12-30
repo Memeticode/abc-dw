@@ -164,17 +164,7 @@ public static class SqlRowRules
         SqlTable table, IReadOnlyList<SqlColumnName> columns, IReadOnlyList<IReadOnlyList<object?>> rows)
     {
         var label = Label(table);
-        var targets = ResolveColumns(table, columns);
-
-        var missing = table.Columns
-            .Where(column => !column.IsNullable && !column.IsIdentity && !columns.Contains(column.Name))
-            .Select(column => column.Name.Name)
-            .ToList();
-        if (missing.Count > 0)
-        {
-            throw new ArgumentException(
-                $"Rows for {label} need a value for every column that does not allow null: {string.Join(", ", missing)}.");
-        }
+        var targets = CheckInsertColumns(table, columns);
 
         if (rows.Count is 0 or > InsertRowsCommand.MaxRows)
         {
@@ -193,6 +183,78 @@ public static class SqlRowRules
             }
 
             converted.Add(row.Select((value, index) => CheckValue(value, targets[index])).ToArray());
+        }
+
+        return converted;
+    }
+
+    /// <summary>
+    /// Checks the columns that an <see cref="InsertRowsCommand"/> or a
+    /// <see cref="BulkInsertRowsCommand"/> gives values for against the table, and returns them
+    /// as the table has them, in the order they were named.
+    /// </summary>
+    /// <param name="table">The table to add rows to, with its columns as they are in the database.</param>
+    /// <param name="columns">The columns that values are given for.</param>
+    /// <exception cref="ArgumentException">
+    /// No column is named, a column is named twice, is not in the table, or is an identity
+    /// column, or a column that does not allow null is left out.
+    /// </exception>
+    public static IReadOnlyList<SqlColumn> CheckInsertColumns(SqlTable table, IReadOnlyList<SqlColumnName> columns)
+    {
+        var targets = ResolveColumns(table, columns);
+
+        var missing = table.Columns
+            .Where(column => !column.IsNullable && !column.IsIdentity && !columns.Contains(column.Name))
+            .Select(column => column.Name.Name)
+            .ToList();
+        if (missing.Count > 0)
+        {
+            throw new ArgumentException(
+                $"Rows for {Label(table)} need a value for every column that does not allow null: " +
+                $"{string.Join(", ", missing)}.");
+        }
+
+        return targets;
+    }
+
+    /// <summary>
+    /// Checks one row of a <see cref="BulkInsertRowsCommand"/> against the columns it gives
+    /// values for, and returns it with every value converted as <see cref="CheckValue"/> does.
+    /// </summary>
+    /// <param name="table">The table to add rows to.</param>
+    /// <param name="columns">The columns that values are given for, as <see cref="CheckInsertColumns"/> returned them.</param>
+    /// <param name="row">The row.</param>
+    /// <param name="number">Which row it is of the rows that arrive, counted from 1.</param>
+    /// <exception cref="ArgumentException">
+    /// The row is missing, has the wrong number of values, or holds a value that cannot be
+    /// stored in its column. The message says which row it was.
+    /// </exception>
+    public static IReadOnlyList<object?> CheckBulkRow(
+        SqlTable table, IReadOnlyList<SqlColumn> columns, IReadOnlyList<object?>? row, long number)
+    {
+        var label = Label(table);
+        if (row is null)
+        {
+            throw new ArgumentException($"Row {number} for {label} is missing.");
+        }
+
+        if (row.Count != columns.Count)
+        {
+            throw new ArgumentException(
+                $"Row {number} for {label} has {row.Count} values, but {columns.Count} columns were named.");
+        }
+
+        var converted = new object?[columns.Count];
+        for (var i = 0; i < converted.Length; i++)
+        {
+            try
+            {
+                converted[i] = CheckValue(row[i], columns[i]);
+            }
+            catch (ArgumentException refusal)
+            {
+                throw new ArgumentException($"Row {number} for {label} was refused. {refusal.Message}", refusal);
+            }
         }
 
         return converted;

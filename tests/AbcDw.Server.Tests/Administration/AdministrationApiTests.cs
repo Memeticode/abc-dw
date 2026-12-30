@@ -31,6 +31,8 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
     [
         "connection", "data_source", "data_source_database", "dataset", "dataset_column", "dataset_column_comment",
         "data_source_description", "dataset_description",
+        "directory_connection", "data_source_directory", "file_dataset", "file_dataset_column", "dataset_file",
+        "dataset_load",
     ];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of transformations.</summary>

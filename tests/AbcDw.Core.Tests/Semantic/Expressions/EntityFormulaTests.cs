@@ -138,6 +138,65 @@ public sealed class EntityFormulaTests
         Assert.StartsWith("Nothing can be worked out from itself: field 'spend' of entity 'customer', which reads ", round);
         Assert.Contains("field 'total' of population 'lines', which reads field 'amount' of entity 'line'", round);
         Assert.EndsWith("which reads field 'spend' of entity 'customer'.", round);
+
+        // Round by three fields, each a calculation of the next.
+        Assert.Equal(
+            "Nothing can be worked out from itself: field 'net' of entity 'line', which reads field 'gross' of entity 'line', " +
+            "which reads field 'share' of entity 'line', which reads field 'net' of entity 'line'.",
+            Refusal(
+            [
+                Worked("net", ValueKind.Number, Apply("subtract", Field("gross"), Value(ValueKind.Integer, "1"))),
+                Worked("gross", ValueKind.Number, Apply("multiply", Field("quantity"), Field("share"))),
+                Worked("share", ValueKind.Number, Apply("divide", Field("net"), Value(ValueKind.Integer, "2"))),
+            ]));
+
+        // A condition is worked out like a number: one that reads itself through another is refused the same way.
+        Assert.StartsWith(
+            "Nothing can be worked out from itself: field 'is-large' of entity 'line', which reads field 'is-small' of entity 'line'",
+            Refusal(
+            [
+                Worked("is-large", ValueKind.Boolean, Apply("not", Field("is-small"))),
+                Worked("is-small", ValueKind.Boolean, Apply("not", Field("is-large"))),
+            ]));
+    }
+
+    [Fact]
+    public void AThingThatLeadsToAnotherOfItsOwnKindIsNoCircleUnlessAFieldIsWorkedOutFromItselfThatWay()
+    {
+        // An employee leads to its manager, who is an employee, and each has the employees that report to it.
+        static SemanticModel Staff(params EntityAttributeField[] worked) => new()
+        {
+            Populations =
+            [
+                new()
+                {
+                    SingularId = "employee",
+                    PluralId = "employees",
+                    EntityAttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }, new() { Id = "grade", Kind = ValueKind.Integer }, .. worked],
+                    EntityRelationFields = [new() { Id = "manager", Target = "employee" }],
+                    EntityPopulationFields = [new() { Id = "reports", Target = "employees", Relation = "manager" }],
+                    KeyFields = ["id"],
+                    PopulationAttributeFields =
+                    [
+                        new() { Id = "headcount", Kind = ValueKind.Integer, Expression = Apply("count") },
+                        new() { Id = "top-grade", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("grade")) },
+                    ],
+                },
+            ],
+        };
+
+        // What is worked out from what the manager has, and from what the reports come to, reads other fields: it holds.
+        Staff(
+            Worked("outranks-manager", ValueKind.Boolean, Apply("greater-than", Field("grade"), Field("manager", "grade"))),
+            Worked("span", ValueKind.Integer, Field("reports", "headcount")),
+            Worked("managers-span", ValueKind.Integer, Field("manager", "span")),
+            Worked("is-outranked", ValueKind.Boolean, Apply("less-than", Field("grade"), Field("reports", "top-grade")))).Check();
+
+        // A field worked out from the same field of the manager would never end, and neither would one worked out
+        // from what the reports come to of that field.
+        Assert.Equal(
+            "Nothing can be worked out from itself: field 'depth' of entity 'employee', which reads field 'depth' of entity 'employee'.",
+            Assert.Throws<ArgumentException>(() => Staff(Worked("depth", ValueKind.Integer, Apply("add", Field("manager", "depth"), Value(ValueKind.Integer, "1")))).Check()).Message);
     }
 
     [Fact]

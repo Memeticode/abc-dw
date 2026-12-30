@@ -199,13 +199,22 @@ public sealed partial class PostgresSqlDbController
     // is for, wherever PostGIS is.
     private static NpgsqlParameter ShapeParameter(SqlParameterValue value)
     {
-        if (value is { Kind: SqlDataKind.Geography, Value: string shape } && SqlShapeText.HoldsCurve(shape))
+        if (value.Value is string shape)
+        {
+            CheckShapeIsHeld(shape, value.Kind);
+        }
+
+        return new NpgsqlParameter(value.Name, NpgsqlDbType.Unknown) { Value = value.Value };
+    }
+
+    /// <summary>Refuses a shape PostgreSQL cannot hold: one on the earth that has an arc in it.</summary>
+    private static void CheckShapeIsHeld(string shape, SqlDataKind kind)
+    {
+        if (kind is SqlDataKind.Geography && SqlShapeText.HoldsCurve(shape))
         {
             throw new ArgumentException(
                 "PostgreSQL cannot hold a shape on the earth that has an arc in it, such as a CIRCULARSTRING. " +
                 "Only a flat shape, a Geometry value, can have one here.");
         }
-
-        return new NpgsqlParameter(value.Name, NpgsqlDbType.Unknown) { Value = value.Value };
     }
 }

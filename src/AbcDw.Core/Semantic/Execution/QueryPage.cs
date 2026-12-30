@@ -197,9 +197,11 @@ public static class QueryPageFailureCode
     public const string KeyDoesNotHold = "KeyDoesNotHold";
 
     /// <summary>
-    /// A number the page works out has more digits than a result can hold: a sum of more than
-    /// 28 digits, or an exact division whose numerator has more than sixteen digits before its
-    /// decimal point. Nothing is given, and no number is given less exactly in its place.
+    /// A number the page works out does not fit what holds it: a sum or another decimal of
+    /// more than 28 digits, a whole number beyond 64 bits, an exact division whose first number
+    /// has more than sixteen digits before its decimal point, or an exact product whose numbers
+    /// have more than thirteen and fourteen. Nothing is given, and no number is given less
+    /// exactly in its place.
     /// </summary>
     public const string NumberOutOfRange = "NumberOutOfRange";
 

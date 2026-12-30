@@ -147,18 +147,14 @@ public sealed class PlannedOutput
     /// <summary>Whether a row can have nothing here, as the description says.</summary>
     public required bool IsNullable { get; init; }
 
-    /// <summary>What gives it for each member, when it is a field of a member or a segment.</summary>
-    public PlannedExpression? Value { get; init; }
-
-    /// <summary>The measure, when the output is an attribute or a calculation of one measure.</summary>
-    public PlannedMeasure? Measure { get; init; }
-
     /// <summary>
-    /// The measure that is divided and the one it is divided by, when the output is a
-    /// division. The two are kept apart: each is worked out over its own rows, and only then
-    /// divided, which gives nothing where there is nothing or zero to divide by.
+    /// What gives it. For a field of a member or a segment, an expression about one member.
+    /// For an attribute or a calculation, an expression about all the members that count: one
+    /// <see cref="PlannedMeasure"/>, or a function of several, each worked out over its own
+    /// rows first and only then calculated with. A division of two measures is such a
+    /// function, and gives nothing where there is nothing or zero to divide by.
     /// </summary>
-    public IReadOnlyList<PlannedMeasure>? Divide { get; init; }
+    public required PlannedExpression Value { get; init; }
 
     /// <summary>
     /// What stands for the entity the output holds, where it is shown to people: the field its
@@ -179,14 +175,27 @@ public sealed class PlannedOutput
     public string? NotShown { get; init; }
 }
 
-/// <summary>An attribute as a plan works it out: one aggregate, of one thing each row has, over the rows that count for it.</summary>
-public sealed class PlannedMeasure
+/// <summary>
+/// One thing that is made of many, as a plan works it out: one aggregate, of one thing each
+/// row has, over the rows that count for it. It is what an attribute is, where the attribute
+/// is one aggregate, and a piece of the expression of an attribute that is worked out from
+/// several: what a population says of all its members is an expression like any other, whose
+/// pieces that make one of many are these.
+/// </summary>
+/// <remarks>
+/// Nothing that each member has is set beside it: what stands beside a measure in an
+/// expression is another measure, a stated value, or a function of such.
+/// </remarks>
+public sealed class PlannedMeasure : PlannedExpression
 {
-    /// <summary>The ID of the attribute.</summary>
+    /// <summary>The ID of the attribute whose expression it is, or is a piece of.</summary>
     public required string Attribute { get; init; }
 
     /// <summary>The population that declares the attribute, which is where its expression is.</summary>
     public required PopulationRef DeclaredBy { get; init; }
+
+    /// <summary>Whether it is a piece of the attribute's expression, which is worked out from more than this. Otherwise it is the attribute.</summary>
+    public bool IsPart { get; init; }
 
     /// <summary>Which members the query asked it over.</summary>
     public required QueryMeasureScope Scope { get; init; }
@@ -196,9 +205,6 @@ public sealed class PlannedMeasure
 
     /// <summary>What each row gives to it. Null for a count, which takes the row itself.</summary>
     public PlannedExpression? Argument { get; init; }
-
-    /// <summary>The kind of value it gives.</summary>
-    public required ValueKind Kind { get; init; }
 
     /// <summary>The rows that count for it. They are its own: a share's two measures seldom have the same.</summary>
     public required PlannedMembership Members { get; init; }

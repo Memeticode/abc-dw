@@ -61,6 +61,9 @@ internal static class ApiErrors
         // exists, a row is referred to, a key is repeated, a row is no longer there.
         InvalidOperationException or DbException => Conflict(error.Message),
 
+        // A directory or a file of the host cannot be read as things are now, or is not written as it is to be.
+        IOException or InvalidDataException => Conflict(error.Message),
+
         _ => null,
     };
 

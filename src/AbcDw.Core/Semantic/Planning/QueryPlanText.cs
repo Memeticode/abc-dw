@@ -42,8 +42,38 @@ internal static class QueryPlanText
         PlannedRank rank =>
             $"{rank.Function}({Said(rank.Value)}{(rank.Function is "ntile" ? $", {rank.Groups}" : "")}) among the members of {rank.Node}",
         PlannedRelatedValue related => $"{Said(related.Measure)} of {related.Input}",
+        PlannedMeasure measure => $"{measure.Aggregate}({(measure.Argument is { } argument ? Said(argument) : "")})",
         _ => "?",
     };
+
+    /// <summary>The measures an expression is made of, each once, in the order it names them.</summary>
+    private static List<PlannedMeasure> MeasuresIn(PlannedExpression expression)
+    {
+        var found = new List<PlannedMeasure>();
+        void Walk(PlannedExpression piece)
+        {
+            switch (piece)
+            {
+                case PlannedMeasure measure when !found.Contains(measure):
+                    found.Add(measure);
+                    break;
+                case PlannedFunction function:
+                    foreach (var argument in function.Arguments)
+                    {
+                        Walk(argument);
+                    }
+
+                    break;
+            }
+        }
+
+        Walk(expression);
+        return found;
+    }
+
+    /// <summary>The attribute a measure or a piece of one is of, as a plan says it.</summary>
+    private static string OfAttribute(string attribute, PopulationRef declaredBy, bool isPart) =>
+        $"{(isPart ? "a piece of" : "which is")} attribute '{attribute}' of {declaredBy.InWords}";
 
     private static string Said(PlannedRelatedMeasure measure) =>
         $"{measure.Aggregate}({(measure.Argument is { } argument ? Said(argument) : "")})";
@@ -87,12 +117,15 @@ internal static class QueryPlanText
         {
             foreach (var related in source.Related)
             {
+                // The members are those of the row itself, or of an entity the row leads to, which is joined for them.
+                var isOfTheRow = related.Owner.Alias == source.Alias;
                 Line(indent, $"works out for each row, from the members it leads to through {related.Through}, as {related.Alias}");
                 Reads(indent + 1, related.Source);
                 WorksOut(indent + 2, related.Source);
                 CountsOnce(indent + 1, related.KeyChecks);
                 Line(indent + 1, "members");
-                Line(indent + 2, $"leads back to the row by {related.Relation}: {Said(related.Back)} is {Said(related.Owner)}");
+                Line(indent + 2, $"leads back to {(isOfTheRow ? "the row" : "the entity the row leads to")} by {related.Relation}: " +
+                                 $"{Said(related.Back)} is {Said(related.Owner)}");
                 foreach (var predicate in related.Predicates)
                 {
                     Line(indent + 2, $"meets the filter of field {predicate.Reference}: {Said(predicate.Condition)}");
@@ -101,10 +134,12 @@ internal static class QueryPlanText
                 Line(indent + 1, "gives");
                 foreach (var measure in related.Measures)
                 {
-                    Line(indent + 2, $"{Said(measure)} {measure.Kind}, which is attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}: " +
+                    Line(indent + 2, $"{Said(measure)} {measure.Kind}, {OfAttribute(measure.Attribute, measure.DeclaredBy, measure.IsPart)}: " +
                                      (measure.IsNullable
                                          ? "nothing for a row that leads to no member, or to none that has a value"
-                                         : "zero for a row that leads to no member"));
+                                         : isOfTheRow
+                                             ? "zero for a row that leads to no member"
+                                             : "zero where the entity leads to no member, and nothing for a row that leads to no such entity"));
                 }
             }
         }
@@ -131,30 +166,41 @@ internal static class QueryPlanText
         foreach (var output in node.Outputs)
         {
             var kind = Kind(output.Kind, output.Entity, output.IsNullable);
-            if (output.Value is { } value)
+            switch (output.Value)
             {
-                Line(2, $"{output.Id}: {kind} = {Said(value)}");
-                if (output.Shown is { } shown)
-                {
-                    Line(3, $"shown as its {output.ShownField} = {Said(shown)}");
-                }
-                else if (output.NotShown is { } why)
-                {
-                    Line(3, $"shown as its key, since its {output.ShownField} is not read: {why}");
-                }
-            }
-            else if (output.Measure is { } measure)
-            {
-                Line(2, $"{output.Id}: {kind} =");
-                Write(text, measure, depth + 3);
-            }
-            else
-            {
-                Line(2, $"{output.Id}: {kind} = the first divided by the second, and nothing where the second is nothing or zero");
-                foreach (var part in output.Divide!)
-                {
-                    Write(text, part, depth + 3);
-                }
+                case PlannedMeasure measure:
+                    Line(2, $"{output.Id}: {kind} =");
+                    Write(text, measure, depth + 3);
+                    break;
+
+                case PlannedFunction { Function: "divide", Arguments: [PlannedMeasure divided, PlannedMeasure by] }:
+                    Line(2, $"{output.Id}: {kind} = the first divided by the second, and nothing where the second is nothing or zero");
+                    Write(text, divided, depth + 3);
+                    Write(text, by, depth + 3);
+                    break;
+
+                // Several measures calculated with: the expression as it is written, and then each measure with its own rows.
+                case var value when MeasuresIn(value) is { Count: > 0 } pieces:
+                    Line(2, $"{output.Id}: {kind} = {Said(value)}, from what is worked out first, each over its own rows:");
+                    foreach (var piece in pieces)
+                    {
+                        Write(text, piece, depth + 3);
+                    }
+
+                    break;
+
+                case var value:
+                    Line(2, $"{output.Id}: {kind} = {Said(value)}");
+                    if (output.Shown is { } shown)
+                    {
+                        Line(3, $"shown as its {output.ShownField} = {Said(shown)}");
+                    }
+                    else if (output.NotShown is { } why)
+                    {
+                        Line(3, $"shown as its key, since its {output.ShownField} is not read: {why}");
+                    }
+
+                    break;
             }
         }
 
@@ -189,7 +235,7 @@ internal static class QueryPlanText
     {
         var pad = new string(' ', depth * 2);
         text.Append(pad)
-            .Append($"{measure.Aggregate}({(measure.Argument is { } argument ? Said(argument) : "")}) {measure.Kind}, which is attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}, ")
+            .Append($"{Said(measure)} {measure.Kind}, {OfAttribute(measure.Attribute, measure.DeclaredBy, measure.IsPart)}, ")
             .Append(measure.Scope switch
             {
                 QueryMeasureScope.Current => "over the row itself",

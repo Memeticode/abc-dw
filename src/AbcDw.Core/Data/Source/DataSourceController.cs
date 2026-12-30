@@ -51,10 +51,24 @@ public sealed class DataSourceController(ISqlDbController sql)
         var rows = await ReadAllAsync(DataSourceRegistry.Sources, [], [], context, cancellationToken);
         var databases = await ReadAllAsync(DataSourceRegistry.SourceDatabases, [], [], context, cancellationToken);
         var descriptions = await ReadAllAsync(DataSourceRegistry.SourceDescriptions, [], [], context, cancellationToken);
-        return DataSourceRegistry.ToSources(rows, databases, descriptions)
+        var directories = await ReadDirectoriesAsync(rows, [], context, cancellationToken);
+        return DataSourceRegistry.ToSources(rows, databases, descriptions, directories)
             .OrderBy(source => source.Id, StringComparer.Ordinal)
             .ToArray();
     }
+
+    /// <summary>
+    /// The rows that say which directory each of the sources is that is one. The table that
+    /// holds them came later than the others, and is read only when there is such a source.
+    /// </summary>
+    private async Task<IReadOnlyList<RegistryRow>> ReadDirectoriesAsync(
+        IReadOnlyList<RegistryRow> sources,
+        IReadOnlyList<SqlFilter> filters,
+        SqlContext? context,
+        CancellationToken cancellationToken) =>
+        sources.Any(DataSourceRegistry.IsDirectory)
+            ? await ReadAllAsync(DirectoryRegistry.SourceDirectories, filters, [], context, cancellationToken)
+            : [];
 
     /// <summary>Reads a data source, or null when there is none of that ID.</summary>
     public async Task<DataSource?> GetAsync(
@@ -68,7 +82,8 @@ public sealed class DataSourceController(ISqlDbController sql)
             DataSourceRegistry.SourceDatabases, DataSourceRegistry.OfSource(id), [], context, cancellationToken);
         var descriptions = await ReadAllAsync(
             DataSourceRegistry.SourceDescriptions, DataSourceRegistry.OfSource(id), [], context, cancellationToken);
-        return DataSourceRegistry.ToSources(rows, databases, descriptions).FirstOrDefault();
+        var directories = await ReadDirectoriesAsync(rows, DirectoryRegistry.OfSource(id), context, cancellationToken);
+        return DataSourceRegistry.ToSources(rows, databases, descriptions, directories).FirstOrDefault();
     }
 
     /// <summary>
@@ -104,7 +119,12 @@ public sealed class DataSourceController(ISqlDbController sql)
 
         // A schema that is there already is someone else's. What it holds would get mixed up
         // with the datasets, and would be in the way when the source is dropped.
-        string[] schemas = source.ConnectionId is null ? [source.Schema] : [source.Schema, source.LinkedSchema];
+        string[] schemas = source.Type switch
+        {
+            DataSourceType.LinkedDatabase => [source.Schema, source.LinkedSchema],
+            DataSourceType.Directory => [source.Schema, source.IngestSchema],
+            _ => [source.Schema],
+        };
         foreach (var schema in schemas)
         {
             if (await sql.QueryAsync(new SchemaExistsQuery(schema), context, cancellationToken))
@@ -119,6 +139,36 @@ public sealed class DataSourceController(ISqlDbController sql)
             ? []
             : [DataSourceRegistry.Record(new DataSourceDescriptionRevision(
                 source.Id, null, 1, source.Description, DateTimeOffset.UtcNow, context?.User, context?.Comment))];
+        if (source.Type is DataSourceType.Directory)
+        {
+            await DirectoryRegistry.RequireAsync(sql, context, cancellationToken);
+            if (await DirectoryRegistry.FindConnectionAsync(sql, source.DirectoryConnectionId!, context, cancellationToken) is null)
+            {
+                throw new InvalidOperationException($"Connection '{source.DirectoryConnectionId}' does not exist.");
+            }
+
+            // A directory is a source once, as a database is.
+            var others = await ReadAllAsync(
+                DirectoryRegistry.SourceDirectories,
+                DirectoryRegistry.OnConnection(source.DirectoryConnectionId!),
+                [],
+                context,
+                cancellationToken);
+            if (others.Select(DirectoryRegistry.ToSourceDirectory)
+                    .FirstOrDefault(other => string.Equals(other.Directory, source.Directory, StringComparison.OrdinalIgnoreCase))
+                is { SourceId: { } taken })
+            {
+                throw new InvalidOperationException(
+                    (source.Directory!.Length == 0
+                        ? $"The directory of connection '{source.DirectoryConnectionId}' itself"
+                        : $"Directory {source.Directory} of connection '{source.DirectoryConnectionId}'") +
+                    $" is already registered as data source '{taken}'.");
+            }
+
+            return new BatchCommand(
+                [.. DataSourceRegistry.Insert(source, context), .. described, DirectoryRegistry.InsertDirectory(source)]);
+        }
+
         if (source.ConnectionId is null)
         {
             return new BatchCommand([.. DataSourceRegistry.Insert(source, context), .. described]);
@@ -179,9 +229,12 @@ public sealed class DataSourceController(ISqlDbController sql)
                 "Remove them first.");
         }
 
-        ISqlCommand[] linked = source.ConnectionId is null
-            ? []
-            : [new DropSchemaCommand(source.LinkedSchema), new DropLinkCommand(source.Link)];
+        ISqlCommand[] linked = source.Type switch
+        {
+            DataSourceType.LinkedDatabase => [new DropSchemaCommand(source.LinkedSchema), new DropLinkCommand(source.Link)],
+            DataSourceType.Directory => [new DropSchemaCommand(source.IngestSchema), DirectoryRegistry.DeleteDirectory(id)],
+            _ => [],
+        };
         return new BatchCommand(
             [new DropSchemaCommand(source.Schema), .. linked, .. DataSourceRegistry.DeleteSource(id)]);
     }
@@ -239,6 +292,12 @@ public sealed class DataSourceController(ISqlDbController sql)
         if (source.ConnectionId is not null)
         {
             return await sql.QueryAsync(new GetLinkRelationsQuery(source.Link), context, cancellationToken);
+        }
+
+        // The datasets of a directory are its files, which FileDatasetController lists.
+        if (source.Type is DataSourceType.Directory)
+        {
+            return [];
         }
 
         var relations = await sql.QueryAsync(new GetRelationsQuery(), context, cancellationToken);
@@ -643,6 +702,13 @@ public sealed class DataSourceController(ISqlDbController sql)
         readings ??= new Dictionary<SqlColumnName, SqlColumnReading>();
         var source = await GetAsync(sourceId, context, cancellationToken)
             ?? throw new InvalidOperationException($"Data source '{sourceId}' does not exist.");
+        if (source.Type is DataSourceType.Directory)
+        {
+            throw new InvalidOperationException(
+                $"Data source '{sourceId}' is a directory, whose datasets are files. A table or view is registered " +
+                "under a data source that reads a database.");
+        }
+
         if (await GetDatasetAsync(sourceId, id, context, cancellationToken) is not null)
         {
             throw new InvalidOperationException($"Dataset '{id}' of data source '{sourceId}' is already registered.");
@@ -859,7 +925,18 @@ public sealed class DataSourceController(ISqlDbController sql)
         }
 
         var source = await GetAsync(sourceId, context, cancellationToken);
-        ISqlCommand[] linked = source?.ConnectionId is null ? [] : [new DropLinkedTableCommand(source.LinkedTableOf(id))];
+        ISqlCommand[] linked = source?.Type switch
+        {
+            DataSourceType.LinkedDatabase => [new DropLinkedTableCommand(source.LinkedTableOf(id))],
+
+            // The table the rows of its files were copied into goes with it, and what is recorded of its loads.
+            DataSourceType.Directory =>
+            [
+                new DropObjectCommand(source.IngestTableOf(id), SqlObjectKind.Table),
+                .. DirectoryRegistry.DeleteDataset(sourceId, id),
+            ],
+            _ => [],
+        };
         return new BatchCommand(
         [
             new DropObjectCommand(dataset.Relation, SqlObjectKind.View),
@@ -1486,6 +1563,19 @@ public sealed class DataSourceController(ISqlDbController sql)
     private async Task RefuseKeptSchemaAsync(
         DataSource source, SqlObjectName relation, SqlContext? context, CancellationToken cancellationToken)
     {
+        // What a directory has behind its datasets are the tables its files are copied into, and nothing else.
+        if (source.Type is DataSourceType.Directory)
+        {
+            if (!string.Equals(relation.Schema, source.IngestSchema, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException(
+                    $"{Label(relation)} is not a table that files of data source '{source.Id}' are copied into, so it " +
+                    "cannot be read as one of its relations.");
+            }
+
+            return;
+        }
+
         bool isTheDatabasesOwn;
         if (source.ConnectionId is null)
         {

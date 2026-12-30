@@ -242,6 +242,74 @@ public sealed class PopulationExpressionTests
         Model(SalesOrders(count: Apply("count"), total: Apply("sum", Field("lines")))).Check();
     }
 
+    [Fact]
+    public void AnAttributeIsWorkedOutFromWhatElseThePopulationSaysOfAllItsMembers()
+    {
+        static PopulationAttributeField Said(string id, ValueKind kind, Expression expression) => new() { Id = id, Kind = kind, Expression = expression };
+        static SemanticModel With(params PopulationAttributeField[] more) =>
+            Model(SalesOrders(count: Apply("count"), total: Apply("sum", Field("amount")), more: more));
+
+        // Outside every function that makes one of many, a name is another thing the population says of all its
+        // members: what an order comes to on average is the total over the count. So are several such functions set
+        // beside each other, with a stated value among them, and a condition of what they come to. One such attribute
+        // reads another, whichever is declared first.
+        With(
+            Said("twice-average", ValueKind.Number, Apply("multiply", Field("average-amount"), Value(ValueKind.Integer, "2"))),
+            Said("average-amount", ValueKind.Number, Apply("divide", Field("total-amount"), Field("count"))),
+            Said("amount-less-lines", ValueKind.Number, Apply("subtract", Apply("sum", Field("amount")), Apply("sum", Field("lines")))),
+            Said("with-tax", ValueKind.Number, Apply("multiply", Field("total-amount"), Value(ValueKind.Number, "1.2"))),
+            Said("is-busy", ValueKind.Boolean, Apply("greater-than", Field("count"), Value(ValueKind.Integer, "100")))).Check();
+
+        // Inside such a function a name is a field of the entity, as everywhere: an attribute that goes by the ID of a
+        // field is the attribute outside, and the field inside.
+        With(
+            Said("lines", ValueKind.Integer, Apply("sum", Field("lines"))),
+            Said("lines-and-orders", ValueKind.Integer, Apply("add", Field("lines"), Field("count")))).Check();
+
+        // An attribute's own ID is the field of the entity that goes by it, where there is one: an attribute is
+        // worked out from others. What is told is that a member's lines are not what all the members have.
+        Assert.Equal(
+            $"Field 'lines' {OfAllOrdersInWords} is Integer for all the members together, and its expression gives Integer for each member.",
+            Refusal(With(Said("lines", ValueKind.Integer, Field("lines")))));
+        Assert.Equal(
+            $"The expression of field 'lines' {OfAllOrdersInWords} cannot be read. The function 'add' cannot set something each " +
+            "member has beside something of all the members together.",
+            Refusal(With(Said("lines", ValueKind.Integer, Apply("add", Field("lines"), Field("count"))))));
+
+        // What each member has is never set beside what all of them have, in either direction, and nothing is made
+        // one of what is one already.
+        Assert.Equal(
+            $"The expression of field 'share' {OfAllOrdersInWords} cannot be read. The function 'divide' cannot set something each " +
+            "member has beside something of all the members together.",
+            Refusal(With(Said("share", ValueKind.Number, Apply("divide", Field("amount"), Field("total-amount"))))));
+        Assert.Equal(
+            $"The expression of field 'twice' {OfAllOrdersInWords} cannot be read. The path 'total-amount' cannot be followed: " +
+            "entity 'sales-order' has no field 'total-amount'.",
+            Refusal(With(Said("twice", ValueKind.Number, Apply("sum", Field("total-amount"))))));
+        Assert.Equal(
+            $"The expression of field 'more' {OfAllOrdersInWords} cannot be read. The path 'no-such' cannot be followed: entity " +
+            "'sales-order' has no field 'no-such'.",
+            Refusal(With(Said("more", ValueKind.Number, Apply("add", Field("count"), Field("no-such"))))));
+
+        // It is of the kind the other attribute declares, which is held to what a function takes.
+        Assert.Equal(
+            $"The expression of field 'wrong' {OfAllOrdersInWords} cannot be read. The function 'add' takes numbers, and was given Boolean.",
+            Refusal(With(
+                Said("is-busy", ValueKind.Boolean, Apply("greater-than", Field("count"), Value(ValueKind.Integer, "100"))),
+                Said("wrong", ValueKind.Number, Apply("add", Field("count"), Field("is-busy"))))));
+
+        // Nothing is worked out from itself that way either: an attribute that names itself, and two that name each other.
+        Assert.Equal(
+            $"Nothing can be worked out from itself: field 'more' {OfAllOrdersInWords}, which reads field 'more' {OfAllOrdersInWords}.",
+            Refusal(With(Said("more", ValueKind.Integer, Apply("add", Field("more"), Value(ValueKind.Integer, "1"))))));
+        Assert.Equal(
+            $"Nothing can be worked out from itself: field 'one' {OfAllOrdersInWords}, which reads field 'other' {OfAllOrdersInWords}, " +
+            $"which reads field 'one' {OfAllOrdersInWords}.",
+            Refusal(With(
+                Said("one", ValueKind.Integer, Apply("add", Field("other"), Field("count"))),
+                Said("other", ValueKind.Integer, Apply("multiply", Field("one"), Value(ValueKind.Integer, "2"))))));
+    }
+
     // Loops
 
     [Fact]

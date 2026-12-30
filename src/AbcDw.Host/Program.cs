@@ -11,13 +11,14 @@ var builder = WebApplication.CreateBuilder(args);
 // What the deployment is given for its secrets is read before anything else, since the
 // password of the database can be one of them. A mistake in it stops the host here, and so
 // does having no key to encrypt secrets with, anywhere but in development. So does a mistake
-// in what the host is told of how it is reached over HTTPS, or of whether it starts the
-// refreshes that schedules say are due.
+// in what the host is told of how it is reached over HTTPS, of whether it starts the
+// refreshes that schedules say are due, or of the limit on the directories it reads data from.
 var secrets = SecretSettings.Read(builder.Configuration, builder.Environment);
 var https = HttpsSettings.Read(builder.Configuration, builder.Environment);
 
 builder.Services.AddSingleton(secrets);
 builder.Services.AddSingleton(RefreshScheduleSettings.Read(builder.Configuration));
+builder.Services.AddSingleton(DirectorySettings.Read(builder.Configuration, builder.Environment, secrets));
 builder.Services.AddAbcDwHttps(https);
 builder.Services.AddAbcDwApi();
 builder.Services.AddSingleton(_ => DatabaseSettings.CreateController(builder.Configuration, secrets.Provided));

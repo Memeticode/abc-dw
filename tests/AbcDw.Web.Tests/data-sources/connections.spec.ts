@@ -43,7 +43,7 @@ test('a connection is made, changed, and deleted under Connections, at the top o
   // The feature opens on the view the heading at the top of the list stands for, at an address the tab names.
   await page.goto('/data-sources')
   await expect(page).toHaveURL(/\/data-sources\/connections$/)
-  await expect(tree(page).getByRole('heading')).toHaveText(['Connections', 'Sources'])
+  await expect(tree(page).getByRole('heading')).toHaveText(['Connections', 'Databases', 'Directories'])
   const heading = tree(page).getByRole('link', { name: 'Connections', exact: true })
   await expect(heading).toHaveAttribute('aria-current', 'page')
 
@@ -153,7 +153,7 @@ test('the tree shows a connection without its login, and its page there manages 
   await page.goto('/data-sources')
 
   // No connection is made from the tree: its heading has no button for it.
-  await expect(tree(page).getByRole('heading', { name: 'Sources' })).toBeVisible()
+  await expect(tree(page).getByRole('heading', { name: 'Databases' })).toBeVisible()
   await expect(tree(page).locator('.list-pane-header').getByRole('button')).toHaveCount(0)
   await expect(tree(page).getByRole('button', { name: /New connection|^New$/ })).toHaveCount(0)
 

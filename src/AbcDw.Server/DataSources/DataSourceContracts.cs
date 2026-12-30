@@ -8,8 +8,13 @@ namespace AbcDw.Server;
 /// <param name="Id">The data source's ID.</param>
 /// <param name="Type">How the data of the source is reached.</param>
 /// <param name="Schema">The schema that holds the view of each of its datasets.</param>
-/// <param name="ConnectionId">The connection it is read through, or null when it reads this database.</param>
-/// <param name="Database">The database on the connection's server that it reads, or null when it reads this database.</param>
+/// <param name="ConnectionId">The connection it is read through, to a server or to a directory, or null when it reads this database.</param>
+/// <param name="Database">The database on the connection's server that it reads, or null when it reads this database or is a directory.</param>
+/// <param name="Directory">
+/// For a source that is a directory, where its files are from its connection's directory: the
+/// names of the directories on the way with a <c>/</c> between them, or nothing for the
+/// connection's directory itself. Null for every other source.
+/// </param>
 /// <param name="Description">What it is and what it holds, or null when it has not been described.</param>
 /// <param name="DatasetCount">How many datasets are registered under it.</param>
 /// <param name="Datasets">Those datasets, in order of their IDs, each with the relation it reads and its description.</param>
@@ -19,6 +24,7 @@ public sealed record DataSourceSummaryDto(
     string Schema,
     string? ConnectionId,
     string? Database,
+    string? Directory,
     string? Description,
     int DatasetCount,
     IReadOnlyList<DatasetNameDto> Datasets);
@@ -37,8 +43,12 @@ public sealed record DatasetNameDto(string Id, RelationNameDto BackingRelation, 
 /// <param name="Id">The data source's ID.</param>
 /// <param name="Type">How the data of the source is reached.</param>
 /// <param name="Schema">The schema that holds the view of each of its datasets.</param>
-/// <param name="ConnectionId">The connection it is read through, or null when it reads this database.</param>
-/// <param name="Database">The database on the connection's server that it reads, or null when it reads this database.</param>
+/// <param name="ConnectionId">The connection it is read through, to a server or to a directory, or null when it reads this database.</param>
+/// <param name="Database">The database on the connection's server that it reads, or null when it reads this database or is a directory.</param>
+/// <param name="Directory">
+/// For a source that is a directory, where its files are from its connection's directory, or
+/// nothing for the connection's directory itself. Null for every other source.
+/// </param>
 /// <param name="Description">What it is and what it holds, or null when it has not been described.</param>
 /// <param name="Datasets">Its datasets.</param>
 public sealed record DataSourceDto(
@@ -47,6 +57,7 @@ public sealed record DataSourceDto(
     string Schema,
     string? ConnectionId,
     string? Database,
+    string? Directory,
     string? Description,
     IReadOnlyList<DatasetSummaryDto> Datasets)
 {
@@ -54,8 +65,9 @@ public sealed record DataSourceDto(
         source.Id,
         source.Type,
         source.Schema,
-        source.ConnectionId,
+        source.ConnectionId ?? source.DirectoryConnectionId,
         source.Database,
+        source.Directory,
         source.Description,
         datasets.Select(DatasetSummaryDto.From).ToArray());
 }
@@ -63,13 +75,19 @@ public sealed record DataSourceDto(
 /// <summary>The request to create a data source.</summary>
 /// <param name="Id">The ID the data source is to have.</param>
 /// <param name="ConnectionId">The connection it is to be read through, or null for a source that reads this database.</param>
-/// <param name="Database">The database on the connection's server that it is to read, when a connection is given.</param>
+/// <param name="Database">The database on the connection's server that it is to read, when a connection to a server is given.</param>
 /// <param name="Description">
 /// What it is and what it holds, in plain text, or null for none. Text that is empty or only
 /// spaces counts as none.
 /// </param>
+/// <param name="Directory">
+/// For a source that is a directory, where its files are from the directory of its connection,
+/// which is then a connection to a directory: the names of the directories on the way with a
+/// <c>/</c> between them, such as <c>exports/2026</c>, or empty text for the connection's
+/// directory itself. Left out for every other source.
+/// </param>
 public sealed record CreateDataSourceRequest(
-    string? Id, string? ConnectionId = null, string? Database = null, string? Description = null);
+    string? Id, string? ConnectionId = null, string? Database = null, string? Description = null, string? Directory = null);
 
 /// <summary>The request to register several relations of a data source at once.</summary>
 /// <param name="Relations">

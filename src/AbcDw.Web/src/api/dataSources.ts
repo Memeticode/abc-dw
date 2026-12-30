@@ -8,9 +8,10 @@ import { rowsQuery, type RowSet, type RowsRequest } from './references'
 /**
  * How the data of a source is reached: `ExistingRelations` for tables and views that are
  * already in this database, `LinkedDatabase` for those of a database on another server,
- * read through a connection.
+ * read through a connection, and `Directory` for the files of a directory under the directory
+ * of a connection to one, whose rows are copied into tables the warehouse keeps.
  */
-export type DataSourceType = 'ExistingRelations' | 'LinkedDatabase'
+export type DataSourceType = 'ExistingRelations' | 'LinkedDatabase' | 'Directory'
 
 /** The schema and name of a table, a view, or anything else rows can be read from. */
 export interface RelationName {
@@ -23,10 +24,15 @@ export interface DataSourceSummary {
   type: DataSourceType
   /** The schema that holds the view of each of its datasets: source_ and its ID. */
   schema: string
-  /** The connection the source is read through, or null when it reads this database. */
+  /** The connection the source is read through, to a server or to a directory, or null when it reads this database. */
   connectionId: string | null
-  /** The database on the connection's server that the source reads, or null when it reads this database. */
+  /** The database on the connection's server that the source reads, or null when it reads this database or is a directory. */
   database: string | null
+  /**
+   * For a source that is a directory, where its files are from its connection's directory, or
+   * empty text for the connection's directory itself. Null for every other source.
+   */
+  directory: string | null
   /** What the source is and what it holds, or null when it has not been described. */
   description: string | null
   datasetCount: number
@@ -51,16 +57,27 @@ export interface DataSource {
   schema: string
   connectionId: string | null
   database: string | null
+  /** For a source that is a directory, where its files are from its connection's directory. Null for every other source. */
+  directory: string | null
   /** What the source is and what it holds, or null when it has not been described. */
   description: string | null
   datasets: DatasetSummary[]
 }
 
-/** What a new source is to be. Without a connection it reads this database. */
+/** A source's directory as it is written on the page: its path, or what stands for the connection's directory itself. */
+export const directoryText = (directory: string | null) =>
+  directory === null || directory === '' ? 'the connection\u2019s own directory' : directory
+
+/**
+ * What a new source is to be. Without a connection it reads this database. With a database it
+ * reads that database on the server of its connection, and with a directory it is that
+ * directory under the directory of its connection, which is then a connection to one.
+ */
 export interface NewDataSource {
   id: string
   connectionId?: string
   database?: string
+  directory?: string
   /** What the source is and what it holds, or null for none. */
   description?: string | null
 }

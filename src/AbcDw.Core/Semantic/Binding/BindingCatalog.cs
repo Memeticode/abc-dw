@@ -69,7 +69,14 @@ public sealed class CatalogRelation
 /// it does, a query compares the column as it is.
 /// </param>
 public sealed record CatalogColumn(
-    string Name, SqlDataKind DataKind, bool IsNullable = true, bool IsFixedWidth = false, bool ComparesExactly = false);
+    string Name, SqlDataKind DataKind, bool IsNullable = true, bool IsFixedWidth = false, bool ComparesExactly = false)
+{
+    /// <summary>
+    /// For a decimal: how many of its digits are after the decimal point, where the database
+    /// says. A calculation takes a decimal that is known to have ten at most as it stands.
+    /// </summary>
+    public int? Scale { get; init; }
+}
 
 /// <summary>What AbcDw has a relation registered as. Only these are read by a query.</summary>
 public enum CatalogRelationKind

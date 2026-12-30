@@ -37,6 +37,12 @@ public sealed class PostgresRowsTests(PostgresFixture postgres) : RowsContractTe
 
 public sealed class PostgresRowCommandTests(PostgresFixture postgres) : RowCommandContractTests(postgres);
 
+public sealed class PostgresBulkInsertTests(PostgresFixture postgres) : BulkInsertContractTests(postgres);
+
+public sealed class PostgresDirectoryConnectionTests(PostgresFixture postgres) : DirectoryConnectionContractTests(postgres);
+
+public sealed class PostgresFileDatasetTests(PostgresFixture postgres) : FileDatasetContractTests(postgres);
+
 public sealed class PostgresRowKeyTests(PostgresFixture postgres) : RowKeyContractTests(postgres);
 
 public sealed class PostgresRowConstraintTests(PostgresFixture postgres) : RowConstraintContractTests(postgres);
@@ -156,6 +162,8 @@ public sealed class PostgresReadTests(PostgresFixture postgres) : ReadContractTe
 public sealed class PostgresSemanticQueryTests(PostgresFixture postgres) : SemanticQueryContractTests(postgres);
 
 public sealed class PostgresRelatedPopulationTests(PostgresFixture postgres) : RelatedPopulationContractTests(postgres);
+
+public sealed class PostgresScalarExpressionTests(PostgresFixture postgres) : ScalarExpressionContractTests(postgres);
 
 public sealed class PostgresSemanticControllerTests(PostgresFixture postgres) : SemanticControllerContractTests(postgres);
 

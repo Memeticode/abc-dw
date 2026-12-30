@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 
 namespace AbcDw;
 
@@ -232,6 +234,95 @@ public abstract partial class SqlDbController
         await ChangeRowsAsync(statements, null, RowChange.Add, command.Table, command.Columns, cancellationToken);
     }
 
+    /// <summary>What an engine needs to add many rows to a table at once.</summary>
+    /// <param name="Connection">The connection to add them on.</param>
+    /// <param name="Transaction">The transaction to add them in.</param>
+    /// <param name="Table">The table to add rows to.</param>
+    /// <param name="Columns">The columns that values are given for, as the table has them.</param>
+    /// <param name="Rows">
+    /// The rows, each with one value for each column: null or the .NET type listed on
+    /// <see cref="SqlRowSet"/> for the column's data kind. They are read once.
+    /// </param>
+    /// <param name="Seconds">How many seconds the database is given to take the rows.</param>
+    protected sealed record SqlRowsWrite(
+        DbConnection Connection,
+        DbTransaction Transaction,
+        SqlObjectName Table,
+        IReadOnlyList<SqlColumn> Columns,
+        IAsyncEnumerable<IReadOnlyList<object?>> Rows,
+        int Seconds);
+
+    /// <summary>
+    /// Adds rows to a table by the way the engine has for taking many rows at once, reading
+    /// them a row at a time. The table's triggers run and its rules are kept, as for rows that
+    /// a statement adds, and a value that is null is stored as null. What it sent the database
+    /// is listed with <see cref="Record"/>.
+    /// </summary>
+    protected abstract Task WriteRowsAsync(SqlRowsWrite write, CancellationToken cancellationToken);
+
+    /// <summary>How many seconds a statement is given when nothing else was said.</summary>
+    private const int UsualStatementSeconds = 30;
+
+    private async Task BulkInsertRowsAsync(BulkInsertRowsCommand command, CancellationToken cancellationToken)
+    {
+        var table = await GetRowTargetAsync(command.Table, "add rows", cancellationToken);
+        var columns = SqlRowRules.CheckInsertColumns(table, command.Columns);
+        var rows = command.Rows ?? throw new ArgumentException($"No rows were given for {Label(command.Table)}.");
+
+        // What reading a row fails with is kept, so that the command fails with exactly that,
+        // however the engine's driver passes it on.
+        Exception? unread = null;
+        long read = 0;
+        try
+        {
+            await ChangeRowsAsync(
+                async (connection, transaction) =>
+                {
+                    var seconds = _session.Value?.StatementSeconds ?? UsualStatementSeconds;
+                    await WriteRowsAsync(
+                        new SqlRowsWrite(
+                            connection, transaction, command.Table, columns, CheckedAsync(cancellationToken), seconds),
+                        cancellationToken);
+                    return read;
+                },
+                [],
+                null,
+                RowChange.Add,
+                command.Table,
+                command.Columns,
+                cancellationToken);
+        }
+        catch (Exception) when (unread is not null)
+        {
+            ExceptionDispatchInfo.Capture(unread).Throw();
+        }
+
+        async IAsyncEnumerable<IReadOnlyList<object?>> CheckedAsync([EnumeratorCancellation] CancellationToken cancelled)
+        {
+            await using var source = rows.GetAsyncEnumerator(cancelled);
+            while (true)
+            {
+                IReadOnlyList<object?> row;
+                try
+                {
+                    if (!await source.MoveNextAsync())
+                    {
+                        break;
+                    }
+
+                    row = SqlRowRules.CheckBulkRow(table, columns, source.Current, ++read);
+                }
+                catch (Exception failure) when (failure is not OperationCanceledException)
+                {
+                    unread = failure;
+                    throw;
+                }
+
+                yield return row;
+            }
+        }
+    }
+
     private async Task UpsertRowsAsync(UpsertRowsCommand command, CancellationToken cancellationToken)
     {
         var table = await GetRowTargetAsync(command.Table, "add or change rows", cancellationToken);
@@ -419,8 +510,55 @@ public abstract partial class SqlDbController
     /// The database refused the rows because they would break the table's key, a unique index,
     /// or a foreign key that the model can describe.
     /// </exception>
-    private async Task ChangeRowsAsync(
+    private Task ChangeRowsAsync(
         IReadOnlyList<RowStatement> statements,
+        int? expectedRowCount,
+        RowChange change,
+        SqlObjectName table,
+        IReadOnlyCollection<SqlColumnName> written,
+        CancellationToken cancellationToken)
+    {
+        return ChangeRowsAsync(
+            RunAllAsync,
+            statements.Select(statement => statement.Sql).ToArray(),
+            expectedRowCount,
+            change,
+            table,
+            written,
+            cancellationToken);
+
+        async Task<long> RunAllAsync(DbConnection onConnection, DbTransaction inTransaction)
+        {
+            long affected = 0;
+            foreach (var statement in statements)
+            {
+                await using var command = CreateCommand(onConnection, inTransaction, statement.Sql);
+                AddParameters(command, statement.Values);
+                affected += await ExecuteRowStatementAsync(command, cancellationToken);
+            }
+
+            return affected;
+        }
+    }
+
+    /// <summary>
+    /// Changes rows as one unit, and undoes the change when it did not touch the expected
+    /// number of rows or when the database refused it.
+    /// </summary>
+    /// <param name="run">Changes the rows on a connection and in a transaction, and returns how many it changed.</param>
+    /// <param name="listed">The statements the change runs, as a batch lists them, when it is all statements.</param>
+    /// <param name="expectedRowCount">How many rows must be changed in all, or null for any number.</param>
+    /// <param name="change">What the command does to the rows.</param>
+    /// <param name="table">The table whose rows are changed.</param>
+    /// <param name="written">The columns that are given values.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="SqlConstraintException">
+    /// The database refused the rows because they would break the table's key, a unique index,
+    /// or a foreign key that the model can describe.
+    /// </exception>
+    private async Task ChangeRowsAsync(
+        Func<DbConnection, DbTransaction, Task<long>> run,
+        IReadOnlyList<string> listed,
         int? expectedRowCount,
         RowChange change,
         SqlObjectName table,
@@ -432,12 +570,12 @@ public abstract partial class SqlDbController
             // Inside a batch, failing here fails the batch, which undoes everything. The
             // savepoint keeps the transaction usable for long enough to find out which rule
             // of the table a refused change broke.
-            session.Statements.AddRange(statements.Select(statement => statement.Sql));
+            session.Statements.AddRange(listed);
             await SaveAsync(session.Transaction, RowsSavepoint, cancellationToken);
             long changed;
             try
             {
-                changed = await RunAllAsync(session.Connection, session.Transaction);
+                changed = await run(session.Connection, session.Transaction);
             }
             catch (Exception error) when (BrokenRuleOf(error) is { } broken)
             {
@@ -470,7 +608,7 @@ public abstract partial class SqlDbController
         long affected;
         try
         {
-            affected = await RunAllAsync(connection, transaction);
+            affected = await run(connection, transaction);
         }
         catch (Exception error) when (BrokenRuleOf(error) is { } broken)
         {
@@ -486,19 +624,6 @@ public abstract partial class SqlDbController
 
         CheckRowCount(affected, expectedRowCount, change, table);
         await transaction.CommitAsync(cancellationToken);
-
-        async Task<long> RunAllAsync(DbConnection onConnection, DbTransaction inTransaction)
-        {
-            long affected = 0;
-            foreach (var statement in statements)
-            {
-                await using var command = CreateCommand(onConnection, inTransaction, statement.Sql);
-                AddParameters(command, statement.Values);
-                affected += await ExecuteRowStatementAsync(command, cancellationToken);
-            }
-
-            return affected;
-        }
     }
 
     private static void CheckRowCount(long affected, int? expected, RowChange change, SqlObjectName table)

@@ -77,16 +77,18 @@ public sealed partial class SqlServerSqlDbController
     // SQL Server makes a shape of its text and the number of its coordinate system, which
     // arrive in one value. A shape on the earth that comes out as the larger side of its ring
     // is turned into the smaller.
-    protected override string StoredValueSql(string parameter, SqlColumn column)
-    {
-        if (!SqlShapeText.IsShape(column.DataKind))
-        {
-            return base.StoredValueSql(parameter, column);
-        }
+    protected override string StoredValueSql(string parameter, SqlColumn column) =>
+        SqlShapeText.IsShape(column.DataKind)
+            ? MadeShapeSql($"@{parameter}", column)
+            : base.StoredValueSql(parameter, column);
 
+    /// <summary>The expression that makes the shape a column holds of what the shape was sent as.</summary>
+    /// <param name="sent">What holds the shape as it was sent, as a statement names it: a parameter, or a column of text.</param>
+    /// <param name="column">The column the shape is stored in.</param>
+    private static string MadeShapeSql(string sent, SqlColumn column)
+    {
         // SQL Server does not make a shape of nothing: it fails on a number of a coordinate
         // system that is not there.
-        var sent = $"@{parameter}";
         var made =
             $"{SqlServerSqlDialect.TypeName(column.DataKind)}::STGeomFromText(SUBSTRING({sent}, CHARINDEX(N';', {sent}) + 1, LEN({sent})), " +
             $"CAST(LEFT({sent}, CHARINDEX(N';', {sent}) - 1) AS int))";
@@ -103,13 +105,15 @@ public sealed partial class SqlServerSqlDbController
     ];
 
     /// <summary>A shape as it is sent: the number of its coordinate system, a semicolon, and its text as SQL Server reads it.</summary>
-    private static SqlParameter ShapeParameter(SqlParameterValue value)
+    private static SqlParameter ShapeParameter(SqlParameterValue value) => new($"@{value.Name}", SqlDbType.NVarChar)
     {
-        if (value.Value is not string written)
-        {
-            return new SqlParameter($"@{value.Name}", SqlDbType.NVarChar) { Value = value.Value };
-        }
+        Value = value.Value is string written ? SentShape(written, value.Kind) : value.Value,
+    };
 
+    /// <summary>A shape as it is sent, from the shape as it is written.</summary>
+    /// <exception cref="ArgumentException">The shape is of a form SQL Server does not have.</exception>
+    private static string SentShape(string written, SqlDataKind kind)
+    {
         var lacking = SqlShapeText.FormsOf(written).Except(FormsHeld).ToArray();
         if (lacking.Length > 0)
         {
@@ -118,10 +122,7 @@ public sealed partial class SqlServerSqlDbController
                 $"{string.Join(", ", FormsHeld)}. A PostgreSQL database holds the others as well.");
         }
 
-        var (text, srid) = SqlShapeText.ToUnworded(written, value.Kind);
-        return new SqlParameter($"@{value.Name}", SqlDbType.NVarChar)
-        {
-            Value = string.Create(CultureInfo.InvariantCulture, $"{srid};{text}"),
-        };
+        var (text, srid) = SqlShapeText.ToUnworded(written, kind);
+        return string.Create(CultureInfo.InvariantCulture, $"{srid};{text}");
     }
 }

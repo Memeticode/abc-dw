@@ -1,0 +1,4 @@
+Order ID,Customer,Amount,Ordered On,Shipped
+1006,Acme Tools,75.25,2026-12-30,false
+1007,Umbrella,640.00,2026-12-30,
+1008,Globex,18.40,2026-12-30,false

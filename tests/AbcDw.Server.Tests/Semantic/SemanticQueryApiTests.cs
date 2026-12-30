@@ -169,6 +169,11 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
             await own.Client.PostAsJsonAsync(Path, new { query = Calls("and(equals(month(placed-on), 3), less-than(duration, 25))") }),
             HttpStatusCode.OK);
         Assert.Equal(["2", "1"], Of(inMarch, "id"));
+
+        // And a number that is worked out: the calls whose duration and one more come to over fifty.
+        var worked = await ReadAsync(
+            await own.Client.PostAsJsonAsync(Path, new { query = Calls("greater-than(add(duration, 1), 50)") }), HttpStatusCode.OK);
+        Assert.Equal(["10", "9", "8", "7", "6", "5"], Of(worked, "id"));
     }
 
     [Fact]
@@ -217,10 +222,10 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal("'limit' is a whole number.", notANumber["detail"]!.GetValue<string>());
 
         // What stands between a query that is asked rightly and the data is how things are, and is told with what is in the way.
-        var worked = Calls("greater-than(add(duration, 1), 50)");
-        var notRead = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = worked }), HttpStatusCode.Conflict);
+        var searched = Calls("contains(status, status)");
+        var notRead = await ReadAsync(await own.Client.PostAsJsonAsync(Path, new { query = searched }), HttpStatusCode.Conflict);
         Assert.Equal("NotBound", notRead["code"]!.GetValue<string>());
-        Assert.Contains("works a number out with 'add'", notRead["diagnostics"]![0]!["message"]!.GetValue<string>());
+        Assert.Contains("searches a text for another that is not stated", notRead["diagnostics"]![0]!["message"]!.GetValue<string>());
     }
 
     // What a customer has of its orders
@@ -347,6 +352,134 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
+    public async Task WhatAllOrdersSayByAFormulaOfSeveralTotalsIsReadForEachRowAndForEachCustomer()
+    {
+        var (own, _) = await StartShopAsync();
+        await using var disposal = own;
+        var client = own.Client;
+        var consumer = await own.SignedInAsAsync(UserRole.Consumer, "carla");
+        static JsonObject Said(string id, string kind, string expression) => new() { ["id"] = id, ["kind"] = kind, ["expression"] = expression };
+        async Task<HttpResponseMessage> SaveAsync(params JsonObject[] more)
+        {
+            var orders = (await ReadAsync(await client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK))["populations"]!.AsArray()
+                .Single(population => population!["pluralId"]!.GetValue<string>() == "orders")!.DeepClone().AsObject();
+            foreach (var each in more)
+            {
+                orders["populationAttributeFields"]!.AsArray().Add(each);
+            }
+
+            return await client.PutAsJsonAsync("/api/semantic/populations/orders", new { definition = orders });
+        }
+
+        // What each order has is not set beside what all orders have, and nothing is worked out from itself: each is
+        // refused when the population is saved, in words that say which field and why.
+        var mixed = await ReadAsync(await SaveAsync(Said("share", "number", "divide(amount, total-amount)")), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "The expression of field 'share' of population 'orders' cannot be read. The function 'divide' cannot set something each " +
+            "member has beside something of all the members together.",
+            mixed["detail"]!.GetValue<string>());
+        var circle = await ReadAsync(
+            await SaveAsync(Said("one", "integer", "add(other, 1)"), Said("other", "integer", "add(one, 1)")), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "Nothing can be worked out from itself: field 'one' of population 'orders', which reads field 'other' of population 'orders', " +
+            "which reads field 'one' of population 'orders'.",
+            circle["detail"]!.GetValue<string>());
+
+        // What all orders say by more than one thing they come to, by what else they say, and by a condition of that.
+        // The first names an attribute that is declared after it.
+        await ReadAsync(
+            await SaveAsync(
+                Said("twice-mean", "number", "multiply(mean-amount, 2)"),
+                Said("mean-amount", "number", "divide(total-amount, order-count)"),
+                Said("spread", "number", "subtract(maximum(amount), minimum(amount))"),
+                Said("is-busy", "boolean", "greater-than(order-count, 2)")),
+            HttpStatusCode.OK);
+
+        // For each status it is of the orders of that status: the four open orders come to 42, so 10.5 each, and the
+        // one that shipped is all there is of its kind. A measure with a filter of its own narrows the total and the
+        // count alike, and over all rows it is the 62 of all five orders over the five.
+        var byStatus = await ReadAsync(
+            await consumer.PostAsJsonAsync(Path, new
+            {
+                query = JsonNode.Parse(
+                    """
+                    {
+                      "root": {
+                        "id": "statuses", "kind": "aggregate", "source": { "population": "orders" },
+                        "segments": [{ "id": "status", "segment": "status" }],
+                        "attributes": [
+                          { "id": "orders", "attribute": "order-count" }, { "id": "mean", "attribute": "mean-amount" },
+                          { "id": "twice", "attribute": "twice-mean" }, { "id": "spread", "attribute": "spread" },
+                          { "id": "busy", "attribute": "is-busy" }
+                        ],
+                        "calculations": [
+                          { "id": "open-mean", "measure": { "attribute": "mean-amount", "filter": "equals(status, \"open\")" } },
+                          { "id": "mean-of-all", "measure": { "attribute": "mean-amount", "scope": "total" } }
+                        ]
+                      }
+                    }
+                    """),
+            }),
+            HttpStatusCode.OK);
+        Assert.Equal(["open", "shipped"], Of(byStatus, "status"));
+        Assert.Equal(["4", "1"], Of(byStatus, "orders"));
+        Assert.Equal(["10.5", "20"], Of(byStatus, "mean"));
+        Assert.Equal(["21", "40"], Of(byStatus, "twice"));
+        Assert.Equal(["15", "0"], Of(byStatus, "spread"));
+        Assert.Equal(["true", "false"], Of(byStatus, "busy"));
+        Assert.Equal(["10.5", null], Of(byStatus, "open-mean"));
+        Assert.Equal(["12.4", "12.4"], Of(byStatus, "mean-of-all"));
+        Assert.Equal(
+            [
+                ("status", "text"), ("orders", "integer"), ("mean", "number"), ("twice", "number"), ("spread", "number"), ("busy", "boolean"),
+                ("open-mean", "number"), ("mean-of-all", "number"),
+            ],
+            byStatus["columns"]!.AsArray().Select(column => (column!["id"]!.GetValue<string>(), column["kind"]!.GetValue<string>())));
+
+        // A condition travels as true or false, and a number as the text of its digits.
+        Assert.Equal(
+            [JsonValueKind.True, JsonValueKind.False],
+            byStatus["rows"]!.AsArray().Select(row => row!["values"]!["busy"]!.GetValueKind()));
+        Assert.All(byStatus["rows"]!.AsArray(), row => Assert.Equal(JsonValueKind.String, row!["values"]!["mean"]!.GetValueKind()));
+
+        // For each customer it is of that customer's own orders, through the field that leads to them: a value of the
+        // customer, shown, compared, and ordered by. A customer with no order has none, so nothing for what an order of
+        // it comes to, and is not busy.
+        JsonObject Customers(string? filter = null)
+        {
+            var query = JsonNode.Parse(
+                """
+                {
+                  "root": {
+                    "id": "customers", "kind": "members", "source": { "population": "customers" },
+                    "fields": [
+                      { "id": "name", "path": "name" }, { "id": "mean", "path": "orders.mean-amount" }, { "id": "spread", "path": "orders.spread" },
+                      { "id": "busy", "path": "orders.is-busy" }, { "id": "open-mean", "path": "open-orders.mean-amount" }
+                    ],
+                    "sorts": [{ "output": "mean", "direction": "descending" }]
+                  }
+                }
+                """)!.AsObject();
+            if (filter is not null)
+            {
+                query["root"]!["filter"] = filter;
+            }
+
+            return query;
+        }
+
+        var customers = await ReadAsync(await consumer.PostAsJsonAsync(Path, new { query = Customers() }), HttpStatusCode.OK);
+        Assert.Equal(["Ada", "Grace", "Edsger"], Of(customers, "name"));
+        Assert.Equal(["16.6666666667", "5", null], Of(customers, "mean"));
+        Assert.Equal(["10", "0", null], Of(customers, "spread"));
+        Assert.Equal(["true", "false", "false"], Of(customers, "busy"));
+        Assert.Equal(["15", "5", null], Of(customers, "open-mean"));
+        var above = await ReadAsync(
+            await consumer.PostAsJsonAsync(Path, new { query = Customers("greater-than(orders.mean-amount, 10)") }), HttpStatusCode.OK);
+        Assert.Equal(["Ada"], Of(above, "name"));
+    }
+
+    [Fact]
     public async Task WhatCannotBeReadOfTheOrdersIsRefusedWithTheFieldThatAsksForItAndIsNeverReadAsNone()
     {
         var (own, _) = await StartShopAsync();
@@ -358,20 +491,32 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
             .Select(each => (each!["code"]!.GetValue<string>(), each["path"]!.GetValue<string>(), each["node"]!.GetValue<string>()))
             .ToArray();
 
-        // A field of the customer that a calculation works out is defined as any other, and the data is not asked for it yet.
+        // Fields of the customer that an expression works out are defined as any other: twice what it spent, whether it
+        // is a buyer, and whether its name holds its name, which searches for a text that is not written out.
         var layer = await ReadAsync(await client.GetAsync("/api/semantic?expressions=text"), HttpStatusCode.OK);
         var customers = layer["populations"]!.AsArray().Single(population => population!["pluralId"]!.GetValue<string>() == "customers")!.DeepClone().AsObject();
         customers["entityAttributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "twice", ["kind"] = "number", ["expression"] = "add(spend, spend)" });
+        customers["entityAttributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "is-buyer", ["kind"] = "boolean", ["expression"] = "greater-than(spend, 10)" });
+        customers["entityAttributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "echo", ["kind"] = "boolean", ["expression"] = "contains(name, name)" });
         await ReadAsync(await client.PutAsJsonAsync("/api/semantic/populations/customers", new { definition = customers }), HttpStatusCode.OK);
 
-        // Asked for, it is refused with where the query asks for it, so that a page can leave that field out and say why.
-        var calculated = await ReadAsync(await client.PostAsJsonAsync(Path, new { query = With("name", "spend", "twice") }), HttpStatusCode.Conflict);
-        Assert.Equal("NotBound", calculated["code"]!.GetValue<string>());
-        Assert.Equal([("UnsupportedExpression", "$.root.fields[2].path", "customers")], InTheWay(calculated));
+        // What a calculation or a condition works out is read as a field read from a column is: a number, and true,
+        // false, or nothing where it cannot be told, as for the customer with no order.
+        var worked = await ReadAsync(await client.PostAsJsonAsync(Path, new { query = With("name", "spend", "twice", "is-buyer") }), HttpStatusCode.OK);
+        Assert.Equal(["100", "10", null], Of(worked, "twice"));
+        Assert.Equal(["true", "false", null], Of(worked, "is-buyer"));
+        Assert.Equal(
+            [JsonValueKind.True, JsonValueKind.False, JsonValueKind.Null],
+            worked["rows"]!.AsArray().Select(row => row!["values"]!["is-buyer"]?.GetValueKind() ?? JsonValueKind.Null));
+
+        // What a query does not work out yet is refused with where the query asks for it, so that a page can leave
+        // that field out and say why.
+        var searched = await ReadAsync(await client.PostAsJsonAsync(Path, new { query = With("name", "spend", "echo") }), HttpStatusCode.Conflict);
+        Assert.Equal("NotBound", searched["code"]!.GetValue<string>());
+        Assert.Equal([("UnsupportedExpression", "$.root.fields[2].path", "customers")], InTheWay(searched));
         Assert.Contains(
-            "cannot work a calculation or a comparison out from the data yet", calculated["diagnostics"]![0]!["message"]!.GetValue<string>(),
-            StringComparison.Ordinal);
-        Assert.Null(calculated["rows"]);
+            "searches a text for another that is not stated", searched["diagnostics"]![0]!["message"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Null(searched["rows"]);
         Assert.Equal(["50", "5", null], Of(await ReadAsync(await client.PostAsJsonAsync(Path, new { query = With("name", "spend") }), HttpStatusCode.OK), "spend"));
 
         // With the orders read from nowhere, every field that is of the orders is refused, each where it is asked

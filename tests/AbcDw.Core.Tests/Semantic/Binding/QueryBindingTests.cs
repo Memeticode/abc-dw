@@ -27,6 +27,27 @@ public sealed class QueryBindingTests
 
     private static PlannedOutput Output(PlannedNode node, string id) => node.Outputs.Single(output => output.Id == id);
 
+    /// <summary>The one measure an output is.</summary>
+    private static PlannedMeasure Measure(PlannedOutput output) => Assert.IsType<PlannedMeasure>(output.Value);
+
+    private static PlannedMeasure Measure(PlannedNode node, string id) => Measure(Output(node, id));
+
+    /// <summary>The measure that is divided and the one it is divided by, of an output that is a division of two measures.</summary>
+    private static PlannedMeasure[] Divided(PlannedNode node, string id)
+    {
+        var division = Assert.IsType<PlannedFunction>(Output(node, id).Value);
+        Assert.Equal(("divide", 2), (division.Function, division.Arguments.Count));
+        return division.Arguments.Select(part => Assert.IsType<PlannedMeasure>(part)).ToArray();
+    }
+
+    /// <summary>The measures an expression about all the members is made of.</summary>
+    private static IEnumerable<PlannedMeasure> Measures(PlannedExpression expression) => expression switch
+    {
+        PlannedMeasure measure => [measure],
+        PlannedFunction function => function.Arguments.SelectMany(Measures),
+        _ => [],
+    };
+
     /// <summary>A column as the alias and the name it is read under.</summary>
     private static string Said(PlannedExpression? expression) => expression switch
     {
@@ -35,6 +56,7 @@ public sealed class QueryBindingTests
         PlannedFunction function => $"{function.Function}({string.Join(", ", function.Arguments.Select(Said))})",
         PlannedRank rank => $"{rank.Function}({Said(rank.Value)}) in {rank.Groups} among {rank.Node}",
         PlannedRelatedValue related => $"{related.Measure.Aggregate}({Said(related.Measure.Argument)}) of {related.Input}",
+        PlannedMeasure measure => $"{measure.Aggregate}({Said(measure.Argument)})",
         _ => "",
     };
 
@@ -212,7 +234,7 @@ public sealed class QueryBindingTests
     public void AMeasureIsWorkedOutByTheExpressionAllCallsDeclareOverTheMembersItsFilterLetsIn()
     {
         var states = Child(Bound(QueryFixtures.Read("calls-by-country.query.json")).Root, "states");
-        var hot = Output(states, "hot").Measure!;
+        var hot = Measure(states, "hot");
 
         // Where it is declared, and what works it out.
         Assert.Equal((PopulationRef.Of("calls"), "total-calls", "count", null, ValueKind.Integer),
@@ -230,13 +252,13 @@ public sealed class QueryBindingTests
         var states = Child(Bound(QueryFixtures.Read("calls-by-country.query.json")).Root, "states");
 
         // The rate: the hot leads of the row over the calls of the row.
-        var rate = Output(states, "hot-rate").Divide!;
+        var rate = Divided(states, "hot-rate");
         Assert.Equal(["Measure equals(status, \"hot\"): equals(t0.outcome, :c3)"], Predicates(rate[0].Members));
         Assert.Empty(Predicates(rate[1].Members));
         Assert.All(rate, part => Assert.True(part.IsPerRow));
 
         // The share of the row above: the calls of the row over the calls of its country, which is one number for all the states of a page.
-        var share = Output(states, "share-of-parent").Divide!;
+        var share = Divided(states, "share-of-parent");
         Assert.Equal((QueryMeasureScope.Current, true), (share[0].Scope, share[0].IsPerRow));
         Assert.Equal((QueryMeasureScope.Parent, false), (share[1].Scope, share[1].IsPerRow));
         Assert.Equal(["countries: j1.nation is :countries.country"], Rows(share[0].Members));
@@ -320,8 +342,8 @@ public sealed class QueryBindingTests
     {
         var plan = Bound(StatesWithEveryShare, context: ThisYearAndAnswered);
         var states = Child(plan.Root, "states");
-        var ofCountry = Output(states, "of-country").Divide!;
-        var ofAll = Output(states, "of-all").Divide!;
+        var ofCountry = Divided(states, "of-country");
+        var ofAll = Divided(states, "of-all");
 
         // The row itself: the restriction, the filter, the node's own filter, within its country.
         Assert.Equal(
@@ -344,7 +366,7 @@ public sealed class QueryBindingTests
         Assert.False(ofAll[1].IsPerRow);
 
         // No measure of the plan is without the restriction.
-        var measures = states.Outputs.SelectMany(output => output.Divide ?? (output.Measure is { } one ? [one] : [])).ToArray();
+        var measures = states.Outputs.SelectMany(output => Measures(output.Value)).ToArray();
         Assert.Equal(6, measures.Length);
         Assert.All(measures, measure => Assert.Contains(measure.Members.Predicates, predicate => predicate is { Origin: PredicateOrigin.Restriction, Reference: "answered" }));
         Assert.Contains(states.Members.Predicates, predicate => predicate.Origin is PredicateOrigin.Restriction);
@@ -360,8 +382,8 @@ public sealed class QueryBindingTests
     public void AnAverageIsWorkedOutFromTheValuesOfItsOwnRows()
     {
         var states = Child(Bound(StatesWithEveryShare).Root, "states");
-        var ofTheRow = Output(states, "average").Measure!;
-        var ofTheRowAbove = Output(states, "average-above").Measure!;
+        var ofTheRow = Measure(states, "average");
+        var ofTheRowAbove = Measure(states, "average-above");
 
         // Both are the average of the durations of the calls they are over, never an average of averages.
         Assert.All(new[] { ofTheRow, ofTheRowAbove }, measure =>
@@ -395,11 +417,11 @@ public sealed class QueryBindingTests
         var ofTheCall = Child(calls, "of-the-call");
 
         // Under one call: the call itself, by its key.
-        Assert.Equal(["calls: t0.contact_key is :calls.id"], Rows(Output(ofTheCall, "this").Measure!.Members));
-        Assert.Equal(["calls: t0.contact_key is :calls.id"], Rows(Output(ofTheCall, "above").Measure!.Members));
+        Assert.Equal(["calls: t0.contact_key is :calls.id"], Rows(Measure(ofTheCall, "this").Members));
+        Assert.Equal(["calls: t0.contact_key is :calls.id"], Rows(Measure(ofTheCall, "above").Members));
 
         // A total has no row above it, not even the one member: it is of every hot lead, and so the same under each of them.
-        var all = Output(ofTheCall, "all").Measure!;
+        var all = Measure(ofTheCall, "all");
         Assert.Empty(Rows(all.Members));
         Assert.Equal(["NodeFilter calls: equals(t0.outcome, :c)"], Conditions(all.Members));
         Assert.Empty(ofTheCall.Identity);
@@ -469,7 +491,7 @@ public sealed class QueryBindingTests
 
         // A total stays with the open orders of that customer: it keeps where they start and the filter of the field, and
         // drops the status alone.
-        var share = Output(open, "share").Divide!;
+        var share = Divided(open, "share");
         Assert.All(share, part =>
         {
             Assert.Equal("t0.account_ref", Said(part.Members.Start!.Column));
@@ -874,9 +896,9 @@ public sealed class QueryBindingTests
               }
             }
             """).Root;
-        Assert.Empty(Predicates(Output(counted, "customers").Measure!.Members));
+        Assert.Empty(Predicates(Measure(counted, "customers").Members));
         Assert.Equal(
-            ["Measure greater-than(spend, 10): greater-than(sum(r1.net) of r1, :c)"], Conditions(Output(counted, "buyers").Measure!.Members));
+            ["Measure greater-than(spend, 10): greater-than(sum(r1.net) of r1, :c)"], Conditions(Measure(counted, "buyers").Members));
         Assert.Equal(["sum(r1.net)"], Related(counted, "orders").Measures.Select(Said));
     }
 
@@ -967,7 +989,7 @@ public sealed class QueryBindingTests
             [("purchases", "count() of r1", ValueKind.Integer), ("last-year", "year(maximum(r1.booked) of r1)", ValueKind.Integer)],
             groups.Identity.Select(part => (part.Component, Said(part.Expression), part.Expression.Kind)));
         Assert.Equal(["count()", "maximum(r1.booked)"], Related(groups, "orders").Measures.Select(Said));
-        Assert.Equal("count", Output(groups, "customers").Measure!.Aggregate);
+        Assert.Equal("count", Measure(groups, "customers").Aggregate);
     }
 
     [Fact]
@@ -1278,7 +1300,7 @@ public sealed class QueryBindingTests
                 ("customers", "count", ""), ("spend", "sum", "sum(r1.net) of r1"), ("average", "average", "sum(r1.net) of r1"),
                 ("most", "maximum", "count() of r1"), ("worth", "sum", "sum(sum(r1r1.item_net) of r1r1) of r1"),
             ],
-            all.Outputs.Select(output => (output.Id, output.Measure!.Aggregate, Said(output.Measure.Argument))));
+            all.Outputs.Select(output => (output.Id, Measure(output).Aggregate, Said(Measure(output).Argument))));
         Assert.Equal(
             [(ValueKind.Integer, false), (ValueKind.Number, true), (ValueKind.Number, true), (ValueKind.Integer, true), (ValueKind.Number, true)],
             all.Outputs.Select(output => (output.Kind, output.IsNullable)));
@@ -1289,8 +1311,8 @@ public sealed class QueryBindingTests
         Assert.Equal(["sum(r1.net)", "count()", "sum(sum(r1r1.item_net) of r1r1)"], orders.Measures.Select(Said));
         Assert.Equal(["sum(r1r1.item_net)"], Assert.Single(orders.Source.Related).Measures.Select(Said));
         Assert.Same(
-            Assert.IsType<PlannedRelatedValue>(Output(all, "spend").Measure!.Argument).Measure,
-            Assert.IsType<PlannedRelatedValue>(Output(all, "average").Measure!.Argument).Measure);
+            Assert.IsType<PlannedRelatedValue>(Measure(all, "spend").Argument).Measure,
+            Assert.IsType<PlannedRelatedValue>(Measure(all, "average").Argument).Measure);
 
         // By a segment, over the row above, and over all rows it is the same value of each customer, over other customers.
         var byOrders = Lined(
@@ -1308,7 +1330,7 @@ public sealed class QueryBindingTests
             }
             """).Root;
         Assert.Equal("count() of r1", Said(byOrders.Identity[0].Expression));
-        var share = Output(byOrders, "share").Divide!;
+        var share = Divided(byOrders, "share");
         Assert.Equal(["sum(r1.net) of r1", "sum(r1.net) of r1"], share.Select(part => Said(part.Argument)));
         Assert.Equal([true, false], share.Select(part => part.IsPerRow));
         Assert.Equal(["NodeFilter groups: greater-than(sum(sum(r1r1.item_net) of r1r1) of r1, :c)"], Conditions(share[1].Members));
@@ -1332,10 +1354,10 @@ public sealed class QueryBindingTests
         var half = Assert.IsType<PlannedRank>(plan.Root.Identity[0].Expression);
         Assert.Equal(("ntile", 2, "halves", "sum(sum(r1r1.item_net) of r1r1) of r1"), (half.Function, half.Groups, half.Node, Said(half.Value)));
         Assert.Same(plan.Root.Members, half.Among);
-        Assert.Equal("sum(sum(r1r1.item_net) of r1r1) of r1", Said(Output(plan.Root, "worth").Measure!.Argument));
+        Assert.Equal("sum(sum(r1r1.item_net) of r1r1) of r1", Said(Measure(plan.Root, "worth").Argument));
         Assert.Same(
             Assert.IsType<PlannedRelatedValue>(half.Value).Measure,
-            Assert.IsType<PlannedRelatedValue>(Output(plan.Root, "worth").Measure!.Argument).Measure);
+            Assert.IsType<PlannedRelatedValue>(Measure(plan.Root, "worth").Argument).Measure);
     }
 
     [Fact]
@@ -1391,5 +1413,505 @@ public sealed class QueryBindingTests
         };
         valued.Check();
         Assert.Equal(["population lines"], Changed(MadeFrom(LinesLayer(valued))));
+    }
+
+    // Numbers that are worked out, and conditions as values
+
+    /// <summary>An expression with the kind of each thing a function gives in it, and each parameter unnumbered.</summary>
+    private static string Kinds(PlannedExpression? expression) => expression switch
+    {
+        PlannedFunction function => $"{function.Function}:{function.Kind}({string.Join(", ", function.Arguments.Select(Kinds))})",
+        PlannedRank rank => $"{rank.Function}({Kinds(rank.Value)})",
+        PlannedConstant => ":c",
+        _ => Said(expression),
+    };
+
+    /// <summary>All calls, also told apart by what is worked out from the duration and the ID of each, and adding that up.</summary>
+    private static readonly Population WorkedCalls = CallFixture.Calls with
+    {
+        PopulationSegmentFields =
+        [
+            .. CallFixture.Calls.PopulationSegmentFields,
+            new()
+            {
+                Id = "is-long", Kind = ValueKind.Boolean,
+                Expression = CallFixture.Apply(
+                    "greater-than", CallFixture.Apply("divide", CallFixture.Field("duration"), CallFixture.Value(ValueKind.Integer, "60")),
+                    CallFixture.Value(ValueKind.Integer, "1")),
+            },
+            new() { Id = "minutes", Kind = ValueKind.Number, Expression = CallFixture.Apply("divide", CallFixture.Field("duration"), CallFixture.Value(ValueKind.Integer, "60")) },
+            new() { Id = "next-id", Kind = ValueKind.Integer, Expression = CallFixture.Apply("add", CallFixture.Field("id"), CallFixture.Value(ValueKind.Integer, "1")) },
+            new()
+            {
+                Id = "minutes-tenth", Kind = ValueKind.Integer,
+                Expression = CallFixture.Apply("decile", CallFixture.Apply("divide", CallFixture.Field("duration"), CallFixture.Value(ValueKind.Integer, "60"))),
+            },
+        ],
+        PopulationAttributeFields =
+        [
+            .. CallFixture.Calls.PopulationAttributeFields,
+            new()
+            {
+                Id = "total-minutes", Kind = ValueKind.Number,
+                Expression = CallFixture.Apply("sum", CallFixture.Apply("divide", CallFixture.Field("duration"), CallFixture.Value(ValueKind.Integer, "60"))),
+            },
+        ],
+    };
+
+    [Fact]
+    public void ACalculationIsFoundInTheDataPieceForPieceAndIsOfTheKindItsFunctionGives()
+    {
+        var plan = Bound(
+            """
+            {
+              "root": {
+                "id": "calls", "kind": "aggregate", "source": { "population": "calls" },
+                "filter": "greater-than(multiply(add(duration, 1.5), id, 2), subtract(id, 2))",
+                "segments": [
+                  { "id": "long", "segment": "is-long" }, { "id": "minutes", "segment": "minutes" }, { "id": "next", "segment": "next-id" },
+                  { "id": "tenth", "segment": "minutes-tenth" }
+                ],
+                "attributes": [{ "id": "minutes-in-all", "attribute": "total-minutes" }],
+                "calculations": [
+                  { "id": "of-the-long", "measure": { "attribute": "total-calls", "filter": "not(less-than(divide(duration, 60), person.id))" } }
+                ]
+              }
+            }
+            """,
+            Layer(CallFixture.CallModel(WorkedCalls)));
+        var calls = plan.Root;
+
+        // Whole numbers added, subtracted, or multiplied are a whole number, a number that may have a fraction makes
+        // what it is worked out with one, and so does a division, also of whole numbers. A comparison is true or false.
+        Assert.Equal(
+            "greater-than:Boolean(multiply:Number(add:Number(t0.seconds, :c), t0.contact_key, :c), subtract:Integer(t0.contact_key, :c))",
+            Kinds(Assert.Single(calls.Members.Predicates).Condition));
+
+        // What tells a row apart is the expression of its segment, a condition and a calculation among them, and a
+        // rank by what is worked out. Each is of the kind its expression gives.
+        Assert.Equal(
+            [
+                ("long", ValueKind.Boolean, "greater-than:Boolean(divide:Number(t0.seconds, :c), :c)"),
+                ("minutes", ValueKind.Number, "divide:Number(t0.seconds, :c)"),
+                ("next", ValueKind.Integer, "add:Integer(t0.contact_key, :c)"),
+                ("tenth", ValueKind.Integer, "decile(divide:Number(t0.seconds, :c))"),
+            ],
+            calls.Outputs.Take(4).Select(output => (output.Id, output.Kind, Kinds(output.Value))));
+        Assert.Equal(["is-long", "minutes", "next-id", "minutes-tenth"], calls.Identity.Select(part => part.Component));
+
+        // What is added up is whatever each member has, a column or not. What a measure asks of its members is one
+        // more condition, which reads what its calculation needs: here the person, by a join.
+        var total = Measure(calls, "minutes-in-all");
+        Assert.Equal(("sum", "divide:Number(t0.seconds, :c)", ValueKind.Number), (total.Aggregate, Kinds(total.Argument), total.Kind));
+        Assert.Equal(
+            "not:Boolean(less-than:Boolean(divide:Number(t0.seconds, :c), j1.party_key))",
+            Kinds(Measure(calls, "of-the-long").Members.Predicates.Last().Condition));
+        Assert.Equal(["person"], Assert.Single(calls.Source.Joins).Path);
+
+        // The plan says each piece as it was written.
+        Assert.Contains(
+            "meets the filter of node calls: greater-than(multiply(add(t0.seconds, :c0), t0.contact_key, :c1), subtract(t0.contact_key, :c2))\n",
+            plan.ToText());
+        Assert.Contains("is-long = greater-than(divide(t0.seconds, :c", plan.ToText());
+    }
+
+    // Fields an expression works out, and what an entity a row leads to has of its members
+
+    /// <summary>An expression as it was found in the data, with each parameter unnumbered.</summary>
+    private static string Plain(PlannedExpression? expression) => System.Text.RegularExpressions.Regex.Replace(Said(expression), @":c\d+", ":c");
+
+    /// <summary>
+    /// The customers and their orders with fields that are worked out: of a customer, twice what
+    /// it spent, twice its purchases, whether it is a buyer, and whether it is a large one, which
+    /// is said by the two before it. Of an order, its amount with tax, whether it is open,
+    /// whether its customer is a buyer, and its amount beside twice what its customer spent. All
+    /// orders add up the amounts with tax, and the orders of buyers.
+    /// </summary>
+    private static readonly SemanticModel WorkedOut = QueryFixtures.SpendingModel(
+        ofCustomer:
+        [
+            new() { Id = "double", Kind = ValueKind.Number, Expression = CallFixture.Apply("multiply", CallFixture.Field("spend"), CallFixture.Value(ValueKind.Integer, "2")) },
+            new()
+            {
+                Id = "purchases-twice", Kind = ValueKind.Number,
+                Expression = CallFixture.Apply("multiply", CallFixture.Field("purchases"), CallFixture.Value(ValueKind.Integer, "2")),
+            },
+            new() { Id = "is-buyer", Kind = ValueKind.Boolean, Expression = CallFixture.Apply("greater-than", CallFixture.Field("spend"), CallFixture.Value(ValueKind.Integer, "10")) },
+            new()
+            {
+                Id = "is-large-buyer", Kind = ValueKind.Boolean,
+                Expression = CallFixture.Apply(
+                    "and", CallFixture.Field("is-buyer"), CallFixture.Apply("greater-than", CallFixture.Field("double"), CallFixture.Value(ValueKind.Integer, "100"))),
+            },
+        ],
+        ofOrder:
+        [
+            new() { Id = "with-tax", Kind = ValueKind.Number, Expression = CallFixture.Apply("multiply", CallFixture.Field("amount"), CallFixture.Value(ValueKind.Number, "1.2")) },
+            new() { Id = "is-open", Kind = ValueKind.Boolean, Expression = QueryFixtures.IsOpen },
+            new() { Id = "is-of-a-buyer", Kind = ValueKind.Boolean, Expression = CallFixture.Field("customer", "is-buyer") },
+            new()
+            {
+                Id = "beside-double", Kind = ValueKind.Number,
+                Expression = CallFixture.Apply("add", CallFixture.Field("amount"), CallFixture.Field("customer", "double")),
+            },
+            new() { Id = "others-of-customer", Kind = ValueKind.Integer, Expression = CallFixture.Field("customer", "purchases") },
+        ],
+        ofAllOrders:
+        [
+            new() { Id = "total-with-tax", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("with-tax")) },
+            new() { Id = "total-beside-double", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("beside-double")) },
+        ]);
+
+    private static string OfOrders(string rest, string kind = "members") =>
+        $$"""{ "root": { "id": "orders", "kind": "{{kind}}", "source": { "population": "orders" }, {{rest}} } }""";
+
+    [Fact]
+    public void AFieldAnExpressionWorksOutIsThatExpressionFoundInTheDataWhereverTheFieldIsAsked()
+    {
+        WorkedOut.Check();
+        var customers = Spending(
+            OfCustomers(
+                """
+                "filter": "is-large-buyer",
+                "fields": [
+                  { "id": "name", "path": "name" }, { "id": "double", "path": "double" }, { "id": "twice", "path": "purchases-twice" },
+                  { "id": "buyer", "path": "is-buyer" }, { "id": "large", "path": "is-large-buyer" }
+                ],
+                "sorts": [{ "output": "double", "direction": "descending" }]
+                """),
+            WorkedOut).Root;
+
+        // A field is what its expression comes to, with every field that names found in the data in turn, however
+        // many are worked out from one another: whether a customer is a large buyer reads whether it is a buyer and
+        // twice what it spent, each of which reads what its orders come to.
+        Assert.Equal(
+            [
+                "t0.title",
+                "multiply(sum(r1.net) of r1, :c)",
+                "multiply(count() of r1, :c)",
+                "greater-than(sum(r1.net) of r1, :c)",
+                "and(greater-than(sum(r1.net) of r1, :c), greater-than(multiply(sum(r1.net) of r1, :c), :c))",
+            ],
+            customers.Outputs.Select(output => Plain(output.Value)));
+
+        // It is of the kind the field declares, whatever its expression gives: twice a whole number of purchases is
+        // a whole number, and the field says a number.
+        Assert.Equal(
+            [ValueKind.Text, ValueKind.Number, ValueKind.Number, ValueKind.Boolean, ValueKind.Boolean],
+            customers.Outputs.Select(output => output.Kind));
+
+        // Nothing is read twice for it: the orders of a customer are taken together once, and each thing they come to once.
+        var orders = Assert.Single(customers.Source.Related);
+        Assert.Equal(["count()", "sum(r1.net)"], orders.Measures.Select(Said).Order());
+
+        // As a filter it is the same expression, and no field of the list.
+        Assert.Equal(
+            ["NodeFilter customers: and(greater-than(sum(r1.net) of r1, :c), greater-than(multiply(sum(r1.net) of r1, :c), :c))"],
+            Conditions(customers.Members));
+
+        // What all members come to adds up what is worked out for each, and a condition that is worked out narrows a measure.
+        var all = Spending(
+            OfOrders(
+                """
+                "attributes": [{ "id": "taxed", "attribute": "total-with-tax" }],
+                "calculations": [{ "id": "open", "measure": { "attribute": "total-with-tax", "filter": "is-open" } }]
+                """,
+                kind: "aggregate"),
+            WorkedOut).Root;
+        var taxed = Measure(all, "taxed");
+        Assert.Equal(("sum", "multiply(t0.net, :c)", ValueKind.Number), (taxed.Aggregate, Plain(taxed.Argument), taxed.Kind));
+        Assert.Equal(["Measure is-open: equals(t0.state_code, :c)"], Conditions(Measure(all, "open").Members));
+    }
+
+    [Fact]
+    public void WhatAnEntityARowLeadsToHasOfItsMembersIsWorkedOutBesideTheRowAndSetAgainstTheKeyOfThatEntity()
+    {
+        var plan = Spending(
+            OfOrders(
+                """
+                "fields": [
+                  { "id": "id", "path": "id" }, { "id": "who", "path": "customer.name" },
+                  { "id": "count", "path": "customer.orders.order-count" }, { "id": "others", "path": "others-of-customer" },
+                  { "id": "of-buyer", "path": "is-of-a-buyer" }, { "id": "beside", "path": "beside-double" },
+                  { "id": "open", "path": "customer.open-orders.order-count" }
+                ]
+                """),
+            WorkedOut);
+        var orders = plan.Root;
+
+        // From an order to its customer, and from there to that customer's orders: by the path, by a field of the order
+        // that is worked out as that way, and by fields of the customer that an expression works out.
+        Assert.Equal(
+            [
+                "t0.sale_key", "j1.title", "count() of r1", "count() of r1", "greater-than(sum(r1.net) of r1, :c)",
+                "add(t0.net, multiply(sum(r1.net) of r1, :c))", "count() of r2",
+            ],
+            orders.Outputs.Select(output => Plain(output.Value)));
+
+        // The customer is joined once, and its orders are taken together beside the order once for each field that
+        // leads to them, named by the way to the field.
+        var join = Assert.Single(orders.Source.Joins);
+        Assert.Equal(("customer", "j1", "account_no"), (string.Join('.', join.Path), join.Alias, join.KeyColumn.Name));
+        Assert.Equal(["customer.orders as r1", "customer.open-orders as r2"], orders.Source.Related.Select(related => $"{related.Through} as {related.Alias}"));
+
+        // They are the orders that lead back to the customer the order leads to: set against the key of that customer,
+        // where it is joined, and never against what the order itself holds, which may name a customer that is not there.
+        var all = Related(orders, "customer.orders");
+        Assert.Equal(("r1.account_ref", "j1.account_no", "customer"), (Said(all.Back), Said(all.Owner), all.Relation));
+        Assert.True(all.Owner.IsNullable);
+        Assert.Equal(["Field customer.open-orders: equals(r2.state_code, :c)"],
+            Related(orders, "customer.open-orders").Predicates.Select(predicate => System.Text.RegularExpressions.Regex.Replace($"{predicate.Origin} {predicate.Reference}: {Said(predicate.Condition)}", @":c\d+", ":c")));
+
+        // An order that leads to no customer has nothing for what a customer has, also for a count: there is nobody
+        // to have none. The same count asked of a customer itself is never nothing.
+        var count = Assert.IsType<PlannedRelatedValue>(Output(orders, "count").Value);
+        Assert.True(count.IsOfAnEntityLedTo);
+        Assert.True(count.IsNullable);
+        Assert.False(count.Measure.IsNullable);
+        Assert.Same(count.Measure, Assert.IsType<PlannedRelatedValue>(Output(orders, "others").Value).Measure);
+
+        // The plan says whose members they are.
+        var text = plan.ToText();
+        Assert.Contains("    works out for each row, from the members it leads to through customer.orders, as r1\n", text);
+        Assert.Contains("        leads back to the entity the row leads to by customer: r1.account_ref is j1.account_no\n", text);
+        Assert.Contains(
+            "        count() Integer, which is attribute 'order-count' of population 'orders': zero where the entity leads to no " +
+            "member, and nothing for a row that leads to no such entity\n",
+            text);
+
+        // A level further down it is the same: what all orders add up of each order, asked of the orders of a customer,
+        // goes on from each order to its customer, and to that customer's orders, beside the order.
+        var customers = Spending(OfCustomers(""" "fields": [{ "id": "asked", "path": "orders.total-beside-double" }] """), WorkedOut).Root;
+        var theirs = Related(customers, "orders");
+        Assert.Equal("sum(add(r1.net, multiply(sum(r1r1.net) of r1r1, :c)))", System.Text.RegularExpressions.Regex.Replace(Said(Assert.Single(theirs.Measures)), @":c\d+", ":c"));
+        Assert.Equal(("customer", "r1j1"), (string.Join('.', Assert.Single(theirs.Source.Joins).Path), theirs.Source.Joins[0].Alias));
+        var further = Assert.Single(theirs.Source.Related);
+        Assert.Equal(("customer.orders", "r1r1", "r1r1.account_ref", "r1j1.account_no"), (further.Through, further.Alias, Said(further.Back), Said(further.Owner)));
+    }
+
+    // What a population says by more than one thing its members come to
+
+    /// <summary>
+    /// The customers and their orders, with more said of all orders: by two aggregates set
+    /// beside each other, by what else is said of them, and by a condition of that. A
+    /// customer has what an order of theirs comes to on average, and all customers say the
+    /// average of that, and how far the best customer is from the worst.
+    /// </summary>
+    private static SemanticModel Margins
+    {
+        get
+        {
+            static FunctionExpression Apply(string function, params Expression[] arguments) => CallFixture.Apply(function, arguments);
+            static FieldExpression Field(params string[] path) => CallFixture.Field(path);
+            var spending = QueryFixtures.SpendingModel(
+                ofCustomer: [new() { Id = "mean-order", Kind = ValueKind.Number, Expression = Field("orders", "mean-amount") }],
+                ofAllOrders:
+                [
+                    new() { Id = "spread", Kind = ValueKind.Number, Expression = Apply("subtract", Apply("maximum", Field("amount")), Apply("minimum", Field("amount"))) },
+
+                    // Declared before the attribute it names, which in turn names two more.
+                    new() { Id = "twice-mean", Kind = ValueKind.Number, Expression = Apply("multiply", Field("mean-amount"), CallFixture.Value(ValueKind.Integer, "2")) },
+                    new() { Id = "mean-amount", Kind = ValueKind.Number, Expression = Apply("divide", Field("total-amount"), Field("order-count")) },
+                    new() { Id = "is-busy", Kind = ValueKind.Boolean, Expression = Apply("greater-than", Field("order-count"), CallFixture.Value(ValueKind.Integer, "2")) },
+                ]);
+            var customers = spending.Populations[0];
+            var model = new SemanticModel
+            {
+                Populations =
+                [
+                    customers with
+                    {
+                        PopulationAttributeFields =
+                        [
+                            .. customers.PopulationAttributeFields,
+                            new() { Id = "mean-of-means", Kind = ValueKind.Number, Expression = Apply("average", Field("mean-order")) },
+                            new()
+                            {
+                                Id = "best-to-worst", Kind = ValueKind.Number,
+                                Expression = Apply("subtract", Apply("maximum", Field("mean-order")), Apply("minimum", Field("mean-order"))),
+                            },
+                        ],
+                    },
+                    spending.Populations[1],
+                ],
+            };
+            model.Check();
+            return model;
+        }
+    }
+
+    [Fact]
+    public void WhatIsSaidBySeveralThingsTheMembersComeToIsEachOfThemOverTheSameRowsAndACalculationOfThose()
+    {
+        var plan = Spending(
+            """
+            {
+              "root": {
+                "id": "by-status", "kind": "aggregate", "source": { "population": "orders" },
+                "segments": [{ "id": "status", "segment": "status" }],
+                "attributes": [
+                  { "id": "spread", "attribute": "spread" }, { "id": "mean", "attribute": "mean-amount" },
+                  { "id": "twice", "attribute": "twice-mean" }, { "id": "busy", "attribute": "is-busy" }
+                ],
+                "calculations": [
+                  { "id": "large-mean", "measure": { "attribute": "mean-amount", "scope": "current", "filter": "greater-than(amount, 100)" } },
+                  { "id": "mean-of-all", "measure": { "attribute": "mean-amount", "scope": "total" } },
+                  { "id": "share", "divide": [{ "attribute": "total-amount", "scope": "current" }, { "attribute": "twice-mean", "scope": "total" }] }
+                ]
+              }
+            }
+            """,
+            Margins);
+        var rows = plan.Root;
+
+        // The expression as the attribute states it, with each piece that makes one of many where it stands, and the
+        // expression of another attribute in the place of its name, however far that goes. A stated value is sent
+        // with the read. What is asked is of the kind the attribute declares.
+        Assert.Equal(
+            [
+                ("status", "t0.state_code", ValueKind.Text),
+                ("spread", "subtract(maximum(t0.net), minimum(t0.net))", ValueKind.Number),
+                ("mean", "divide(sum(t0.net), count())", ValueKind.Number),
+                ("twice", "multiply(divide(sum(t0.net), count()), :c)", ValueKind.Number),
+                ("busy", "greater-than(count(), :c)", ValueKind.Boolean),
+                ("large-mean", "divide(sum(t0.net), count())", ValueKind.Number),
+                ("mean-of-all", "divide(sum(t0.net), count())", ValueKind.Number),
+                ("share", "divide(sum(t0.net), multiply(divide(sum(t0.net), count()), :c))", ValueKind.Number),
+            ],
+            rows.Outputs.Select(output => (output.Id, Plain(output.Value), output.Kind)));
+
+        // Each piece is a measure of its own: of the attribute whose expression it stands in, the whole of it or a
+        // piece, and of the kind that gives. Every piece of one measure is over the same rows.
+        var spread = Measures(Output(rows, "spread").Value).ToArray();
+        Assert.Equal(
+            [("spread", "maximum", true, ValueKind.Number), ("spread", "minimum", true, ValueKind.Number)],
+            spread.Select(piece => (piece.Attribute, piece.Aggregate, piece.IsPart, piece.Kind)));
+        Assert.Same(spread[0].Members, spread[1].Members);
+        var mean = Measures(Output(rows, "mean").Value).ToArray();
+        Assert.Equal(
+            [("total-amount", "sum", false, ValueKind.Number), ("order-count", "count", false, ValueKind.Integer)],
+            mean.Select(piece => (piece.Attribute, piece.Aggregate, piece.IsPart, piece.Kind)));
+        Assert.All(spread.Concat(mean), piece =>
+        {
+            Assert.Equal((PopulationRef.Of("orders"), QueryMeasureScope.Current, true), (piece.DeclaredBy, piece.Scope, piece.IsPerRow));
+            Assert.Empty(piece.Members.Predicates);
+        });
+
+        // What a measure asks of the members it is over narrows every piece of it alike: the total and the count are
+        // of the same orders, and their quotient is the average of those.
+        var large = Measures(Output(rows, "large-mean").Value).ToArray();
+        Assert.Equal(2, large.Length);
+        Assert.All(large, piece => Assert.Equal(["Measure greater-than(amount, 100): greater-than(t0.net, :c)"], Conditions(piece.Members)));
+        Assert.Same(large[0].Members, large[1].Members);
+
+        // So are the rows it is over: all rows for every piece, worked out once for the node.
+        Assert.All(Measures(Output(rows, "mean-of-all").Value), piece =>
+        {
+            Assert.Equal((QueryMeasureScope.Total, false), (piece.Scope, piece.IsPerRow));
+            Assert.Empty(Rows(piece.Members));
+        });
+
+        // A division of the query takes such an attribute as either of its two: the total of the row over twice the
+        // average of all rows, each over its own rows.
+        var share = Assert.IsType<PlannedFunction>(Output(rows, "share").Value);
+        Assert.Equal(QueryMeasureScope.Current, Assert.IsType<PlannedMeasure>(share.Arguments[0]).Scope);
+        Assert.All(Measures(share.Arguments[1]), piece => Assert.Equal((QueryMeasureScope.Total, false), (piece.Scope, piece.IsPerRow)));
+
+        // The plan says each as it is written, and then every measure in it with its own rows.
+        var text = plan.ToText();
+        Assert.Contains(
+            "    spread: Number, may be empty = subtract(maximum(t0.net), minimum(t0.net)), from what is worked out first, each over its own rows:\n" +
+            "      maximum(t0.net) Number, a piece of attribute 'spread' of population 'orders', over the row itself: once for each row of the node, over\n" +
+            "        starts from every row of the source\n" +
+            "      minimum(t0.net) Number, a piece of attribute 'spread' of population 'orders', over the row itself: once for each row of the node, over\n",
+            text);
+        Assert.Contains(
+            "    mean: Number, may be empty = the first divided by the second, and nothing where the second is nothing or zero\n" +
+            "      sum(t0.net) Number, which is attribute 'total-amount' of population 'orders', over the row itself: once for each row of the node, over\n",
+            text);
+        Assert.Contains("    busy: Boolean, may be empty = greater-than(count(), :c1), from what is worked out first, each over its own rows:\n", text);
+        Assert.Contains(
+            "      count() Integer, which is attribute 'order-count' of population 'orders', over all rows: once for all rows of the node, over\n", text);
+    }
+
+    [Fact]
+    public void ItIsWorkedOutForEachRowOverTheMembersTheRowLeadsToWithEachPieceReadOnce()
+    {
+        var plan = Spending(
+            OfCustomers(
+                """
+                "filter": "greater-than(orders.mean-amount, 10)",
+                "fields": [
+                  { "id": "name", "path": "name" }, { "id": "mean", "path": "mean-order" }, { "id": "total", "path": "orders.total-amount" },
+                  { "id": "busy", "path": "orders.is-busy" }, { "id": "twice", "path": "orders.twice-mean" },
+                  { "id": "open-spread", "path": "open-orders.spread" }
+                ],
+                "sorts": [{ "output": "mean", "direction": "descending" }]
+                """),
+            Margins);
+        var customers = plan.Root;
+
+        // A value of the row like any other: the expression of the attribute, with each piece as what the customer's
+        // own orders come to. It is shown, compared in the filter, and ordered by.
+        Assert.Equal(
+            [
+                ("name", "t0.title", ValueKind.Text),
+                ("mean", "divide(sum(r1.net) of r1, count() of r1)", ValueKind.Number),
+                ("total", "sum(r1.net) of r1", ValueKind.Number),
+                ("busy", "greater-than(count() of r1, :c)", ValueKind.Boolean),
+                ("twice", "multiply(divide(sum(r1.net) of r1, count() of r1), :c)", ValueKind.Number),
+                ("open-spread", "subtract(maximum(r2.net) of r2, minimum(r2.net) of r2)", ValueKind.Number),
+            ],
+            customers.Outputs.Select(output => (output.Id, Plain(output.Value), output.Kind)));
+        Assert.Equal(["NodeFilter customers: greater-than(divide(sum(r1.net) of r1, count() of r1), :c)"], Conditions(customers.Members));
+        Assert.Equal(new PlannedSort("mean", null, QuerySortDirection.Descending, false), customers.Sorts[0]);
+
+        // The orders of a customer are taken together once, and each thing they come to is worked out once, whichever
+        // attributes are worked out from it and however often they are asked: the total and the count serve the
+        // average, twice the average, the total itself, and the condition.
+        Assert.Equal(["orders as r1", "open-orders as r2"], customers.Source.Related.Select(related => $"{related.Through} as {related.Alias}"));
+        Assert.Equal(
+            [("total-amount", "sum(r1.net)", ValueKind.Number, false, true), ("order-count", "count()", ValueKind.Integer, false, false)],
+            Related(customers, "orders").Measures.Select(measure => (measure.Attribute, Said(measure), measure.Kind, measure.IsPart, measure.IsNullable)));
+        Assert.Equal(
+            [("spread", "maximum(r2.net)", ValueKind.Number, true, true), ("spread", "minimum(r2.net)", ValueKind.Number, true, true)],
+            Related(customers, "open-orders").Measures.Select(measure => (measure.Attribute, Said(measure), measure.Kind, measure.IsPart, measure.IsNullable)));
+        var total = Assert.IsType<PlannedRelatedValue>(Output(customers, "total").Value).Measure;
+        Assert.Same(total, Assert.IsType<PlannedRelatedValue>(Assert.IsType<PlannedFunction>(Output(customers, "mean").Value).Arguments[0]).Measure);
+
+        // The plan says what the orders give, and which attribute each piece is of.
+        var text = plan.ToText();
+        Assert.Contains("        sum(r1.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value\n", text);
+        Assert.Contains("        maximum(r2.net) Number, a piece of attribute 'spread' of population 'orders': nothing for a row that leads to no member, or to none that has a value\n", text);
+    }
+
+    [Fact]
+    public void WhatIsWorkedOutForEachMemberThatWayIsMadeOneOfAgainOverTheMembers()
+    {
+        var all = Spending(
+            """
+            {
+              "root": {
+                "id": "all", "kind": "aggregate", "source": { "population": "customers" },
+                "attributes": [{ "id": "mean", "attribute": "mean-of-means" }, { "id": "range", "attribute": "best-to-worst" }],
+                "calculations": [{ "id": "of-buyers", "measure": { "attribute": "best-to-worst", "scope": "current", "filter": "greater-than(mean-order, 10)" } }]
+              }
+            }
+            """,
+            Margins).Root;
+
+        // What an order of a customer comes to on average is worked out for each customer first, from that customer's
+        // orders, and the customers are made one of afterwards: each level at its own grain.
+        const string each = "divide(sum(r1.net) of r1, count() of r1)";
+        Assert.Equal(
+            [$"average({each})", $"subtract(maximum({each}), minimum({each}))", $"subtract(maximum({each}), minimum({each}))"],
+            all.Outputs.Select(output => Plain(output.Value)));
+        Assert.Equal(["sum(r1.net)", "count()"], Related(all, "orders").Measures.Select(Said));
+        Assert.Single(all.Source.Related);
+
+        // A measure's own filter compares the same, and narrows both pieces.
+        Assert.All(
+            Measures(Output(all, "of-buyers").Value),
+            piece => Assert.Equal([$"Measure greater-than(mean-order, 10): greater-than({each}, :c)"], Conditions(piece.Members)));
     }
 }

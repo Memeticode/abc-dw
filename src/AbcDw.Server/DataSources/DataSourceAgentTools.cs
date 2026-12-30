@@ -30,10 +30,13 @@ internal static class DataSourceAgentTools
     public static AgentToolArea Area { get; } = new(
         AreaName,
         "Data sources: where the data that transformations read comes from. A data source reads this database, or one " +
-        "database on another server through a connection. Its relations are the tables and views it can see there, and " +
-        "its datasets are the relations that were registered, each with its columns, description, column comments, and " +
-        $"rows. Registering copies no rows. In SQL, a dataset is the view of its ID in the schema {DataSource.SchemaPrefix} " +
-        $"followed by the ID of its source, such as {DataSource.SchemaPrefix}erp.orders.");
+        "database on another server through a connection, or is one directory of files under a connection to a " +
+        "directory. The relations of a source that reads a database are the tables and views it can see there, and its " +
+        "datasets are the relations that were registered, each with its columns, description, column comments, and " +
+        "rows. Registering copies no rows. The datasets of a directory are files, such as CSV files: registering " +
+        "creates a table for their rows, and a load copies the rows of the files into it. In SQL, a dataset is the " +
+        $"view of its ID in the schema {DataSource.SchemaPrefix} followed by the ID of its source, such as " +
+        $"{DataSource.SchemaPrefix}erp.orders.");
 
     private const string RowSetNote =
         "The answer has 'columns' (each with its name and data kind), 'rows' (each a list of values in the order of " +
@@ -81,10 +84,13 @@ internal static class DataSourceAgentTools
         Reads(
             "data_source_list",
             "/data-sources",
-            "Lists the data sources there are, each with its description, the connection and database it reads, and its datasets: their IDs, the relation each reads, and their descriptions.",
+            "Lists the data sources there are, each with its description, the connection and database it reads, or the connection and directory it is, and its datasets: their IDs, the relation each reads, and their descriptions.",
             Takes([])) with
         {
-            Details = "A source without a connection reads this database. Start here: every other tool of this area takes an ID this one gives.",
+            Details =
+                "A source without a connection reads this database. One whose 'type' is Directory holds files: its " +
+                "'connectionId' is a connection to a directory and 'directory' says where it is under that. Start here: " +
+                "every other tool of this area takes an ID this one gives.",
         },
 
         Reads(
@@ -99,7 +105,10 @@ internal static class DataSourceAgentTools
             "Reaches the database a data source reads and says whether it answered, why not when it did not, and what no longer agrees between the source and its link.",
             Takes([Id], "id")) with
         {
-            Details = "A source that reads this database is always reached. Use it when reading a source on another server fails, to tell whether the server answers at all.",
+            Details =
+                "A source that reads this database is always reached. Use it when reading a source on another server fails, " +
+                "to tell whether the server answers at all. For a source that is a directory it says whether the directory " +
+                "can be read.",
         },
 
         Reads(
@@ -225,20 +234,23 @@ internal static class DataSourceAgentTools
             "data_source_create",
             "POST",
             "/data-sources",
-            "Creates a data source, which reads this database, or one database on another server through a connection. It has no datasets until relations are registered.",
+            "Creates a data source, which reads this database, or one database on another server through a connection, or is one directory of files under a connection to a directory. It has no datasets until relations or files are registered.",
             Takes(
                 [
                     ("id", Text($"The ID of the new data source, from which the name of its schema is made and which cannot be changed later: up to {DataSource.MaxIdLength} lower-case letters, digits, and underscores, after a letter or an underscore.")),
                     ("connectionId", Text("The ID of the connection the source is read through. Left out, the source reads this database.")),
-                    ("database", Text("The database on the connection's server that the source reads. Given with connectionId, and only then.")),
+                    ("database", Text("The database on the connection's server that the source reads. Given with the connectionId of a connection to a server, and only then.")),
+                    ("directory", Text("For a source that is a directory: where its files are from the directory of its connection, as the names of the directories on the way with a / between them, such as exports/2026, or empty text for the connection's directory itself. Given with the connectionId of a connection to a directory, and only then.")),
                     ("description", Text("What the source is and what it holds, in plain text. At most 2,000 characters.")),
                 ],
                 "id")) with
         {
             Details =
-                "You cannot list or make connections: one takes a password, which is typed on the pages. Where the person " +
-                "has not named a connection, the 'connectionId' of the sources that data_source_list gives shows those in " +
-                "use, and otherwise ask them for its ID. A database on another server is the source of one ID only.",
+                "You cannot list or make connections to servers: one takes a password, which is typed on the pages. Where " +
+                "the person has not named such a connection, the 'connectionId' of the sources that data_source_list gives " +
+                "shows those in use, and otherwise ask them for its ID. Connections to directories you can list, with " +
+                "directory_connection_list, and directory_connection_state lists the directories under one. A database on " +
+                "another server is the source of one ID only, and so is a directory.",
         },
 
         Changes(

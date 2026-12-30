@@ -463,7 +463,7 @@ public sealed class ReferenceDataImportController(ISqlDbController sql)
 
     /// <summary>The value a cell stands for, as its column stores it.</summary>
     /// <exception cref="ArgumentException">The cell does not hold a value the column can store.</exception>
-    private static object? ReadCell(string? cell, SqlColumn column)
+    internal static object? ReadCell(string? cell, SqlColumn column)
     {
         var holdsText = column.DataKind is SqlDataKind.String or SqlDataKind.JSON;
         var value = cell is null || (!holdsText && string.IsNullOrWhiteSpace(cell))

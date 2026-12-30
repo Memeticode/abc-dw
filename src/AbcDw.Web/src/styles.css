@@ -1585,9 +1585,12 @@ pre.agent-proposal-input {
   font-size: 12px;
 }
 
+/* Why a connection was not reached is a sentence, and takes the lines it needs. */
 .grid.connections tr.row-note td {
   padding-top: 0;
   border-top: none;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .grid.connections tr.row-note .note {
@@ -5980,4 +5983,42 @@ a.list-pane-heading.active .tree-toggle {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 6px;
+}
+
+/* The tree of data sources is in two groups, each under a heading that folds it away. The
+   heading is a row of the tree, so the groups scroll with it. */
+.tree-group h2 {
+  margin: 0;
+  padding: 8px 14px 2px;
+  font-size: 15px;
+}
+
+.tree-group + .tree-group h2,
+.tree li + .tree-group h2 {
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+/* What is typed to find something in the tree stands above both groups. */
+.search.tree-search {
+  margin-top: 10px;
+}
+
+/* How fresh a dataset of files is, under what it reads, at the top of its page. */
+.freshness {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+/* How a file is read, in the form that registers files: a few choices side by side, each as
+   wide as its buttons, which go under each other where the form is narrow. */
+.file-reading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+}
+
+.file-reading .choice button {
+  white-space: nowrap;
 }

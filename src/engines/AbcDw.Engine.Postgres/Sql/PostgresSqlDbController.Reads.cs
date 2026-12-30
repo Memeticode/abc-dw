@@ -35,9 +35,25 @@ public sealed partial class PostgresSqlDbController
         ? $"round({Operand(numerator)}::numeric(26, 10) / NULLIF({Operand(denominator)}::numeric(38, 10), 0), 10)"
         : $"{Operand(numerator)}::double precision / NULLIF({Operand(denominator)}::double precision, 0)";
 
-    /// <summary>What a type is said of: a name as it is, and anything longer in brackets.</summary>
+    /// <summary>What a type is said of: a name or a value as it is, and anything longer in brackets.</summary>
     private static string Operand(string expression) =>
-        expression.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_') ? expression : $"({expression})";
+        expression.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '"' or '@') ? expression : $"({expression})";
+
+    protected override string WholeNumberSql(string value, bool isOneThing) => $"{(isOneThing ? value : $"({value})")}::bigint";
+
+    protected override string FloatSql(string value, bool isOneThing) => $"{(isOneThing ? value : $"({value})")}::double precision";
+
+    // PostgreSQL multiplies and adds numerics exactly, whatever their types: a product has the places of both its
+    // numbers together, and a sum those of the number that has more. So a number is taken to ten places first only
+    // where it may hold more, and a product is rounded to ten only where it may have more.
+    protected override string? ExactFactorSql(SqlExactNumber number, bool isFirst) => ToTenPlacesSql(number);
+
+    protected override string? ExactTermSql(SqlExactNumber number) => ToTenPlacesSql(number);
+
+    protected override string? ExactProductSql(string product, int? places) => places <= 10 ? null : $"round({product}, 10)";
+
+    /// <summary>A number rounded to ten decimal places, a half going away from zero, or null for one that is known to have no more.</summary>
+    private static string? ToTenPlacesSql(SqlExactNumber number) => number.Places <= 10 ? null : $"round({number.Sql}, 10)";
 
     protected override bool IsNumberOutOfRange(Exception exception) =>
         exception is PostgresException { SqlState: PostgresErrorCodes.NumericValueOutOfRange };
@@ -54,8 +70,10 @@ public sealed partial class PostgresSqlDbController
     protected override string UnpaddedSql(string column) => $"({column})::text";
 
     // What the routine of a role returns is said to be of one type in each place, so each
-    // place of the statement is made that type.
-    protected override string ReadAsKindSql(string expression, SqlDataKind kind) => $"{expression}::{ReadTypeName(kind)}";
+    // place of the statement is made that type. A numeric that exact numbers added or multiplied
+    // gave has only the places those numbers had, so it is given its ten where it is returned.
+    protected override string ReadAsKindSql(string expression, SqlDataKind kind, bool hasTenPlaces = false) =>
+        hasTenPlaces ? $"{expression}::numeric(38, 10)" : $"{expression}::{ReadTypeName(kind)}";
 
     // The statement is one statement inside the routine, so PostgreSQL gives all of it the
     // data as it was at one moment: the key checks and the rows cannot be of two.

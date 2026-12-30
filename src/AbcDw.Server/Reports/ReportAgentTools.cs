@@ -34,8 +34,9 @@ internal static class ReportAgentTools
     private const string QueryNote =
         "A query is {\"root\": node}. A node is an object with 'id', its own within the query; 'kind', members or aggregate; " +
         "'source', the population it asks, written {\"population\": \"plural ID\"}; optionally 'filter', an " +
-        "expression that is true or false for a member, as a line of text such as equals(status, \"open\"), which is how " +
-        "some of the entities of a population are asked for; optionally 'sorts', a list of {\"output\": \"output ID\", " +
+        "expression that is true or false for a member, as a line of text such as equals(status, \"open\"), a comparison of " +
+        "what is calculated, such as greater-than(multiply(quantity, unit-price), 100), or the ID of a field that is true or " +
+        "false, which is how some of the entities of a population are asked for; optionally 'sorts', a list of {\"output\": \"output ID\", " +
         "\"direction\": \"ascending\" or \"descending\"}; and optionally 'children'. " +
         "A node of members gives a row for each member and says 'fields', a list of {\"id\": \"output ID\", \"path\": \"field ID\"}, " +
         "where a path goes on with dots to a field of what a field leads to, such as person.name, or, through a field that " +
@@ -43,7 +44,8 @@ internal static class ReportAgentTools
         "sales_orders.total-amount: one value for the row, a count of 0 where it leads to none, and nothing for what they come to there. " +
         "An aggregate node gives a row for each combination of the values of its 'segments', a list of {\"id\": \"output ID\", " +
         "\"segment\": \"segment ID\"}, or one row for all members when it has none. It says 'attributes', a list of " +
-        "{\"id\": \"output ID\", \"attribute\": \"attribute ID\"}, and 'calculations', each {\"id\": \"output ID\", \"measure\": measure} " +
+        "{\"id\": \"output ID\", \"attribute\": \"attribute ID\"}, each whatever its population says of all its members, a count, a " +
+        "sum, or a formula of several such totals, worked out over the members of the row, and 'calculations', each {\"id\": \"output ID\", \"measure\": measure} " +
         "or {\"id\": \"output ID\", \"divide\": [measure, measure]} for the first divided by the second. A measure is " +
         "{\"attribute\": \"attribute ID\", \"scope\": \"current\", \"parent\", or \"total\", \"filter\": \"expression\"}: " +
         "the attribute over the members of the row itself, of the row above it, or of everything the query asks, and, when " +

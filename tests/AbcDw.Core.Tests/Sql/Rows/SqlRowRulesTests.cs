@@ -316,4 +316,54 @@ public sealed class SqlRowRulesTests
         // Whether a row has a shape at all can be asked.
         Assert.Null(SqlRowRules.CheckFilter(new SqlFilter(new("place"), SqlFilterOperator.IsNotNull, null), place));
     }
+
+    [Fact]
+    public void ColumnsOfRowsToAddAreReturnedAsTheTableHasThemInTheOrderTheyWereNamed()
+    {
+        var columns = SqlRowRules.CheckInsertColumns(Table, Names("population", "code"));
+
+        Assert.Equal(new[] { "population", "code" }, columns.Select(column => column.Name.Name).ToArray());
+        Assert.Equal(new[] { SqlDataKind.Int64, SqlDataKind.String }, columns.Select(column => column.DataKind).ToArray());
+    }
+
+    [Fact]
+    public void ColumnsOfRowsToAddMustBeOfTheTableNamedOnceAndCoverEveryColumnThatDoesNotAllowNull()
+    {
+        var leftOut = Assert.Throws<ArgumentException>(() => SqlRowRules.CheckInsertColumns(Table, Names("population")));
+
+        Assert.Equal(
+            "Rows for warehouse.countries need a value for every column that does not allow null: code.",
+            leftOut.Message);
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckInsertColumns(Table, Names("code", "missing")));
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckInsertColumns(Table, Names("code", "code")));
+        Assert.Throws<ArgumentException>(() => SqlRowRules.CheckInsertColumns(Table, []));
+    }
+
+    [Fact]
+    public void RowOfABulkInsertIsConvertedAsAValueIs()
+    {
+        var columns = SqlRowRules.CheckInsertColumns(Table, Names("code", "population"));
+
+        var row = SqlRowRules.CheckBulkRow(Table, columns, ["NO", 5], 1);
+
+        Assert.Equal(new object?[] { "NO", 5L }, row.ToArray());
+    }
+
+    [Fact]
+    public void RefusedRowOfABulkInsertSaysWhichRowItWas()
+    {
+        var columns = SqlRowRules.CheckInsertColumns(Table, Names("code", "population"));
+
+        var value = Assert.Throws<ArgumentException>(
+            () => SqlRowRules.CheckBulkRow(Table, columns, ["NO", "many"], 1234567));
+        var tooFew = Assert.Throws<ArgumentException>(() => SqlRowRules.CheckBulkRow(Table, columns, ["NO"], 2));
+        var missing = Assert.Throws<ArgumentException>(() => SqlRowRules.CheckBulkRow(Table, columns, null, 3));
+
+        Assert.Equal(
+            "Row 1234567 for warehouse.countries was refused. A value of type String cannot be stored in column " +
+            "'population', which holds Int64 values.",
+            value.Message);
+        Assert.Equal("Row 2 for warehouse.countries has 1 values, but 2 columns were named.", tooFew.Message);
+        Assert.Equal("Row 3 for warehouse.countries is missing.", missing.Message);
+    }
 }

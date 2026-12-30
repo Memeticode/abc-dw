@@ -16,6 +16,7 @@ import { ConnectionsView } from './features/dataSources/ConnectionsView'
 import { DataSourceDetail } from './features/dataSources/DataSourceDetail'
 import { DataSourcesPage, DataSourcesStart } from './features/dataSources/DataSourcesPage'
 import { DatasetDetail } from './features/dataSources/DatasetDetail'
+import { DirectoryConnectionDetail } from './features/dataSources/DirectoryConnectionDetail'
 import { RelationPreview } from './features/dataSources/RelationPreview'
 import { DataTransformationPage } from './features/dataTransformation/DataTransformationPage'
 import { TransformationGraphView } from './features/dataTransformation/TransformationGraphView'
@@ -109,6 +110,7 @@ function Shell() {
                 <Route path="sources/:sourceId/relations/:schema/:name" element={<RelationPreview />} />
                 <Route path="connections/this-database" element={<ThisDatabaseConnection />} />
                 <Route path="connections/:connectionId" element={<ConnectionDetail />} />
+                <Route path="directories/:connectionId" element={<DirectoryConnectionDetail />} />
               </Route>
               <Route path="data-transformation" element={<DataTransformationPage />}>
                 {/* The feature opens on the graph: every transformation, what it reads, and how it stands. */}

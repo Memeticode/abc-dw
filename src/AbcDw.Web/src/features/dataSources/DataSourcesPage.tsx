@@ -24,7 +24,7 @@ export function DataSourcesPage() {
     <div className="feature">
       <FeatureHeader
         title="Data Sources"
-        summary="Where the data that transformations read comes from: connections to servers, sources, and the datasets of each source."
+        summary="Where the data that transformations read comes from: connections to servers and directories, sources, and the datasets of each source."
       />
       {isNotSetUp(sources.error) ? (
         <DatabaseNotSetUp error={sources.error} />
@@ -58,15 +58,15 @@ function DataSourcesHome() {
       <h2>Nothing selected</h2>
       <p>Pick a connection, a source, or a dataset on the left.</p>
       <p>
-        A <strong>connection</strong> says how to get into a server that holds data. It is made once,
-        however many sources are later read from that server, and an administrator makes, changes, and
-        deletes it. In the tree each is shown with the databases of its server, and read through. This
-        database is a connection that is built in.
+        A <strong>connection</strong> says how to get into a server that holds data, or which directory of
+        files the host reads. It is made once, however many sources are later read through it, and an
+        administrator makes, changes, and deletes it. The tree has them in two groups, Databases and
+        Directories. This database is a connection that is built in.
       </p>
       <p>
-        A <strong>source</strong> is one collection of data on a connection: this database, or one database
-        on another server. Opening a connection on the left shows its sources and, in grey, the databases
-        of its server that are no source yet.
+        A <strong>source</strong> is one collection of data on a connection: this database, one database
+        on another server, or one directory of files. Opening a connection on the left shows its sources
+        and, in grey, the databases of its server or the directories in its own that are no source yet.
       </p>
       <p>
         A <strong>dataset</strong> is one table or view of a source, registered as a view in a schema of the
@@ -76,21 +76,26 @@ function DataSourcesHome() {
         registered”, the tables and views that could become one. Any of those can be looked at before it
         is registered, and several can be registered at once.
       </p>
+      <p>
+        A dataset of a directory is made of files: one file, or the files whose names a pattern takes, read
+        as delimited text such as CSV. Its rows are a copy, kept in a table of the warehouse and brought up to
+        date when the dataset is loaded, which its page does and says the freshness of.
+      </p>
 
       <h2>Not built yet</h2>
       <p>
-        For now a connection goes to a PostgreSQL server or a SQL Server, and every dataset is read where its rows
-        are.
+        For now a connection goes to a PostgreSQL server, a SQL Server, or a directory the host reads, and a
+        dataset of files is loaded from its own page.
       </p>
       <PlannedParts
         parts={[
           {
-            title: 'Files',
-            description: 'A folder, a share, or a bucket of files, whose rows are loaded into tables the warehouse keeps.',
+            title: 'Files from elsewhere',
+            description: 'A bucket of files, files that are uploaded here, and formats other than delimited text.',
           },
           {
-            title: 'Datasets that are loaded',
-            description: 'Rows that are copied into tables the warehouse keeps, and brought up to date on request.',
+            title: 'Loads with a refresh',
+            description: 'A dataset of files that is loaded as part of a refresh run or a schedule, before the transformations that read it.',
           },
         ]}
       />

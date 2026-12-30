@@ -543,27 +543,42 @@ internal static class DataSourceRegistry
 
     /// <summary>
     /// The data sources that rows of the data source table record, each with the connection
-    /// and database that a row of the source database table gives it, when there is one, and
-    /// the description the latest of its rows of the source description table gives it.
+    /// and database that a row of the source database table gives it, when there is one, the
+    /// connection and directory that a row of the source directory table of
+    /// <see cref="DirectoryRegistry"/> gives it, when there is one, and the description the
+    /// latest of its rows of the source description table gives it.
     /// </summary>
     public static IEnumerable<DataSource> ToSources(
-        IEnumerable<RegistryRow> sources, IEnumerable<RegistryRow> databases, IEnumerable<RegistryRow> descriptions)
+        IEnumerable<RegistryRow> sources,
+        IEnumerable<RegistryRow> databases,
+        IEnumerable<RegistryRow> descriptions,
+        IEnumerable<RegistryRow> directories)
     {
         var databaseOf = databases.ToDictionary(row => row.Text(SourceId));
+        var directoryOf = directories.Select(DirectoryRegistry.ToSourceDirectory).ToDictionary(row => row.SourceId);
         var descriptionsOf = descriptions.Select(ToSourceDescription).ToLookup(revision => revision.SourceId);
         return sources.Select(row =>
         {
             var id = row.Text(Id);
             var database = databaseOf.GetValueOrDefault(id);
+            var isDirectory = directoryOf.TryGetValue(id, out var directory);
             return new DataSource
             {
                 Id = id,
                 ConnectionId = database?.Text(ConnectionId),
                 Database = database?.Text(DatabaseName),
+                DirectoryConnectionId = isDirectory ? directory.ConnectionId : null,
+                Directory = isDirectory ? directory.Directory : null,
                 Description = DataSourceDescriptionRevision.CurrentOf(descriptionsOf[id]),
             };
         });
     }
+
+    /// <summary>
+    /// Whether a row of the data source table records a source that is a directory, whose
+    /// directory a row of the source directory table of <see cref="DirectoryRegistry"/> says.
+    /// </summary>
+    public static bool IsDirectory(RegistryRow source) => source.Text(Type) == nameof(DataSourceType.Directory);
 
     /// <summary>The source a row of the source database table belongs to, and the database it reads.</summary>
     public static (string SourceId, string Database) ToSourceDatabase(RegistryRow row) =>

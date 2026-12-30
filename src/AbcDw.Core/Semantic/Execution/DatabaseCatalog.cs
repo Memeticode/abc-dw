@@ -63,7 +63,10 @@ internal static class DatabaseCatalog
                 Columns = columns
                     .Where(column => column.Column is not null)
                     .Select(column => new CatalogColumn(
-                        column.Name, column.Column!.DataKind, column.Column.IsNullable, column.IsFixedWidth, column.ComparesExactly))
+                        column.Name, column.Column!.DataKind, column.Column.IsNullable, column.IsFixedWidth, column.ComparesExactly)
+                    {
+                        Scale = column.Column.DataKind is SqlDataKind.Decimal ? column.Column.Scale : null,
+                    })
                     .ToArray(),
                 Keys = constraints
                     .Where(constraint => constraint.IsValidated
